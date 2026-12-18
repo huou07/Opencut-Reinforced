@@ -41,6 +41,8 @@ class RemoteAssistantClient implements AssistantClient {
 
   String _label = '';
   String _workspace = '';
+  String _workspaceMode = 'agent';
+  String _workspacePath = '';
   String _harnessPath = '';
   String _overlayProfile = '';
   String _provider = '';
@@ -73,6 +75,12 @@ class RemoteAssistantClient implements AssistantClient {
 
   @override
   String get remoteOverlayProfile => _overlayProfile;
+
+  @override
+  String get remoteWorkspaceMode => _workspaceMode;
+
+  @override
+  String get remoteWorkspacePath => _workspacePath;
 
   /// The provider and model the host reports for this session.
   String get provider => _provider;
@@ -130,6 +138,14 @@ class RemoteAssistantClient implements AssistantClient {
     agentInfo = asObjectMap(answer['agent_info']);
     _label = (answer['harness_label'] as String?) ?? _label;
     _workspace = (answer['workspace'] as String?) ?? _workspace;
+    final workspaceMode = answer['workspace_mode'];
+    if (workspaceMode is String && workspaceMode.isNotEmpty) {
+      _workspaceMode = workspaceMode;
+    }
+    final workspacePath = answer['workspace_path'];
+    if (workspacePath is String) {
+      _workspacePath = workspacePath;
+    }
     _harnessPath = (answer['harness_path'] as String?) ?? _harnessPath;
     _overlayProfile = (answer['overlay_profile'] as String?) ?? _overlayProfile;
     _provider = (answer['provider'] as String?) ?? _provider;
@@ -292,6 +308,47 @@ class RemoteAssistantClient implements AssistantClient {
           })
           .then<void>((_) {}, onError: (_) {}),
     );
+  }
+
+  @override
+  Future<void> changeWorkspace({
+    required String mode,
+    required String path,
+  }) async {
+    final Map<String, Object?> answer;
+    try {
+      answer = await transport.post('/api/assistant/workspace', {
+        'mode': mode,
+        'path': path,
+        if (_requestedKind != null && _requestedKind!.isNotEmpty)
+          'harness': _requestedKind,
+        if (_requestedPath != null && _requestedPath!.isNotEmpty)
+          'harness_path': _requestedPath,
+      });
+    } on ProjectGatewayException catch (error) {
+      throw AcpException(projectErrorMessage(error), error.code);
+    }
+    _workspace = (answer['workspace'] as String?) ?? _workspace;
+    final nextMode = answer['workspace_mode'];
+    if (nextMode is String && nextMode.isNotEmpty) {
+      _workspaceMode = nextMode;
+    }
+    final nextPath = answer['workspace_path'];
+    if (nextPath is String) {
+      _workspacePath = nextPath;
+    }
+    final nextId = answer['session_id'];
+    if (nextId is String && nextId.isNotEmpty) {
+      _afterBySession.clear();
+      _adoptSession(answer, resetCursor: true);
+      _started = true;
+      _startPolling();
+    } else {
+      sessionId = null;
+      configOptions = const [];
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    }
   }
 
   @override

@@ -14,6 +14,7 @@ import 'assistant_controller.dart';
 import 'assistant_models.dart';
 import 'assistant_settings.dart';
 import 'assistant_settings_dialog.dart';
+import 'assistant_workspace_dialog.dart';
 import '../support/file_name.dart';
 import '../widgets/or_widgets.dart';
 
@@ -110,12 +111,23 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   Future<void> _pickWorkspace() async {
     if (kIsWeb) {
-      // The page cannot inspect the host's folders. The host opens the session
-      // in the project's folder and keeps that pointer current itself.
-      OrSnackBar.show(
-        context,
-        'The assistant workspace follows the open project on the host.',
+      final picked = await showAssistantWorkspaceDialog(
+        context: context,
+        controller: controller,
       );
+      if (picked == null || !mounted) return;
+      final saved = await controller.updateSettings(
+        (current) => current.copyWith(
+          workspaceMode: picked.mode,
+          workspacePath: picked.path,
+        ),
+      );
+      if (!saved && mounted) {
+        OrSnackBar.show(
+          context,
+          controller.errorMessage ?? 'The workspace could not be changed.',
+        );
+      }
       return;
     }
     final path = await getDirectoryPath(
@@ -126,13 +138,14 @@ class _AssistantPanelState extends State<AssistantPanel> {
     await controller.changeWorkspace(path);
   }
 
-  String _workspaceLabel() => kIsWeb
-      ? 'Host workspace'
-      : switch (controller.workspaceMode) {
-          AssistantWorkspaceMode.agent => 'Agent workspace',
-          AssistantWorkspaceMode.project => 'Project folder',
-          AssistantWorkspaceMode.custom => fileNameOf(controller.workspace),
-        };
+  String _workspaceLabel() => switch (controller.workspaceMode) {
+    AssistantWorkspaceMode.agent => 'Agent workspace',
+    AssistantWorkspaceMode.project => 'Project folder',
+    AssistantWorkspaceMode.custom =>
+      controller.workspace.isNotEmpty
+          ? fileNameOf(controller.workspace)
+          : 'Choose folder',
+  };
 
   Future<void> _openSettings() async {
     await showAssistantSettingsDialog(context: context, controller: controller);

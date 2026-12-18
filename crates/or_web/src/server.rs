@@ -1526,7 +1526,8 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/transcription/models" => return Route::Respond(transcription_models(context)),
             "/api/events" => return Route::Events,
             "/api/assistant/status" => {
-                return Route::Respond(json_response(context.assistant.status()));
+                let target = context.projects.assistant_target();
+                return Route::Respond(json_response(context.assistant.status(target.as_ref())));
             }
             "/api/assistant/events" => {
                 let after = request
@@ -1589,6 +1590,7 @@ fn route(request: &Request, context: &Context) -> Route {
     if request.method == "POST" {
         return match path {
             "/api/assistant/connect" => Route::Respond(assistant_connect(request, context)),
+            "/api/assistant/workspace" => Route::Respond(assistant_workspace(request, context)),
             "/api/assistant/prompt" => Route::Respond(assistant_prompt(request, context)),
             "/api/assistant/new-session" => Route::Respond(assistant_new_session(context)),
             "/api/assistant/sessions/select" => {
@@ -2930,6 +2932,21 @@ fn assistant_connect(request: &Request, context: &Context) -> Response {
     let wanted = body.get("harness").and_then(serde_json::Value::as_str);
     let target = context.projects.assistant_target();
     assistant_result(context.assistant.connect(target, wanted))
+}
+
+fn assistant_workspace(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    let wanted = body.get("harness").and_then(serde_json::Value::as_str);
+    let mode = body
+        .get("mode")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("agent");
+    let path = body
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let target = context.projects.assistant_target();
+    assistant_result(context.assistant.set_workspace(target, wanted, mode, path))
 }
 
 fn assistant_session_id(body: &serde_json::Value) -> Option<&str> {

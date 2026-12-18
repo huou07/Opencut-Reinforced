@@ -81,6 +81,17 @@ abstract class AssistantClient {
 
   /// The DSH profile whose provider the host copied, empty when none.
   String get remoteOverlayProfile => '';
+
+  /// The host workspace choice, when the client is driven by a host.
+  String get remoteWorkspaceMode => '';
+
+  String get remoteWorkspacePath => '';
+
+  /// Changes the host workspace and restarts the harness in it.
+  Future<void> changeWorkspace({
+    required String mode,
+    required String path,
+  }) async {}
 }
 
 class AcpClient implements AssistantClient {
@@ -179,6 +190,18 @@ class AcpClient implements AssistantClient {
 
   @override
   String get remoteOverlayProfile => '';
+
+  @override
+  String get remoteWorkspaceMode => '';
+
+  @override
+  String get remoteWorkspacePath => '';
+
+  @override
+  Future<void> changeWorkspace({
+    required String mode,
+    required String path,
+  }) async {}
 
   /// Called for every `session/update` notification.
   final void Function(String? sessionId, Map<String, Object?> update)? onUpdate;

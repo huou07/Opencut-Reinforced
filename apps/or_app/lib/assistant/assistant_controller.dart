@@ -201,6 +201,9 @@ class AssistantController extends ChangeNotifier {
   String get workspace => kIsWeb
       ? (_remoteWorkspace.isNotEmpty
             ? _remoteWorkspace
+            : _settings.workspaceMode == AssistantWorkspaceMode.custom &&
+                  _settings.workspacePath.isNotEmpty
+            ? _settings.workspacePath
             : _projectPath.isNotEmpty
             ? _directoryOf(_projectPath)
             : 'the host workspace')
@@ -855,6 +858,17 @@ class AssistantController extends ChangeNotifier {
       );
       _harnessLabel = client.label;
       _remoteWorkspace = client.workspace;
+      final workspaceMode = switch (client.remoteWorkspaceMode) {
+        'project' => AssistantWorkspaceMode.project,
+        'custom' => AssistantWorkspaceMode.custom,
+        _ => AssistantWorkspaceMode.agent,
+      };
+      _settings = _settings.copyWith(
+        workspaceMode: workspaceMode,
+        workspacePath: workspaceMode == AssistantWorkspaceMode.custom
+            ? client.remoteWorkspacePath
+            : '',
+      );
       _harnessPath = client.remoteHarnessPath.isEmpty
           ? null
           : client.remoteHarnessPath;
@@ -1078,20 +1092,70 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
+  Future<void> _applyRemoteWorkspace(
+    AssistantWorkspaceMode mode,
+    String path,
+  ) async {
+    final requestedMode = mode.name;
+    final requestedPath = mode == AssistantWorkspaceMode.custom
+        ? path.trim()
+        : '';
+    final client = _client;
+    if (client != null && _isConnected) {
+      await client.changeWorkspace(mode: requestedMode, path: requestedPath);
+      _conversations.clear();
+      _active = null;
+      _remoteWorkspace = client.workspace;
+      _state = AssistantConnectionState.ready;
+      _errorMessage = null;
+      _errorHint = null;
+      await _reloadSessions(reset: true);
+      _notify();
+      return;
+    }
+    final probe = _clientFactory(
+      onUpdate: (_, _) {},
+      onPermissionRequest: (_, _) async => null,
+      onExit: (_, _) {},
+    );
+    try {
+      await probe.changeWorkspace(mode: requestedMode, path: requestedPath);
+      if (probe.workspace.isNotEmpty) _remoteWorkspace = probe.workspace;
+    } finally {
+      await probe.dispose();
+    }
+    _notify();
+  }
+
   /// Applies a change to the stored preferences and adopts the result.
   ///
   /// The input is a change rather than a value on purpose: the Settings screen
   /// pins a harness path in the same file, so a dialog that saved the copy it
   /// opened with would put that copy back over the pin.
-  Future<void> updateSettings(
+  Future<bool> updateSettings(
     AssistantSettings Function(AssistantSettings current) change,
   ) async {
     final previousWorkspace = workspace;
     final before = _settings;
     if (kIsWeb) {
-      _settings = change(_settings);
+      final next = change(_settings);
+      final workspaceChanged =
+          next.workspaceMode != before.workspaceMode ||
+          next.workspacePath != before.workspacePath;
+      _settings = next;
       _notify();
-      return;
+      if (!workspaceChanged) return true;
+      try {
+        await _applyRemoteWorkspace(next.workspaceMode, next.workspacePath);
+        return true;
+      } catch (error) {
+        _settings = before;
+        _errorMessage = error is AcpException
+            ? error.message
+            : 'The workspace could not be changed: $error';
+        _notify();
+        return false;
+      }
     }
     _settings = await _settingsStore.update(change);
     final settings = _settings;
@@ -1106,6 +1170,7 @@ class AssistantController extends ChangeNotifier {
         _isConnected) {
       await newConversation();
     }
+    return true;
   }
 
   Future<void> answerPermission(String optionId) async {

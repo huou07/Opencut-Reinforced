@@ -59,6 +59,18 @@ class _FakeAssistantClient implements AssistantClient {
   String get remoteOverlayProfile => '';
 
   @override
+  String get remoteWorkspaceMode => 'agent';
+
+  @override
+  String get remoteWorkspacePath => '';
+
+  @override
+  Future<void> changeWorkspace({
+    required String mode,
+    required String path,
+  }) async {}
+
+  @override
   Future<void> start({
     required String executable,
     required List<String> arguments,

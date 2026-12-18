@@ -20,6 +20,13 @@ String projectErrorMessage(
     'A session name needs between 1 and 120 characters.',
   'ASSISTANT_PROMPT_TOO_LONG' =>
     'That prompt is longer than 16 000 characters. Trim it and send again.',
+  'ASSISTANT_WORKSPACE_NOT_FOUND' => 'That workspace folder does not exist on the host. Pick an existing folder.',
+  'ASSISTANT_WORKSPACE_REQUIRED' => 'Choose a workspace folder before saving.',
+  'ASSISTANT_WORKSPACE_UNAVAILABLE' =>
+    'Open a project before choosing its folder as the assistant workspace.',
+  'ASSISTANT_WORKSPACE_MODE_INVALID' =>
+    'That workspace choice is not available. Pick agent, project or a folder.',
+  'ASSISTANT_WORKSPACE_UNWRITABLE' => 'The host could not save the workspace choice. Check its app support folder.',
   // The commonest refusal in the engine, and the one nobody could read. It has no sentence
   // because it is the FALLBACK for a malformed envelope: the code is right for what it
   // describes and useless to a person, who sees "operation arguments are invalid" and is told

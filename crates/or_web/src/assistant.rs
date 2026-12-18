@@ -223,6 +223,129 @@ struct Core {
     pending: HashMap<i64, mpsc::Sender<Result<Value, String>>>,
     sessions: Vec<AgentSession>,
     permissions: HashMap<String, Value>,
+    /// Host-side workspace preference for the Web assistant ("agent",
+    /// "project" or "custom"). Empty means "agent".
+    workspace_mode: String,
+    workspace_path: String,
+}
+
+fn workspace_mode_name(raw: &str) -> &'static str {
+    match raw.trim() {
+        "project" => "project",
+        "custom" => "custom",
+        _ => "agent",
+    }
+}
+
+fn valid_workspace_mode(raw: &str) -> Option<&'static str> {
+    match raw.trim() {
+        "agent" => Some("agent"),
+        "project" => Some("project"),
+        "custom" => Some("custom"),
+        _ => None,
+    }
+}
+
+fn workspace_prefs_path() -> Option<PathBuf> {
+    app_support_root().map(|root| root.join("assistant").join("host-workspace.v1.json"))
+}
+
+fn load_workspace_prefs() -> (String, String) {
+    let Some(path) = workspace_prefs_path() else {
+        return ("agent".to_owned(), String::new());
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return ("agent".to_owned(), String::new());
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return ("agent".to_owned(), String::new());
+    };
+    let mode = value
+        .get("mode")
+        .and_then(Value::as_str)
+        .and_then(valid_workspace_mode)
+        .unwrap_or("agent")
+        .to_owned();
+    let path = value
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    (mode, path)
+}
+
+fn save_workspace_prefs(mode: &str, path: &str) -> Result<(), FrameError> {
+    let Some(file) = workspace_prefs_path() else {
+        return Ok(());
+    };
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            assistant_error(
+                "ASSISTANT_WORKSPACE_UNWRITABLE",
+                &format!("The workspace preference could not be saved: {error}"),
+            )
+        })?;
+    }
+    let body = serde_json::to_vec_pretty(&json!({
+        "mode": mode,
+        "path": path,
+    }))
+    .map_err(|error| assistant_error("ASSISTANT_WORKSPACE_UNWRITABLE", &error.to_string()))?;
+    let temporary = file.with_extension(format!("tmp-{}", std::process::id()));
+    std::fs::write(&temporary, body).map_err(|error| {
+        assistant_error(
+            "ASSISTANT_WORKSPACE_UNWRITABLE",
+            &format!("The workspace preference could not be written: {error}"),
+        )
+    })?;
+    std::fs::rename(&temporary, &file).map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        assistant_error(
+            "ASSISTANT_WORKSPACE_UNWRITABLE",
+            &format!("The workspace preference could not be saved: {error}"),
+        )
+    })
+}
+
+fn resolve_workspace(
+    mode: &str,
+    path: &str,
+    target: Option<&AssistantTarget>,
+) -> Result<PathBuf, FrameError> {
+    match workspace_mode_name(mode) {
+        "project" => {
+            let Some(project) = target
+                .and_then(|target| target.project_path.as_ref())
+                .and_then(|path| path.parent())
+                .filter(|parent| parent.is_dir())
+            else {
+                return Err(assistant_error(
+                    "ASSISTANT_WORKSPACE_UNAVAILABLE",
+                    "Open a project before choosing its folder as the workspace.",
+                ));
+            };
+            Ok(std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf()))
+        }
+        "custom" => {
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                return Err(assistant_error(
+                    "ASSISTANT_WORKSPACE_REQUIRED",
+                    "Choose a workspace folder first.",
+                ));
+            }
+            let chosen = PathBuf::from(trimmed);
+            if !chosen.is_dir() {
+                return Err(assistant_error(
+                    "ASSISTANT_WORKSPACE_NOT_FOUND",
+                    &format!("The workspace folder is not there: {}", chosen.display()),
+                ));
+            }
+            Ok(std::fs::canonicalize(&chosen).unwrap_or(chosen))
+        }
+        _ => Ok(workspace_for(target)),
+    }
 }
 
 impl Core {
@@ -314,6 +437,8 @@ fn session_payload(core: &Core, session_id: &str, event_sequence: u64) -> Value 
         "capabilities": core.state.capabilities,
         "overlay_profile": core.state.overlay_profile,
         "workspace": core.state.workspace,
+        "workspace_mode": workspace_mode_name(&core.workspace_mode),
+        "workspace_path": core.workspace_path,
         "project_name": core.state.project_name,
         "error": core.state.error,
     })
@@ -339,22 +464,40 @@ impl Drop for AssistantService {
 
 impl AssistantService {
     pub fn new() -> Self {
+        let mut core = Core::default();
+        let (workspace_mode, workspace_path) = load_workspace_prefs();
+        core.workspace_mode = workspace_mode;
+        core.workspace_path = workspace_path;
         Self {
-            core: Arc::new(Mutex::new(Core::default())),
+            core: Arc::new(Mutex::new(core)),
             next_id: AtomicI64::new(1),
         }
     }
 
-    pub fn status(&self) -> Value {
+    pub fn status(&self, target: Option<&AssistantTarget>) -> Value {
         let core = self.core.lock();
-        let (state, sessions, active) = match core {
+        let (state, sessions, active, workspace_mode, workspace_path) = match core {
             Ok(core) => (
                 core.state_snapshot(),
                 core.session_summaries(),
                 core.state.session_id.clone(),
+                workspace_mode_name(&core.workspace_mode).to_owned(),
+                core.workspace_path.clone(),
             ),
-            Err(_) => (StateSnapshot::unavailable(), Vec::new(), None),
+            Err(_) => (
+                StateSnapshot::unavailable(),
+                Vec::new(),
+                None,
+                "agent".to_owned(),
+                String::new(),
+            ),
         };
+        let agent_workspace = workspace_for(None).to_string_lossy().into_owned();
+        let project_workspace = target
+            .and_then(|target| target.project_path.as_ref())
+            .and_then(|path| path.parent())
+            .filter(|parent| parent.is_dir())
+            .map(|parent| parent.to_string_lossy().into_owned());
         json!({
             "running": state.running,
             "connecting": state.connecting,
@@ -371,6 +514,10 @@ impl AssistantService {
             "active_session_id": active,
             "config_options": state.config_options,
             "workspace": state.workspace,
+            "workspace_mode": workspace_mode,
+            "workspace_path": workspace_path,
+            "agent_workspace": agent_workspace,
+            "project_workspace": project_workspace,
             "project_name": state.project_name,
             "error": state.error,
             "stderr_tail": state.stderr_tail,
@@ -478,7 +625,16 @@ impl AssistantService {
                 "The or CLI was not found, so the assistant cannot edit the project. Build it with `cargo build -p or_cli` or set OR_CLI_PATH.",
             )
         })?;
-        let workspace = workspace_for(&target);
+        let (workspace_mode, workspace_path) = {
+            let core = self.core.lock().map_err(|_| {
+                assistant_error(
+                    "ASSISTANT_STATE_UNAVAILABLE",
+                    "the assistant state is unavailable",
+                )
+            })?;
+            (core.workspace_mode.clone(), core.workspace_path.clone())
+        };
+        let workspace = resolve_workspace(&workspace_mode, &workspace_path, target.as_ref())?;
         let pointer = write_pointer(&target, &workspace)
             .map_err(|message| assistant_error("ASSISTANT_POINTER_FAILED", &message))?;
         // DSH's `acp` profile has no provider of its own. The desktop assistant
@@ -571,6 +727,7 @@ impl AssistantService {
                 ));
             }
         };
+        let child_pid = child.id();
         let stdin = child.stdin.take().map(|stdin| Arc::new(Mutex::new(stdin)));
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -581,15 +738,15 @@ impl AssistantService {
                     "the assistant state is unavailable",
                 )
             })?;
-            core.state.pid = Some(child.id());
+            core.state.pid = Some(child_pid);
             core.state.stdin = stdin;
             core.state.child = Some(child);
         }
         if let Some(stdout) = stdout {
-            spawn_reader(Arc::clone(&self.core), stdout);
+            spawn_reader(Arc::clone(&self.core), stdout, child_pid);
         }
         if let Some(stderr) = stderr {
-            spawn_stderr(Arc::clone(&self.core), stderr);
+            spawn_stderr(Arc::clone(&self.core), stderr, child_pid);
         }
 
         // The CLI is a Rust binary that may link FFmpeg shared objects; the
@@ -1184,6 +1341,64 @@ impl AssistantService {
         Ok(value)
     }
 
+    /// Changes the host workspace (agent, open project folder or a chosen host
+    /// folder) and restarts a live harness in it. A disconnected host stores the
+    /// choice for the next connect.
+    pub fn set_workspace(
+        &self,
+        target: Option<AssistantTarget>,
+        wanted: Option<&str>,
+        mode: &str,
+        path: &str,
+    ) -> Result<Value, FrameError> {
+        let Some(normalized_mode) = valid_workspace_mode(mode) else {
+            return Err(assistant_error(
+                "ASSISTANT_WORKSPACE_MODE_INVALID",
+                "The workspace mode must be agent, project or custom.",
+            ));
+        };
+        let resolved = resolve_workspace(normalized_mode, path, target.as_ref())?;
+        let resolved_text = resolved.to_string_lossy().into_owned();
+        let stored_path = if normalized_mode == "custom" {
+            resolved_text.clone()
+        } else {
+            String::new()
+        };
+        save_workspace_prefs(normalized_mode, &stored_path)?;
+        let (connected, previous_harness) = {
+            let mut core = self.core.lock().map_err(|_| {
+                assistant_error(
+                    "ASSISTANT_STATE_UNAVAILABLE",
+                    "the assistant state is unavailable",
+                )
+            })?;
+            if core.state.connecting {
+                return Err(assistant_error(
+                    "ASSISTANT_ALREADY_CONNECTED",
+                    "An assistant session is still starting.",
+                ));
+            }
+            core.workspace_mode = normalized_mode.to_owned();
+            core.workspace_path = stored_path.clone();
+            core.state.workspace = Some(resolved_text.clone());
+            (core.state.connected, core.state.selected.clone())
+        };
+        if connected {
+            let _ = self.disconnect();
+            let harness = wanted.or(previous_harness.as_deref());
+            return self.connect(target, harness);
+        }
+        Ok(json!({
+            "session_id": null,
+            "sessions": [],
+            "active_session_id": null,
+            "running": false,
+            "workspace": resolved_text,
+            "workspace_mode": normalized_mode,
+            "workspace_path": stored_path,
+        }))
+    }
+
     pub fn disconnect(&self) -> Value {
         let (child, stdin, pending) = {
             let Ok(mut core) = self.core.lock() else {
@@ -1300,7 +1515,7 @@ impl AssistantService {
     }
 }
 
-fn spawn_reader(core: Arc<Mutex<Core>>, stdout: std::process::ChildStdout) {
+fn spawn_reader(core: Arc<Mutex<Core>>, stdout: std::process::ChildStdout, pid: u32) {
     let _ = thread::Builder::new()
         .name("or-web-assistant-reader".to_owned())
         .spawn(move || {
@@ -1309,11 +1524,11 @@ fn spawn_reader(core: Arc<Mutex<Core>>, stdout: std::process::ChildStdout) {
                 let Ok(line) = line else { break };
                 handle_line(&core, &line);
             }
-            handle_exit(&core);
+            handle_exit(&core, pid);
         });
 }
 
-fn spawn_stderr(core: Arc<Mutex<Core>>, stderr: std::process::ChildStderr) {
+fn spawn_stderr(core: Arc<Mutex<Core>>, stderr: std::process::ChildStderr, pid: u32) {
     let _ = thread::Builder::new()
         .name("or-web-assistant-stderr".to_owned())
         .spawn(move || {
@@ -1322,6 +1537,9 @@ fn spawn_stderr(core: Arc<Mutex<Core>>, stderr: std::process::ChildStderr) {
                 let Ok(line) = line else { break };
                 let line = redact_secrets(&line);
                 if let Ok(mut core) = core.lock() {
+                    if core.state.pid != Some(pid) {
+                        continue;
+                    }
                     let tail = &mut core.state.stderr_tail;
                     tail.push_str(&line);
                     tail.push('\n');
@@ -1437,11 +1655,18 @@ fn handle_line(core: &Arc<Mutex<Core>>, line: &str) {
     let _ = sender.send(Ok(result));
 }
 
-fn handle_exit(core: &Arc<Mutex<Core>>) {
+fn handle_exit(core: &Arc<Mutex<Core>>, pid: u32) {
     let (pending, closing, stderr) = {
         let Ok(mut core) = core.lock() else {
             return;
         };
+        // A process replaced by a workspace change or a reconnect can finish
+        // reading after the new child is installed; its exit must not clear the
+        // new connection.
+        if core.state.pid != Some(pid) {
+            return;
+        }
+        core.state.pid = None;
         let closing = core.state.closing;
         let stderr = core.state.stderr_tail.clone();
         let pending = core
@@ -1791,7 +2016,7 @@ fn augmented_path() -> std::ffi::OsString {
     env::join_paths(parts).unwrap_or_default()
 }
 
-fn workspace_for(target: &Option<AssistantTarget>) -> PathBuf {
+fn workspace_for(target: Option<&AssistantTarget>) -> PathBuf {
     // The agent workspace is installed by the Flutter side under application
     // support. Prefer that installed folder on every surface so the harness
     // sees the same instructions, tools and project marker; the project's own

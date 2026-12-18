@@ -11,6 +11,7 @@ import '../support/host_platform.dart';
 import '../widgets/or_widgets.dart';
 import 'assistant_controller.dart';
 import 'assistant_settings.dart';
+import 'assistant_workspace_dialog.dart';
 
 Future<void> showAssistantSettingsDialog({
   required BuildContext context,
@@ -54,6 +55,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   late String _reasoning = widget.controller.settings.reasoningValue;
   String _detection = '';
   bool _detecting = false;
+  String? _saveError;
 
   @override
   void initState() {
@@ -174,7 +176,21 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   };
 
   Future<void> _pickWorkspace() async {
-    if (kIsWeb) return;
+    if (kIsWeb) {
+      final initial = _workspace.text.trim();
+      final chosen = await showHostWorkspaceFolderDialog(
+        context: context,
+        initialPath: initial.isEmpty || initial == 'the host workspace'
+            ? widget.controller.workspace
+            : initial,
+      );
+      if (chosen == null || chosen.isEmpty) return;
+      setState(() {
+        _workspaceMode = AssistantWorkspaceMode.custom;
+        _workspace.text = chosen;
+      });
+      return;
+    }
     final path = await getDirectoryPath(
       confirmButtonText: 'Use workspace',
       initialDirectory: _workspace.text,
@@ -187,6 +203,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   }
 
   Future<void> _save() async {
+    setState(() => _saveError = null);
     final customPath = _workspace.text.trim();
     final mode =
         _workspaceMode == AssistantWorkspaceMode.custom && customPath.isEmpty
@@ -195,7 +212,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
     // Applied to what the file holds now: this dialog does not own the model,
     // the reasoning effort or the harness the runtime panel pins, so it states
     // only the fields on screen.
-    await widget.controller.updateSettings(
+    final saved = await widget.controller.updateSettings(
       (current) => current.copyWith(
         harnessKind: _harnessKind,
         harnessPath: _harness.text.trim(),
@@ -206,10 +223,32 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
         autoApprove: _autoApprove,
       ),
     );
-    if (mounted) Navigator.of(context).pop();
+    if (!mounted) return;
+    if (!saved) {
+      setState(
+        () => _saveError =
+            widget.controller.errorMessage ??
+            'The settings could not be saved.',
+      );
+      return;
+    }
+    Navigator.of(context).pop();
   }
 
   String _workspaceDescription() {
+    if (kIsWeb) {
+      return switch (_workspaceMode) {
+        AssistantWorkspaceMode.agent =>
+          "The host's installed agent workspace with AGENTS.md, guides, "
+              'skills and tools.',
+        AssistantWorkspaceMode.project =>
+          'The host folder containing the open project.',
+        AssistantWorkspaceMode.custom =>
+          _workspace.text.trim().isEmpty
+              ? 'Enter a folder path on the host.'
+              : _workspace.text.trim(),
+      };
+    }
     switch (_workspaceMode) {
       case AssistantWorkspaceMode.agent:
         final path = widget.controller.agentWorkspacePath;
@@ -439,6 +478,17 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 ),
                 gap: OrSpacing.x2,
               ),
+              if (_saveError != null) ...[
+                const SizedBox(height: OrSpacing.x2),
+                Text(
+                  _saveError!,
+                  key: const ValueKey('assistant-settings-save-error'),
+                  style: const TextStyle(
+                    color: OrColors.danger,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
