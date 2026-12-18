@@ -104,12 +104,40 @@ contained only Demo.
   pass (the `f1f0134c` fix is preserved).
 - `node --test tooling/or-agent-workspace/test/*.mjs`: 16 pass, 1 skipped
   (macOS-only voice test).
+- `bash scripts/check-repo.sh`: repository hygiene checks passed.
+- Release package: `linux` lane `deb` PASS at source
+  `430615b7bd4bb83137e1d757701b0f0c4bc85cee` in 159.84 s; artifact
+  `opencut-reinforced-linux-x64-release.deb` SHA-256
+  `f175f9d7dd9679c7f5aeb3d8b8e562dce5f122ad473df1c65704897f5d663109`,
+  40,511,296 bytes; copied to
+  `dist/opencut-reinforced_20261219-local-amd64.deb` and installed as
+  `0.1.32+430615b7bd4b`. Installed `libapp.so` (00:58:21),
+  `libor_app_bridge.so` (00:59:07) and `or` (00:59:57) match the new build.
+- Live on the installed build: the app launched on `DISPLAY=:99`, restored both
+  remembered tabs (Demo and Cinematic Showcase Eval, active Cinematic), and the
+  installed workspace became `version: 22` with fingerprint
+  `462c66456a2d09d12f73fb55977ea2ace9707a029ee86ad6f301b327ef21145f`; its
+  `docs/timeline-editing.md` grew to 12,844 bytes with the `--gain-curve` flags.
+  `or-cli.json` and `tools/or` point at `/opt/opencut-reinforced/or`; opening the
+  Assistant started `dsh` plus `/opt/opencut-reinforced/or mcp`, showed the
+  compact session/workspace/model row, and a read-only example prompt
+  ("What is on the timeline right now?") ran
+  `tools/or project summary --attach project.json --json` against the Cinematic
+  project (revision 11, six empty tracks) and answered correctly in the panel.
+- Crash replay on a scratch copy (`/tmp/.../crashtest/crash.orproj`) through the
+  installed CLI: five SFX media adds, music clip insertion (revision 17),
+  duplicate-time pan curve refused with `--pan-curve cannot have two points at
+  the same time`, six SFX insert/gain pairs (revisions 18–27) completed without a
+  panic; the 0.075 s tick clip was correctly refused as longer than its 0.074989 s
+  source. No app-bridge crash reproduced headlessly; the exact 22:36:50 process
+  exit therefore remains unattributed, now covered by the new error log and
+  panic hook.
 
 ## Remaining open items
 
-- The app process exit at 22:36:50 has no coredump or OOM record; the new error
-  log/panic hook is in place, but the exact root cause still needs a reproduction
-  with the exact CLI batch on a project copy.
+- The app process exit at 22:36:50 has no coredump or OOM record and did not
+  reproduce in the headless CLI replay; the new error log/panic hook is in place
+  for the next occurrence.
 - Missing capabilities (AI background removal/matting, live typed 3D/curve
   timeline clips, multimodal image reading, prompt attachments) remain out of
   scope; the Assistant now reports them instead of simulating them.
