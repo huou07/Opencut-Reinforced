@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-18
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-18
+
+| Receipt | Read it when | File |
+|---|---|---|
+| Usability and capability pass | you are changing multi-project tab/group restore, web run-identity routing/Save As, layer-order compositing or text track effects, Assistant workspace/CLI/host session behavior, or the 2026-12-18 desktop/web/portrait verification and showcase | `docs/evidence/2026-12-18/usability-capability-pass.md` |
 
 ## 2026-12-17
 
