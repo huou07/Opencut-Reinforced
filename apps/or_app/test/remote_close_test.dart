@@ -54,6 +54,7 @@ void main() {
       'discard_unsaved': true,
       'discard_recovery_checkpoint': true,
       'project_id': 'a7f1',
+      'project_instance_id': 'b8e2',
     });
   });
 

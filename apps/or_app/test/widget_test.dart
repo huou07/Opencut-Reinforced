@@ -9268,6 +9268,48 @@ void main() {
     },
   );
 
+  testWidgets('reopening a background project activates its existing tab instead of '
+      'opening a second session', (tester) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/switch.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Current project');
+    picker.openPath = '/tmp/next.orproj';
+    await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home-open-project')));
+    await tester.pumpAndSettle();
+    expect(gateway.openCalls, 1);
+
+    // Switch back to the first tab, then open the second path again from Home.
+    await tester.tap(
+      find.byKey(const ValueKey('project-tab-/tmp/switch.orproj')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+    await tester.pumpAndSettle();
+    picker.openPath = '/tmp/next.orproj';
+    await tester.tap(find.byKey(const ValueKey('home-open-project')));
+    await tester.pumpAndSettle();
+
+    expect(
+      gateway.openCalls,
+      1,
+      reason: 'the already-open project must not get a second session handle',
+    );
+    expect(
+      find.byKey(const ValueKey('project-tab-/tmp/next.orproj')),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('workspace-project-name')))
+          .data,
+      'Opened Project',
+    );
+  });
+
   testWidgets('a background export belongs to its own tab, not to the one in '
       'front', (tester) async {
     // One flow for the whole shell meant a background export disabled the

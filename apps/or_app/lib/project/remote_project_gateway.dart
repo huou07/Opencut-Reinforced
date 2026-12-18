@@ -280,13 +280,24 @@ class RemoteProjectGateway
     if (reportedDirty is bool) dirty = reportedDirty;
     if (projectId.isNotEmpty) {
       _rememberCurrent();
-      _currentIdentityId = projectId;
+      _currentIdentityId = _sessionKey(
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+      );
     }
   }
 
+  String _sessionKey({
+    required String projectId,
+    required String projectInstanceId,
+  }) => projectInstanceId.isNotEmpty ? projectInstanceId : projectId;
+
   void _rememberCurrent() {
     if (projectId.isEmpty) return;
-    _identities[projectId] = _RemoteIdentity(
+    _identities[_sessionKey(
+      projectId: projectId,
+      projectInstanceId: projectInstanceId,
+    )] = _RemoteIdentity(
       projectId: projectId,
       projectInstanceId: projectInstanceId,
       path: path,
@@ -384,21 +395,37 @@ class RemoteProjectGateway
     if (requestedPath.isEmpty) {
       await ensureAttached();
       _rememberCurrent();
-      _currentIdentityId = projectId.isEmpty ? null : projectId;
-      return RemoteProjectSession(this, id: projectId);
+      final id = projectId.isEmpty
+          ? ''
+          : _sessionKey(
+              projectId: projectId,
+              projectInstanceId: projectInstanceId,
+            );
+      _currentIdentityId = id.isEmpty ? null : id;
+      return RemoteProjectSession(this, id: id);
     }
     // A project already open in this page is a tab switch, not a second host.
     final known = _identityForPath(requestedPath);
     if (known != null) {
-      final session = RemoteProjectSession(this, id: known.projectId);
+      final session = RemoteProjectSession(
+        this,
+        id: _sessionKey(
+          projectId: known.projectId,
+          projectInstanceId: known.projectInstanceId,
+        ),
+      );
       await activate(session);
       return session;
     }
     await transport.post('/api/projects/open', {'path': requestedPath});
     await _refreshSession();
     _rememberCurrent();
-    _currentIdentityId = projectId;
-    return RemoteProjectSession(this, id: projectId);
+    final id = _sessionKey(
+      projectId: projectId,
+      projectInstanceId: projectInstanceId,
+    );
+    _currentIdentityId = id;
+    return RemoteProjectSession(this, id: id);
   }
 
   /// Creates a project on the host, then attaches to it.
@@ -409,7 +436,13 @@ class RemoteProjectGateway
   ) async {
     final known = _identityForPath(requestedPath);
     if (known != null) {
-      final session = RemoteProjectSession(this, id: known.projectId);
+      final session = RemoteProjectSession(
+        this,
+        id: _sessionKey(
+          projectId: known.projectId,
+          projectInstanceId: known.projectInstanceId,
+        ),
+      );
       await activate(session);
       return session;
     }
@@ -419,8 +452,12 @@ class RemoteProjectGateway
     });
     await _refreshSession();
     _rememberCurrent();
-    _currentIdentityId = projectId;
-    return RemoteProjectSession(this, id: projectId);
+    final id = _sessionKey(
+      projectId: projectId,
+      projectInstanceId: projectInstanceId,
+    );
+    _currentIdentityId = id;
+    return RemoteProjectSession(this, id: id);
   }
 
   @override
@@ -479,6 +516,7 @@ class RemoteProjectGateway
   void _takeRevision(Map<String, Object?> result) {
     final reported = result['project_revision'];
     if (reported is int) revision = reported;
+    _rememberCurrent();
   }
 
   ProjectTimelineTrack _track(Map<String, Object?> value) =>
@@ -5264,6 +5302,7 @@ class RemoteProjectGateway
       // A save is what clears the dirty flag; leaving the handshake's copy in place
       // would have the page report unsaved work it just saved.
       dirty = false;
+      _rememberCurrent();
     }
     if (answer['status'] != 'saved') {
       return ProjectActionResult(
@@ -5300,7 +5339,10 @@ class RemoteProjectGateway
       );
     }
     final dirty = answer['dirty'];
-    if (dirty is bool) this.dirty = dirty;
+    if (dirty is bool) {
+      this.dirty = dirty;
+      _rememberCurrent();
+    }
     return ProjectActionResult(succeeded: true, view: _snapshot());
   }
 
@@ -6334,6 +6376,7 @@ class RemoteProjectGateway
         _resultOf(answer, commandId) ?? (throw _missingAnswer(commandId));
     final after = result['after_revision'];
     if (after is int) revision = after;
+    _rememberCurrent();
     return result;
   }
 
