@@ -122,3 +122,26 @@ changes are local; nothing was pushed or released on GitHub.
 - Native Save As still shares the project id in the copied file; the web surface
   avoids the identity collision via run ids and closing the old entry.
 - Web speech-model download and cloud TTS remain unsupported.
+
+## Follow-up: Showcase was silent on the Web page
+
+Showcase's video track V1 carries `solo: true` (it was soloed to isolate the
+picture). The mixer counted any sound-carrying track's solo as an audio solo,
+so V1's visual solo silenced every audio track: `GET /api/preview/audio` returned
+a 192,044-byte WAV with peak 0 and RMS 0.0 (Demo was unaffected because its V1
+was not soloed). This contradicted audio-mixer R8j: a visual solo must not
+silence audio tracks.
+
+- `preview.rs::lay_out` now counts only `TrackKind::Audio` tracks as audio solos;
+  a visual solo isolates picture only, while an audio solo still silences video
+  soundtracks.
+- Timeline header semantic/active labels choose the solo group matching the
+  track kind, so audio rows are not marked "silenced by solo" under a video solo.
+- Regression test: `a_video_solo_leaves_audio_tracks_in_the_mix`.
+- Live verification on `f1f0134c5329`: after relaunching Showcase, 1-second WAV
+  windows at 0/10/30/60 s had peak 18,028/19,692/15,971/17,805 and RMS
+  3,245–4,529; the browser Play click fetched `/api/preview/audio` (status 206,
+  1,920,044 bytes) with peak 25,411 and no page errors.
+- Release: `dist/opencut-reinforced_20261218-local-amd64.deb`, SHA-256
+  `0f53547a00413d07a197aa1f0cca1c7673201c9c29d1845c6a0917422e1ae1b0`,
+  installed as `0.1.32+f1f0134c5329`.
