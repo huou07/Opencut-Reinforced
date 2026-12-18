@@ -1755,6 +1755,11 @@ class _AppShellState extends State<AppShell> {
                               : null,
                           exportIsActive: (_export?.isActive ?? false),
                           onHome: () => _select(AppDestination.home),
+                          onOpenProjects: () =>
+                              _select(AppDestination.projects),
+                          onOpenLibrary: () => _select(AppDestination.library),
+                          onOpenSettings: () =>
+                              _select(AppDestination.settings),
                           onOpenCommandPalette: _openCommandPalette,
                           onExitEditorPreview: editor
                               ? (_activeSession == null
@@ -1785,7 +1790,12 @@ class _AppShellState extends State<AppShell> {
                       ],
                     ),
                   ),
-                  bottomNavigationBar: compact
+                  // In the compact editor the tool dock is the one bottom bar;
+                  // the desktop editor has no app navigation bar either, so a
+                  // second 60 px row here only shrank the timeline. Destinations
+                  // stay one tap away from the top-bar menu.
+                  bottomNavigationBar:
+                      compact && !(editor && _activeSession != null)
                       ? CompactNavigation(
                           selected: _destination,
                           onSelected: _select,

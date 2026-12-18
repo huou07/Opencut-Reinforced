@@ -14,6 +14,9 @@ class AppTopBar extends StatelessWidget {
     required this.compact,
     required this.onOpenCommandPalette,
     required this.onHome,
+    this.onOpenProjects,
+    this.onOpenLibrary,
+    this.onOpenSettings,
     this.onExitEditorPreview,
     this.onExport,
     this.onCancelExport,
@@ -40,6 +43,9 @@ class AppTopBar extends StatelessWidget {
   final bool compact;
   final VoidCallback onOpenCommandPalette;
   final VoidCallback onHome;
+  final VoidCallback? onOpenProjects;
+  final VoidCallback? onOpenLibrary;
+  final VoidCallback? onOpenSettings;
   final VoidCallback? onExitEditorPreview;
   final VoidCallback? onExport;
   final VoidCallback? onCancelExport;
@@ -133,7 +139,7 @@ class AppTopBar extends StatelessWidget {
               // in place the title had 10 px and its own save dot overflowed
               // by 5. Below 360 px the box is redundant with the leading back
               // control, so the title keeps the room instead.
-              if (!compact || constraints.maxWidth >= 480)
+              if (!compact || constraints.maxWidth >= 360)
                 OrFocusRing(
                   radius: 8,
                   child: InkWell(
@@ -184,7 +190,7 @@ class AppTopBar extends StatelessWidget {
               // brand block, divider and actions came to 302 px against 296 px
               // of room, so the title row overflowed. The framing gaps shrink
               // in the compact bar; no control is removed.
-              if (!compact || constraints.maxWidth >= 480) ...[
+              if (!compact || constraints.maxWidth >= 360) ...[
                 SizedBox(width: compact ? OrSpacing.x2 : OrSpacing.x4),
                 Container(width: 1, height: 24, color: OrColors.border),
               ],
@@ -324,6 +330,14 @@ class AppTopBar extends StatelessWidget {
                         onRedo?.call();
                       case 'close':
                         onCloseProject?.call();
+                      case 'home':
+                        onHome();
+                      case 'projects':
+                        onOpenProjects?.call();
+                      case 'library':
+                        onOpenLibrary?.call();
+                      case 'settings':
+                        onOpenSettings?.call();
                     }
                   },
                   itemBuilder: (context) => [
@@ -355,6 +369,23 @@ class AppTopBar extends StatelessWidget {
                     const PopupMenuItem(
                       value: 'close',
                       child: Text('Close project'),
+                    ),
+                    const PopupMenuDivider(),
+                    const PopupMenuItem(value: 'home', child: Text('Home')),
+                    PopupMenuItem(
+                      value: 'projects',
+                      enabled: onOpenProjects != null,
+                      child: const Text('Projects'),
+                    ),
+                    PopupMenuItem(
+                      value: 'library',
+                      enabled: onOpenLibrary != null,
+                      child: const Text('Library'),
+                    ),
+                    PopupMenuItem(
+                      value: 'settings',
+                      enabled: onOpenSettings != null,
+                      child: const Text('Settings'),
                     ),
                   ],
                 ),

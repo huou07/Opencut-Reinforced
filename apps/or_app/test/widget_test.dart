@@ -8939,6 +8939,12 @@ void main() {
       await _mount(tester, gateway: gateway, picker: picker);
       await _createProject(tester, 'Compact close');
 
+      // The compact editor has one bottom bar (the tool rail is on the left);
+      // its overflow menu is how the shell destinations stay one tap away.
+      await tester.tap(find.byKey(const ValueKey('workspace-actions')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('nav-projects')));
       await tester.pumpAndSettle();
 
@@ -13073,7 +13079,8 @@ void main() {
       find.byKey(const ValueKey('editor-viewer-surface')),
     );
     expect(surface.height, greaterThanOrEqualTo(0));
-    expect(surface.width, 320.0);
+    // 320 px editor width minus the 52 px tool rail and its 1 px divider.
+    expect(surface.width, 267.0);
   });
 
   testWidgets('compact layout adds tracks through the same command path', (
@@ -14175,7 +14182,9 @@ void main() {
     // controls. The compact presentation now drops those headers and shows
     // the timeline controls only when the region can also hold a lane.
     for (final (size, minimumSurface, minimumTimeline) in const [
-      (Size(390, 844), 200.0, 150.0),
+      // The compact editor keeps the desktop-style vertical tool rail in the
+      // width, so the 390-wide preview is width-limited to roughly 192 px high.
+      (Size(390, 844), 180.0, 150.0),
       (Size(320, 480), 48.0, 60.0),
       (Size(320, 440), 22.0, 50.0),
     ]) {

@@ -25,6 +25,7 @@ destination="$bundle/data/web"
 rm -rf "$destination"
 mkdir -p "$destination"
 cp -a "$web/." "$destination/"
+chmod -R u+rwX,go+rX "$destination"
 
 [[ -f "$destination/index.html" ]] || { echo "index.html did not arrive" >&2; exit 1; }
 [[ -f "$destination/main.dart.js" ]] || { echo "main.dart.js did not arrive" >&2; exit 1; }

@@ -3257,273 +3257,321 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         final short =
             constraints.maxHeight < 360 &&
             MediaQuery.textScalerOf(context).scale(1) > 1.3;
-        return Column(
+        // A tall portrait touch screen has vertical room but no width: give
+        // the timeline enough height to show several tracks instead of the old
+        // 4:2 split that left it with roughly two rows under the toolbar.
+        final tallPortrait =
+            constraints.maxHeight > constraints.maxWidth &&
+            constraints.maxHeight >= 600;
+        final viewerFlex = short ? 1 : (tallPortrait ? 5 : 4);
+        final timelineFlex = short ? 2 : (tallPortrait ? 6 : 2);
+        // A vertical left tool rail mirrors the desktop window and keeps every
+        // tool visible at a touch-size width, instead of a bottom strip that
+        // hid tools off to the right. Viewer + timeline stack in the rest of
+        // the width.
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              flex: short ? 1 : 4,
-              child: EditorViewerPanel(
-                key: _viewerKey,
-                compact: true,
-                gateway: widget.projectGateway,
-                session: widget.projectSession,
-                project: widget.project,
-                previewSeekPosition: widget.previewSeekPosition,
-                onPreviewSeekConsumed: widget.onPreviewSeekConsumed,
-                onStateChanged: _onPreviewStateChanged,
-                onProjectChanged: widget.onProjectChanged,
-                selectedTextClip: _selectedTextClip,
-                onCommitTextFormatting: _commitTextFormatting,
-                // The same three answers the desktop viewer gets. Without them a
-                // phone-sized window drew NO transform box for a selected clip (the
-                // overlay is built only when `selectedVisualSettings` and
-                // `onCommitTransform` are both present), so a clip could be selected
-                // and moved on the timeline but never moved in the picture; and with
-                // `hasTimelineContent` false the placeholder said "Drag a clip to the
-                // timeline to preview it" beside a timeline that already held clips.
-                selectedVisualSettings: _selectedVisualSettings,
-                onCommitTransform: _commitSelectedTransform,
-                hasTimelineContent: widget.timelineClipPages.values.any(
-                  (page) => page.totalCount > 0,
-                ),
-                showGuides: _showGuides,
-                onShowGuidesChanged: (value) => unawaited(
-                  _saveEditorSettings(
-                    (current) => current.copyWith(showGuides: value),
-                  ),
-                ),
-                maskEditing: _maskEditing,
-                pinEditing: _pinEditing,
-                onPinEditingChanged: (value) =>
-                    setState(() => _pinEditing = value),
-                onMaskEditingChanged: (value) =>
-                    setState(() => _maskEditing = value),
-              ),
-            ),
-            Expanded(
-              flex: 2,
-              child: EditorTimelinePanel(
-                guidance: guided,
-                onMotionAssetDropped: _insertMotionAsset,
-                key: _timelineKey,
-                compact: true,
-                // The blade tool, the sequence-clip picker and "add marker" are the
-                // same controls on both layouts, and the mount below has to hand the
-                // panel the same four answers the desktop mount does: without them the
-                // blade button is DRAWN disabled (its `onPressed` is null) and the +
-                // menu silently lost two rows — a phone-sized window could not arm the
-                // blade, place a shot or drop a marker at all.
-                bladeMode: _bladeMode,
-                onToggleBladeMode: () => setBladeMode(!_bladeMode),
-                onInsertSequenceClip:
-                    widget.onInsertTimelineCompoundClip != null &&
-                        widget.onListProjectSequences != null
-                    ? _showAddTimelineSequenceClip
-                    : null,
-                onRequestMarker: widget.isProjectWorkspace
-                    ? _showAddTimelineMarker
-                    : null,
-                gateway: widget.projectGateway,
-                session: widget.projectSession,
-                previewState: _previewState,
-                onScrubTo: widget.projectSession == null
-                    ? null
-                    : scrubPreviewTo,
-                isProjectWorkspace: widget.isProjectWorkspace,
-                onCopyClip: widget.onCopyClip,
-                onPasteClip: widget.onPasteClip,
-                project: widget.project,
-                editTarget: _timelineEditTarget,
-                tracks: _timelineData.tracks,
-                clipPages: _timelineData.pages,
-                markerPage: _timelineData.markers,
-                loadingMoreTracks: widget.timelineLoadingMoreTracks,
-                loadingMoreMarkers: widget.timelineLoadingMoreMarkers,
-                loading: widget.timelineLoading,
-                error: widget.timelineLoadError,
-                busy: widget.busy,
-                onImportMedia: widget.busy ? null : widget.onImportMedia,
-                // A track is added to the timeline the panel is DRAWING. Inside a sequence that
-                // is the sequence, so the four controls reach the scoped verb instead of the
-                // root one — and `add_sequence_track` mints the id in the engine, so nothing here
-                // has to know how a track is named.
-                onAddVideoTrack: _openSequence == null
-                    ? widget.onAddVideoTrack
-                    : () => _addTrackInsideOpenSequence(
-                        ProjectTimelineTrackKind.video,
-                      ),
-                onAddAudioTrack: _openSequence == null
-                    ? widget.onAddAudioTrack
-                    : () => _addTrackInsideOpenSequence(
-                        ProjectTimelineTrackKind.audio,
-                      ),
-                onAddTextTrack: _openSequence == null
-                    ? widget.onAddTextTrack
-                    : () => _addTrackInsideOpenSequence(
-                        ProjectTimelineTrackKind.text,
-                      ),
-                onAddCaptionTrack: _openSequence == null
-                    ? widget.onAddCaptionTrack
-                    : () => _addTrackInsideOpenSequence(
-                        ProjectTimelineTrackKind.caption,
-                      ),
-                onRemoveTrack: _openSequence == null
-                    ? widget.onRemoveTimelineTrack
-                    : (expected, track) =>
-                          _removeTrackInsideOpenSequence(track),
-                onSetTrackState: _openSequence == null
-                    ? widget.onSetTimelineTrackState
-                    : (expected, track, state) =>
-                          _setTrackStateInsideOpenSequence(track, state),
-                onCreateBus: widget.onCreateTimelineBus,
-                onSetBusRoom: widget.onSetTimelineBusRoom,
-                onSetBusState: widget.onSetTimelineBusState,
-                onMoveTrack: _openSequence == null
-                    ? widget.onMoveTimelineTrack
-                    : (expected, track, toIndex) =>
-                          _moveTrackInsideOpenSequence(track, toIndex),
-                onLoadMore: widget.onLoadMoreTimelineClips,
-                onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,
-                onRefresh: widget.onRefreshTimeline,
-                onMoveClip: _openSequence == null
-                    ? widget.onMoveTimelineClip
-                    : (expected, clip, trackId, start) =>
-                          _moveClipInsideOpenSequence(
-                            ProjectSequenceClipTarget(
-                              clipId: clip.clipId,
-                              trackId: trackId,
-                              timelineStart: clip.timelineStart,
-                              timelineDuration: clip.timelineDuration,
-                            ),
-                          ),
-                onMoveClips:
-                    _openSequence == null || widget.onMoveSequenceClips == null
-                    ? widget.onMoveTimelineClips
-                    : (expected, trackId, clipIds, delta) =>
-                          _editClipsInsideOpenSequence(
-                            (id) => widget.onMoveSequenceClips!(
-                              id,
-                              trackId,
-                              clipIds,
-                              delta,
-                            ),
-                          ),
-                onDuplicateClip: widget.onDuplicateTimelineClip,
-                onResolveSnap: widget.onResolveTimelineSnap,
-                // While a drill-in is open the panel is drawing the SEQUENCE's clips, so a
-                // deletion must be the sequence's. The target above already made the panel show
-                // sequence data; leaving the callback pointing at the root verbs would delete a
-                // root clip that happens to share the id — the accident the scope exists for.
-                onDeleteClip: _openSequence == null
-                    ? widget.onDeleteTimelineClip
-                    : (expected, clip) => _removeClipInsideOpenSequence(clip),
-                onTrimClip: _openSequence == null
-                    ? widget.onTrimTimelineClip
-                    : (expected, clip, edge, time, ripple) =>
-                          _trimClipInsideOpenSequence(
-                            ProjectSequenceClipTarget(
-                              clipId: clip.clipId,
-                              trackId: _trackOfClip(clip.clipId) ?? '',
-                              timelineStart: clip.timelineStart,
-                              timelineDuration: clip.timelineDuration,
-                            ),
-                            edge.name,
-                          ),
-                onSplitClip: _openSequence == null
-                    ? widget.onSplitTimelineClip
-                    : (expected, clip, at) =>
-                          _splitClipInsideOpenSequence(clip),
-                onSlipClip:
-                    _openSequence == null || widget.onSlipSequenceClip == null
-                    ? widget.onSlipTimelineClip
-                    : (expected, clip, delta) => _editClipsInsideOpenSequence(
-                        (id) =>
-                            widget.onSlipSequenceClip!(id, clip.clipId, delta),
-                      ),
-                onRollClip:
-                    _openSequence == null || widget.onRollSequenceClip == null
-                    ? widget.onRollTimelineClip
-                    : (expected, clip, delta) => _editClipsInsideOpenSequence(
-                        (id) =>
-                            widget.onRollSequenceClip!(id, clip.clipId, delta),
-                      ),
-                onSlideClip:
-                    _openSequence == null || widget.onSlideSequenceClip == null
-                    ? widget.onSlideTimelineClip
-                    : (expected, clip, delta) => _editClipsInsideOpenSequence(
-                        (id) =>
-                            widget.onSlideSequenceClip!(id, clip.clipId, delta),
-                      ),
-                onRippleDeleteClip: _openSequence == null
-                    ? widget.onRippleDeleteTimelineClip
-                    : (expected, clip) =>
-                          _rippleDeleteClipInsideOpenSequence(clip),
-                onSetClipReversed: widget.onSetTimelineClipReversed,
-                onSetClipFrozen: widget.onSetTimelineClipFrozen,
-                onUpdatePlaybackRate: widget.onUpdateTimelineClipPlaybackRate,
-                onAdjustClipVolume: widget.onAdjustClipVolume,
-                onUpdateTextClip:
-                    _openSequence == null ||
-                        widget.onUpdateSequenceTextClip == null
-                    ? widget.onUpdateTimelineTextClip
-                    : (expected, track, clip, duration, content) =>
-                          _editClipsInsideOpenSequence(
-                            (id) => widget.onUpdateSequenceTextClip!(
-                              id,
-                              clip.clipId,
-                              duration,
-                              content,
-                            ),
-                          ),
-                // Inside a drill-in these three act on the SEQUENCE's marker. They used to reach
-                // the root verbs, and the ruler draws the shot's markers: the delete either found
-                // nothing or found an unrelated root marker, and the row on screen stayed.
-                onMoveMarker: _openSequence == null
-                    ? widget.onMoveTimelineMarker
-                    : (project, marker, time) => _editSequenceMarker(
-                        project,
-                        marker,
-                        timelineTime: time,
-                      ),
-                onRenameMarker: _openSequence == null
-                    ? widget.onRenameTimelineMarker
-                    : (project, marker, label) =>
-                          _editSequenceMarker(project, marker, label: label),
-                onDeleteMarker: _openSequence == null
-                    ? widget.onDeleteTimelineMarker
-                    : (project, marker) => _editSequenceMarker(project, marker),
-                snapEnabled: _snapEnabled,
-                onSnapChanged: widget.isProjectWorkspace
-                    ? (value) => setState(() => _snapEnabled = value)
-                    : null,
-                onImportCaptions: widget.onImportCaptions,
-                onExportCaptions: widget.onExportCaptions,
-                onAddTitle: _openSequence == null
-                    ? () => _showAddTimelineTextClip(
-                        ProjectTimelineClipContentKind.text,
-                      )
-                    : () => unawaited(_addTitleInsideOpenSequence()),
-                onAddCaption: _openSequence == null
-                    ? () => _showAddTimelineTextClip(
-                        ProjectTimelineClipContentKind.caption,
-                      )
-                    : () => unawaited(_addCaptionInsideOpenSequenceTrack()),
-                onShowSequenceContents: widget.onReadSequenceTimeline == null
-                    ? null
-                    : _showSequenceContents,
-                onTimelineEditError: _showTimelineEditError,
-                mediaItems: widget.mediaPage?.items ?? const [],
-                mediaPreviews: widget.mediaPreviews,
-                onAddMediaToTimeline: widget.onAddMediaToTimeline,
-                onClipSelectionChanged: _onTimelineClipSelectionChanged,
-                onViewChanged: widget.onTimelineViewChanged,
-              ),
-            ),
             _MobileToolDock(
               selected: _selectedTool,
               hasClipSelection: _selectedClipId != null,
               isProjectWorkspace: widget.isProjectWorkspace,
               assistantAvailable: widget.assistant != null,
               onSelected: _showMobileToolSheet,
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: Column(
+                children: [
+                  Expanded(
+                    flex: viewerFlex,
+                    child: EditorViewerPanel(
+                      key: _viewerKey,
+                      compact: true,
+                      gateway: widget.projectGateway,
+                      session: widget.projectSession,
+                      project: widget.project,
+                      previewSeekPosition: widget.previewSeekPosition,
+                      onPreviewSeekConsumed: widget.onPreviewSeekConsumed,
+                      onStateChanged: _onPreviewStateChanged,
+                      onProjectChanged: widget.onProjectChanged,
+                      selectedTextClip: _selectedTextClip,
+                      onCommitTextFormatting: _commitTextFormatting,
+                      // The same three answers the desktop viewer gets. Without them a
+                      // phone-sized window drew NO transform box for a selected clip (the
+                      // overlay is built only when `selectedVisualSettings` and
+                      // `onCommitTransform` are both present), so a clip could be selected
+                      // and moved on the timeline but never moved in the picture; and with
+                      // `hasTimelineContent` false the placeholder said "Drag a clip to the
+                      // timeline to preview it" beside a timeline that already held clips.
+                      selectedVisualSettings: _selectedVisualSettings,
+                      onCommitTransform: _commitSelectedTransform,
+                      hasTimelineContent: widget.timelineClipPages.values.any(
+                        (page) => page.totalCount > 0,
+                      ),
+                      showGuides: _showGuides,
+                      onShowGuidesChanged: (value) => unawaited(
+                        _saveEditorSettings(
+                          (current) => current.copyWith(showGuides: value),
+                        ),
+                      ),
+                      maskEditing: _maskEditing,
+                      pinEditing: _pinEditing,
+                      onPinEditingChanged: (value) =>
+                          setState(() => _pinEditing = value),
+                      onMaskEditingChanged: (value) =>
+                          setState(() => _maskEditing = value),
+                    ),
+                  ),
+                  Expanded(
+                    flex: timelineFlex,
+                    child: EditorTimelinePanel(
+                      // On a tall portrait screen the top bar already carries Export;
+                      // dropping the guided promo from the horizontally scrolling
+                      // toolbar keeps cut/zoom/fit/snap/+ from being cut off at the
+                      // right edge.
+                      guidance: tallPortrait ? null : guided,
+                      onMotionAssetDropped: _insertMotionAsset,
+                      key: _timelineKey,
+                      compact: true,
+                      // The blade tool, the sequence-clip picker and "add marker" are the
+                      // same controls on both layouts, and the mount below has to hand the
+                      // panel the same four answers the desktop mount does: without them the
+                      // blade button is DRAWN disabled (its `onPressed` is null) and the +
+                      // menu silently lost two rows — a phone-sized window could not arm the
+                      // blade, place a shot or drop a marker at all.
+                      bladeMode: _bladeMode,
+                      onToggleBladeMode: () => setBladeMode(!_bladeMode),
+                      onInsertSequenceClip:
+                          widget.onInsertTimelineCompoundClip != null &&
+                              widget.onListProjectSequences != null
+                          ? _showAddTimelineSequenceClip
+                          : null,
+                      onRequestMarker: widget.isProjectWorkspace
+                          ? _showAddTimelineMarker
+                          : null,
+                      gateway: widget.projectGateway,
+                      session: widget.projectSession,
+                      previewState: _previewState,
+                      onScrubTo: widget.projectSession == null
+                          ? null
+                          : scrubPreviewTo,
+                      isProjectWorkspace: widget.isProjectWorkspace,
+                      onCopyClip: widget.onCopyClip,
+                      onPasteClip: widget.onPasteClip,
+                      project: widget.project,
+                      editTarget: _timelineEditTarget,
+                      tracks: _timelineData.tracks,
+                      clipPages: _timelineData.pages,
+                      markerPage: _timelineData.markers,
+                      loadingMoreTracks: widget.timelineLoadingMoreTracks,
+                      loadingMoreMarkers: widget.timelineLoadingMoreMarkers,
+                      loading: widget.timelineLoading,
+                      error: widget.timelineLoadError,
+                      busy: widget.busy,
+                      onImportMedia: widget.busy ? null : widget.onImportMedia,
+                      // A track is added to the timeline the panel is DRAWING. Inside a sequence that
+                      // is the sequence, so the four controls reach the scoped verb instead of the
+                      // root one — and `add_sequence_track` mints the id in the engine, so nothing here
+                      // has to know how a track is named.
+                      onAddVideoTrack: _openSequence == null
+                          ? widget.onAddVideoTrack
+                          : () => _addTrackInsideOpenSequence(
+                              ProjectTimelineTrackKind.video,
+                            ),
+                      onAddAudioTrack: _openSequence == null
+                          ? widget.onAddAudioTrack
+                          : () => _addTrackInsideOpenSequence(
+                              ProjectTimelineTrackKind.audio,
+                            ),
+                      onAddTextTrack: _openSequence == null
+                          ? widget.onAddTextTrack
+                          : () => _addTrackInsideOpenSequence(
+                              ProjectTimelineTrackKind.text,
+                            ),
+                      onAddCaptionTrack: _openSequence == null
+                          ? widget.onAddCaptionTrack
+                          : () => _addTrackInsideOpenSequence(
+                              ProjectTimelineTrackKind.caption,
+                            ),
+                      onRemoveTrack: _openSequence == null
+                          ? widget.onRemoveTimelineTrack
+                          : (expected, track) =>
+                                _removeTrackInsideOpenSequence(track),
+                      onSetTrackState: _openSequence == null
+                          ? widget.onSetTimelineTrackState
+                          : (expected, track, state) =>
+                                _setTrackStateInsideOpenSequence(track, state),
+                      onCreateBus: widget.onCreateTimelineBus,
+                      onSetBusRoom: widget.onSetTimelineBusRoom,
+                      onSetBusState: widget.onSetTimelineBusState,
+                      onMoveTrack: _openSequence == null
+                          ? widget.onMoveTimelineTrack
+                          : (expected, track, toIndex) =>
+                                _moveTrackInsideOpenSequence(track, toIndex),
+                      onLoadMore: widget.onLoadMoreTimelineClips,
+                      onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,
+                      onRefresh: widget.onRefreshTimeline,
+                      onMoveClip: _openSequence == null
+                          ? widget.onMoveTimelineClip
+                          : (expected, clip, trackId, start) =>
+                                _moveClipInsideOpenSequence(
+                                  ProjectSequenceClipTarget(
+                                    clipId: clip.clipId,
+                                    trackId: trackId,
+                                    timelineStart: clip.timelineStart,
+                                    timelineDuration: clip.timelineDuration,
+                                  ),
+                                ),
+                      onMoveClips:
+                          _openSequence == null ||
+                              widget.onMoveSequenceClips == null
+                          ? widget.onMoveTimelineClips
+                          : (expected, trackId, clipIds, delta) =>
+                                _editClipsInsideOpenSequence(
+                                  (id) => widget.onMoveSequenceClips!(
+                                    id,
+                                    trackId,
+                                    clipIds,
+                                    delta,
+                                  ),
+                                ),
+                      onDuplicateClip: widget.onDuplicateTimelineClip,
+                      onResolveSnap: widget.onResolveTimelineSnap,
+                      // While a drill-in is open the panel is drawing the SEQUENCE's clips, so a
+                      // deletion must be the sequence's. The target above already made the panel show
+                      // sequence data; leaving the callback pointing at the root verbs would delete a
+                      // root clip that happens to share the id — the accident the scope exists for.
+                      onDeleteClip: _openSequence == null
+                          ? widget.onDeleteTimelineClip
+                          : (expected, clip) =>
+                                _removeClipInsideOpenSequence(clip),
+                      onTrimClip: _openSequence == null
+                          ? widget.onTrimTimelineClip
+                          : (expected, clip, edge, time, ripple) =>
+                                _trimClipInsideOpenSequence(
+                                  ProjectSequenceClipTarget(
+                                    clipId: clip.clipId,
+                                    trackId: _trackOfClip(clip.clipId) ?? '',
+                                    timelineStart: clip.timelineStart,
+                                    timelineDuration: clip.timelineDuration,
+                                  ),
+                                  edge.name,
+                                ),
+                      onSplitClip: _openSequence == null
+                          ? widget.onSplitTimelineClip
+                          : (expected, clip, at) =>
+                                _splitClipInsideOpenSequence(clip),
+                      onSlipClip:
+                          _openSequence == null ||
+                              widget.onSlipSequenceClip == null
+                          ? widget.onSlipTimelineClip
+                          : (expected, clip, delta) =>
+                                _editClipsInsideOpenSequence(
+                                  (id) => widget.onSlipSequenceClip!(
+                                    id,
+                                    clip.clipId,
+                                    delta,
+                                  ),
+                                ),
+                      onRollClip:
+                          _openSequence == null ||
+                              widget.onRollSequenceClip == null
+                          ? widget.onRollTimelineClip
+                          : (expected, clip, delta) =>
+                                _editClipsInsideOpenSequence(
+                                  (id) => widget.onRollSequenceClip!(
+                                    id,
+                                    clip.clipId,
+                                    delta,
+                                  ),
+                                ),
+                      onSlideClip:
+                          _openSequence == null ||
+                              widget.onSlideSequenceClip == null
+                          ? widget.onSlideTimelineClip
+                          : (expected, clip, delta) =>
+                                _editClipsInsideOpenSequence(
+                                  (id) => widget.onSlideSequenceClip!(
+                                    id,
+                                    clip.clipId,
+                                    delta,
+                                  ),
+                                ),
+                      onRippleDeleteClip: _openSequence == null
+                          ? widget.onRippleDeleteTimelineClip
+                          : (expected, clip) =>
+                                _rippleDeleteClipInsideOpenSequence(clip),
+                      onSetClipReversed: widget.onSetTimelineClipReversed,
+                      onSetClipFrozen: widget.onSetTimelineClipFrozen,
+                      onUpdatePlaybackRate:
+                          widget.onUpdateTimelineClipPlaybackRate,
+                      onAdjustClipVolume: widget.onAdjustClipVolume,
+                      onUpdateTextClip:
+                          _openSequence == null ||
+                              widget.onUpdateSequenceTextClip == null
+                          ? widget.onUpdateTimelineTextClip
+                          : (expected, track, clip, duration, content) =>
+                                _editClipsInsideOpenSequence(
+                                  (id) => widget.onUpdateSequenceTextClip!(
+                                    id,
+                                    clip.clipId,
+                                    duration,
+                                    content,
+                                  ),
+                                ),
+                      // Inside a drill-in these three act on the SEQUENCE's marker. They used to reach
+                      // the root verbs, and the ruler draws the shot's markers: the delete either found
+                      // nothing or found an unrelated root marker, and the row on screen stayed.
+                      onMoveMarker: _openSequence == null
+                          ? widget.onMoveTimelineMarker
+                          : (project, marker, time) => _editSequenceMarker(
+                              project,
+                              marker,
+                              timelineTime: time,
+                            ),
+                      onRenameMarker: _openSequence == null
+                          ? widget.onRenameTimelineMarker
+                          : (project, marker, label) => _editSequenceMarker(
+                              project,
+                              marker,
+                              label: label,
+                            ),
+                      onDeleteMarker: _openSequence == null
+                          ? widget.onDeleteTimelineMarker
+                          : (project, marker) =>
+                                _editSequenceMarker(project, marker),
+                      snapEnabled: _snapEnabled,
+                      onSnapChanged: widget.isProjectWorkspace
+                          ? (value) => setState(() => _snapEnabled = value)
+                          : null,
+                      onImportCaptions: widget.onImportCaptions,
+                      onExportCaptions: widget.onExportCaptions,
+                      onAddTitle: _openSequence == null
+                          ? () => _showAddTimelineTextClip(
+                              ProjectTimelineClipContentKind.text,
+                            )
+                          : () => unawaited(_addTitleInsideOpenSequence()),
+                      onAddCaption: _openSequence == null
+                          ? () => _showAddTimelineTextClip(
+                              ProjectTimelineClipContentKind.caption,
+                            )
+                          : () =>
+                                unawaited(_addCaptionInsideOpenSequenceTrack()),
+                      onShowSequenceContents:
+                          widget.onReadSequenceTimeline == null
+                          ? null
+                          : _showSequenceContents,
+                      onTimelineEditError: _showTimelineEditError,
+                      mediaItems: widget.mediaPage?.items ?? const [],
+                      mediaPreviews: widget.mediaPreviews,
+                      onAddMediaToTimeline: widget.onAddMediaToTimeline,
+                      onClipSelectionChanged: _onTimelineClipSelectionChanged,
+                      onViewChanged: widget.onTimelineViewChanged,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         );
@@ -5022,46 +5070,24 @@ class _MobileToolDock extends StatelessWidget {
   final bool assistantAvailable;
   final ValueChanged<String> onSelected;
 
-  /// How much taller a dock button has to be for the display scale it is drawn
-  /// at.
-  ///
-  /// The dock used to be a fixed 58 px with a 56 px button inside it, and the
-  /// label under the icon grows with the OS text scale, so at 200 % the column
-  /// overflowed its 50 px of usable height — measured `A RenderFlex overflowed
-  /// by 3.0 pixels on the bottom` on a 320x440 window, sixteen times in one run,
-  /// with the label clipped. A dock whose names cannot be read is a dock with
-  /// icons only.
-  static double _heightFor(BuildContext context, double atOne) {
-    final scale = MediaQuery.textScalerOf(context).scale(1);
-    // Capped at 1.5, not left to grow freely: the dock shares a short column
-    // with the viewer and the timeline, so a 200 % name that doubled the bar
-    // would take the height the timeline needs. Past the cap the label keeps its
-    // single line and the full name stays in the tooltip and the semantic label.
-    return (atOne * (scale < 1 ? 1 : scale)).clamp(atOne, atOne * 1.5);
-  }
-
   @override
   Widget build(BuildContext context) {
+    // The compact editor's version of the desktop left tool rail: every tool
+    // stays visible in one vertical column, at a 48 px touch target, with the
+    // viewer and timeline keeping the rest of the screen. A small window can
+    // scroll the rail instead of hiding tools off-screen.
     return Container(
       key: const ValueKey('mobile-editor-tool-dock'),
-      height: _heightFor(context, 58),
+      width: 52,
       decoration: const BoxDecoration(
         color: OrColors.backgroundRaised,
-        border: Border(top: BorderSide(color: OrColors.border)),
+        border: Border(right: BorderSide(color: OrColors.border)),
       ),
       child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
+        child: Column(
           children: [
             for (final tool in [
               _editorTools.first,
-              // Offered with or without a selection: with one it edits the clip,
-              // and with none it is the only place the sequence and project facts
-              // are stated (`_projectInspector`). It used to need a selection, so
-              // on a phone-sized window a project with nothing selected had no
-              // inspector at all — not a closed door, a wall — while the desktop
-              // rail beside it showed the frame rate, the shutter, the duration
-              // and the name.
               if (isProjectWorkspace)
                 const _EditorTool('Inspector', Icons.tune_outlined),
               if (isProjectWorkspace)
@@ -5069,22 +5095,12 @@ class _MobileToolDock extends StatelessWidget {
               ..._editorTools.skip(1),
             ])
               Tooltip(
-                // "Unavailable" is a claim about the sheet, and it outlived the
-                // sheet's own list of branches twice: the dock said Scopes and
-                // Levels were unavailable while the sheet answered both with a
-                // panel, and it said the same about Text, Audio and Motion on any
-                // project that had none of their tracks. The sentence now comes
-                // from one predicate, `toolSheetIsDrawn`, which is the same list
-                // `_showMobileToolSheet` branches on.
                 message: _toolDockDescription(
                   tool.label,
                   isProjectWorkspace: isProjectWorkspace,
                   hasClipSelection: hasClipSelection,
                   assistantAvailable: assistantAvailable,
                 ),
-                // The dock carries the same semantics as the desktop tool
-                // rail, so an icon-only control is not silent to a screen
-                // reader on one layout and not the other.
                 child: Semantics(
                   button: true,
                   selected: selected == tool.label,
@@ -5100,11 +5116,9 @@ class _MobileToolDock extends StatelessWidget {
                       ),
                       onTap: () => onSelected(tool.label),
                       child: Container(
-                        width: 62,
-                        height: _heightFor(context, 56),
-                        // Selection is carried by a fill and a border as
-                        // well as colour, so it survives a colour-blind or
-                        // greyscale reading.
+                        width: 48,
+                        height: 48,
+                        margin: const EdgeInsets.symmetric(vertical: 1),
                         decoration: BoxDecoration(
                           color: selected == tool.label
                               ? OrColors.surface
@@ -5117,29 +5131,13 @@ class _MobileToolDock extends StatelessWidget {
                           ),
                           borderRadius: BorderRadius.circular(OrRadii.small),
                         ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              tool.icon,
-                              size: 18,
-                              color: selected == tool.label
-                                  ? OrColors.textSecondary
-                                  : OrColors.textMuted,
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              _shortToolLabel(tool.label),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: selected == tool.label
-                                    ? OrColors.textSecondary
-                                    : OrColors.textMuted,
-                                fontSize: OrType.tinySize,
-                              ),
-                            ),
-                          ],
+                        alignment: Alignment.center,
+                        child: Icon(
+                          tool.icon,
+                          size: 20,
+                          color: selected == tool.label
+                              ? OrColors.textSecondary
+                              : OrColors.textMuted,
                         ),
                       ),
                     ),

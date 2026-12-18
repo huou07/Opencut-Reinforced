@@ -1207,6 +1207,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   }
 
   Widget _timelineViewControls() {
+    final narrowToolbar = MediaQuery.sizeOf(context).width < 400;
     final selectedClip = _selectedClip;
     final selectedTrack = _selectedTrack;
     final canDuplicate =
@@ -1560,7 +1561,10 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                         ? OrColors.selection
                         : OrColors.textMuted,
                   ),
-                  label: const Text('Snap'),
+                  label: narrowToolbar
+                      ? const SizedBox.shrink()
+                      : const Text('Snap'),
+                  labelPadding: narrowToolbar ? EdgeInsets.zero : null,
                   labelStyle: TextStyle(
                     fontSize: OrType.tinySize,
                     color: widget.snapEnabled
