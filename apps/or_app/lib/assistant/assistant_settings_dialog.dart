@@ -304,7 +304,15 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 ),
                 items: [
                   for (final kind in AssistantHarnessKind.values)
-                    DropdownMenuItem(value: kind, child: Text(kind.label)),
+                    DropdownMenuItem(
+                      value: kind,
+                      enabled: !kIsWeb || kind != AssistantHarnessKind.custom,
+                      child: Text(
+                        kIsWeb && kind == AssistantHarnessKind.custom
+                            ? 'Custom ACP command (desktop only)'
+                            : kind.label,
+                      ),
+                    ),
                 ],
                 onChanged: (value) {
                   if (value == null) return;
@@ -323,7 +331,10 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 keyName: 'assistant-settings-harness',
                 label: 'Harness executable',
                 controller: _harness,
-                hint: 'Found automatically when empty',
+                hint: kIsWeb
+                    ? 'Resolved on the host — edit on desktop'
+                    : 'Found automatically when empty',
+                enabled: !kIsWeb,
               ),
               if (_detection.isNotEmpty) ...[
                 const SizedBox(height: OrSpacing.x1),
@@ -341,7 +352,10 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 keyName: 'assistant-settings-or-cli',
                 label: 'or CLI',
                 controller: _orCli,
-                hint: 'Auto-detected from the checkout or PATH',
+                hint: kIsWeb
+                    ? 'Resolved on the host — edit on desktop'
+                    : 'Auto-detected from the checkout or PATH',
+                enabled: !kIsWeb,
               ),
               const SizedBox(height: OrSpacing.x3),
               DropdownButtonFormField<AssistantWorkspaceMode>(
@@ -512,10 +526,12 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
     required String label,
     required TextEditingController controller,
     required String hint,
+    bool enabled = true,
   }) {
     return TextField(
       key: ValueKey(keyName),
       controller: controller,
+      enabled: enabled,
       style: const TextStyle(
         color: OrColors.text,
         fontSize: OrType.metadataSize,

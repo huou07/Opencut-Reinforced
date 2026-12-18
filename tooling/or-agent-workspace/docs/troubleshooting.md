@@ -118,9 +118,8 @@ Common codes and their fix:
   verb was given `--project FILE`. Transcription is a host service; attach the
   live session.
 - `TRANSCRIPTION_MODEL_UNAVAILABLE` — no model is installed, or this build has no
-  whisper runtime. Send the user to **Audio → Speech model…** (or
-  `scripts/install_local_transcription_helpers.sh` for a local debug build) and
-  stop. Never download weights from the workspace.
+  whisper runtime. Send the user to **Audio → Speech model…** and stop. Never
+  download weights from the workspace.
 - `captions transcribe` is slow on long media; one job at a time, then review the
   cues before importing them.
 

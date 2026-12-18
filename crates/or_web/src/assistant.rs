@@ -222,7 +222,7 @@ struct Core {
     state: ConnectionState,
     pending: HashMap<i64, mpsc::Sender<Result<Value, String>>>,
     sessions: Vec<AgentSession>,
-    permissions: HashMap<String, Value>,
+    permissions: HashMap<String, (Value, Option<String>)>,
     /// Host-side workspace preference for the Web assistant ("agent",
     /// "project" or "custom"). Empty means "agent".
     workspace_mode: String,
@@ -635,6 +635,10 @@ impl AssistantService {
             (core.workspace_mode.clone(), core.workspace_path.clone())
         };
         let workspace = resolve_workspace(&workspace_mode, &workspace_path, target.as_ref())?;
+        if installed_agent_workspace().as_deref() == Some(workspace.as_path()) {
+            write_workspace_cli(&or_cli, &workspace)
+                .map_err(|message| assistant_error("ASSISTANT_WORKSPACE_CLI_FAILED", &message))?;
+        }
         let pointer = write_pointer(&target, &workspace)
             .map_err(|message| assistant_error("ASSISTANT_POINTER_FAILED", &message))?;
         // DSH's `acp` profile has no provider of its own. The desktop assistant
@@ -1058,6 +1062,8 @@ impl AssistantService {
                 .map(|session| session.session_id.clone());
             core.set_active(next);
         }
+        core.permissions
+            .retain(|_, (_, owner)| owner.as_deref() != Some(id.as_str()));
         let sessions = core.session_summaries();
         let active = core.state.session_id.clone();
         let payload = match active.clone() {
@@ -1299,6 +1305,7 @@ impl AssistantService {
         &self,
         request_id: &Value,
         option_id: Option<&str>,
+        session_id: Option<&str>,
     ) -> Result<Value, FrameError> {
         let key = request_id.to_string();
         let (original_id, stdin) = {
@@ -1308,7 +1315,22 @@ impl AssistantService {
                     "the assistant state is unavailable",
                 )
             })?;
-            let Some(original) = core.permissions.remove(&key) else {
+            let requested_session = session_id.map(str::trim).filter(|id| !id.is_empty());
+            let Some((_, owner)) = core.permissions.get(&key) else {
+                return Err(assistant_error(
+                    "ASSISTANT_PERMISSION_UNKNOWN",
+                    "That permission request is no longer waiting.",
+                ));
+            };
+            if let (Some(requested), Some(owner)) = (requested_session, owner.as_deref())
+                && requested != owner
+            {
+                return Err(assistant_error(
+                    "ASSISTANT_PERMISSION_SESSION_MISMATCH",
+                    "That permission request belongs to another conversation.",
+                ));
+            }
+            let Some((original, _)) = core.permissions.remove(&key) else {
                 return Err(assistant_error(
                     "ASSISTANT_PERMISSION_UNKNOWN",
                     "That permission request is no longer waiting.",
@@ -1333,8 +1355,9 @@ impl AssistantService {
         Ok(json!({"answered": true}))
     }
 
-    pub fn close_session(&self) -> Result<Value, FrameError> {
-        let mut value = self.delete_session(None)?;
+    pub fn close_session(&self, session_id: Option<&str>) -> Result<Value, FrameError> {
+        let requested = session_id.map(str::trim).filter(|id| !id.is_empty());
+        let mut value = self.delete_session(requested)?;
         if let Some(object) = value.as_object_mut() {
             object.insert("closed".to_owned(), json!(true));
         }
@@ -1600,7 +1623,7 @@ fn handle_line(core: &Arc<Mutex<Core>>, line: &str) {
                         .and_then(Value::as_str)
                         .map(str::to_owned)
                         .or_else(|| core.state.session_id.clone());
-                    core.permissions.insert(key, id);
+                    core.permissions.insert(key, (id, session_id.clone()));
                     // The permission belongs to one conversation; keep its event
                     // there so switching sessions shows the right prompt.
                     core.push_event(
@@ -2326,10 +2349,12 @@ fn assistant_persona(workspace: &Path, project_name: &str) -> String {
     format!(
         "You are the built-in editing assistant inside Opencut Reinforced, a local-first video editor.\n\
 The open project is \"{project_name}\". The session workspace is {}.\n\n\
-Read and change the open project through the OpenCut MCP server. Its tools are\n\
-mcp__or__project_status, mcp__or__timeline_overview and mcp__or__run_cli.\n\
-The application owns the project and its history. Never edit the .orproj file or\n\
-the project directory directly.\n\n\
+Read AGENTS.md in the session workspace when it is present and follow the one\n\
+guide that matches the task. When tools/or and project.json are present, the or\n\
+CLI is the default project surface; otherwise use the OpenCut MCP server. Its\n\
+tools are mcp__or__project_status, mcp__or__timeline_overview and\n\
+mcp__or__run_cli. The application owns the project and its history. Never edit\n\
+the .orproj file or the project directory directly.\n\n\
 Work in this order: read the project status and timeline overview first; make the\n\
 smallest edit the user asked for with run_cli; verify the change with a read;\n\
 then save with run_cli args [\"project\", \"save\"] unless the user asked to review\n\
@@ -2344,7 +2369,7 @@ run_cli with [\"commands\"]; for one verb call e.g.\n\
 [\"media\", \"add\", \"--source\", \"/absolute/path\"]\n\
 [\"timeline\", \"insert-clip\", \"--track\", TRACK, \"--media\", MEDIA, \"--at\",\n\
 \"0/1\", \"--source-start\", \"0/1\", \"--duration\", \"5/1\"]\n\
-[\"timeline\", \"set-clip-visual\", \"--clip\", CLIP, \"--scale\", \"1.2\"]\n\
+[\"timeline\", \"set-clip-visual\", \"--clip\", CLIP, \"--scale\", \"1200\"]\n\
 [\"timeline\", \"add-keyframe\", \"--clip\", CLIP, \"--channel\", \"opacity\", \"--at\",\n\
 \"0/1\", \"--value\", \"1\"]\n\
 [\"timeline\", \"set-text\", \"--track\", TRACK, \"--clip\", CLIP, \"--text\", \"Hello\"]\n\
@@ -2416,6 +2441,84 @@ fn write_pointer(target: &Option<AssistantTarget>, workspace: &Path) -> Result<P
     )
     .map_err(|error| format!("the assistant pointer could not be written: {error}"))?;
     Ok(path)
+}
+
+/// Writes the `or` CLI marker and launcher into the installed agent workspace.
+///
+/// The desktop controller writes these on its own connection; a browser session
+/// reaches the same workspace through the host, so the host has to keep the two
+/// files current or the workspace AGENTS.md routes `tools/or` to nothing.
+fn write_workspace_cli(or_cli: &Path, workspace: &Path) -> Result<(), String> {
+    let marker = workspace.join("or-cli.json");
+    let payload = serde_json::to_vec(&json!({
+        "version": 1,
+        "or_cli_path": or_cli.to_string_lossy(),
+    }))
+    .map_err(|error| format!("the or CLI marker could not be encoded: {error}"))?;
+    write_private(&marker, &payload)
+        .map_err(|error| format!("the or CLI marker could not be written: {error}"))?;
+    let tools = workspace.join("tools");
+    std::fs::create_dir_all(&tools)
+        .map_err(|error| format!("the workspace tools folder could not be created: {error}"))?;
+    #[cfg(not(windows))]
+    let quoted = shell_quote(or_cli.to_string_lossy().as_ref());
+    #[cfg(windows)]
+    let (launcher_name, text) = (
+        "or.cmd",
+        format!(
+            "@echo off\r\nrem Generated by Opencut Reinforced; rewritten on every assistant connection.\r\nif not exist \"{}\" (\r\n  echo tools/or: the or CLI is missing at {} 1>&2\r\n  exit /b 127\r\n)\r\n\"{}\" %*\r\n",
+            or_cli.display(),
+            or_cli.display(),
+            or_cli.display(),
+        ),
+    );
+    #[cfg(not(windows))]
+    let (launcher_name, text) = (
+        "or",
+        format!(
+            "#!/bin/sh\n# Generated by Opencut Reinforced; rewritten on every assistant connection.\ntarget={quoted}\nif [ ! -x \"$target\" ]; then\n  printf 'tools/or: the or CLI is missing at %s\\n' \"$target\" >&2\n  exit 127\nfi\nexec \"$target\" \"$@\"\n",
+        ),
+    );
+    let launcher = tools.join(launcher_name);
+    let temporary = tools.join(format!(".{launcher_name}.{}.tmp", std::process::id()));
+    std::fs::write(&temporary, text)
+        .map_err(|error| format!("the or CLI launcher could not be written: {error}"))?;
+    std::fs::rename(&temporary, &launcher)
+        .map_err(|error| format!("the or CLI launcher could not be saved: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).map_err(
+            |error| format!("the or CLI launcher could not be marked executable: {error}"),
+        )?;
+    }
+    Ok(())
+}
+
+fn shell_quote(value: &str) -> String {
+    if !value.chars().any(|ch| {
+        ch.is_whitespace()
+            || matches!(
+                ch,
+                '\'' | '"'
+                    | '$'
+                    | '`'
+                    | '\\'
+                    | '!'
+                    | '*'
+                    | '?'
+                    | '('
+                    | ')'
+                    | '&'
+                    | '|'
+                    | ';'
+                    | '<'
+                    | '>'
+            )
+    }) {
+        return value.to_owned();
+    }
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 /// Rewrites the workspace project marker for the live project each time the

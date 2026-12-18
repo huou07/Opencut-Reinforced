@@ -2,10 +2,12 @@
 
 Scope: the local commands this workspace exposes. `tools/or` is the default way
 to read and change the open project; the three `mcp__or__*` tools are the
-fallback for a workspace that cannot attach, plus two merged reads. Some operations belong to
-the app alone — speed, volume, group move, effects, export, recording, cloud
-voices — and have no verb here on purpose. Title and caption styling does have a
-verb: `timeline set-text`.
+fallback for a workspace that cannot attach, plus two merged reads. The CLI
+covers timeline edits (including speed, volume, group move, effects, transitions,
+shaders and export), title/caption styling (`timeline set-text`) and audio
+automation (`timeline set-clip-audio`). Operations that belong to the app alone
+are microphone recording, cloud narration/voices and the speech-model picker;
+say so and let the user make those changes in the app.
 
 | Command | Use |
 |---|---|
@@ -53,8 +55,8 @@ tools/or timeline import-captions --attach project.json --file work/captions/cli
 reusable library asset, renders it, imports the video and inserts an ordinary clip
 through validated commands. Pass `--no-library` to skip the asset save on purpose.
 `motion materialize` only writes a file; use it when a file is the goal, not as an
-insertion path. The MCP motion tools are a fallback for a CLI failure, not the
-default.
+insertion path. `mcp__or__run_cli` and the two merged MCP reads are a fallback
+for a workspace that cannot attach, not the default.
 
 ## Bounds
 

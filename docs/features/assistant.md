@@ -202,8 +202,10 @@ project unsaved for review.
   "this clip" and "here" refer to what the user sees.
 - ACP permission requests render inline with the harness's own options. **Allow
   tool calls without asking** is an explicit opt-in in Assistant settings.
-- Stop cancels the turn; new conversation closes the ACP session and creates a
-  fresh one without restarting the process.
+- Stop cancels the turn; new conversation opens another ACP session in the same
+  harness process. The conversation picker lists, switches, renames and deletes
+  sessions, and a browser page replays a session's retained host transcript after
+  reload (process-scoped; history is bounded to 1,000 events per session).
 
 ## States
 
@@ -214,7 +216,9 @@ them. Android has no assistant: the desktop process boundary is explicit.
 
 ## Bounds
 
-- Prompt text is capped at 16,000 characters; transcripts are in-memory only.
+- Prompt text is capped at 16,000 characters. Native transcripts are in-memory
+  only; the Web host retains up to 1,000 events per session for replay until the
+  host process ends.
 - CLI and MCP pages are bounded (100 items); the agent must page rather than load
   an unbounded timeline.
 - `--attach` accepts the endpoint descriptor or a session pointer such as the
@@ -232,7 +236,8 @@ them. Android has no assistant: the desktop process boundary is explicit.
 ## Gaps
 
 - No Android assistant; the served Web page reaches the host's Assistant, not a harness started in the browser.
-- No session list, resume or transcript replay; a new app session starts fresh.
+- No persistent conversation history across an app/host restart; native sessions
+  and the Web host's retained transcripts are process-scoped.
 - No image/audio prompt attachments.
 - No review-before-apply diff for edits; permissions and undo are the safety net.
 - The agent can call `undo`, but there is no grouped "revert this turn".

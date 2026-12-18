@@ -2278,7 +2278,7 @@ mod desktop {
             // so it is neither decoded nor drawn: it marks where the stack below it
             // stops and gets graded. Keeping it in this list (rather than skipping
             // it) is what preserves the stack order a grade's scope depends on.
-            let mut adjustments: Vec<(usize, &VideoClip)> = Vec::new();
+            let mut adjustments: Vec<&VideoClip> = Vec::new();
             // The kind of failure decides which sentence the viewer can act on:
             // a source this host cannot see needs "find the file", a decoder that
             // refused the bytes needs "this file cannot be read". A string would
@@ -2499,7 +2499,7 @@ mod desktop {
                 // boundary list, because a later stage has to know where the stack
                 // stops.
                 if clip.adjustment {
-                    adjustments.push((frames.len(), clip));
+                    adjustments.push(clip);
                     continue;
                 }
                 let offset = time.checked_sub(clip.timeline_start).map_err(|error| {
@@ -2739,7 +2739,7 @@ mod desktop {
                 };
                 processed_video_pixels.push(processed);
             }
-            let mut layers: Vec<CompositorLayer<'_>> = frames
+            let mut ordered_layers: Vec<(usize, CompositorLayer<'_>)> = frames
                 .iter()
                 .zip(&processed_video_pixels)
                 .map(|((frame, clip), processed)| match frame {
@@ -2758,13 +2758,16 @@ mod desktop {
                         );
                         let mask =
                             animated_mask(&clip.animation, clip.mask, clip.timeline_start, time);
-                        Ok(CompositorLayer::Rgba(
-                            RgbaVideoLayer::new(frame_size.0, frame_size.1, pixels)?
-                                .with_visual_settings(transform, clip.crop, opacity)?
-                                .with_blend(clip.blend)
-                                .with_mask(mask)
-                                .with_chroma_key(clip.chroma_key)
-                                .with_corner_pin(clip.corner_pin),
+                        Ok((
+                            clip.layer_order,
+                            CompositorLayer::Rgba(
+                                RgbaVideoLayer::new(frame_size.0, frame_size.1, pixels)?
+                                    .with_visual_settings(transform, clip.crop, opacity)?
+                                    .with_blend(clip.blend)
+                                    .with_mask(mask)
+                                    .with_chroma_key(clip.chroma_key)
+                                    .with_corner_pin(clip.corner_pin),
+                            ),
                         ))
                     }
                     DecodedVideoFrame::Nv12(nv12) => {
@@ -2779,26 +2782,30 @@ mod desktop {
                         // the mask is absent or the identity. It is still
                         // threaded rather than assumed: the two decoders must
                         // not disagree about a layer that has one.
-                        Ok(CompositorLayer::Nv12(
-                            Nv12VideoLayer::from_contiguous(width, height, nv12.bytes())?
-                                .with_visual_settings(transform, clip.crop, opacity)?
-                                .with_mask(animated_mask(
-                                    &clip.animation,
-                                    clip.mask,
-                                    clip.timeline_start,
-                                    time,
-                                ))
-                                .with_corner_pin(clip.corner_pin),
+                        Ok((
+                            clip.layer_order,
+                            CompositorLayer::Nv12(
+                                Nv12VideoLayer::from_contiguous(width, height, nv12.bytes())?
+                                    .with_visual_settings(transform, clip.crop, opacity)?
+                                    .with_mask(animated_mask(
+                                        &clip.animation,
+                                        clip.mask,
+                                        clip.timeline_start,
+                                        time,
+                                    ))
+                                    .with_corner_pin(clip.corner_pin),
+                            ),
                         ))
                     }
                 })
                 .collect::<Result<Vec<_>, or_render::RenderError>>()
                 .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
             // The stack a grade's scope depends on, in the order the timeline
-            // draws it. Inserting in reverse keeps the earlier indices valid.
-            for (index, clip) in adjustments.iter().rev() {
-                layers.insert(
-                    *index,
+            // draws it. Sorting every visual layer by the authored track order
+            // keeps video, text, caption and adjustment layers in one stack.
+            for clip in &adjustments {
+                ordered_layers.push((
+                    clip.layer_order,
                     CompositorLayer::Adjustment(or_render::AdjustmentLayer {
                         effects: &clip.effects,
                         bypassed: clip.bypassed,
@@ -2821,7 +2828,7 @@ mod desktop {
                                 or_render::RenderScale::for_widths(width, canvas.width())
                             }),
                     }),
-                );
+                ));
             }
             or_render::trace::record_at("layers", trace_layers);
             or_render::trace::record_at("decode", trace_decode);
@@ -2829,6 +2836,7 @@ mod desktop {
             let trace_compose = trace_stage();
             let trace_text_scan = or_render::trace::start();
             let mut active_text_clips = Vec::new();
+            let mut active_text_adjustments = Vec::new();
             for clip in &program.text_clips {
                 let end = clip
                     .timeline_start
@@ -2837,7 +2845,11 @@ mod desktop {
                         PreviewError::new("INVALID_TIMELINE_TIME", error.to_string())
                     })?;
                 if time >= clip.timeline_start && time < end {
-                    active_text_clips.push(clip);
+                    if clip.adjustment {
+                        active_text_adjustments.push(clip);
+                    } else {
+                        active_text_clips.push(clip);
+                    }
                 }
             }
             or_render::trace::record_at("text_scan", trace_text_scan);
@@ -2889,10 +2901,13 @@ mod desktop {
                     curves,
                     lut,
                 };
+                let track_effects_live =
+                    live_track_effect_count(&clip.track_effects, clip.track_bypassed) != 0;
                 let processed = if clip.effects.is_empty()
                     && transitions.is_empty()
                     && clip.shader.is_none()
                     && !grade.changes_the_picture()
+                    && !track_effects_live
                 {
                     (pixels, Some(rasterized.id), ink)
                 } else {
@@ -2909,6 +2924,22 @@ mod desktop {
                     .map_err(|error| {
                         PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
                     })?;
+                    let processed = if track_effects_live {
+                        or_render::process_visual_rgba_bypassed(
+                            width,
+                            height,
+                            &processed,
+                            &clip.track_effects,
+                            clip.track_bypassed,
+                            &[],
+                            text_scale,
+                        )
+                        .map_err(|error| {
+                            PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
+                        })?
+                    } else {
+                        processed
+                    };
                     let processed = draw_clip_shader(
                         renderer()?,
                         width,
@@ -2971,9 +3002,36 @@ mod desktop {
                 if let Some((x, y, width, height)) = text_scissor(clip, untouched, *ink) {
                     layer = layer.with_scissor(x, y, width, height);
                 }
-                layers.push(CompositorLayer::Rgba(layer));
+                ordered_layers.push((clip.layer_order, CompositorLayer::Rgba(layer)));
+            }
+            for clip in &active_text_adjustments {
+                ordered_layers.push((
+                    clip.layer_order,
+                    CompositorLayer::Adjustment(or_render::AdjustmentLayer {
+                        effects: &clip.effects,
+                        bypassed: clip.bypassed,
+                        grade: or_render::GradeControls {
+                            wheels: clip.wheels.as_ref(),
+                            curves: clip.curves.as_ref().filter(|curves| !curves.is_identity()),
+                            lut: clip
+                                .lut
+                                .as_ref()
+                                .map(|(lut, amount)| (lut.as_ref(), *amount)),
+                        },
+                        opacity: clip.opacity,
+                        mask: animated_mask(&clip.animation, clip.mask, clip.timeline_start, time),
+                        scale: program
+                            .canvas
+                            .map_or(or_render::RenderScale::UNITY, |canvas| {
+                                or_render::RenderScale::for_widths(width, canvas.width())
+                            }),
+                    }),
+                ));
             }
             or_render::trace::record_at("text_layers", trace_text_layers);
+            ordered_layers.sort_by_key(|(order, _)| *order);
+            let layers: Vec<CompositorLayer<'_>> =
+                ordered_layers.into_iter().map(|(_, layer)| layer).collect();
             let trace_renderer = or_render::trace::start();
             let renderer = renderer()?;
             or_render::trace::record_at("renderer_get", trace_renderer);
@@ -3622,10 +3680,14 @@ mod desktop {
     /// A bypassed entry keeps its place and its parameters but does not run, so
     /// the count is what decides whether the processor is needed at all.
     fn live_track_effects(clip: &VideoClip) -> usize {
-        clip.track_effects
+        live_track_effect_count(&clip.track_effects, clip.track_bypassed)
+    }
+
+    fn live_track_effect_count(effects: &[EffectReference], bypassed: u32) -> usize {
+        effects
             .iter()
             .enumerate()
-            .filter(|(index, _)| clip.track_bypassed & (1 << index) == 0)
+            .filter(|(index, _)| bypassed & (1 << index) == 0)
             .count()
     }
 
@@ -3871,6 +3933,7 @@ mod desktop {
                 .unwrap(),
                 source_dimensions: Some((1920, 1080)),
                 packed_rgb: true,
+                layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
                 duration: RationalTime::new(10, 1).unwrap(),
@@ -4117,6 +4180,7 @@ mod desktop {
                     source: MediaSourceRef::local_file(local_media_uri("identity.mp4")).unwrap(),
                     source_dimensions: Some((1920, 1080)),
                     packed_rgb: true,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
                     duration: RationalTime::new(10, 1).unwrap(),
@@ -4194,6 +4258,7 @@ mod desktop {
                 source: MediaSourceRef::local_file(local_media_uri("second.mp4")).unwrap(),
                 source_dimensions: Some((1920, 1080)),
                 packed_rgb: true,
+                layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
                 duration: RationalTime::new(10, 1).unwrap(),
@@ -4223,6 +4288,7 @@ mod desktop {
                 shader: None,
                 text: "title".to_owned(),
                 formatting: TextFormatting::default(),
+                layer_order: 0,
                 timeline_start: RationalTime::new(4, 1).unwrap(),
                 duration: RationalTime::new(2, 1).unwrap(),
                 transform: Transform::IDENTITY,
@@ -4240,6 +4306,9 @@ mod desktop {
                 bypassed: 0,
                 transition_in: None,
                 transition_out: None,
+                adjustment: false,
+                track_effects: Vec::new(),
+                track_bypassed: 0,
             });
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_none());
         }
@@ -4314,6 +4383,9 @@ mod desktop {
         /// copy while asking for NV12 costs a swscale pass and a chroma
         /// subsampling the picture did not have.
         packed_rgb: bool,
+        /// Authored layer position across every visual track, so video, text,
+        /// caption and adjustment layers sort into one stack in timeline order.
+        layer_order: usize,
         timeline_start: RationalTime,
         source_start: RationalTime,
         duration: RationalTime,
@@ -4451,6 +4523,8 @@ mod desktop {
     pub(super) struct TextClip {
         pub(super) text: String,
         pub(super) formatting: TextFormatting,
+        /// Authored layer position across every visual track.
+        pub(super) layer_order: usize,
         pub(super) timeline_start: RationalTime,
         pub(super) duration: RationalTime,
         pub(super) transform: Transform,
@@ -4472,6 +4546,9 @@ mod desktop {
         pub(super) bypassed: u32,
         pub(super) transition_in: Option<TransitionReference>,
         pub(super) transition_out: Option<TransitionReference>,
+        pub(super) adjustment: bool,
+        pub(super) track_effects: Vec<EffectReference>,
+        pub(super) track_bypassed: u32,
     }
 
     /// True when any keyframe track changes where a layer's ink lands.
@@ -5548,6 +5625,7 @@ mod desktop {
         // track's clips are resolved before the tracks are laid out. The resolved
         // programmes go in beside the clips rather than inside them, because the
         // layout owns them and a clip value is cloned into every history entry.
+        let mut visual_order = 0usize;
         let mut nested = HashMap::new();
         for clips in &track_clips {
             for clip in clips {
@@ -5632,6 +5710,13 @@ mod desktop {
             }
             for clip in std::mem::take(&mut track_clips[index]) {
                 let nested = nested.remove(&clip.clip_id);
+                let layer_order = visual_order;
+                if matches!(
+                    track.kind,
+                    TrackKind::Video | TrackKind::Text | TrackKind::Caption
+                ) {
+                    visual_order += 1;
+                }
                 add_clip(
                     nested,
                     track.track_id,
@@ -5651,6 +5736,7 @@ mod desktop {
                     track.kind,
                     render_track,
                     render_audio,
+                    layer_order,
                     clip,
                     media_sources,
                     media_dimensions,
@@ -5814,6 +5900,7 @@ mod desktop {
         track_kind: TrackKind,
         render_track: bool,
         render_audio: bool,
+        layer_order: usize,
         clip: TimelineClipState,
         sources: &HashMap<MediaId, MediaSourceRef>,
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
@@ -5900,6 +5987,7 @@ mod desktop {
                     source: source.clone(),
                     source_dimensions: media_dimensions.get(&media_id).copied(),
                     packed_rgb: media_packed_rgb.contains(&media_id),
+                    layer_order,
                     timeline_start: clip.timeline_start,
                     source_start: source_range.start(),
                     duration: clip.timeline_duration,
@@ -5968,6 +6056,7 @@ mod desktop {
                 text_clips.push(TextClip {
                     text,
                     formatting,
+                    layer_order,
                     timeline_start: clip.timeline_start,
                     duration: clip.timeline_duration,
                     transform: settings.transform,
@@ -5986,6 +6075,9 @@ mod desktop {
                     bypassed: settings.bypassed,
                     transition_in: settings.transition_in,
                     transition_out: settings.transition_out,
+                    adjustment: settings.adjustment,
+                    track_effects: track_effects.to_vec(),
+                    track_bypassed,
                 });
             }
             (
@@ -6089,6 +6181,7 @@ mod desktop {
                         // picture for no reason.
                         source_dimensions: Some(nested_canvas_size(&nested, None)),
                         packed_rgb: false,
+                        layer_order,
                         timeline_start: compound_span.1,
                         source_start: RationalTime::ZERO,
                         duration: compound_span.2,
@@ -6534,6 +6627,107 @@ mod desktop {
                 "a name that resolves to nothing draws the layer unshaded"
             );
         }
+
+        /// Text, caption and video layers share one authored order, and a text
+        /// track's grade travels with its clips instead of being dropped.
+        #[test]
+        fn text_layers_carry_their_track_order_and_track_effects() {
+            use or_core::{EffectReference, RationalTime, TextFormatting, TrackKind, TrackState};
+
+            let document = or_core::ProjectDocument::new("Layer order");
+            let mut session = or_core::ProjectSession::open(document);
+            let project_id = session.project_id();
+            let instance = session.project_instance_id();
+            let text_track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    text_track,
+                    TrackKind::Text,
+                ))
+                .expect("a text track");
+            let state = TrackState::DEFAULT
+                .with_effects(vec![EffectReference::Brightness { amount_milli: 200 }], 0);
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    text_track,
+                    state,
+                ))
+                .expect("a graded text track");
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    text_track,
+                    RationalTime::ZERO,
+                    RationalTime::new(2, 1).expect("two seconds"),
+                    or_core::ClipContent::Text {
+                        text: "Below".to_owned(),
+                        formatting: TextFormatting::default(),
+                    },
+                    or_core::ClipSettings::Visual(or_core::VisualSettings::default()),
+                ))
+                .expect("a title");
+            let adjustment_track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    adjustment_track,
+                    TrackKind::Text,
+                ))
+                .expect("an adjustment track");
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    adjustment_track,
+                    RationalTime::ZERO,
+                    RationalTime::new(2, 1).expect("two seconds"),
+                    or_core::ClipContent::Text {
+                        text: "Grade".to_owned(),
+                        formatting: TextFormatting::default(),
+                    },
+                    or_core::ClipSettings::Visual(or_core::VisualSettings {
+                        adjustment: true,
+                        ..or_core::VisualSettings::default()
+                    }),
+                ))
+                .expect("a text adjustment layer");
+
+            let program = load_program_from_session(&session, None).expect("the programme loads");
+            assert_eq!(program.text_clips.len(), 2);
+            let title = program
+                .text_clips
+                .iter()
+                .find(|clip| clip.text == "Below")
+                .expect("the title");
+            assert_eq!(
+                title.layer_order, 0,
+                "the first visual track sits at the bottom of the stack"
+            );
+            assert_eq!(title.track_effects.len(), 1);
+            assert!(
+                !title.adjustment,
+                "the title itself is not an adjustment layer"
+            );
+            let adjustment = program
+                .text_clips
+                .iter()
+                .find(|clip| clip.adjustment)
+                .expect("the adjustment");
+            assert_eq!(adjustment.layer_order, 1);
+        }
     }
 
     #[cfg(test)]
@@ -6671,6 +6865,7 @@ mod desktop {
                 TrackKind::Video,
                 true,
                 true,
+                0,
                 or_core::TimelineClipState {
                     clip_id,
                     timeline_start: RationalTime::new(10, 1).expect("a start"),
@@ -11619,6 +11814,7 @@ mod desktop {
                 source: MediaSourceRef::local_file("file:///tmp/or-bypass.wav").unwrap(),
                 source_dimensions: None,
                 packed_rgb: false,
+                layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
                 duration: RationalTime::new(1, 1).unwrap(),
@@ -13499,6 +13695,7 @@ mod desktop {
                     source,
                     source_dimensions: Some(dimensions),
                     packed_rgb: false,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
                     duration,
@@ -14986,6 +15183,7 @@ mod desktop {
                         },
                         ..TextFormatting::default()
                     },
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     duration,
                     transform: Transform::IDENTITY,
@@ -15019,6 +15217,9 @@ mod desktop {
                     bypassed: 0,
                     transition_in: None,
                     transition_out: None,
+                    adjustment: false,
+                    track_effects: Vec::new(),
+                    track_bypassed: 0,
                 }],
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
@@ -15407,6 +15608,7 @@ mod desktop {
                     // The bench fixture is an ordinary YUV camera file, so the
                     // plane path is the one its historical rows measured.
                     packed_rgb: false,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
                     duration,
@@ -15451,6 +15653,7 @@ mod desktop {
                         shader: None,
                         text: "Export benchmark".to_owned(),
                         formatting: TextFormatting::DEFAULT,
+                        layer_order: 0,
                         timeline_start: RationalTime::ZERO,
                         duration,
                         transform: Transform::IDENTITY,
@@ -15468,6 +15671,9 @@ mod desktop {
                         bypassed: 0,
                         transition_in: None,
                         transition_out: None,
+                        adjustment: false,
+                        track_effects: Vec::new(),
+                        track_bypassed: 0,
                     }]
                 } else {
                     Vec::new()
@@ -16339,6 +16545,7 @@ mod desktop {
                     shader: None,
                     text: "A".to_owned(),
                     formatting: TextFormatting::DEFAULT,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     duration,
                     transform: Transform::IDENTITY,
@@ -16356,6 +16563,9 @@ mod desktop {
                     bypassed: 0,
                     transition_in: None,
                     transition_out: None,
+                    adjustment: false,
+                    track_effects: Vec::new(),
+                    track_bypassed: 0,
                 }],
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
@@ -17006,6 +17216,7 @@ mod desktop {
                     shader: None,
                     text: "A".to_owned(),
                     formatting: TextFormatting::DEFAULT,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     duration,
                     transform: Transform::IDENTITY,
@@ -17023,6 +17234,9 @@ mod desktop {
                     bypassed: 0,
                     transition_in: None,
                     transition_out: None,
+                    adjustment: false,
+                    track_effects: Vec::new(),
+                    track_bypassed: 0,
                 }],
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
@@ -17544,6 +17758,7 @@ mod desktop {
                     .expect("a source"),
                     source_dimensions: None,
                     packed_rgb: true,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
                     duration,
@@ -18640,6 +18855,7 @@ mod desktop {
                 .expect("a source"),
                 source_dimensions: None,
                 packed_rgb: true,
+                layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
                 duration,
@@ -18720,6 +18936,7 @@ mod desktop {
                     size_milli_points: 30_000,
                     ..TextFormatting::DEFAULT
                 },
+                layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 duration,
                 transform: Transform::IDENTITY,
@@ -18753,6 +18970,9 @@ mod desktop {
                 bypassed: 0,
                 transition_in: None,
                 transition_out: None,
+                adjustment: false,
+                track_effects: Vec::new(),
+                track_bypassed: 0,
             }
         }
 
@@ -19227,6 +19447,7 @@ mod text_scissor_tests {
             shader: None,
             text: "Title".into(),
             formatting: TextFormatting::DEFAULT,
+            layer_order: 0,
             timeline_start: RationalTime::new(0, 1).expect("valid"),
             duration: RationalTime::new(1, 1).expect("valid"),
             transform,
@@ -19244,6 +19465,9 @@ mod text_scissor_tests {
             bypassed: 0,
             transition_in: None::<TransitionReference>,
             transition_out: None::<TransitionReference>,
+            adjustment: false,
+            track_effects: Vec::new(),
+            track_bypassed: 0,
         }
     }
 

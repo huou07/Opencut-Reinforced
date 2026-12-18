@@ -76,8 +76,7 @@ creates one caption track with one editable clip per cue.
 
 `TRANSCRIPTION_MODEL_UNAVAILABLE` means no model is installed or the runtime is
 not in this build. Do not download a model from the workspace: ask the user to
-open **Speech model…** once (or install the local helper binaries with
-`scripts/install_local_transcription_helpers.sh`).
+open **Audio → Speech model…** once and choose or install a model there.
 
 ## Bounds
 

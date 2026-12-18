@@ -270,11 +270,9 @@ class _AssistantPanelState extends State<AssistantPanel> {
               keyName: 'assistant-reconnect',
               icon: Icons.refresh,
               tooltip: 'Reconnect',
-              onPressed:
-                  state == AssistantConnectionState.connecting ||
-                      state == AssistantConnectionState.ready
+              onPressed: state == AssistantConnectionState.connecting
                   ? null
-                  : () => unawaited(controller.connect()),
+                  : () => unawaited(controller.reconnect()),
             ),
             _HeaderAction(
               keyName: 'assistant-settings',

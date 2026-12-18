@@ -452,6 +452,24 @@ class AssistantController extends ChangeNotifier {
       } else if (kind == 'update') {
         final update = event['update'];
         if (update is Map) _onUpdate(conversation.id, asObjectMap(update));
+      } else if (kind == 'permission') {
+        final requestId = event['request_id'];
+        final request = event['request'];
+        if (requestId != null && request is Map) {
+          final client = _client;
+          final session = conversation.id;
+          unawaited(
+            _onPermissionRequest(session, asObjectMap(request)).then((
+              option,
+            ) async {
+              await client?.answerPermissionEvent(
+                sessionId: session,
+                requestId: requestId,
+                optionId: option,
+              );
+            }),
+          );
+        }
       }
     }
     conversation.openAssistantEntryId = null;
@@ -682,8 +700,57 @@ class AssistantController extends ChangeNotifier {
     );
     _notify();
     if (_isConnected) {
-      await newConversation();
+      // The harness process cwd and its overlay persona are fixed when it starts,
+      // so a new session alone would keep editing the old folder. Restart it.
+      await _restartClientForSettings();
     }
+  }
+
+  /// Restarts the local harness with the current settings and workspace.
+  Future<void> _restartClientForSettings() async {
+    if (_state == AssistantConnectionState.connecting) return;
+    final client = _client;
+    if (client != null) {
+      _closing = true;
+      try {
+        await client.dispose();
+      } catch (_) {
+        // A harness already gone is still safe to replace.
+      }
+      _closing = false;
+    }
+    _client = null;
+    _state = AssistantConnectionState.idle;
+    _errorMessage = null;
+    _errorHint = null;
+    _notify();
+    await connect();
+  }
+
+  /// Explicitly restarts the assistant, keeping the current workspace.
+  Future<void> reconnect() async {
+    if (_disposed || _state == AssistantConnectionState.connecting) return;
+    if (kIsWeb) {
+      if (_client == null || !_isConnected) {
+        _state = AssistantConnectionState.idle;
+        await connect();
+        return;
+      }
+      try {
+        await _applyRemoteWorkspace(
+          _settings.workspaceMode,
+          _settings.workspacePath,
+        );
+      } catch (error) {
+        _state = AssistantConnectionState.error;
+        _errorMessage = error is AcpException
+            ? error.message
+            : 'The assistant could not reconnect: $error';
+        _notify();
+      }
+      return;
+    }
+    await _restartClientForSettings();
   }
 
   Future<void> connect() async {
@@ -1102,6 +1169,10 @@ class AssistantController extends ChangeNotifier {
         : '';
     final client = _client;
     if (client != null && _isConnected) {
+      client.configureRemoteHarness(
+        kind: _settings.harnessKind.wireName,
+        path: _settings.harnessPath,
+      );
       await client.changeWorkspace(mode: requestedMode, path: requestedPath);
       _conversations.clear();
       _active = null;
@@ -1110,6 +1181,8 @@ class AssistantController extends ChangeNotifier {
       _errorMessage = null;
       _errorHint = null;
       await _reloadSessions(reset: true);
+      await _restoreHistoryIfNeeded(_current);
+      await _applyPreferredOptions();
       _notify();
       return;
     }
@@ -1119,6 +1192,10 @@ class AssistantController extends ChangeNotifier {
       onExit: (_, _) {},
     );
     try {
+      probe.configureRemoteHarness(
+        kind: _settings.harnessKind.wireName,
+        path: _settings.harnessPath,
+      );
       await probe.changeWorkspace(mode: requestedMode, path: requestedPath);
       if (probe.workspace.isNotEmpty) _remoteWorkspace = probe.workspace;
     } finally {
@@ -1142,33 +1219,57 @@ class AssistantController extends ChangeNotifier {
       final workspaceChanged =
           next.workspaceMode != before.workspaceMode ||
           next.workspacePath != before.workspacePath;
+      final harnessChanged =
+          next.harnessKind != before.harnessKind ||
+          next.harnessPath != before.harnessPath;
+      final reasoningChanged = next.reasoningValue != before.reasoningValue;
       _settings = next;
       _notify();
-      if (!workspaceChanged) return true;
-      try {
-        await _applyRemoteWorkspace(next.workspaceMode, next.workspacePath);
-        return true;
-      } catch (error) {
-        _settings = before;
-        _errorMessage = error is AcpException
-            ? error.message
-            : 'The workspace could not be changed: $error';
-        _notify();
-        return false;
+      if (workspaceChanged || harnessChanged) {
+        try {
+          await _applyRemoteWorkspace(next.workspaceMode, next.workspacePath);
+          return true;
+        } catch (error) {
+          _settings = before;
+          _errorMessage = error is AcpException
+              ? error.message
+              : 'The workspace could not be changed: $error';
+          _notify();
+          return false;
+        }
       }
+      if (reasoningChanged && _isConnected) {
+        try {
+          await _applyPreferredOptions();
+        } catch (_) {
+          // The provider may not expose reasoning effort; the session stays usable.
+        }
+      }
+      return true;
     }
     _settings = await _settingsStore.update(change);
     final settings = _settings;
     final workspaceChoiceChanged =
         settings.workspaceMode != before.workspaceMode ||
         settings.workspacePath != before.workspacePath;
+    final harnessChanged =
+        settings.harnessKind != before.harnessKind ||
+        settings.harnessPath != before.harnessPath ||
+        settings.orCliPath != before.orCliPath;
     await _ensureAgentWorkspace();
     await _writeWorkspaceRuntimeFiles();
     _notify();
-    if (workspaceChoiceChanged &&
-        workspace != previousWorkspace &&
-        _isConnected) {
-      await newConversation();
+    if ((workspaceChoiceChanged && workspace != previousWorkspace) ||
+        harnessChanged) {
+      if (_isConnected) await _restartClientForSettings();
+      return true;
+    }
+    if (settings.reasoningValue != before.reasoningValue && _isConnected) {
+      try {
+        await setReasoning(settings.reasoningValue);
+      } catch (_) {
+        // The provider may not expose reasoning effort; the session stays usable.
+      }
     }
     return true;
   }

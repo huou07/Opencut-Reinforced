@@ -333,6 +333,7 @@ class RemoteProjectGateway
     _applyIdentity(identity);
     await transport.post('/api/projects/activate', {
       'project_id': identity.projectId,
+      'project_instance_id': identity.projectInstanceId,
     });
     await _refreshSession();
   }
@@ -1514,6 +1515,7 @@ class RemoteProjectGateway
     String? reuseFrom,
   }) async {
     await ensureAttached();
+    final identity = _identityForSession(session);
     final performance = <String, Object?>{};
     if (performanceProfile != null) {
       performance['profile'] = performanceProfile;
@@ -1526,9 +1528,10 @@ class RemoteProjectGateway
       'request': {
         'operation': 'start',
         'request': {
-          'project_id': projectId,
-          'project_instance_id': projectInstanceId,
-          'expected_project_revision': revision,
+          'project_id': identity?.projectId ?? projectId,
+          'project_instance_id':
+              identity?.projectInstanceId ?? projectInstanceId,
+          'expected_project_revision': identity?.revision ?? revision,
           'destination': destination,
           'profile': ?profile,
           'quality': ?quality,
@@ -1543,6 +1546,11 @@ class RemoteProjectGateway
         _resultOf(answer, 'export.start') ??
         (throw _missingAnswer('export.start'));
     return _exportJobFrom(result);
+  }
+
+  _RemoteIdentity? _identityForSession(ProjectSessionHandle session) {
+    if (session is! RemoteProjectSession) return null;
+    return _identities[session.id];
   }
 
   /// Asks the host where one export job has got to.
@@ -1574,13 +1582,15 @@ class RemoteProjectGateway
     String jobId,
   ) async {
     await ensureAttached();
+    final identity = _identityForSession(session);
     final answer = await transport.post(path, {
       'kind': 'export',
       'request': {
         'operation': operation,
         'request': {
-          'project_id': projectId,
-          'project_instance_id': projectInstanceId,
+          'project_id': identity?.projectId ?? projectId,
+          'project_instance_id':
+              identity?.projectInstanceId ?? projectInstanceId,
           'job_id': jobId,
         },
       },
@@ -2519,12 +2529,15 @@ class RemoteProjectGateway
     bool discardRecoveryCheckpoint = false,
   }) async {
     final id = session is RemoteProjectSession ? session.id : '';
-    final target = _identities[id]?.projectId ?? id;
+    final identity = _identities[id];
+    final target = identity?.projectId ?? id;
     await ensureAttached();
     final answer = await transport.post('/api/close', {
       'discard_unsaved': discardUnsaved,
       'discard_recovery_checkpoint': discardRecoveryCheckpoint,
       if (target.isNotEmpty) 'project_id': target,
+      if (identity != null && identity.projectInstanceId.isNotEmpty)
+        'project_instance_id': identity.projectInstanceId,
     });
     if (answer['closed'] == true) {
       if (id.isNotEmpty) _identities.remove(id);
@@ -5243,6 +5256,7 @@ class RemoteProjectGateway
   @override
   Future<ProjectActionResult> save(ProjectSessionHandle session) async {
     await ensureAttached();
+    await activate(session);
     final answer = await transport.post('/api/save', const {});
     final revision = answer['project_revision'];
     if (revision is int) this.revision = revision;
@@ -5271,6 +5285,7 @@ class RemoteProjectGateway
     ProjectSessionHandle session,
   ) async {
     await ensureAttached();
+    await activate(session);
     final answer = await transport.post('/api/checkpoint', const {});
     final written = answer['written'];
     if (written is! bool) {

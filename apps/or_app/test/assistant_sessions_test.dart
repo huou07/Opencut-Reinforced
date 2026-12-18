@@ -71,6 +71,13 @@ class _FakeAssistantClient implements AssistantClient {
   }) async {}
 
   @override
+  Future<void> answerPermissionEvent({
+    required String sessionId,
+    required Object requestId,
+    required String? optionId,
+  }) async {}
+
+  @override
   Future<void> start({
     required String executable,
     required List<String> arguments,

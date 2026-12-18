@@ -1234,12 +1234,18 @@ fn activate_project(request: &Request, context: &Context) -> Response {
             "the body must be {\"project_id\": ...}",
         );
     };
-    let Some(project_id) = body
-        .get("project_id")
+    let project_id = body
+        .get("project_instance_id")
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .filter(|id| !id.is_empty())
-    else {
+        .or_else(|| {
+            body.get("project_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+        });
+    let Some(project_id) = project_id else {
         return Response::error(400, "WEB_INVALID_BODY", "activating a project needs its id");
     };
     lifecycle_response(context.projects.activate(project_id))
@@ -1609,7 +1615,7 @@ fn route(request: &Request, context: &Context) -> Route {
                 Route::Respond(json_response(context.assistant.disconnect()))
             }
             "/api/assistant/close-session" => {
-                Route::Respond(assistant_result(context.assistant.close_session()))
+                Route::Respond(assistant_close_session(request, context))
             }
             "/api/query" => Route::Respond(application(request, context)),
             "/api/command" => Route::Respond(application(request, context)),
@@ -3033,7 +3039,18 @@ fn assistant_permission(request: &Request, context: &Context) -> Response {
         );
     };
     let option_id = body.get("option_id").and_then(serde_json::Value::as_str);
-    assistant_result(context.assistant.answer_permission(request_id, option_id))
+    let session_id = assistant_session_id(&body);
+    assistant_result(
+        context
+            .assistant
+            .answer_permission(request_id, option_id, session_id),
+    )
+}
+
+fn assistant_close_session(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    let session_id = assistant_session_id(&body);
+    assistant_result(context.assistant.close_session(session_id))
 }
 
 fn assistant_config(request: &Request, context: &Context) -> Response {
@@ -3078,13 +3095,25 @@ fn application(request: &Request, context: &Context) -> Response {
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    // Prefer the run identity when the envelope names one: two copies of a
+    // project can share a project id, but each open is a distinct instance.
+    let project_instance_id = body
+        .pointer("/request/project_instance_id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
     let application_request: ApplicationRequest = match serde_json::from_value(body) {
         Ok(request) => request,
         Err(error) => {
             return Response::error(400, "WEB_INVALID_REQUEST", &error.to_string());
         }
     };
-    let surface = match project_surface_for(context, &project_id) {
+    let surface_id = if project_instance_id.is_empty() {
+        &project_id
+    } else {
+        &project_instance_id
+    };
+    let surface = match project_surface_for(context, surface_id) {
         Ok(surface) => surface,
         Err(response) => return response,
     };
@@ -3484,9 +3513,16 @@ fn close_session(request: &Request, context: &Context) -> Response {
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     let project_id = body
-        .get("project_id")
+        .get("project_instance_id")
         .and_then(serde_json::Value::as_str)
-        .filter(|id| !id.trim().is_empty());
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .or_else(|| {
+            body.get("project_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+        });
     match context.projects.close_project_id(
         project_id,
         discard_unsaved,

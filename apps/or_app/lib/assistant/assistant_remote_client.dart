@@ -352,17 +352,29 @@ class RemoteAssistantClient implements AssistantClient {
   }
 
   @override
+  Future<void> answerPermissionEvent({
+    required String sessionId,
+    required Object requestId,
+    required String? optionId,
+  }) async {
+    try {
+      await transport.post('/api/assistant/permission', {
+        'request_id': requestId,
+        'option_id': optionId,
+        'session_id': sessionId,
+      });
+    } on ProjectGatewayException {
+      // The session or request may have ended while the person was answering.
+    }
+  }
+
+  @override
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
     _pollTimer?.cancel();
-    if (_started) {
-      try {
-        await transport.post('/api/assistant/disconnect', const {});
-      } on ProjectGatewayException {
-        // The host may already be gone, or the page is navigating away.
-      }
-    }
+    // The host session is shared by every open page. Disposing one page's client
+    // detaches it; it must not kill the harness another tab is using.
     _started = false;
     sessionId = null;
   }

@@ -92,6 +92,13 @@ abstract class AssistantClient {
     required String mode,
     required String path,
   }) async {}
+
+  /// Answers a permission request replayed from host history.
+  Future<void> answerPermissionEvent({
+    required String sessionId,
+    required Object requestId,
+    required String? optionId,
+  }) async {}
 }
 
 class AcpClient implements AssistantClient {
@@ -201,6 +208,13 @@ class AcpClient implements AssistantClient {
   Future<void> changeWorkspace({
     required String mode,
     required String path,
+  }) async {}
+
+  @override
+  Future<void> answerPermissionEvent({
+    required String sessionId,
+    required Object requestId,
+    required String? optionId,
   }) async {}
 
   /// Called for every `session/update` notification.

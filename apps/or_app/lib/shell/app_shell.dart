@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
@@ -533,7 +534,9 @@ class _AppShellState extends State<AppShell> {
   Future<void> _openWorkspaceProject(WorkspaceProjectItem item) async {
     final tree = _workspaceTree;
     if (tree == null) return;
-    final separator = Platform.pathSeparator;
+    final separator = tree.root.contains('\\') && !tree.root.contains('/')
+        ? '\\'
+        : '/';
     final path =
         '${tree.root}$separator${item.path.replaceAll('/', separator)}';
     if (path == _activeProjectPath) {
@@ -624,11 +627,26 @@ class _AppShellState extends State<AppShell> {
       // A path that no longer opens is skipped with a notice rather than aborting
       // the restore: one moved project must not cost the other tabs.
       try {
-        final session = await widget.projectGateway.openProject(tab.path);
+        // A host project opened from bytes has no file path on disk; attaching
+        // with the empty path asks the host for whatever project it has open.
+        final session = await widget.projectGateway.openProject(
+          tab.path.startsWith('host://') ? '' : tab.path,
+        );
         if (!mounted) return;
         _projectIdsByPath[tab.path] = tab.projectId;
         if (tab.selectedClipId != null && tab.selectedClipId!.isNotEmpty) {
           _selectedClipsByPath[tab.path] = tab.selectedClipId!;
+        }
+        final view = tab.view;
+        if (view.zoomPerMille > 0) {
+          _timelineViews[tab.path] = (
+            zoom: view.zoomPerMille / 1000.0,
+            scrollPixels: view.scrollPixels.toDouble(),
+          );
+        }
+        if (view.playhead != null &&
+            view.playhead!.compareTo(ProjectRationalTime(BigInt.zero, 1)) > 0) {
+          _rememberedPlayheads[tab.path] = view.playhead;
         }
         setState(() {
           _tabs = _tabs.open(
@@ -645,11 +663,16 @@ class _AppShellState extends State<AppShell> {
         continue;
       }
     }
-    // The tab that was in front is brought forward only if it survived.
-    final activePath = remembered.tabs
+    // The tab that was in front is brought forward if it survived; otherwise the
+    // first restored tab is activated instead of leaving the strip with an active
+    // id and no live editor behind it.
+    var activePath = remembered.tabs
         .where((tab) => tab.projectId == remembered.activeProjectId)
         .map((tab) => tab.path)
         .firstOrNull;
+    if (activePath == null || _tabs.tabForPath(activePath) == null) {
+      activePath = _tabs.tabs.firstOrNull?.path;
+    }
     if (activePath != null && mounted && _tabs.tabForPath(activePath) != null) {
       await _activateTab(activePath);
       // The place inside the tab comes back through the same channel an
@@ -674,7 +697,10 @@ class _AppShellState extends State<AppShell> {
     // it: a tab whose row carries a zoom and no playhead still left the timeline
     // somewhere, and nesting this under the playhead's early return threw that away.
     _applyRememberedTimelineView(tab?.view);
-    final playhead = tab?.view.playhead;
+    await _restoreTabPlayhead(tab?.view.playhead);
+  }
+
+  Future<void> _restoreTabPlayhead(ProjectRationalTime? playhead) async {
     if (playhead == null) return;
     final session = _activeSession;
     final project = _activeProject;
@@ -825,9 +851,13 @@ class _AppShellState extends State<AppShell> {
       // instead of the one some earlier event happened to leave behind.
       final playheads = <String, ProjectRationalTime?>{};
       for (final tab in _tabs.tabs) {
-        playheads[tab.path] =
-            await _previewPosition(tab.session) ??
-            _rememberedPlayheads[tab.path];
+        final cached = _rememberedPlayheads[tab.path];
+        // Only the tab in front has a live preview to ask. Asking the host for a
+        // background tab moves the host's own active pointer on a browser, which
+        // would leave the page showing a different project after the save.
+        playheads[tab.path] = tab.path == _activeProjectPath
+            ? (await _previewPosition(tab.session) ?? cached)
+            : cached;
       }
       // The timeline's own view is read from the LIVE panel, which only exists for
       // the tab in front: the others keep whatever they recorded before, because
@@ -2727,7 +2757,7 @@ class _AppShellState extends State<AppShell> {
       _motionInsertLog.record(
         MotionInsertRecord(
           outputPath: outcome.destinationPath,
-          sceneName: outcome.destinationPath.split(Platform.pathSeparator).last,
+          sceneName: fileNameOf(outcome.destinationPath),
           width: outcome.width,
           height: outcome.height,
           frameCount: outcome.frameCount,
@@ -4067,6 +4097,15 @@ class _AppShellState extends State<AppShell> {
       _openWorkspace();
       return;
     }
+    // A project already open behind this tab is the same tab, not a second
+    // session: opening it again would create a new session handle while the tab
+    // still held the old one, and closing it later would leave the stale tab.
+    final existing = _tabs.tabForPath(path);
+    if (existing != null) {
+      await _activateTab(existing.id);
+      _openWorkspace();
+      return;
+    }
     final recovery = await _prepareRecovery(path);
     if (!recovery.proceed || !mounted) return;
     final resolvedRecovery = await _resolveRecovery(path, recovery);
@@ -4691,6 +4730,7 @@ class _AppShellState extends State<AppShell> {
     if (notice != null) {
       _showUnavailable(notice);
     }
+    unawaited(_rememberSession());
   }
 
   /// Saves the open project and switches the window to the new copy.
@@ -4717,9 +4757,24 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     final saveAs = gateway as ProjectSaveAsGateway;
-    final destination = await widget.projectFilePicker.saveProjectPath(
-      suggestedName: fileNameOf(oldPath),
-    );
+    String? destination;
+    if (kIsWeb && gateway is HostRecentProjects) {
+      final suggested = await (gateway as HostRecentProjects)
+          .suggestedProjectPath(fileNameOf(oldPath));
+      if (!mounted) return;
+      destination = await showDialog<String>(
+        context: context,
+        builder: (_) => HostProjectPathDialog(
+          initialPath: suggested,
+          title: 'Save a copy',
+          confirmLabel: 'Save copy',
+        ),
+      );
+    } else {
+      destination = await widget.projectFilePicker.saveProjectPath(
+        suggestedName: fileNameOf(oldPath),
+      );
+    }
     if (destination == null || !mounted) return;
     final path = _withProjectExtension(destination);
     if (path == oldPath) {
@@ -4743,9 +4798,35 @@ class _AppShellState extends State<AppShell> {
           (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
         );
       });
-      await _openProjectPath(path);
-      if (!mounted) return;
-      if (!kIsWeb) await _closeTab(oldPath);
+      if (kIsWeb) {
+        // A copied project keeps the same project id in the file. Close the old
+        // host entry first so project-id routing lands on the copy rather than
+        // matching the original entry that is still open behind it.
+        await _closeSessionOnPurpose(
+          session,
+          discardUnsaved: false,
+          discardRecoveryCheckpoint: false,
+        );
+        if (!mounted) return;
+        _mediaRefreshGeneration++;
+        _timelineRefreshGeneration++;
+        setState(() {
+          _tabs = _tabs.close(oldPath);
+          _projectIdsByPath.remove(oldPath);
+          _timelineViews.remove(oldPath);
+          _rememberedPlayheads.remove(oldPath);
+          _selectedClipsByPath.remove(oldPath);
+          _activeSession = null;
+          _activeProject = null;
+          _activeProjectPath = null;
+          _destination = AppDestination.home;
+        });
+        await _openProjectPath(path);
+      } else {
+        await _openProjectPath(path);
+        if (!mounted) return;
+        await _closeTab(oldPath);
+      }
     } on ProjectGatewayException catch (error) {
       _showProjectError(error);
     } on ProjectSafStorageException catch (error) {
@@ -5001,7 +5082,7 @@ class _AppShellState extends State<AppShell> {
     if (receipt == null) {
       _showUnavailable(
         failure ??
-            'No receipt was found beside ${destination.split(Platform.pathSeparator).last}. '
+            'No receipt was found beside ${fileNameOf(destination)}. '
                 'An export writes one named after the file it delivered.',
       );
       return;
@@ -8477,6 +8558,7 @@ class _AppShellState extends State<AppShell> {
     await _runProjectAction(
       (session, view) => widget.projectGateway.rename(session, view, name),
     );
+    unawaited(_rememberSession());
   }
 
   /// Writes the cut as OpenTimelineIO — the tape another editor can import.
@@ -10161,10 +10243,65 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<AppExitResponse> _onExitRequested() async {
-    if (_activeSession == null) return AppExitResponse.exit;
+    final tabs = List<ProjectTab>.of(_tabs.tabs);
+    if (tabs.isEmpty && _activeSession == null) return AppExitResponse.exit;
     try {
-      final close = await _leaveCurrentProject();
-      return close ? AppExitResponse.exit : AppExitResponse.cancel;
+      if (_exports.values.any((flow) => flow.isActive)) {
+        _showUnavailable(
+          'Wait for the export to finish, or cancel it from the top bar, before '
+          'closing the app.',
+        );
+        return AppExitResponse.cancel;
+      }
+      final dirtyTabs = <ProjectTab>[];
+      for (final tab in tabs) {
+        var dirty = tab.dirty;
+        try {
+          dirty = (await widget.projectGateway.summary(tab.session)).dirty;
+        } catch (_) {
+          // Keep the cached flag when the session cannot be asked.
+        }
+        if (dirty) dirtyTabs.add(tab);
+      }
+      var discard = false;
+      if (dirtyTabs.isNotEmpty) {
+        final choice = await _askDirtyProjectChoice();
+        if (!mounted || choice == null || choice == _LeaveChoice.cancel) {
+          return AppExitResponse.cancel;
+        }
+        if (choice == _LeaveChoice.save) {
+          for (final tab in dirtyTabs) {
+            final result = await widget.projectGateway.save(tab.session);
+            if (!result.succeeded) {
+              if (mounted) {
+                _showProjectError(
+                  ProjectGatewayException(result.errorCode, result.message),
+                );
+              }
+              return AppExitResponse.cancel;
+            }
+          }
+        } else {
+          discard = true;
+        }
+      }
+      for (final tab in tabs) {
+        await _closeSessionOnPurpose(
+          tab.session,
+          discardUnsaved: discard,
+          discardRecoveryCheckpoint: discard,
+        );
+      }
+      if (mounted) {
+        setState(() {
+          _tabs = ProjectTabs.empty;
+          _activeSession = null;
+          _activeProject = null;
+          _activeProjectPath = null;
+          _destination = AppDestination.home;
+        });
+      }
+      return AppExitResponse.exit;
     } catch (error) {
       if (mounted) {
         _showUnavailable(
@@ -10256,13 +10393,16 @@ class _AppShellState extends State<AppShell> {
       _tabs = _tabs.activate(id);
       _destination = AppDestination.editorPreview;
     });
+    await _refreshAfterTabSwitch(tab.session);
+    // Subscribe only after the host pointer has moved to this session: a browser
+    // event stream follows the host's active project, and subscribing first opened
+    // it against the tab that was leaving.
     _subscribeTo(tab.session);
     // A restored or re-selected tab is a project this window serves too, so the
     // preference is honoured here as well as in `_startProject`: the launch path
     // is restore -> openProject -> _activateTab, so a hook only in `_startProject`
     // left the surface off on exactly the launch it exists for.
     unawaited(_serveRemoteWebIfPreferred(tab.session));
-    await _refreshAfterTabSwitch(tab.session);
     final remembered = _timelineViews[tab.path];
     if (remembered != null) {
       _applyRememberedTimelineView(
@@ -10273,6 +10413,7 @@ class _AppShellState extends State<AppShell> {
       );
     }
     _applyRememberedSelection(tab.path);
+    await _restoreTabPlayhead(_rememberedPlayheads[tab.path]);
   }
 
   /// Selects the clip a tab remembered once its timeline clips have loaded.
@@ -10522,17 +10663,6 @@ class _AppShellState extends State<AppShell> {
           (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
         );
       });
-      // A restored or re-selected tab is a project the person returned to, so it
-      // belongs in Recent Projects like one opened from the picker. Launch restore
-      // activates tabs without passing through _startProject; without this write
-      // the Home screen lost the host project after a restart. A project opened
-      // from bytes has no host path, so skip it instead of recording host://open.
-      final recentPath = _activeProjectPath;
-      if (recentPath != null &&
-          recentPath.isNotEmpty &&
-          !recentPath.startsWith('host://')) {
-        unawaited(_recordRecentProject(recentPath, view.name));
-      }
       // Clearing the page and stopping at the summary left the panel empty with the
       // word "Import a video…" in it: the library of a project that plainly has one
       // was never read again. Reading only the summary was the defect — a tab switch
@@ -11124,7 +11254,10 @@ class _TabGroupNameDialogState extends State<_TabGroupNameDialog> {
 
   void _submit() {
     final text = _name.text.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty ||
+        utf8.encode(text).length > ProjectTabs.maxGroupNameBytes) {
+      return;
+    }
     Navigator.of(context).pop(text);
   }
 
@@ -11132,15 +11265,25 @@ class _TabGroupNameDialogState extends State<_TabGroupNameDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(widget.title),
-      content: TextField(
-        key: const ValueKey('tab-group-name'),
-        controller: _name,
-        autofocus: true,
-        decoration: const InputDecoration(
-          labelText: 'Group',
-          hintText: 'Episode 01',
-        ),
-        onSubmitted: (_) => _submit(),
+      content: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _name,
+        builder: (context, value, child) {
+          final text = value.text.trim();
+          final tooLong =
+              utf8.encode(text).length > ProjectTabs.maxGroupNameBytes;
+          return TextField(
+            key: const ValueKey('tab-group-name'),
+            controller: _name,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: 'Group',
+              hintText: 'Episode 01',
+              helperText: 'Up to ${ProjectTabs.maxGroupNameBytes} bytes',
+              errorText: tooLong ? 'That group name is too long.' : null,
+            ),
+            onSubmitted: (_) => _submit(),
+          );
+        },
       ),
       actions: [
         TextButton(
@@ -11153,11 +11296,17 @@ class _TabGroupNameDialogState extends State<_TabGroupNameDialog> {
         // enabled and then does nothing is worse than one that says why it cannot.
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: _name,
-          builder: (context, value, child) => FilledButton(
-            key: const ValueKey('tab-group-create'),
-            onPressed: value.text.trim().isEmpty ? null : _submit,
-            child: Text(widget.confirmLabel),
-          ),
+          builder: (context, value, child) {
+            final text = value.text.trim();
+            final invalid =
+                text.isEmpty ||
+                utf8.encode(text).length > ProjectTabs.maxGroupNameBytes;
+            return FilledButton(
+              key: const ValueKey('tab-group-create'),
+              onPressed: invalid ? null : _submit,
+              child: Text(widget.confirmLabel),
+            );
+          },
         ),
       ],
     );

@@ -507,6 +507,9 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
                     "--wheel-shadows-luma",
                     "--wheel-midtones-luma",
                     "--wheel-highlights-luma",
+                    "--shader",
+                    "--shader-amount",
+                    "--shader-parameters",
                     // A value, not a bare flag. A one-way `--adjustment` reads
                     // well and cannot be undone: the panel's switch can turn a
                     // grade layer back into a picture layer and the CLI could not,
@@ -716,6 +719,71 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
                             ));
                         }
                         visual.lut = Some(reference);
+                    }
+                }
+            }
+            let shader_flag = optional_name(&options, "--shader", json)?;
+            let shader_amount = optional_u16(&options, "--shader-amount", json)?;
+            let shader_parameters = optional_name(&options, "--shader-parameters", json)?;
+            if shader_flag.is_some() || shader_amount.is_some() || shader_parameters.is_some() {
+                let existing = visual.shader.clone();
+                let name = match shader_flag {
+                    Some(name) if name == "none" => None,
+                    Some(name) => Some(name),
+                    None => existing.as_ref().map(|reference| reference.name.clone()),
+                };
+                match name {
+                    None => visual.shader = None,
+                    Some(name) => {
+                        let (path, attached) = media_project_path(&options, json)?;
+                        let result =
+                            timeline_query(&path, attached, "project.shaders", json!({}), json)?;
+                        let held = result.project_shaders.unwrap_or_default();
+                        if !held.iter().any(|shader| shader.name == name) {
+                            return Err(CliError::usage(
+                                json,
+                                format!(
+                                    "--shader must name a shader this project holds; `or timeline shaders` lists them (`{name}` was not found)"
+                                ),
+                            ));
+                        }
+                        let amount = shader_amount.unwrap_or_else(|| {
+                            existing
+                                .as_ref()
+                                .map_or(or_core::ShaderReference::FULL, |reference| {
+                                    reference.amount_basis_points
+                                })
+                        });
+                        let parameters = match shader_parameters {
+                            Some(raw) => raw
+                                .split(',')
+                                .filter(|part| !part.trim().is_empty())
+                                .map(|part| {
+                                    part.trim().parse::<i32>().map_err(|_| {
+                                        CliError::usage(
+                                            json,
+                                            "--shader-parameters must be comma-separated integers",
+                                        )
+                                    })
+                                })
+                                .collect::<Result<Vec<_>, _>>()?,
+                            None => existing
+                                .as_ref()
+                                .map(|reference| reference.parameters.clone())
+                                .unwrap_or_default(),
+                        };
+                        let reference = or_core::ShaderReference {
+                            name,
+                            amount_basis_points: amount,
+                            parameters,
+                        };
+                        if !reference.is_valid() {
+                            return Err(CliError::usage(
+                                json,
+                                "--shader-amount must be 0..10000 basis points and parameters bounded",
+                            ));
+                        }
+                        visual.shader = Some(reference);
                     }
                 }
             }

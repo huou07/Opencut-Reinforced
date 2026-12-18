@@ -84,12 +84,79 @@ class HostSessionStore implements SessionStore {
     return id != null && validIds.contains(id) ? id : null;
   }
 
+  Map<String, Object?> _storedWorkspace() {
+    try {
+      final raw = web.window.localStorage.getItem(_groupsKey);
+      if (raw == null || raw.isEmpty) return const {};
+      final decoded = jsonDecode(raw);
+      return decoded is Map ? Map<String, Object?>.from(decoded) : const {};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  List<String> _storedOrder() {
+    final raw = _storedWorkspace()['order'];
+    if (raw is! List) return const [];
+    return [
+      for (final id in raw)
+        if (id is String && id.isNotEmpty) id,
+    ];
+  }
+
+  Map<String, Map<String, Object?>> _storedViews() {
+    final raw = _storedWorkspace()['views'];
+    if (raw is! Map) return const {};
+    final result = <String, Map<String, Object?>>{};
+    for (final entry in raw.entries) {
+      if (entry.key is String && entry.value is Map) {
+        result[entry.key as String] = Map<String, Object?>.from(
+          entry.value as Map,
+        );
+      }
+    }
+    return result;
+  }
+
+  RememberedTab _rememberedTab({
+    required String project,
+    required String path,
+    required String? name,
+    required String? groupId,
+    required Map<String, Map<String, Object?>> views,
+  }) {
+    final view = views[project];
+    return RememberedTab(
+      projectId: project,
+      path: path,
+      name: name,
+      groupId: groupId,
+      playhead: view?['playhead'] is String
+          ? view!['playhead'] as String
+          : null,
+      selectedClipId: view?['selectedClipId'] is String
+          ? view!['selectedClipId'] as String
+          : null,
+      selectedTrackId: view?['selectedTrackId'] is String
+          ? view!['selectedTrackId'] as String
+          : null,
+      scrollPixels: view?['scrollPixels'] is int
+          ? view!['scrollPixels'] as int
+          : 0,
+      zoomPerMille: view?['zoomPerMille'] is int
+          ? view!['zoomPerMille'] as int
+          : 0,
+    );
+  }
+
   @override
   Future<RememberedSession> load() async {
     try {
       final session = await _transport.get('/api/session');
       final groups = _storedGroups();
       final validIds = groups.map((group) => group.id).toSet();
+      final views = _storedViews();
+      final order = _storedOrder();
       final tabs = <RememberedTab>[];
       String? activeId;
       final rawTabs = session['tabs'];
@@ -100,27 +167,40 @@ class HostSessionStore implements SessionStore {
           if (project is! String || project.isEmpty) continue;
           final path = item['path'];
           tabs.add(
-            RememberedTab(
-              projectId: project,
+            _rememberedTab(
+              project: project,
               path: path is String && path.isNotEmpty ? path : 'host://open',
               name:
                   item['name'] is String && (item['name'] as String).isNotEmpty
                   ? item['name'] as String
                   : null,
               groupId: _groupFor(project, validIds),
+              views: views,
             ),
           );
           if (item['active'] == true) activeId = project;
         }
       }
       if (tabs.isNotEmpty) {
+        if (order.isNotEmpty) {
+          final rank = <String, int>{
+            for (var i = 0; i < order.length; i++) order[i]: i,
+          };
+          final indexed = tabs.indexed.toList()
+            ..sort((left, right) {
+              final leftRank = rank[left.$2.projectId] ?? order.length;
+              final rightRank = rank[right.$2.projectId] ?? order.length;
+              final byRank = leftRank.compareTo(rightRank);
+              return byRank != 0 ? byRank : left.$1.compareTo(right.$1);
+            });
+          tabs
+            ..clear()
+            ..addAll(indexed.map((entry) => entry.$2));
+        }
         return RememberedSession(
           tabs: tabs,
           activeProjectId: activeId,
-          groups: [
-            for (final group in groups)
-              if (tabs.any((tab) => tab.groupId == group.id)) group,
-          ],
+          groups: groups,
         );
       }
       final project = session['project_id'];
@@ -129,8 +209,8 @@ class HostSessionStore implements SessionStore {
       final groupId = _groupFor(project, validIds);
       return RememberedSession(
         tabs: [
-          RememberedTab(
-            projectId: project,
+          _rememberedTab(
+            project: project,
             // A host that opened a project from bytes has no path, and a tab keyed
             // by the empty string would collide with "no project"; the scheme-shaped
             // name is unambiguous and never checked against the file system.
@@ -141,13 +221,11 @@ class HostSessionStore implements SessionStore {
                 ? session['name'] as String
                 : null,
             groupId: groupId,
+            views: views,
           ),
         ],
         activeProjectId: project,
-        groups: [
-          for (final group in groups)
-            if (group.id == groupId) group,
-        ],
+        groups: groups,
       );
     } catch (_) {
       // A host still opening answers nothing useful; the shell shows its home
@@ -156,27 +234,39 @@ class HostSessionStore implements SessionStore {
     }
   }
 
-  /// The host owns the open tabs; the browser owns the tab GROUP labels, which
-  /// are this window's arrangement rather than host project content.
+  /// The host owns the open tabs; the browser owns the tab ORDER, GROUP labels
+  /// and per-tab view, which are this window's arrangement rather than host
+  /// project content.
   @override
   Future<void> save(RememberedSession session) async {
     try {
-      final referenced = <String>{};
       final assignments = <String, String>{};
+      final views = <String, Object?>{};
       for (final tab in session.tabs) {
         final group = tab.groupId;
-        if (group == null || group.isEmpty) continue;
-        referenced.add(group);
-        assignments[tab.projectId] = group;
+        if (group != null && group.isNotEmpty) {
+          assignments[tab.projectId] = group;
+        }
+        views[tab.projectId] = {
+          'playhead': tab.playhead ?? '',
+          'selectedClipId': tab.selectedClipId ?? '',
+          'selectedTrackId': tab.selectedTrackId ?? '',
+          'scrollPixels': tab.scrollPixels,
+          'zoomPerMille': tab.zoomPerMille,
+        };
       }
       final groups = [
         for (final group in session.groups)
-          if (referenced.contains(group.id))
-            {'id': group.id, 'name': group.name, 'collapsed': group.collapsed},
+          {'id': group.id, 'name': group.name, 'collapsed': group.collapsed},
       ];
       web.window.localStorage.setItem(
         _groupsKey,
-        jsonEncode({'groups': groups, 'assignments': assignments}),
+        jsonEncode({
+          'groups': groups,
+          'assignments': assignments,
+          'order': [for (final tab in session.tabs) tab.projectId],
+          'views': views,
+        }),
       );
     } catch (_) {
       // A browser with storage disabled still has the host's tab list; a group

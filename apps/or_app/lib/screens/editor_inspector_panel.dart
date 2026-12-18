@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -1004,26 +1005,35 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             const SizedBox(height: OrSpacing.x1),
           ],
       ],
-      Wrap(
-        spacing: OrSpacing.x1,
-        runSpacing: OrSpacing.x1,
-        children: [
-          TextButton(
-            key: const ValueKey('transition-save-in'),
-            onPressed: _saving
-                ? null
-                : () => _saveTransitionPreset(outgoing: false),
-            child: const Text('Save in as…'),
+      if (widget.session is ProjectTransitionHandle)
+        Wrap(
+          spacing: OrSpacing.x1,
+          runSpacing: OrSpacing.x1,
+          children: [
+            TextButton(
+              key: const ValueKey('transition-save-in'),
+              onPressed: _saving
+                  ? null
+                  : () => _saveTransitionPreset(outgoing: false),
+              child: const Text('Save in as…'),
+            ),
+            TextButton(
+              key: const ValueKey('transition-save-out'),
+              onPressed: _saving
+                  ? null
+                  : () => _saveTransitionPreset(outgoing: true),
+              child: const Text('Save out as…'),
+            ),
+          ],
+        )
+      else
+        const Text(
+          'Saved transition presets are available in the desktop app.',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
           ),
-          TextButton(
-            key: const ValueKey('transition-save-out'),
-            onPressed: _saving
-                ? null
-                : () => _saveTransitionPreset(outgoing: true),
-            child: const Text('Save out as…'),
-          ),
-        ],
-      ),
+        ),
       if (_transitionPresetError != null)
         Text(
           _transitionPresetError!,
@@ -2992,6 +3002,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// resolved by name when the frame is built: the list IS the project's library, so
   /// the row can only offer what would actually draw.
   Widget _shaderRow() {
+    final canEdit = widget.session is ProjectLutHandle;
     final known = _shaders.any((shader) => shader.name == _shaderName);
     final selected = _shaderName.isEmpty ? '' : (known ? _shaderName : null);
     return Column(
@@ -3012,7 +3023,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                 child: Text(shader.name),
               ),
           ],
-          onChanged: widget.busy || _saving || _loading || widget.trackLocked
+          onChanged:
+              !canEdit ||
+                  widget.busy ||
+                  _saving ||
+                  _loading ||
+                  widget.trackLocked
               ? null
               : (value) {
                   setState(() {
@@ -3025,28 +3041,37 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                 },
         ),
         const SizedBox(height: OrSpacing.x1),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                key: const ValueKey('inspector-visual-shader-edit'),
-                onPressed:
-                    widget.busy || _saving || _loading || widget.trackLocked
-                    ? null
-                    : () => unawaited(
-                        _editShader(
-                          existing: _shaders
-                              .where((shader) => shader.name == _shaderName)
-                              .firstOrNull,
+        if (canEdit)
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  key: const ValueKey('inspector-visual-shader-edit'),
+                  onPressed:
+                      widget.busy || _saving || _loading || widget.trackLocked
+                      ? null
+                      : () => unawaited(
+                          _editShader(
+                            existing: _shaders
+                                .where((shader) => shader.name == _shaderName)
+                                .firstOrNull,
+                          ),
                         ),
-                      ),
-                child: Text(
-                  _shaderName.isEmpty ? 'Write a shader' : 'Edit shader',
+                  child: Text(
+                    _shaderName.isEmpty ? 'Write a shader' : 'Edit shader',
+                  ),
                 ),
               ),
+            ],
+          )
+        else
+          const Text(
+            'Shader library editing is available in the desktop app.',
+            style: TextStyle(
+              color: OrColors.textMuted,
+              fontSize: OrType.tinySize,
             ),
-          ],
-        ),
+          ),
         if (_shaderError != null) ...[
           const SizedBox(height: OrSpacing.x1),
           Text(
@@ -3096,20 +3121,35 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   }
 
   Widget _lutRow() {
+    final canEdit = widget.session is ProjectLutHandle;
+    final selected = _lutName.isNotEmpty && _lutNames.contains(_lutName)
+        ? _lutName
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DropdownButton<String>(
           key: const ValueKey('inspector-visual-lut'),
-          value: _lutName.isEmpty ? null : _lutName,
-          hint: const Text('No table'),
+          value: selected,
+          hint: Text(
+            _lutName.isEmpty
+                ? 'No table'
+                : (canEdit
+                      ? '$_lutName (missing)'
+                      : '$_lutName (desktop only)'),
+          ),
           isExpanded: true,
           items: [
             const DropdownMenuItem<String>(value: '', child: Text('No table')),
             for (final name in _lutNames)
               DropdownMenuItem<String>(value: name, child: Text(name)),
           ],
-          onChanged: widget.busy || _saving || _loading || widget.trackLocked
+          onChanged:
+              !canEdit ||
+                  widget.busy ||
+                  _saving ||
+                  _loading ||
+                  widget.trackLocked
               ? null
               : (value) {
                   setState(() {
@@ -3118,7 +3158,18 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   });
                 },
         ),
-        if (widget.pickLutTable != null) ...[
+        if (!canEdit)
+          const Padding(
+            padding: EdgeInsets.only(top: OrSpacing.x1),
+            child: Text(
+              'LUT tables are available in the desktop app.',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          )
+        else if (widget.pickLutTable != null) ...[
           const SizedBox(height: OrSpacing.x1),
           Row(
             children: [
@@ -5464,49 +5515,63 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   // scroll view and grows to its content. A bounded box would
                   // clip the last row and give the panel a scrollbar of its own,
                   // which is two scrollbars for one list.
-                  EffectBrowserPanel(
-                    enabled:
-                        !widget.busy &&
-                        !_saving &&
-                        !_loading &&
-                        !widget.trackLocked,
-                    compact: true,
-                    scrollable: false,
-                    onApply: _applyCatalogEntry,
-                    onApplyTransition: _applyCatalogEntry,
-                    canSavePreset:
-                        widget.trackId != null && widget.clipId != null,
-                    // Saving goes through the session, which owns the host
-                    // handle; the panel does not reach for a global.
-                    savePreset: (name, licence) async {
-                      final ProjectPresetHandle? session =
-                          widget.session is ProjectPresetHandle
-                          ? widget.session! as ProjectPresetHandle
-                          : null;
-                      if (session is! ProjectPresetHandle) {
-                        return const rust.EffectPresetSaveView(
-                          ok: false,
-                          code: 'PRESET_UNAVAILABLE',
-                          message: 'This project cannot save a look yet.',
+                  if (kIsWeb)
+                    const Text(
+                      'The searchable effect library and saved looks are '
+                      'available in the desktop app; the effect controls below '
+                      'work here.',
+                      style: TextStyle(
+                        color: OrColors.textMuted,
+                        fontSize: OrType.tinySize,
+                      ),
+                    )
+                  else
+                    EffectBrowserPanel(
+                      enabled:
+                          !widget.busy &&
+                          !_saving &&
+                          !_loading &&
+                          !widget.trackLocked,
+                      compact: true,
+                      scrollable: false,
+                      onApply: _applyCatalogEntry,
+                      onApplyTransition: _applyCatalogEntry,
+                      canSavePreset:
+                          widget.session is ProjectPresetHandle &&
+                          widget.trackId != null &&
+                          widget.clipId != null,
+                      // Saving goes through the session, which owns the host
+                      // handle; the panel does not reach for a global.
+                      savePreset: (name, licence) async {
+                        final ProjectPresetHandle? session =
+                            widget.session is ProjectPresetHandle
+                            ? widget.session! as ProjectPresetHandle
+                            : null;
+                        if (session is! ProjectPresetHandle) {
+                          return const rust.EffectPresetSaveView(
+                            ok: false,
+                            code: 'PRESET_UNAVAILABLE',
+                            message: 'This project cannot save a look yet.',
+                            file: '',
+                          );
+                        }
+                        final saved = await session.savePreset(
+                          trackId: widget.trackId!,
+                          clipId: widget.clipId!,
+                          name: name,
+                          licence: licence,
+                        );
+                        return rust.EffectPresetSaveView(
+                          ok: saved.ok,
+                          code: saved.code,
+                          message: saved.message,
                           file: '',
                         );
-                      }
-                      final saved = await session.savePreset(
-                        trackId: widget.trackId!,
-                        clipId: widget.clipId!,
-                        name: name,
-                        licence: licence,
-                      );
-                      return rust.EffectPresetSaveView(
-                        ok: saved.ok,
-                        code: saved.code,
-                        message: saved.message,
-                        file: '',
-                      );
-                    },
-                    deletePreset: (name) => rust.deleteEffectPreset(name: name),
-                    onApplyPreset: _applyPreset,
-                  ),
+                      },
+                      deletePreset: (name) =>
+                          rust.deleteEffectPreset(name: name),
+                      onApplyPreset: _applyPreset,
+                    ),
                   const SizedBox(height: OrSpacing.x3),
                   Text(
                     'EFFECTS',

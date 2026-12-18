@@ -57,14 +57,17 @@ Files under `work/` are not project state until imported. Pass absolute paths to
 
 - **Agent workspace** (default) — the installed folder above, with
   `project.json` and `tools/or`.
-- **Project folder** — the framework is installed beside the project so file
-  tools see the media. It may have no `project.json` or `tools/or`.
-- **Choose a folder** — a path the user picks; it gets no runtime files.
+- **Project folder** — the harness starts in the project's own folder so file
+  tools can see the media. The framework stays in the app-support agent workspace
+  and no runtime files are written into the project directory; it has no
+  `project.json` or `tools/or`.
+- **Choose a folder** — a path the user picks; the harness starts there and no
+  runtime files are written into it.
 
 A workspace without `project.json` or `tools/or` cannot attach the CLI. Reach the
 project through `mcp__or__run_cli` and tell the user that switching to **Agent
-workspace** in the assistant settings restores the CLI. This is a known gap, not
-a broken install.
+workspace** in the assistant settings gives the session the CLI and AGENTS.md
+routing.
 
 ## Bounds
 

@@ -42,14 +42,18 @@ Every command below takes `--attach project.json --json` plus the flags shown.
 | Command | Use |
 |---|---|
 | `timeline add-track --kind video\|audio\|text\|caption [--id ID]` | Add an empty track. |
-| `timeline set-track-state --track ID --locked BOOL --visible BOOL --muted BOOL --solo BOOL` | Set a track's state; all four values are required. |
+| `timeline set-track-state --track ID [--locked BOOL] [--visible BOOL] [--muted BOOL] [--solo BOOL] [--gain N] [--pan N] ...` | Set a track's transport, mix and track-level effects. |
 | `timeline remove-track --track ID` | Remove an empty track. |
 | `timeline move-track --id ID --to INDEX` | Reorder one track. |
 | `timeline insert-clip --track --media --at --source-start --duration [--id] [--mode insert\|overwrite] [--overwrite-split-id]` | Place imported media at an exact time. `insert` (the default) moves later clips right; `overwrite` clears the range, and an overwrite that lands strictly inside an existing clip must name the id for the split remainder. |
 | `timeline insert-text \| insert-caption --track --at --duration --text [--id]` | Add a text clip, or a caption clip on a caption track. |
 | `timeline move-clip --clip --track --at` | Move a clip in time, possibly to another track. |
-| `timeline set-clip-visual --clip [--x] [--y] [--scale \| --scale-x --scale-y] [--rotation] [--anchor-x] [--anchor-y] [--opacity] [--crop-left ...] [--brightness] [--contrast] [--saturation] [--blur-radius] [--transition-in KIND:NUM/DEN] [--transition-out ...]` | Transform, crop, opacity, effects and transitions. Omitted flags keep their current value; see the units table below. |
-| `timeline set-clip-audio --clip [--gain-millidecibels] [--pan-basis-points] [--fade-in NUM/DEN] [--fade-out NUM/DEN]` | Gain, pan and fades. Audio clips only. |
+| `timeline set-clip-visual --clip [--x] [--y] [--scale \| --scale-x --scale-y] [--rotation] [--anchor-x] [--anchor-y] [--opacity] [--crop-left ...] [--brightness] [--contrast] [--saturation] [--blur-radius] [--exposure] [--temperature] [--tint] ... [--blend MODE] [--mask SHAPE] [--key-color #RRGGBB\|none] [--transition-in KIND:NUM/DEN] [--transition-out ...] [--adjustment true\|false] [--shader NAME\|none] [--shader-amount BASIS_POINTS] [--shader-parameters N,N,...] [--preset NAME]` | Transform, crop, opacity, effects, blend, mask, chroma key, transitions, adjustment layer, shader and saved look. Omitted flags keep their current value; see the units table below. |
+| `timeline set-clip-audio --clip [--gain-millidecibels] [--pan-basis-points] [--fade-in NUM/DEN] [--fade-out NUM/DEN] [--gain-curve POINTS] [--pan-curve POINTS] [--clear-gain-curve] [--clear-pan-curve] ...` | Gain, pan, fades, automation curves and the audio effect stages. Video clips with media may carry audio too. |
+| `timeline add-keyframe --clip --channel opacity\|x\|y\|scale_x\|scale_y\|rotation\|mask_centre_x\|mask_centre_y\|mask_width\|mask_height\|mask_rotation --at NUM/DEN --value N [--easing ...]` / `timeline clear-animation --clip [--channel CHANNEL]` | Clip animation keyframes and clearing one or all channels. |
+| `timeline set-track-state --track ID [--bus ID\|none] [--brightness N] ... [--bypass KIND] [--clear-effects]` | Track routing and effect stack (plus the four transport flags above). |
+| `timeline shaders` / `add-shader --name NAME --source PATH.wgsl` / `set-shader --id ID --name NAME --source PATH.wgsl` / `remove-shader --id ID` | Maintain the project's shader library; attach one to a clip with `set-clip-visual --shader NAME`. |
+| `set-clip-visual --curve-master "0:0,128:150,255:255" --wheel-highlights "18:0:4" --lut NAME --lut-amount 100` / `lut list\|import\|remove` | Tone curves, colour wheels and `.cube` lookup tables. |
 | `timeline set-clip-playback --clip [--rate NUM/DEN] [--reversed true\|false] [--frozen true\|false]` | Speed, reverse and freeze frame. Rate recomputes the clip's duration from its source range; freeze is video only. |
 | `timeline move-clips --track --clips ID[,ID...] --delta` | Shift several clips on one track by the same exact delta in one undoable command. |
 | `timeline trim-clip --clip --edge start\|end --to [--ripple]` | Trim one edge to an exact timeline time; `--ripple` pulls later clips and is accepted on an end edge only. |
@@ -106,13 +110,23 @@ Units are the model's own, not seconds or pixels:
 | `--gain-millidecibels` | millidecibels: -600 is -0.6 dB |
 | `--pan-basis-points` | basis points: -10000 hard left, 10000 hard right |
 | `--fade-in`, `--fade-out` | exact `NUM/DEN` seconds |
+| `--gain-curve`, `--pan-curve` | `seconds:integer` automation points, e.g. `0:0,1.5:-6000,3:0`; gain in millidecibels or pan basis points as the verb says |
+| `--shader-amount` | basis points: 10000 is the shader's own picture, 5000 mixes half |
+| `--shader-parameters` | comma-separated integers in thousandths, up to 16 values |
+| `--lut-amount` | percent: 100 is full lookup |
 
 - One effect of each kind is kept; pass the neutral value (`--brightness 0`,
   `--contrast 1000`, `--saturation 1000`, `--blur-radius 0`) to remove it.
-- Transitions take `cross_dissolve`, `fade_through_black` or `wipe` plus a
-  duration, e.g. `--transition-in cross_dissolve:1/2`; `--transition-in none`
-  clears it. The transition consumes timeline on the clip, so the server may
-  refuse a duration the clip cannot hold.
+- Transitions take a kind plus a duration, e.g.
+  `--transition-in cross_dissolve:1/2`; kinds are `cross_dissolve`,
+  `fade_through_black`, `fade_through_white`, `wipe`, `wipe_diagonal`,
+  `iris_circle`, `barn_door`, `wipe_radial`, `push_left`, `glitch`, `whip_pan`,
+  `light_leak`, `film_burn` and `morph`. `--transition-in none` clears it. The
+  transition consumes timeline on the clip, so the server may refuse a duration
+  the clip cannot hold.
+- `--shader` must name a shader the project holds (`timeline shaders` lists
+  them); `--shader none` clears it. `--adjustment true` makes a clip grade the
+  stack beneath it instead of drawing a picture.
 - `--rate` accepts the app's speed range and recomputes
   `timeline_duration`; do not also trim by hand. Reverse and freeze keep the
   duration. Freeze holds one source frame and is video only.
@@ -128,7 +142,8 @@ The CLI can render the open sequence and write subtitle files:
   id; add `--no-wait` to return a queued job. The extension selects the codec,
   and the destination must be absolute.
 - `export status --attach project.json --job JOB_ID` and `export cancel ...`
-  poll or stop that job.
+  poll or stop that job. `export formats --json` reports which profiles this
+  build can actually encode.
 - `captions export --attach project.json --out FILE.srt|FILE.vtt` writes every
   caption clip in start order; `--format` is inferred from the extension.
 

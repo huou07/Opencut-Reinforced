@@ -77,6 +77,53 @@ void main() {
     expect(tabs.groups, isEmpty);
   });
 
+  test('a group name over the shared byte bound is refused', () {
+    final tabs = threeTabs().createGroup('a' * 49);
+    expect(tabs.groups, isEmpty);
+    final ok = threeTabs().createGroup('a' * 48);
+    expect(ok.groups, hasLength(1));
+    expect(
+      ok.renameGroup(ok.groups.single.id, 'b' * 49).groups.single.name,
+      'a' * 48,
+    );
+  });
+
+  test('a group can hold at most thirty-two labels', () {
+    var tabs = ProjectTabs.empty;
+    for (var index = 0; index < ProjectTabs.maxGroups + 1; index++) {
+      tabs = tabs.createGroup('Group $index');
+    }
+    expect(tabs.groups, hasLength(ProjectTabs.maxGroups));
+  });
+
+  test(
+    'assigning a tab joins the existing group run without duplicate headings',
+    () {
+      var tabs = threeTabs().createGroup('Episode 01');
+      final groupId = tabs.groups.single.id;
+      // Group the first and last tabs, leaving the middle one ungrouped.
+      tabs = tabs.assignGroup('a', groupId).assignGroup('c', groupId);
+      expect(tabs.tabs.map((tab) => tab.id), ['a', 'c', 'b']);
+      final entries = tabs.stripEntries;
+      expect(
+        entries.where((entry) => entry.isHeading).length,
+        1,
+        reason: 'one group has one heading, even when tabs were assigned out of order',
+      );
+    },
+  );
+
+  test('an empty group keeps its heading so it remains manageable', () {
+    var tabs = threeTabs().createGroup('Episode 01');
+    final groupId = tabs.groups.single.id;
+    tabs = tabs.assignGroup('a', groupId).close('a');
+    final headings = tabs.stripEntries
+        .where((entry) => entry.isHeading)
+        .toList();
+    expect(headings, hasLength(1));
+    expect(headings.single.group?.id, groupId);
+  });
+
   test('two groups may share a name and keep distinct ids', () {
     final tabs = threeTabs().createGroup('Episode').createGroup('episode');
     expect(tabs.groups.length, 2);
