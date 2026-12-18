@@ -144,6 +144,8 @@ def find_file(root: Path, name: str) -> Path | None:
 
 def copy_file(source: Path, target: Path, target_os: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
+    if source.resolve() == target.resolve():
+        return
     shutil.copy2(source, target)
     if target_os != "windows":
         target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)

@@ -449,6 +449,7 @@ packaged_build_deb() {
   # in lib/ with its own $ORIGIN RUNPATH.
   python3 "$root/scripts/stage_desktop_runtime.py" --os linux \
     --runtime-dir "$bundle" --repo-root "$root" --require "$required" \
+    --or-cli "$bundle/or" \
     "${download[@]}" || exit 1
   # stage_desktop_runtime copies the raw target/release/or over the bundle copy;
   # restore the bundle-relative RUNPATH after that copy.
