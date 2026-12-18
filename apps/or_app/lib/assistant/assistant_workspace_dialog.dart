@@ -76,7 +76,7 @@ class _AssistantWorkspaceDialogState extends State<_AssistantWorkspaceDialog> {
       backgroundColor: OrColors.surface,
       title: const Text('Assistant workspace'),
       content: SizedBox(
-        width: 420,
+        width: OrDialogSizes.width(context, 420),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -209,7 +209,7 @@ class _HostWorkspaceFolderDialogState
       backgroundColor: OrColors.surface,
       title: const Text('Choose workspace folder'),
       content: SizedBox(
-        width: 420,
+        width: OrDialogSizes.width(context, 420),
         child: TextField(
           key: const ValueKey('assistant-workspace-folder-path'),
           controller: _path,
