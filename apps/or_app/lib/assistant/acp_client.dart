@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'acp_json.dart';
+import 'assistant_models.dart';
 
 /// One Agent Client Protocol (ACP) session over a child process' stdio.
 ///
@@ -50,6 +51,36 @@ abstract class AssistantClient {
   Future<void> prompt(String text);
   void cancel();
   Future<void> dispose();
+
+  /// Every conversation this client can switch between.
+  Future<List<AssistantSessionSummary>> listSessions();
+
+  /// Makes one conversation the target of prompt and configuration calls.
+  Future<void> selectSession(String sessionId);
+
+  /// Renames one conversation's OR-local label.
+  Future<void> renameSession(String sessionId, String name);
+
+  /// Closes one conversation and forgets it; the process stays alive.
+  Future<void> deleteSession(String sessionId);
+
+  /// The host's recorded events for one conversation, oldest first.
+  /// A local client keeps transcripts in the controller, so it has none.
+  Future<List<Map<String, Object?>>> sessionHistory(String sessionId);
+
+  /// Names the harness a browser should ask the host to start.
+  ///
+  /// A local client resolves the harness itself, so the default does nothing.
+  void configureRemoteHarness({String? kind, String? path}) {}
+
+  /// The host's assistant status, for a page that cannot run the detector.
+  Future<Map<String, Object?>> remoteStatus() async => const {};
+
+  /// The harness binary the host launched, empty for a local session.
+  String get remoteHarnessPath => '';
+
+  /// The DSH profile whose provider the host copied, empty when none.
+  String get remoteOverlayProfile => '';
 }
 
 class AcpClient implements AssistantClient {
@@ -61,12 +92,103 @@ class AcpClient implements AssistantClient {
   @override
   String get workspace => '';
 
+  final Map<String, AssistantSessionSummary> _sessions = {};
+  final Map<String, List<Map<String, Object?>>> _sessionConfigs = {};
+  int _sessionNumber = 0;
+
+  @override
+  Future<List<AssistantSessionSummary>> listSessions() async => _sessions.values
+      .map((session) => session.copyWith(active: session.id == sessionId))
+      .toList(growable: false);
+
+  @override
+  Future<void> selectSession(String sessionId) async {
+    if (!_sessions.containsKey(sessionId)) {
+      throw const AcpException(
+        'That assistant session is no longer open.',
+        'ASSISTANT_SESSION_UNKNOWN',
+      );
+    }
+    this.sessionId = sessionId;
+    configOptions = _sessionConfigs[sessionId] ?? const [];
+  }
+
+  @override
+  Future<void> renameSession(String sessionId, String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || trimmed.length > 120) {
+      throw const AcpException(
+        'A session name needs 1 to 120 characters.',
+        'ASSISTANT_SESSION_NAME_INVALID',
+      );
+    }
+    final existing = _sessions[sessionId];
+    if (existing == null) {
+      throw const AcpException(
+        'That assistant session is no longer open.',
+        'ASSISTANT_SESSION_UNKNOWN',
+      );
+    }
+    _sessions[sessionId] = existing.copyWith(
+      name: trimmed,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> sessionHistory(String sessionId) async =>
+      const [];
+
+  @override
+  Future<void> deleteSession(String sessionId) async {
+    final order = _sessions.keys.toList();
+    final index = order.indexOf(sessionId);
+    if (index < 0) return;
+    try {
+      await _request('session/close', {
+        'sessionId': sessionId,
+      }, timeout: const Duration(seconds: 10));
+    } on AcpException {
+      // The session may already be gone; the caller only needs it forgotten.
+    }
+    _sessions.remove(sessionId);
+    _sessionConfigs.remove(sessionId);
+    if (sessionId == this.sessionId) {
+      final remaining = _sessions.keys.toList();
+      if (remaining.isEmpty) {
+        this.sessionId = null;
+        configOptions = const [];
+      } else {
+        final next = index < remaining.length
+            ? remaining[index]
+            : remaining[index - 1];
+        this.sessionId = next;
+        configOptions = _sessionConfigs[next] ?? const [];
+      }
+    }
+  }
+
+  @override
+  void configureRemoteHarness({String? kind, String? path}) {}
+
+  @override
+  Future<Map<String, Object?>> remoteStatus() async => const {};
+
+  @override
+  String get remoteHarnessPath => '';
+
+  @override
+  String get remoteOverlayProfile => '';
+
   /// Called for every `session/update` notification.
-  final void Function(Map<String, Object?> update)? onUpdate;
+  final void Function(String? sessionId, Map<String, Object?> update)? onUpdate;
 
   /// Called for `session/request_permission`; resolves to an option id, or
   /// null when the user dismissed the request.
-  final Future<String?> Function(Map<String, Object?> request)?
+  final Future<String?> Function(
+    String? sessionId,
+    Map<String, Object?> request,
+  )?
   onPermissionRequest;
 
   /// Called once when the child process ends, with its exit code (or -1).
@@ -149,40 +271,48 @@ class AcpClient implements AssistantClient {
     await newSession(cwd: cwd, mcpServers: mcpServers);
   }
 
-  /// Closes the current session (if any) and creates a fresh one.
+  /// Creates a fresh conversation and makes it the active one.
+  ///
+  /// The previous conversations stay open in the same harness process, so their
+  /// ACP context and transcripts survive switching between them.
   @override
   Future<void> newSession({
     required String cwd,
     required List<Map<String, Object?>> mcpServers,
   }) async {
-    await closeSession();
     final created = await _request('session/new', {
       'cwd': cwd,
       'mcpServers': mcpServers,
     }, timeout: const Duration(seconds: 60));
-    sessionId = created['sessionId'] as String?;
-    configOptions = asObjectMapList(created['configOptions']);
-    if (sessionId == null || sessionId!.isEmpty) {
+    final createdId = created['sessionId'] as String?;
+    final options = asObjectMapList(created['configOptions']);
+    if (createdId == null || createdId.isEmpty) {
       throw const AcpException(
         'The harness created no session.',
         'ACP_SESSION_MISSING',
       );
     }
+    sessionId = createdId;
+    configOptions = options;
+    _sessionConfigs[createdId] = options;
+    _sessionNumber++;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _sessions[createdId] = AssistantSessionSummary(
+      id: createdId,
+      name: 'Session $_sessionNumber',
+      active: true,
+      status: 'ready',
+      createdAt: now,
+      updatedAt: now,
+    );
   }
 
-  /// Ends the current session but keeps the process alive.
+  /// Ends the active session but keeps the process alive.
   @override
   Future<void> closeSession() async {
     final id = sessionId;
     if (id == null) return;
-    sessionId = null;
-    try {
-      await _request('session/close', {
-        'sessionId': id,
-      }, timeout: const Duration(seconds: 10));
-    } on AcpException {
-      // A closing session may already be gone; the next session is what matters.
-    }
+    await deleteSession(id);
   }
 
   /// Sets one advertised configuration option (model or reasoning effort).
@@ -198,6 +328,7 @@ class AcpClient implements AssistantClient {
       'value': value,
     }, timeout: const Duration(seconds: 20));
     configOptions = asObjectMapList(result['configOptions']);
+    _sessionConfigs[id] = configOptions;
   }
 
   /// Sends one prompt turn and resolves when the agent finishes it.
@@ -230,7 +361,18 @@ class AcpClient implements AssistantClient {
     _closed = true;
     final process = _process;
     if (process == null) return;
-    await closeSession();
+    for (final id in _sessions.keys.toList(growable: false)) {
+      try {
+        await _request('session/close', {
+          'sessionId': id,
+        }, timeout: const Duration(seconds: 4));
+      } on AcpException {
+        // The session may already be gone; shutdown continues.
+      }
+    }
+    _sessions.clear();
+    _sessionConfigs.clear();
+    sessionId = null;
     await _stdoutSubscription?.cancel();
     await _stderrSubscription?.cancel();
     try {
@@ -364,13 +506,28 @@ class AcpClient implements AssistantClient {
       // this client advertises; anything else is refused rather than hanging.
       if (method == 'session/update') {
         final params = asObjectMap(message['params']);
-        onUpdate?.call(asObjectMap(params['update']));
+        final eventSession = params['sessionId'];
+        onUpdate?.call(
+          eventSession is String && eventSession.isNotEmpty
+              ? eventSession
+              : sessionId,
+          asObjectMap(params['update']),
+        );
         return;
       }
       if (id is int || id is String) {
         if (method == 'session/request_permission') {
           final params = asObjectMap(message['params']);
-          unawaited(_answerPermission(id as Object, params));
+          final eventSession = params['sessionId'];
+          unawaited(
+            _answerPermission(
+              id as Object,
+              params,
+              eventSession is String && eventSession.isNotEmpty
+                  ? eventSession
+                  : sessionId,
+            ),
+          );
         } else {
           _respondError(
             id as Object,
@@ -400,12 +557,16 @@ class AcpClient implements AssistantClient {
     completer.complete(result is Map<String, Object?> ? result : const {});
   }
 
-  Future<void> _answerPermission(Object id, Map<String, Object?> params) async {
+  Future<void> _answerPermission(
+    Object id,
+    Map<String, Object?> params,
+    String? session,
+  ) async {
     String? optionId;
     final handler = onPermissionRequest;
     if (handler != null) {
       try {
-        optionId = await handler(params);
+        optionId = await handler(session, params);
       } catch (_) {
         optionId = null;
       }

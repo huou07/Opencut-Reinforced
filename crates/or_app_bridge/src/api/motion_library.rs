@@ -26,7 +26,7 @@ use or_render::{encode_png, rasterize_motion_frame_with_images};
 use crate::api::motion::{MotionMaterializationView, materialize_motion_scene};
 
 /// One declared parameter, flattened for the editor.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionAssetParameterView {
     pub id: String,
     pub label: String,
@@ -44,7 +44,7 @@ pub struct MotionAssetParameterView {
 }
 
 /// One catalogue row.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionAssetEntryView {
     pub asset_id: String,
     pub name: String,
@@ -59,7 +59,7 @@ pub struct MotionAssetEntryView {
 }
 
 /// The library listing.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionAssetLibraryView {
     pub ok: bool,
     pub code: String,
@@ -69,7 +69,7 @@ pub struct MotionAssetLibraryView {
 }
 
 /// One loaded asset.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionAssetView {
     pub ok: bool,
     pub code: String,
@@ -91,7 +91,7 @@ pub struct MotionAssetView {
 }
 
 /// A remove result.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionAssetMutationView {
     pub ok: bool,
     pub code: String,
@@ -104,7 +104,7 @@ pub struct MotionAssetMutationView {
 /// The box is a pointer target, not glyph measurement: text width is an estimate at
 /// [`or_motion::MOTION_TEXT_HIT_ADVANCE`] per character. Edits still address the node
 /// by id and are validated in Rust.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionSceneNodeView {
     pub node_id: String,
     /// `group`, `text`, `rectangle`, `ellipse`, `arrow` or `image`.
@@ -143,7 +143,7 @@ pub struct MotionSceneNodeView {
 
 /// A composed or instantiated scene, with a PNG preview of its first frame and the
 /// node boxes that preview shows.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionSceneView {
     pub ok: bool,
     pub code: String,
@@ -159,7 +159,7 @@ pub struct MotionSceneView {
 }
 
 /// A rendered still.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionScenePreviewView {
     pub ok: bool,
     pub code: String,

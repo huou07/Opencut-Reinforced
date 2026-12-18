@@ -18,6 +18,7 @@ class RememberedTab {
   const RememberedTab({
     required this.projectId,
     required this.path,
+    this.name,
     this.playhead,
     this.selectedClipId,
     this.selectedTrackId,
@@ -28,6 +29,9 @@ class RememberedTab {
 
   final String projectId;
   final String path;
+
+  /// The project's display name at the time it was remembered.
+  final String? name;
 
   /// The playhead as `numerator/denominator`, or null when none was stored.
   final String? playhead;
@@ -287,6 +291,7 @@ RememberedSession rememberedFrom(
   /// stores. A callback rather than a field on a tab for the same reason the other
   /// two are: only the tab in front has a live panel to ask.
   ({double zoom, double scrollPixels})? Function(String path)? viewFor,
+  String? Function(String path)? selectedClipIdFor,
 }) {
   final remembered = <RememberedTab>[];
   String? activeProjectId;
@@ -304,7 +309,9 @@ RememberedSession rememberedFrom(
       RememberedTab(
         projectId: id,
         path: tab.path,
+        name: tab.name,
         playhead: RememberedTab.encodePlayhead(playheadFor?.call(tab.path)),
+        selectedClipId: selectedClipIdFor?.call(tab.path),
         // Rounded to the nearest thousandth of a fit and stored as a whole
         // per-mille, because that is the unit the session model validates: a
         // fractional value would be a second way to say the same thing.

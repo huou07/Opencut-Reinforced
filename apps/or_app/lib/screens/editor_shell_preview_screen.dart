@@ -29,8 +29,11 @@ import 'sequence_name_dialog.dart';
 import 'sequence_output_dialog.dart';
 import 'meter_panel.dart';
 import 'scopes_panel.dart';
+import 'three_d_panel.dart';
+import 'three_d_scene_service.dart';
 import 'editor_tool_actions.dart';
 import '../motion/motion_library_controller.dart';
+import '../motion/motion_library_factory.dart';
 import '../motion/motion_starters.dart';
 import '../production/editor_settings.dart';
 import '../production/editor_settings_factory.dart';
@@ -103,6 +106,10 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertMotionClip,
     this.pickMotionImage,
     this.pickMotionScene,
+    this.threeDService,
+    this.onImportCompanionOutput,
+    this.pickModelFile,
+    this.projectPath = '',
     this.pickLutTable,
     this.onImportCaptions,
     this.onExportCaptions,
@@ -274,6 +281,18 @@ class EditorShellPreviewScreen extends StatefulWidget {
 
   /// Returns one `.ormotion.json` path, or null when the picker is cancelled.
   final Future<String?> Function()? pickMotionScene;
+
+  /// The host's Three.js renderer for the 3D panel; null uses the default.
+  final ThreeDSceneService? threeDService;
+
+  /// Imports a finished companion render and places it on the timeline.
+  final Future<void> Function(String path)? onImportCompanionOutput;
+
+  /// Returns one glTF/GLB model path, or null when cancelled.
+  final Future<String?> Function()? pickModelFile;
+
+  /// The project file the generated glTF scene is written beside.
+  final String projectPath;
 
   /// Returns one `.cube` file to add to the open project's table folder, or null
   /// when the picker is cancelled. The inspector reads the file through the
@@ -734,6 +753,7 @@ const _editorTools = [
   _EditorTool('Text', Icons.text_fields_outlined),
   _EditorTool('Audio', Icons.graphic_eq_outlined),
   _EditorTool('Motion', Icons.animation_outlined),
+  _EditorTool('3D', Icons.view_in_ar_outlined),
   _EditorTool('Scopes', Icons.insights_outlined),
   _EditorTool('Levels', Icons.graphic_eq),
 ];
@@ -812,7 +832,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   @override
   void initState() {
     super.initState();
-    _motionLibrary = MotionLibraryController(insertLog: widget.motionInsertLog);
+    _motionLibrary = createMotionLibraryController(
+      insertLog: widget.motionInsertLog,
+    );
     _previewState = ValueNotifier(null);
     _assistantReady = widget.assistant?.state == AssistantConnectionState.ready;
     widget.assistant?.addListener(_onAssistantChanged);
@@ -2471,6 +2493,14 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return (zoom: panel.timelineZoom, scrollPixels: panel.timelineScrollPixels);
   }
 
+  /// The clip selected in this tab, for the shell to carry across a switch.
+  String? get selectedClipId => _selectedClipId;
+
+  /// Selects a clip by id when its timeline page has loaded; false when the
+  /// clip is not reachable yet, so the caller can retry after a tab switch.
+  bool selectClipById(String clipId) =>
+      _timelineKey.currentState?.selectClipById(clipId) ?? false;
+
   /// Puts the timeline where a remembered tab left it.
   void restoreTimelineView({
     required double zoom,
@@ -2869,6 +2899,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onInsertMotionClip: widget.onInsertMotionClip,
                   pickMotionImage: widget.pickMotionImage,
                   pickMotionScene: widget.pickMotionScene,
+                  threeDService: widget.threeDService,
+                  projectPath: widget.projectPath,
+                  onImportCompanionOutput: widget.onImportCompanionOutput,
+                  pickModelFile: widget.pickModelFile,
                   onNotice: (message) => OrSnackBar.show(context, message),
                 ),
               ),
@@ -3634,6 +3668,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   tool == 'Text' ||
                   tool == 'Audio' ||
                   tool == 'Motion' ||
+                  tool == '3D' ||
                   tool == 'Levels' ||
                   tool == 'Scopes') &&
               widget.isProjectWorkspace) {
@@ -3661,6 +3696,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 onInsertMotionClip: widget.onInsertMotionClip,
                 pickMotionImage: widget.pickMotionImage,
                 pickMotionScene: widget.pickMotionScene,
+                threeDService: widget.threeDService,
+                projectPath: widget.projectPath,
+                onImportCompanionOutput: widget.onImportCompanionOutput,
+                pickModelFile: widget.pickModelFile,
                 onNotice: (message) => OrSnackBar.show(context, message),
                 // Null when there is no session, so the reset is absent rather
                 // than a button that cannot reset.
@@ -4126,6 +4165,7 @@ String _toolDescription(String label) => switch (label) {
   'Text' => 'Titles and captions',
   'Audio' => 'Audio tools',
   'Motion' => 'Illustration video (MotionScene)',
+  '3D' => '3D scene',
   _ => label,
 };
 
@@ -4153,60 +4193,91 @@ class _ToolTabs extends StatelessWidget {
         color: OrColors.backgroundRaised,
         border: Border(bottom: BorderSide(color: OrColors.border)),
       ),
-      child: Row(
-        children: [
-          for (final tool in _editorTools)
-            Expanded(
-              child: Semantics(
-                button: true,
-                selected: selected == tool.label,
-                label: _toolSemanticsLabel(tool.label),
-                child: Tooltip(
-                  message: _toolDescription(tool.label),
-                  waitDuration: const Duration(milliseconds: 600),
-                  child: OrFocusRing(
-                    radius: OrRadii.small,
-                    child: InkWell(
-                      key: ValueKey('editor-tool-${_toolKey(tool.label)}'),
-                      onTap: () => onSelected(tool.label),
-                      borderRadius: BorderRadius.circular(OrRadii.small),
-                      child: Container(
-                        height: double.infinity,
-                        margin: const EdgeInsets.symmetric(horizontal: 1),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: selected == tool.label
-                              ? OrColors.surface
-                              : Colors.transparent,
-                          border: Border.all(
-                            color: selected == tool.label
-                                ? OrColors.selection
-                                : Colors.transparent,
-                          ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final showLabels = constraints.maxWidth >= 560;
+          return Row(
+            children: [
+              for (final tool in _editorTools)
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: selected == tool.label,
+                    label: _toolSemanticsLabel(tool.label),
+                    child: Tooltip(
+                      message: _toolDescription(tool.label),
+                      waitDuration: const Duration(milliseconds: 600),
+                      child: OrFocusRing(
+                        radius: OrRadii.small,
+                        child: InkWell(
+                          key: ValueKey('editor-tool-${_toolKey(tool.label)}'),
+                          onTap: () => onSelected(tool.label),
                           borderRadius: BorderRadius.circular(OrRadii.small),
-                        ),
-                        child: Text(
-                          _shortToolLabel(tool.label),
-                          maxLines: 1,
-                          textAlign: TextAlign.center,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: selected == tool.label
-                                ? OrColors.text
-                                : OrColors.textMuted,
-                            fontSize: OrType.metadataCompactSize,
-                            fontWeight: selected == tool.label
-                                ? FontWeight.w600
-                                : FontWeight.w500,
+                          child: Container(
+                            height: double.infinity,
+                            margin: const EdgeInsets.symmetric(horizontal: 1),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: selected == tool.label
+                                  ? OrColors.surface
+                                  : Colors.transparent,
+                              border: Border.all(
+                                color: selected == tool.label
+                                    ? OrColors.selection
+                                    : Colors.transparent,
+                              ),
+                              borderRadius: BorderRadius.circular(
+                                OrRadii.small,
+                              ),
+                            ),
+                            child: showLabels
+                                ? Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        tool.icon,
+                                        size: 14,
+                                        color: selected == tool.label
+                                            ? OrColors.text
+                                            : OrColors.textMuted,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          _shortToolLabel(tool.label),
+                                          maxLines: 1,
+                                          textAlign: TextAlign.center,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: selected == tool.label
+                                                ? OrColors.text
+                                                : OrColors.textMuted,
+                                            fontSize:
+                                                OrType.metadataCompactSize,
+                                            fontWeight: selected == tool.label
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                : Icon(
+                                    tool.icon,
+                                    size: 16,
+                                    color: selected == tool.label
+                                        ? OrColors.text
+                                        : OrColors.textMuted,
+                                  ),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
@@ -4256,6 +4327,10 @@ class _EditorToolPanel extends StatelessWidget {
     this.onInsertMotionClip,
     this.pickMotionImage,
     this.pickMotionScene,
+    this.threeDService,
+    this.projectPath = '',
+    this.onImportCompanionOutput,
+    this.pickModelFile,
     required this.onNotice,
     this.onClose,
     this.sequence,
@@ -4472,6 +4547,10 @@ class _EditorToolPanel extends StatelessWidget {
   final InsertMotionClip? onInsertMotionClip;
   final Future<String?> Function()? pickMotionImage;
   final Future<String?> Function()? pickMotionScene;
+  final ThreeDSceneService? threeDService;
+  final String projectPath;
+  final Future<void> Function(String path)? onImportCompanionOutput;
+  final Future<String?> Function()? pickModelFile;
   final ValueChanged<String> onNotice;
   final VoidCallback? onClose;
 
@@ -4702,6 +4781,14 @@ class _EditorToolPanel extends StatelessWidget {
         ),
       );
     }
+    if (selectedTool == '3D') {
+      return ThreeDPanel(
+        service: threeDService ?? createThreeDSceneService(),
+        projectPath: projectPath,
+        onImportOutput: onImportCompanionOutput ?? (_) async {},
+        pickModel: pickModelFile,
+      );
+    }
     if (selectedTool == 'Motion') {
       return MotionLibraryPanel(
         controller: motionLibrary,
@@ -4874,6 +4961,7 @@ const _toolSheetTools = {
   'Text',
   'Audio',
   'Motion',
+  '3D',
   'Scopes',
   'Levels',
 };

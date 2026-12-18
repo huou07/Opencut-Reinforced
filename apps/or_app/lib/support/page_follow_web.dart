@@ -14,14 +14,23 @@ var _watching = false;
 /// 2026-12-14, restarting the window under an open page). A slow heartbeat asks
 /// the same question the page boots with, and a failed answer starts the reload
 /// loop above.
+///
+/// One slow VPN moment is not a dead host: three consecutive failures are
+/// required before the reload loop starts, so a brief WireGuard handshake or a
+/// tunnel rekey does not wipe the page's editor state.
 void startPageSessionWatch() {
   if (_watching) return;
   _watching = true;
+  var failures = 0;
   Timer.periodic(const Duration(seconds: 5), (timer) async {
     try {
       await _sessionAnswered();
+      failures = 0;
     } catch (_) {
+      failures += 1;
+      if (failures < 3) return;
       timer.cancel();
+      _watching = false;
       await reloadPageWhenSessionReady();
     }
   });
@@ -61,11 +70,13 @@ Future<void> reloadPageWhenSessionReady() async {
     await Future<void>.delayed(const Duration(milliseconds: 500));
     try {
       final response = await web.window.fetch('/api/session'.toJS).toDart;
+      if (!response.ok) continue;
       final body = (await response.text().toDart).toDart;
       final decoded = jsonDecode(body);
-      if (decoded is Map<String, dynamic> &&
-          decoded['project_instance_id'] is String &&
-          (decoded['project_instance_id'] as String).isNotEmpty) {
+      // Any healthy answer means the host is back. Reloading on a project-less
+      // answer too is important: a host restarted at Home used to leave the
+      // page waiting for a project that it was already showing itself.
+      if (decoded is Map<String, dynamic>) {
         web.window.location.reload();
         return;
       }

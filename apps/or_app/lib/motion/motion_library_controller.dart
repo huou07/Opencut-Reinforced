@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:or_app_bridge/or_app_bridge.dart';
 
 import '../support/rust_i64.dart';
@@ -11,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
+import 'motion_curves.dart';
 import 'motion_insert_log.dart';
 import 'motion_library_models.dart';
 import 'motion_starters.dart';
@@ -120,6 +122,13 @@ abstract class MotionLibraryGateway {
     required String path,
   });
 
+  /// Opens a bundled starter document, which a browser cannot write to disk.
+  Future<MotionSceneView> readStarter({
+    required String root,
+    required String sceneJson,
+    required String path,
+  }) => readScene(root: root, path: path);
+
   /// Reopens a scene that was saved to this library as an editable draft.
   Future<MotionSceneView> sceneFromAsset({
     required String root,
@@ -130,6 +139,13 @@ abstract class MotionLibraryGateway {
 /// The real gateway: every call is a Rust bridge function.
 class RustMotionLibraryGateway implements MotionLibraryGateway {
   const RustMotionLibraryGateway();
+
+  @override
+  Future<MotionSceneView> readStarter({
+    required String root,
+    required String sceneJson,
+    required String path,
+  }) => readScene(root: root, path: path);
 
   @override
   Future<MotionAssetLibraryView> library(String root) =>
@@ -346,12 +362,14 @@ class MotionLibraryController extends ChangeNotifier {
   MotionLibraryController({
     MotionLibraryGateway? gateway,
     Future<Directory> Function()? supportDirectory,
+    this.rootLoader,
     this.insertLog,
   }) : _gateway = gateway ?? const RustMotionLibraryGateway(),
        _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
 
   final MotionLibraryGateway _gateway;
   final Future<Directory> Function() _supportDirectory;
+  final Future<String> Function()? rootLoader;
 
   /// Records clips this controller puts on the timeline, for the panel's
   /// "on timeline" row. Optional so tests and other surfaces can omit it.
@@ -377,6 +395,9 @@ class MotionLibraryController extends ChangeNotifier {
   String? _notice;
   Timer? _previewTimer;
   Timer? _textTimer;
+  Timer? _scenePreviewTimer;
+  int _scenePreviewMilliseconds = 0;
+  int _scenePreviewGeneration = 0;
   int _appendSequence = 0;
   bool _disposed = false;
 
@@ -392,6 +413,10 @@ class MotionLibraryController extends ChangeNotifier {
   Uint8List? get assetPreview => _assetPreview;
   String? get draftSceneJson => _draftSceneJson;
   Uint8List? get draftPreview => _draftPreview;
+  int get scenePreviewMilliseconds => _scenePreviewMilliseconds;
+  double get sceneDurationSeconds =>
+      MotionSceneCurves.parse(_draftSceneJson).durationSeconds;
+  MotionSceneCurves get sceneCurves => MotionSceneCurves.parse(_draftSceneJson);
   String get search => _search;
   String? get categoryFilter => _category;
   bool get busy => _busy;
@@ -481,8 +506,13 @@ class MotionLibraryController extends ChangeNotifier {
   Future<void> initialize() async {
     if (_initialized) return;
     try {
-      final support = await _supportDirectory();
-      _root = '${support.path}${Platform.pathSeparator}motion-library';
+      final remoteRoot = rootLoader;
+      if (remoteRoot != null) {
+        _root = await remoteRoot();
+      } else {
+        final support = await _supportDirectory();
+        _root = '${support.path}${Platform.pathSeparator}motion-library';
+      }
       _initialized = true;
       await refresh();
     } catch (error) {
@@ -836,6 +866,8 @@ class MotionLibraryController extends ChangeNotifier {
 
   void clearScene() {
     final before = _snapshot();
+    _scenePreviewTimer?.cancel();
+    _scenePreviewMilliseconds = 0;
     _draftSceneJson = null;
     _draftPreview = null;
     _sceneNodes = const [];
@@ -844,6 +876,61 @@ class MotionLibraryController extends ChangeNotifier {
     _remember(before);
     _notify();
   }
+
+  /// Moves the composition preview to an exact moment so a curve can be judged
+  /// by the frame it produces instead of the first frame alone.
+  void setScenePreviewTime(double seconds) {
+    final upper = (sceneDurationSeconds * 1000).round() - 1;
+    final maxMs = upper < 0 ? 0 : upper;
+    final ms = (seconds * 1000).round().clamp(0, maxMs);
+    if (ms == _scenePreviewMilliseconds) return;
+    _scenePreviewMilliseconds = ms;
+    _notify();
+    _scenePreviewTimer?.cancel();
+    _scenePreviewTimer = Timer(const Duration(milliseconds: 100), () {
+      unawaited(refreshScenePreviewAtTime());
+    });
+  }
+
+  /// Re-renders the draft still at the selected moment without touching the
+  /// scene, history or project revision.
+  Future<void> refreshScenePreviewAtTime() async {
+    final sceneJson = _draftSceneJson;
+    final root = _root;
+    if (sceneJson == null || root.isEmpty || _disposed) return;
+    final generation = ++_scenePreviewGeneration;
+    final milliseconds = _scenePreviewMilliseconds;
+    try {
+      final view = await _gateway.preview(
+        root: root,
+        sceneJson: sceneJson,
+        atMilliseconds: milliseconds,
+      );
+      if (_disposed ||
+          generation != _scenePreviewGeneration ||
+          _draftSceneJson != sceneJson ||
+          milliseconds != _scenePreviewMilliseconds) {
+        return;
+      }
+      if (view.ok && view.png.isNotEmpty) {
+        _draftPreview = view.png;
+        _notify();
+      }
+    } catch (_) {
+      // A preview that could not be drawn leaves the previous still visible;
+      // the scene itself is still valid and the edit is not rolled back.
+    }
+  }
+
+  /// Replaces one animation track, including its keyframes, easing and curve.
+  Future<void> setAnimationCurve(MotionAnimationCurve curve) =>
+      _applyEdit({'op': 'set_animation', ...curve.toJson()});
+
+  /// Replaces the scene camera curve; a null camera clears it.
+  Future<void> setCameraCurve(MotionCameraCurve? camera) => _applyEdit({
+    'op': 'set_camera',
+    if (camera != null) ...camera.toJson() else 'keyframes': const [],
+  });
 
   /// Opens a `.ormotion.json` file from disk into the editable draft.
   ///
@@ -886,6 +973,38 @@ class MotionLibraryController extends ChangeNotifier {
     // that request land instead of returning before the library exists.
     await initialize();
     if (_root.isEmpty) return null;
+    if (kIsWeb) {
+      _busy = true;
+      _error = null;
+      _notice = null;
+      _notify();
+      final before = _snapshot();
+      try {
+        final bundle = await rootBundle.load(starter.assetPath);
+        final sceneJson = utf8.decode(
+          bundle.buffer.asUint8List(bundle.offsetInBytes, bundle.lengthInBytes),
+        );
+        final view = await _gateway.readStarter(
+          root: _root,
+          sceneJson: sceneJson,
+          path: '',
+        );
+        if (_disposed) return null;
+        if (!view.ok) {
+          _error = _refusal(view.code, view.message);
+          return null;
+        }
+        _seedDraft(view, before);
+        _notice = 'Loaded ${starter.name}';
+        return view;
+      } catch (error) {
+        _error = 'The starter scene could not be opened: $error';
+        return null;
+      } finally {
+        _busy = false;
+        _notify();
+      }
+    }
     final String path;
     try {
       path = await installMotionStarter(starter, _root);
@@ -941,6 +1060,8 @@ class MotionLibraryController extends ChangeNotifier {
       projectErrorMessage(ProjectGatewayException(code, message));
 
   void _seedDraft(MotionSceneView view, _SceneSnapshot before) {
+    _scenePreviewTimer?.cancel();
+    _scenePreviewMilliseconds = 0;
     _draftSceneJson = view.sceneJson;
     _draftPreview = view.previewPng.isEmpty ? null : view.previewPng;
     _sceneNodes = view.nodes;
@@ -1293,6 +1414,9 @@ class MotionLibraryController extends ChangeNotifier {
         ),
       );
     _notify();
+    if (_scenePreviewMilliseconds > 0) {
+      unawaited(refreshScenePreviewAtTime());
+    }
   }
 
   /// Undoes the last change to the composition draft.
@@ -1472,6 +1596,7 @@ class MotionLibraryController extends ChangeNotifier {
     _error = null;
     _notify();
     MotionSceneView? last;
+    var changed = false;
     try {
       var current = sceneJson;
       for (final edit in edits) {
@@ -1496,12 +1621,16 @@ class MotionLibraryController extends ChangeNotifier {
             ..addAll(selectNodeIds);
         }
         _remember(before);
+        changed = true;
       }
     } catch (error) {
       _error = 'The edit could not be applied: $error';
     } finally {
       _busy = false;
       _notify();
+      if (changed && _scenePreviewMilliseconds > 0) {
+        unawaited(refreshScenePreviewAtTime());
+      }
     }
   }
 
@@ -1710,6 +1839,7 @@ class MotionLibraryController extends ChangeNotifier {
     _disposed = true;
     _previewTimer?.cancel();
     _textTimer?.cancel();
+    _scenePreviewTimer?.cancel();
     super.dispose();
   }
 }

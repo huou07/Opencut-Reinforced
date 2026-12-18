@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io' show InternetAddressType, NetworkInterface;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -65,6 +67,7 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
   ProjectWebSurfaceState _state = const ProjectWebSurfaceState.stopped();
   bool _busy = false;
   String? _failure;
+  List<({String label, String address})> _addresses = const [];
 
   @override
   void initState() {
@@ -102,6 +105,7 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
         _port.text = '${state.port}';
         _failure = null;
       });
+      if (state.running) unawaited(_loadInterfaceAddresses());
     } on ProjectGatewayException catch (error) {
       // The code names the cause; the sentence table says it in words a person
       // can act on. Printing `error.message` puts the engine's own fragment on
@@ -132,6 +136,11 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
         _port.text = '${state.port}';
       });
       widget.onPreferenceChanged?.call(start: state.running, port: state.port);
+      if (state.running) {
+        unawaited(_loadInterfaceAddresses());
+      } else {
+        setState(() => _addresses = const []);
+      }
     } on ProjectGatewayException catch (error) {
       // A refused bind names the code, so "the port is taken" is distinguishable
       // from "this build has no surface at all".
@@ -154,9 +163,66 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
   Future<void> _copyAddress() async {
     final address = _state.address;
     if (address == null) return;
-    await Clipboard.setData(ClipboardData(text: 'http://$address/'));
-    if (mounted) {
-      OrSnackBar.show(context, 'Copied http://$address/');
+    await _copyText('http://$address/');
+  }
+
+  Future<void> _copyText(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) OrSnackBar.show(context, 'Copied $text');
+  }
+
+  /// Lists the host's other interfaces beside the outbound address the core
+  /// chose. A phone on WireGuard reaches `10.8.0.1:8737` while the kernel's
+  /// default route reports the LAN address; naming both removes the `ip addr`
+  /// step between turning the surface on and opening it on the phone.
+  Future<void> _loadInterfaceAddresses() async {
+    if (kIsWeb) return;
+    final state = _state;
+    if (!state.running) return;
+    final port = state.port;
+    final primaryParts = state.address?.split(':') ?? const <String>[];
+    final primary = primaryParts.isEmpty ? null : primaryParts.first;
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+        includeLinkLocal: false,
+      );
+      int priority(String name) {
+        if (name.startsWith('wg') ||
+            name.startsWith('tun') ||
+            name.startsWith('utun') ||
+            name.startsWith('tailscale')) {
+          return 0;
+        }
+        if (name.startsWith('en') ||
+            name.startsWith('wl') ||
+            name.startsWith('eth')) {
+          return 1;
+        }
+        return 9;
+      }
+
+      final rows = <({String label, String address})>[];
+      for (final interface in interfaces) {
+        if (priority(interface.name) >= 9) continue;
+        for (final address in interface.addresses) {
+          if (address.address == primary) continue;
+          rows.add((
+            label: interface.name,
+            address: '${address.address}:$port',
+          ));
+        }
+      }
+      rows.sort((a, b) {
+        final byPriority = priority(a.label).compareTo(priority(b.label));
+        if (byPriority != 0) return byPriority;
+        return a.label.compareTo(b.label);
+      });
+      if (!mounted) return;
+      setState(() => _addresses = rows);
+    } catch (_) {
+      if (mounted) setState(() => _addresses = const []);
     }
   }
 
@@ -257,6 +323,37 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
               onPressed: () => unawaited(_copyAddress()),
               icon: const Icon(Icons.copy_all_outlined, size: 16),
               label: const Text('Copy address'),
+            ),
+          ],
+          if (_addresses.isNotEmpty) ...[
+            const SizedBox(height: OrSpacing.x2),
+            const Text(
+              'Also reachable on',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+            const SizedBox(height: OrSpacing.x1),
+            Wrap(
+              key: const ValueKey('settings-web-surface-alt-addresses'),
+              spacing: OrSpacing.x1,
+              runSpacing: OrSpacing.x1,
+              children: [
+                for (final entry in _addresses)
+                  OutlinedButton.icon(
+                    key: ValueKey(
+                      'settings-web-surface-alt-${entry.label}-${entry.address}',
+                    ),
+                    onPressed: () =>
+                        unawaited(_copyText('http://${entry.address}/')),
+                    icon: const Icon(Icons.lan_outlined, size: 14),
+                    label: Text(
+                      '${entry.label} · ${entry.address}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
             ),
           ],
           if (_failure != null) ...[

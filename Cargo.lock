@@ -1931,6 +1931,7 @@ dependencies = [
 name = "or_app_bridge"
 version = "0.1.32"
 dependencies = [
+ "base64",
  "flutter_rust_bridge",
  "jni",
  "ndk-context",
@@ -1947,6 +1948,7 @@ dependencies = [
  "or_track",
  "or_web",
  "png 0.17.16",
+ "serde",
  "serde_json",
  "sha2",
  "uuid",

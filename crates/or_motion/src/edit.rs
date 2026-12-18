@@ -18,9 +18,10 @@
 use crate::{
     MAX_MOTION_CORNER_RADIUS, MAX_MOTION_KEYFRAMES, MAX_MOTION_LETTER_SPACING,
     MAX_MOTION_LINE_HEIGHT, MAX_MOTION_NODES, MAX_MOTION_TEXT_BYTES, MIN_MOTION_LETTER_SPACING,
-    MIN_MOTION_LINE_HEIGHT, MotionAnimation, MotionColor, MotionEasing, MotionFontFamily,
-    MotionKeyframe, MotionNode, MotionNodeKind, MotionPath, MotionPoint, MotionProperty,
-    MotionScene, MotionSize, MotionTextAlignment, MotionTextWeight, validate_scene,
+    MIN_MOTION_LINE_HEIGHT, MotionAnimation, MotionCamera, MotionCameraKeyframe, MotionColor,
+    MotionEasing, MotionFontFamily, MotionKeyframe, MotionNode, MotionNodeKind, MotionPath,
+    MotionPoint, MotionProperty, MotionScene, MotionSize, MotionTextAlignment, MotionTextWeight,
+    validate_scene,
 };
 use or_core::RationalTime;
 use serde::{Deserialize, Serialize};
@@ -157,6 +158,30 @@ pub enum MotionSceneEdit {
         keyframes: Vec<MotionKeyframe>,
         #[serde(default)]
         easing: MotionEasing,
+    },
+    /// Replaces one node's animation track, including its curve.
+    ///
+    /// An empty keyframe list removes the track, so a curve editor can clear a
+    /// property without inventing a second delete operation. The whole track is
+    /// sent at once because a curve edit is one undo step.
+    SetAnimation {
+        node_id: String,
+        property: MotionProperty,
+        keyframes: Vec<MotionKeyframe>,
+        #[serde(default)]
+        easing: MotionEasing,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        easing_curve: Option<[f64; 4]>,
+    },
+    /// Replaces the scene camera's keyframes and easing curve. An empty keyframe
+    /// list removes the camera so the scene returns to the identity camera.
+    SetCamera {
+        #[serde(default)]
+        keyframes: Vec<MotionCameraKeyframe>,
+        #[serde(default)]
+        easing: MotionEasing,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        easing_curve: Option<[f64; 4]>,
     },
 }
 
@@ -729,6 +754,54 @@ pub fn apply_scene_edit(
                 easing_curve: None,
             });
         }
+        MotionSceneEdit::SetAnimation {
+            node_id,
+            property,
+            keyframes,
+            easing,
+            easing_curve,
+        } => {
+            if keyframes.len() > MAX_MOTION_KEYFRAMES {
+                return Err(MotionSceneEditError::InvalidValue(format!(
+                    "a motion track may hold at most {MAX_MOTION_KEYFRAMES} keyframes"
+                )));
+            }
+            if find_node_mut(&mut next.nodes, node_id).is_none() {
+                return Err(MotionSceneEditError::UnknownNode(node_id.clone()));
+            }
+            next.animations.retain(|animation| {
+                !(animation.node_id == *node_id && animation.property == *property)
+            });
+            if !keyframes.is_empty() {
+                next.animations.push(MotionAnimation {
+                    node_id: node_id.clone(),
+                    property: *property,
+                    keyframes: keyframes.clone(),
+                    easing: *easing,
+                    easing_curve: *easing_curve,
+                });
+            }
+        }
+        MotionSceneEdit::SetCamera {
+            keyframes,
+            easing,
+            easing_curve,
+        } => {
+            if keyframes.len() > MAX_MOTION_KEYFRAMES {
+                return Err(MotionSceneEditError::InvalidValue(format!(
+                    "a camera may hold at most {MAX_MOTION_KEYFRAMES} keyframes"
+                )));
+            }
+            if keyframes.is_empty() {
+                next.camera = None;
+            } else {
+                next.camera = Some(MotionCamera {
+                    keyframes: keyframes.clone(),
+                    easing: *easing,
+                    easing_curve: *easing_curve,
+                });
+            }
+        }
     }
     if !validate_scene(&next).ok {
         return Err(MotionSceneEditError::InvalidScene);
@@ -1023,8 +1096,8 @@ fn next_text_node_id(nodes: &[MotionNode]) -> String {
 mod tests {
     use super::*;
     use crate::{
-        MOTION_SCENE_FORMAT, MOTION_SCENE_SCHEMA_VERSION, MotionAnimation, MotionEasing,
-        MotionFillRule, MotionKeyframe, MotionPath, MotionPathSegment,
+        MOTION_SCENE_FORMAT, MOTION_SCENE_SCHEMA_VERSION, MotionAnimation, MotionCameraKeyframe,
+        MotionEasing, MotionFillRule, MotionKeyframe, MotionPath, MotionPathSegment,
     };
 
     fn white() -> MotionColor {
@@ -1969,5 +2042,151 @@ mod tests {
             easing: None,
             easing_curve: None,
         }]
+    }
+
+    #[test]
+    fn an_animation_curve_is_replaced_sampled_and_cleared() {
+        let curve = [0.2, 0.9, 0.4, 1.0];
+        let edit = MotionSceneEdit::SetAnimation {
+            node_id: "title".to_owned(),
+            property: MotionProperty::Opacity,
+            keyframes: vec![
+                MotionKeyframe {
+                    at: RationalTime::ZERO,
+                    value: 0.0,
+                    easing: None,
+                    easing_curve: None,
+                },
+                MotionKeyframe {
+                    at: RationalTime::new(2, 1).unwrap(),
+                    value: 1.0,
+                    easing: None,
+                    easing_curve: None,
+                },
+            ],
+            easing: MotionEasing::Linear,
+            easing_curve: Some(curve),
+        };
+        let edited = apply_scene_edit(&scene(), &edit).unwrap();
+        assert_eq!(edited.animations.len(), 1);
+        assert_eq!(edited.animations[0].easing_curve, Some(curve));
+        let middle = RationalTime::new(1, 1).unwrap();
+        let sampled = crate::sample_animation(&edited.animations[0], middle).unwrap();
+        let expected = crate::ease_curve(curve, 0.5);
+        assert!((sampled - expected).abs() < 1e-9);
+        assert!(crate::validate_scene(&edited).ok);
+
+        // A preset can replace the same tracking property and keeps one row.
+        let replaced = apply_scene_edit(
+            &edited,
+            &MotionSceneEdit::SetAnimation {
+                node_id: "title".to_owned(),
+                property: MotionProperty::Opacity,
+                keyframes: preset_keyframes(),
+                easing: MotionEasing::EaseOut,
+                easing_curve: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(replaced.animations.len(), 1);
+        assert_eq!(replaced.animations[0].keyframes.len(), 1);
+
+        let cleared = apply_scene_edit(
+            &replaced,
+            &MotionSceneEdit::SetAnimation {
+                node_id: "title".to_owned(),
+                property: MotionProperty::Opacity,
+                keyframes: Vec::new(),
+                easing: MotionEasing::Linear,
+                easing_curve: None,
+            },
+        )
+        .unwrap();
+        assert!(cleared.animations.is_empty());
+
+        let missing = apply_scene_edit(
+            &scene(),
+            &MotionSceneEdit::SetAnimation {
+                node_id: "missing".to_owned(),
+                property: MotionProperty::Opacity,
+                keyframes: preset_keyframes(),
+                easing: MotionEasing::Linear,
+                easing_curve: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(missing.code(), "MOTION_EDIT_UNKNOWN_NODE");
+
+        let broken = apply_scene_edit(
+            &scene(),
+            &MotionSceneEdit::SetAnimation {
+                node_id: "title".to_owned(),
+                property: MotionProperty::Opacity,
+                keyframes: preset_keyframes(),
+                easing: MotionEasing::Linear,
+                easing_curve: Some([1.4, 0.0, 0.58, 1.0]),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(broken.code(), "MOTION_EDIT_INVALID_SCENE");
+    }
+
+    #[test]
+    fn a_camera_curve_is_set_sampled_and_removed() {
+        let edit = MotionSceneEdit::SetCamera {
+            keyframes: vec![
+                MotionCameraKeyframe {
+                    at: RationalTime::ZERO,
+                    pan_x: 0.0,
+                    pan_y: 0.0,
+                    zoom: 1.0,
+                    rotation_degrees: 0.0,
+                },
+                MotionCameraKeyframe {
+                    at: RationalTime::new(2, 1).unwrap(),
+                    pan_x: 100.0,
+                    pan_y: 40.0,
+                    zoom: 2.0,
+                    rotation_degrees: 20.0,
+                },
+            ],
+            easing: MotionEasing::Linear,
+            easing_curve: Some([0.42, 0.0, 0.58, 1.0]),
+        };
+        let edited = apply_scene_edit(&scene(), &edit).unwrap();
+        let camera = edited.camera.clone().unwrap();
+        assert_eq!(camera.keyframes.len(), 2);
+        assert_eq!(camera.easing_curve, Some([0.42, 0.0, 0.58, 1.0]));
+        let middle = RationalTime::new(1, 1).unwrap();
+        let frame = crate::evaluate_scene(&edited, middle).unwrap();
+        assert!(!frame.instructions.is_empty());
+
+        let cleared = apply_scene_edit(
+            &edited,
+            &MotionSceneEdit::SetCamera {
+                keyframes: Vec::new(),
+                easing: MotionEasing::Linear,
+                easing_curve: None,
+            },
+        )
+        .unwrap();
+        assert!(cleared.camera.is_none());
+
+        let invalid = apply_scene_edit(
+            &scene(),
+            &MotionSceneEdit::SetCamera {
+                keyframes: vec![MotionCameraKeyframe {
+                    at: RationalTime::ZERO,
+                    pan_x: 0.0,
+                    pan_y: 0.0,
+                    zoom: 9.0,
+                    rotation_degrees: 0.0,
+                }],
+                easing: MotionEasing::Linear,
+                easing_curve: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(invalid.code(), "MOTION_EDIT_INVALID_SCENE");
     }
 }

@@ -52,6 +52,7 @@ class SettingsScreen extends StatefulWidget {
     this.onManageSpeechModels,
     this.assistant,
     this.pickCompanionInput,
+    this.onImportCompanionOutput,
     this.projectGateway,
     this.session,
   });
@@ -97,6 +98,12 @@ class SettingsScreen extends StatefulWidget {
   /// offering a button that could never finish.
   final Future<String?> Function(String label, List<String> extensions)?
   pickCompanionInput;
+
+  /// Imports a companion job's finished output and places it on the timeline.
+  ///
+  /// Null when no project is open: a render still runs and its path is shown, but
+  /// there is nothing to add it to.
+  final Future<void> Function(String path)? onImportCompanionOutput;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -356,6 +363,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       tool.jobInputLabel ?? 'input',
                       tool.jobInputExtensions,
                     ),
+              onJobOutput: widget.onImportCompanionOutput,
             ),
             const SizedBox(height: OrSpacing.x3),
             const RuntimeSetupPanel(),

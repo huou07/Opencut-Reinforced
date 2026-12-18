@@ -14,8 +14,6 @@
 /// the sentences, not the panel's busy flag or the screen's drag data.
 library;
 
-import 'dart:io';
-
 /// Said when a motion clip is asked for with no project open, because the
 /// rendered file needs somewhere to go.
 const String motionNeedsProject = 'Open a project before adding a motion clip.';
@@ -36,8 +34,9 @@ const String motionClipNotInserted = 'The rendered clip could not be inserted.';
 String? motionOutputPath(String? directory, String label) {
   if (directory == null || directory.isEmpty) return null;
   final safe = label.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-');
-  return '$directory${Platform.pathSeparator}motion-$safe-'
-      '${DateTime.now().millisecondsSinceEpoch}.mkv';
+  final separator = directory.contains('\\') ? '\\' : '/';
+  return '$directory$separator'
+      'motion-$safe-${DateTime.now().millisecondsSinceEpoch}.mkv';
 }
 
 /// The sentence for a placed-or-refused motion clip.

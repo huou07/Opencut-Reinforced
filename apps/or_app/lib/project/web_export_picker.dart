@@ -205,7 +205,21 @@ class WebExportPicker implements ProjectFilePicker {
   Future<String?> openCompanionInput({
     required String label,
     required List<String> extensions,
-  }) async => _unsupported('pick $label on the host');
+  }) async {
+    // A browser cannot open the host's file dialog, but the companion job runs
+    // beside the project on the host. Asking for the full host path is the same
+    // door the caption and OTIO pickers use, and a 3D or motion source file is
+    // already a file on that machine.
+    final hints = extensions.isEmpty
+        ? ''
+        : ' (${extensions.map((extension) => '.$extension').join(', ')})';
+    final value = web.window.prompt(
+      'Choose the $label file on the host — enter its full path$hints:',
+      '',
+    );
+    final path = value?.trim() ?? '';
+    return path.isEmpty ? null : path;
+  }
 
   @override
   Future<void> cleanupCaptionFile(String path) async {}
@@ -245,11 +259,6 @@ class WebExportPicker implements ProjectFilePicker {
   @override
   Future<void> discardCaptionPath(String path) async {}
 }
-
-/// A refusal, not an empty answer: the caller must learn that the capability is
-/// absent rather than believe the person cancelled a picker.
-Future<T> _unsupported<T>(String action) =>
-    Future<T>.error(UnsupportedError('a browser cannot $action'));
 
 /// The factory the picker seam calls when the app runs in a browser.
 ProjectFilePicker createWebExportPicker() => WebExportPicker();

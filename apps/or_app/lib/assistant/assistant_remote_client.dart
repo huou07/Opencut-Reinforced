@@ -5,6 +5,7 @@ import '../project/project_gateway.dart';
 import '../project/remote_project_gateway.dart';
 import 'acp_client.dart';
 import 'acp_json.dart';
+import 'assistant_models.dart';
 
 /// One ACP conversation, driven by the host process that owns the harness.
 ///
@@ -21,8 +22,11 @@ class RemoteAssistantClient implements AssistantClient {
   });
 
   final RemoteProjectTransport transport;
-  final void Function(Map<String, Object?> update)? onUpdate;
-  final Future<String?> Function(Map<String, Object?> request)?
+  final void Function(String? sessionId, Map<String, Object?> update)? onUpdate;
+  final Future<String?> Function(
+    String? sessionId,
+    Map<String, Object?> request,
+  )?
   onPermissionRequest;
   final void Function(int exitCode, String stderrTail)? onExit;
 
@@ -37,7 +41,14 @@ class RemoteAssistantClient implements AssistantClient {
 
   String _label = '';
   String _workspace = '';
-  int _after = 0;
+  String _harnessPath = '';
+  String _overlayProfile = '';
+  String _provider = '';
+  String _model = '';
+  String? _requestedKind;
+  String? _requestedPath;
+  bool _started = false;
+  final Map<String, int> _afterBySession = {};
   Timer? _pollTimer;
   bool _polling = false;
   bool _disposed = false;
@@ -49,7 +60,38 @@ class RemoteAssistantClient implements AssistantClient {
   String get workspace => _workspace;
 
   @override
-  bool get isRunning => sessionId != null && !_disposed;
+  bool get isRunning => _started && sessionId != null && !_disposed;
+
+  /// The harness binary the host launched, once it has answered.
+  String get harnessPath => _harnessPath;
+
+  @override
+  String get remoteHarnessPath => _harnessPath;
+
+  /// The DSH profile whose provider was copied into the session, when any.
+  String get overlayProfile => _overlayProfile;
+
+  @override
+  String get remoteOverlayProfile => _overlayProfile;
+
+  /// The provider and model the host reports for this session.
+  String get provider => _provider;
+  String get model => _model;
+
+  @override
+  void configureRemoteHarness({String? kind, String? path}) {
+    _requestedKind = kind;
+    _requestedPath = path;
+  }
+
+  @override
+  Future<Map<String, Object?>> remoteStatus() async {
+    try {
+      return await transport.get('/api/assistant/status');
+    } on ProjectGatewayException catch (error) {
+      throw AcpException(projectErrorMessage(error), error.code);
+    }
+  }
 
   @override
   Future<void> start({
@@ -61,26 +103,116 @@ class RemoteAssistantClient implements AssistantClient {
   }) async {
     final Map<String, Object?> answer;
     try {
-      answer = await transport.post('/api/assistant/connect', const {});
+      answer = await transport.post('/api/assistant/connect', {
+        if (_requestedKind != null && _requestedKind!.isNotEmpty)
+          'harness': _requestedKind,
+        if (_requestedPath != null && _requestedPath!.isNotEmpty)
+          'harness_path': _requestedPath,
+      });
     } on ProjectGatewayException catch (error) {
       throw AcpException(projectErrorMessage(error), error.code);
     }
-    _adoptSession(answer);
+    _started = true;
+    _adoptSession(answer, resetCursor: false);
     _startPolling();
   }
 
-  void _adoptSession(Map<String, Object?> answer) {
-    sessionId = answer['session_id'] as String?;
-    configOptions = asObjectMapList(answer['config_options']);
-    agentInfo = asObjectMap(answer['agent_info']);
-    _label = (answer['harness_label'] as String?) ?? '';
-    _workspace = (answer['workspace'] as String?) ?? '';
-    _after = (answer['event_sequence'] as int?) ?? _after;
-    if (sessionId == null || sessionId!.isEmpty) {
+  void _adoptSession(Map<String, Object?> answer, {bool resetCursor = true}) {
+    final nextId = answer['session_id'] as String?;
+    if (nextId == null || nextId.isEmpty) {
       throw const AcpException(
         'The host created no assistant session.',
         'ACP_SESSION_MISSING',
       );
+    }
+    sessionId = nextId;
+    configOptions = asObjectMapList(answer['config_options']);
+    agentInfo = asObjectMap(answer['agent_info']);
+    _label = (answer['harness_label'] as String?) ?? _label;
+    _workspace = (answer['workspace'] as String?) ?? _workspace;
+    _harnessPath = (answer['harness_path'] as String?) ?? _harnessPath;
+    _overlayProfile = (answer['overlay_profile'] as String?) ?? _overlayProfile;
+    _provider = (answer['provider'] as String?) ?? _provider;
+    _model = (answer['model'] as String?) ?? _model;
+    final sequence = (answer['event_sequence'] as int?) ?? 0;
+    if (resetCursor || !_afterBySession.containsKey(nextId)) {
+      _afterBySession[nextId] = sequence;
+    }
+  }
+
+  @override
+  Future<List<AssistantSessionSummary>> listSessions() async {
+    try {
+      final answer = await transport.get('/api/assistant/sessions');
+      final raw = answer['sessions'];
+      if (raw is! List) return const [];
+      return [
+        for (final item in raw)
+          if (item is Map) AssistantSessionSummary.fromJson(asObjectMap(item)),
+      ];
+    } on ProjectGatewayException catch (error) {
+      throw AcpException(projectErrorMessage(error), error.code);
+    }
+  }
+
+  @override
+  Future<void> selectSession(String id) async {
+    final Map<String, Object?> answer;
+    try {
+      answer = await transport.post('/api/assistant/sessions/select', {
+        'session_id': id,
+      });
+    } on ProjectGatewayException catch (error) {
+      throw AcpException(projectErrorMessage(error), error.code);
+    }
+    _adoptSession(answer, resetCursor: false);
+    unawaited(_poll());
+  }
+
+  @override
+  Future<void> renameSession(String id, String name) async {
+    try {
+      await transport.post('/api/assistant/sessions/rename', {
+        'session_id': id,
+        'name': name,
+      });
+    } on ProjectGatewayException catch (error) {
+      throw AcpException(projectErrorMessage(error), error.code);
+    }
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> sessionHistory(String sessionId) async {
+    final answer = await transport.get(
+      '/api/assistant/events?after=0&session_id=${Uri.encodeQueryComponent(sessionId)}',
+    );
+    final raw = answer['events'];
+    if (raw is! List) return const [];
+    return [
+      for (final event in raw)
+        if (event is Map) Map<String, Object?>.from(event),
+    ];
+  }
+
+  @override
+  Future<void> deleteSession(String id) async {
+    final Map<String, Object?> answer;
+    try {
+      answer = await transport.post('/api/assistant/sessions/delete', {
+        'session_id': id,
+      });
+    } on ProjectGatewayException catch (error) {
+      throw AcpException(projectErrorMessage(error), error.code);
+    }
+    _afterBySession.remove(id);
+    final nextId = answer['session_id'];
+    if (nextId is String && nextId.isNotEmpty) {
+      _adoptSession(answer, resetCursor: false);
+    } else if (sessionId == id || sessionId == null) {
+      sessionId = null;
+      configOptions = const [];
+      _provider = '';
+      _model = '';
     }
   }
 
@@ -95,36 +227,41 @@ class RemoteAssistantClient implements AssistantClient {
     } on ProjectGatewayException catch (error) {
       throw AcpException(projectErrorMessage(error), error.code);
     }
-    sessionId = answer['session_id'] as String?;
-    configOptions = asObjectMapList(answer['config_options']);
-    _after = (answer['event_sequence'] as int?) ?? 0;
-    if (sessionId == null || sessionId!.isEmpty) {
-      throw const AcpException(
-        'The host created no assistant session.',
-        'ACP_SESSION_MISSING',
-      );
-    }
+    _adoptSession(answer, resetCursor: true);
+    unawaited(_poll());
   }
 
   @override
   Future<void> closeSession() async {
+    final closing = sessionId;
     try {
-      await transport.post('/api/assistant/close-session', const {});
+      final answer = await transport.post('/api/assistant/close-session', {
+        if (closing != null && closing.isNotEmpty) 'session_id': closing,
+      });
+      if (closing != null) _afterBySession.remove(closing);
+      final nextId = answer['session_id'];
+      if (nextId is String && nextId.isNotEmpty) {
+        _adoptSession(answer, resetCursor: false);
+      } else {
+        sessionId = null;
+        configOptions = const [];
+      }
     } on ProjectGatewayException {
-      // A session that is already gone is not an error for the caller: the
-      // next session is what the panel asked for.
+      // A session that is already gone is not an error for the caller.
+      if (closing != null) _afterBySession.remove(closing);
+      if (sessionId == closing) sessionId = null;
     }
-    sessionId = null;
-    configOptions = const [];
   }
 
   @override
   Future<void> setConfigOption(String configId, String value) async {
+    final active = sessionId;
     final Map<String, Object?> answer;
     try {
       answer = await transport.post('/api/assistant/config', {
         'config_id': configId,
         'value': value,
+        if (active != null && active.isNotEmpty) 'session_id': active,
       });
     } on ProjectGatewayException catch (error) {
       throw AcpException(projectErrorMessage(error), error.code);
@@ -134,8 +271,12 @@ class RemoteAssistantClient implements AssistantClient {
 
   @override
   Future<void> prompt(String text) async {
+    final active = sessionId;
     try {
-      await transport.post('/api/assistant/prompt', {'text': text});
+      await transport.post('/api/assistant/prompt', {
+        'text': text,
+        if (active != null && active.isNotEmpty) 'session_id': active,
+      });
     } on ProjectGatewayException catch (error) {
       throw AcpException(projectErrorMessage(error), error.code);
     }
@@ -143,10 +284,13 @@ class RemoteAssistantClient implements AssistantClient {
 
   @override
   void cancel() {
+    final active = sessionId;
     unawaited(
-      transport.post('/api/assistant/cancel', const {}).catchError((_) {
-        return <String, Object?>{};
-      }),
+      transport
+          .post('/api/assistant/cancel', {
+            if (active != null && active.isNotEmpty) 'session_id': active,
+          })
+          .then<void>((_) {}, onError: (_) {}),
     );
   }
 
@@ -155,13 +299,14 @@ class RemoteAssistantClient implements AssistantClient {
     if (_disposed) return;
     _disposed = true;
     _pollTimer?.cancel();
-    if (sessionId != null) {
+    if (_started) {
       try {
         await transport.post('/api/assistant/disconnect', const {});
       } on ProjectGatewayException {
         // The host may already be gone, or the page is navigating away.
       }
     }
+    _started = false;
     sessionId = null;
   }
 
@@ -176,28 +321,58 @@ class RemoteAssistantClient implements AssistantClient {
 
   Future<void> _poll() async {
     if (_disposed || _polling) return;
+    final requested = sessionId;
+    if (requested == null || requested.isEmpty) return;
     _polling = true;
     try {
-      final answer = await transport.get('/api/assistant/events?after=$_after');
+      final after = _afterBySession[requested] ?? 0;
+      final answer = await transport.get(
+        '/api/assistant/events?after=$after'
+        '&session_id=${Uri.encodeQueryComponent(requested)}',
+      );
+      final eventSession =
+          answer['session_id'] is String &&
+              (answer['session_id'] as String).isNotEmpty
+          ? answer['session_id'] as String
+          : requested;
+      var cursor = _afterBySession[requested] ?? 0;
       final raw = answer['events'];
       if (raw is List) {
         for (final item in raw) {
           if (item is! Map<String, Object?>) continue;
           final sequence = item['sequence'];
-          if (sequence is int && sequence > _after) _after = sequence;
+          if (sequence is int && sequence > cursor) cursor = sequence;
           switch (item['kind']) {
             case 'update':
               final update = item['update'];
-              if (update is Map<String, Object?>) onUpdate?.call(update);
+              if (update is Map<String, Object?>) {
+                onUpdate?.call(requested, update);
+              }
             case 'permission':
-              unawaited(_answerPermission(item));
+              unawaited(_answerPermission(item, requested));
             case 'exit':
               _pollTimer?.cancel();
-              sessionId = null;
-              configOptions = const [];
+              if (sessionId == requested) {
+                sessionId = null;
+                configOptions = const [];
+              }
               final stderr = (item['stderr'] as String?) ?? '';
               onExit?.call(-1, stderr);
           }
+        }
+      }
+      _afterBySession[requested] = cursor;
+      // A host that died keeps reporting running=false; deliver one exit so the
+      // panel does not sit in "connected" forever.
+      if (answer['running'] == false && eventSession == requested) {
+        final error = answer['error'];
+        if (error is String && error.isNotEmpty && raw is List && raw.isEmpty) {
+          _pollTimer?.cancel();
+          if (sessionId == requested) {
+            sessionId = null;
+            configOptions = const [];
+          }
+          onExit?.call(-1, error);
         }
       }
     } catch (_) {
@@ -209,13 +384,16 @@ class RemoteAssistantClient implements AssistantClient {
     }
   }
 
-  Future<void> _answerPermission(Map<String, Object?> event) async {
+  Future<void> _answerPermission(
+    Map<String, Object?> event,
+    String session,
+  ) async {
     final request = event['request'];
     final requestId = event['request_id'];
     if (request is! Map<String, Object?> || requestId == null) return;
     String? optionId;
     try {
-      optionId = await onPermissionRequest?.call(request);
+      optionId = await onPermissionRequest?.call(session, request);
     } catch (_) {
       optionId = null;
     }
@@ -223,6 +401,7 @@ class RemoteAssistantClient implements AssistantClient {
       await transport.post('/api/assistant/permission', {
         'request_id': requestId,
         'option_id': optionId,
+        'session_id': session,
       });
     } on ProjectGatewayException {
       // The session may have ended while the person was answering.

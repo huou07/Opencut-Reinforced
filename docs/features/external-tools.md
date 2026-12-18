@@ -1,6 +1,6 @@
 # External Tools and Companion Programs
 
-Last reviewed: 2026-12-05
+Last reviewed: 2026-12-17
 
 Scope: how OR detects, explains, launches and records the external programs a
 project can use, and what a result has to satisfy before it counts as part of a
@@ -278,12 +278,28 @@ deferred rather than done.
 
 - The provenance record for a rendered result and its "update from source"
   action are not implemented yet.
-- Lottie/dotLottie and glTF have no importer; both need a renderer before their
-  output can enter a timeline, and that decision is recorded in
-  [technology-review.md](../reference/technology-review.md).
-- The glTF renderer has no job: it writes an image sequence, and the job
-  contract describes one output file. A job that declares an output folder is
-  what would close it.
+- Lottie/dotLottie still has no importer of its own; its companion job renders
+  it, and a finished companion output is imported automatically when a project
+  is open.
+- A companion job started while no project is open still only reports its output
+  path, because there is no timeline to place it on.
+
+## A finished job reaches the timeline
+
+When a job started from Settings → External tools completes and names an output
+file, the panel calls back into the window once. The window imports that file
+through the ordinary media probe and `media.add`, then places it at the end of
+the first unlocked video track with `timeline.clip.insert`; preview and export
+then see a normal clip. On the Web surface the same flow runs through
+`/api/3d/render` and `/api/3d/status` for the 3D panel, and the editor's **3D**
+tool creates a glTF scene in-app (shape, colour, motion), or takes an existing
+glTF/GLB path, and adds the rendered clip to the timeline.
+
+The glTF renderer now parses `.glb` bytes as well as `.gltf`, uses the requested
+canvas size for its camera and renderer, fits the camera to the model's bounding
+box, and plays the model's own glTF animation clips when present; a model with
+no animation keeps the turntable. The companion job descriptor renders 90 frames
+at 30 fps to a WebM.
 
 ### Setting a tool up from the app
 

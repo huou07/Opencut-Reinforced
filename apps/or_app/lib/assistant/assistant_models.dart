@@ -188,6 +188,84 @@ AssistantEditorContext? assistantContextToPublish({
   return next;
 }
 
+/// One conversation the assistant panel can list, select and manage.
+///
+/// A session is an ACP conversation owned either by the local harness process
+/// or by the host behind the Web surface. The name is OR's own label; the ACP
+/// id is the harness's identity, and neither doubles as the other.
+class AssistantSessionSummary {
+  const AssistantSessionSummary({
+    required this.id,
+    required this.name,
+    this.active = false,
+    this.busy = false,
+    this.status = 'ready',
+    this.model = '',
+    this.provider = '',
+    this.createdAt = 0,
+    this.updatedAt = 0,
+    this.messageCount = 0,
+  });
+
+  factory AssistantSessionSummary.fromJson(Map<String, Object?> json) {
+    final id = json['session_id'];
+    final name = json['name'];
+    final busy = json['busy'] == true;
+    final status = json['status'];
+    return AssistantSessionSummary(
+      id: id is String ? id : '',
+      name: name is String && name.isNotEmpty
+          ? name
+          : (id is String && id.isNotEmpty ? 'Session' : ''),
+      active: json['active'] == true,
+      busy: busy || status == 'working',
+      status: status is String && status.isNotEmpty
+          ? status
+          : (busy ? 'working' : 'ready'),
+      model: (json['model'] as String?) ?? '',
+      provider: (json['provider'] as String?) ?? '',
+      createdAt: (json['created_at'] as num?)?.toInt() ?? 0,
+      updatedAt: (json['updated_at'] as num?)?.toInt() ?? 0,
+      messageCount: (json['message_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final String id;
+  final String name;
+  final bool active;
+  final bool busy;
+  final String status;
+  final String model;
+  final String provider;
+  final int createdAt;
+  final int updatedAt;
+  final int messageCount;
+
+  bool get isWorking => busy || status == 'working';
+
+  AssistantSessionSummary copyWith({
+    String? name,
+    bool? active,
+    bool? busy,
+    String? status,
+    String? model,
+    String? provider,
+    int? updatedAt,
+    int? messageCount,
+  }) => AssistantSessionSummary(
+    id: id,
+    name: name ?? this.name,
+    active: active ?? this.active,
+    busy: busy ?? this.busy,
+    status: status ?? this.status,
+    model: model ?? this.model,
+    provider: provider ?? this.provider,
+    createdAt: createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    messageCount: messageCount ?? this.messageCount,
+  );
+}
+
 /// Connection state shown in the panel header and empty states.
 enum AssistantConnectionState { idle, connecting, ready, error, stopped }
 

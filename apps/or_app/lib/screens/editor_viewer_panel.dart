@@ -15,6 +15,7 @@ import 'editor_frame_rate.dart';
 import 'editor_labels.dart';
 import 'editor_panel_header.dart';
 import 'editor_rational_time.dart';
+import 'preview_audio_sink.dart';
 import 'viewer_caption_overlay.dart';
 import 'viewer_corner_pin_overlay.dart';
 import 'viewer_mask_overlay.dart';
@@ -179,6 +180,10 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   Timer? _timer;
   int? _textureId;
 
+  /// Plays the programme sound beside the picture where the host does not
+  /// (a browser page). A desktop build gets a no-op sink.
+  final PreviewAudioSink _previewAudio = createPreviewAudioSink();
+
   /// The last still this panel drew, and the position it belongs to.
   ///
   /// A browser cannot read the window's texture, so the surface's own frame route is
@@ -320,6 +325,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   @override
   void dispose() {
     _stillRetry?.cancel();
+    _previewAudio.dispose();
     _previewNotifier.dispose();
     _speedNotifier.dispose();
     _zoomNotifier.dispose();
@@ -409,6 +415,11 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       _error = previewErrorMessage(state.errorCode, state.errorMessage);
     });
     _previewNotifier.value = state;
+    _previewAudio.sync(
+      playing: state.playing,
+      positionSeconds: state.position.secondsForDisplay,
+      contentEndSeconds: state.contentEnd?.secondsForDisplay ?? double.infinity,
+    );
     widget.onStateChanged(state);
     if (_textureId != null &&
         (previous == null || state.frameSequence > previous.frameSequence)) {

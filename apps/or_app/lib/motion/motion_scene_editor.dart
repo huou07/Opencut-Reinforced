@@ -10,6 +10,7 @@ import '../screens/media_decode.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import 'motion_curve_editor.dart';
 import 'motion_library_controller.dart';
 
 /// The palette the motion surfaces offer. A closed list rather than a picker so a
@@ -1815,6 +1816,8 @@ class _MotionSceneEditorDialogState extends State<_MotionSceneEditorDialog> {
                                 ),
                               ],
                             ),
+                            const SizedBox(height: OrSpacing.x3),
+                            MotionCurveEditor(controller: controller),
                           ],
                         );
                         final properties = Column(
@@ -1855,7 +1858,9 @@ class _MotionSceneEditorDialogState extends State<_MotionSceneEditorDialog> {
                         return Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(child: canvas),
+                            Expanded(
+                              child: SingleChildScrollView(child: canvas),
+                            ),
                             const SizedBox(width: OrSpacing.x3),
                             SizedBox(
                               width: 260,

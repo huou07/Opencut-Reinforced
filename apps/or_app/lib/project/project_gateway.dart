@@ -4277,6 +4277,27 @@ class ProjectRecoveryActionResult {
   final String message;
 }
 
+/// One host project a browser can open without typing a path.
+class HostRecentProject {
+  const HostRecentProject({
+    required this.path,
+    required this.name,
+    this.open = false,
+  });
+
+  final String path;
+  final String name;
+  final bool open;
+}
+
+/// A gateway that can ask its host which projects are open or recent.
+abstract interface class HostRecentProjects {
+  Future<List<HostRecentProject>> recentHostProjects();
+
+  /// The path the host proposes for a new project with this file name.
+  Future<String> suggestedProjectPath(String name);
+}
+
 class ProjectGatewayException implements Exception {
   const ProjectGatewayException(this.code, this.message);
 

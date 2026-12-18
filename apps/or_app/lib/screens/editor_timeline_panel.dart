@@ -2999,8 +2999,12 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
 /// move control's footprint, because squeezing the count is worse than giving the
 /// timeline 32 fewer pixels; the compact width fits the same controls at compact
 /// density and is guarded at 320x440 and 320x480.
-double _timelineTrackHeaderWidthFor(double availableWidth) =>
-    OrBreakpoints.isCompact(availableWidth) ? 272 : 368;
+double _timelineTrackHeaderWidthFor(double availableWidth) {
+  if (availableWidth < _timelineNarrowHeaderBreakpoint) return 136;
+  return OrBreakpoints.isCompact(availableWidth) ? 272 : 368;
+}
+
+const double _timelineNarrowHeaderBreakpoint = 480;
 
 // A track header is a FIXED 272 px on a compact width and 368 otherwise, and it
 // is NOT narrowed to give the lane room. Narrowing it was tried on 2026-12-09 to
@@ -3480,6 +3484,17 @@ class _TimelineMarkerRulerState extends State<_TimelineMarkerRuler> {
   }
 }
 
+enum _TrackHeaderAction {
+  lock,
+  solo,
+  mix,
+  moveUp,
+  moveDown,
+  muteSound,
+  effects,
+  remove,
+}
+
 class _TimelineTrackHeader extends StatelessWidget {
   const _TimelineTrackHeader({
     required this.track,
@@ -3555,6 +3570,9 @@ class _TimelineTrackHeader extends StatelessWidget {
       unawaited(handler(currentProject, track, state));
     }
 
+    final narrow =
+        MediaQuery.sizeOf(context).width < _timelineNarrowHeaderBreakpoint;
+
     return Semantics(
       container: true,
       label:
@@ -3608,236 +3626,415 @@ class _TimelineTrackHeader extends StatelessWidget {
                 ),
               ),
             ),
-            IconButton(
-              key: ValueKey('timeline-track-enabled-${track.trackId}'),
-              tooltip: visual
-                  ? (track.state.visible ? 'Hide track' : 'Show track')
-                  : (track.state.muted ? 'Unmute track' : 'Mute track'),
-              onPressed: busy || project == null || onSetState == null
-                  ? null
-                  : () => submit(
-                      visual
-                          ? track.state.copyWith(visible: !track.state.visible)
-                          : track.state.copyWith(muted: !track.state.muted),
-                    ),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-              visualDensity: VisualDensity.standard,
-              icon: Icon(
-                visual
-                    ? (track.state.visible
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined)
-                    : (track.state.muted
-                          ? Icons.volume_off_outlined
-                          : Icons.volume_up_outlined),
-                size: 15,
+            if (narrow) ...[
+              IconButton(
+                key: ValueKey('timeline-track-enabled-${track.trackId}'),
+                tooltip: visual
+                    ? (track.state.visible ? 'Hide track' : 'Show track')
+                    : (track.state.muted ? 'Unmute track' : 'Mute track'),
+                onPressed: busy || project == null || onSetState == null
+                    ? null
+                    : () => submit(
+                        visual
+                            ? track.state.copyWith(
+                                visible: !track.state.visible,
+                              )
+                            : track.state.copyWith(muted: !track.state.muted),
+                      ),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 40,
+                  height: 40,
+                ),
+                visualDensity: VisualDensity.standard,
+                icon: Icon(
+                  visual
+                      ? (track.state.visible
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined)
+                      : (track.state.muted
+                            ? Icons.volume_off_outlined
+                            : Icons.volume_up_outlined),
+                  size: 15,
+                ),
               ),
-            ),
-            // One control carrying both moves: two more icon buttons overflowed
-            // the 272 px compact header, which the compact guards caught.
-            // A tooltip on a custom child does not reach the semantics tree, so the
-            // control announces which track it moves.
-            Semantics(
-              // Its own node: the header is a semantics container, so without this
-              // the control's label merges into the track's and nothing can address
-              // the menu (a screen reader reads one long track node).
-              container: true,
-              label: 'Move track $label',
-              button: true,
-              child: PopupMenuButton<int>(
-                key: ValueKey('timeline-track-move-${track.trackId}'),
-                // The tooltip names the track, so the control is unambiguous to a
-                // screen reader and to scripts/or_ui.py without a generated id.
-                tooltip: 'Move track $label',
-                // The menu carries the mute as well as the moves, so it must be
-                // reachable on a one-track project: gating the whole menu on
-                // `trackCount > 1` made the mute a control no one could press.
-                enabled:
-                    !busy &&
-                    project != null &&
-                    ((onMove != null && trackCount > 1) ||
-                        track.kind == ProjectTimelineTrackKind.video ||
-                        track.state.effects.isNotEmpty),
+              PopupMenuButton<_TrackHeaderAction>(
+                key: ValueKey('timeline-track-more-${track.trackId}'),
+                tooltip: 'Track actions $label',
+                padding: EdgeInsets.zero,
+                enabled: project != null,
+                onSelected: (action) {
+                  switch (action) {
+                    case _TrackHeaderAction.lock:
+                      submit(track.state.copyWith(locked: !track.state.locked));
+                      break;
+                    case _TrackHeaderAction.solo:
+                      submit(track.state.copyWith(solo: !track.state.solo));
+                      break;
+                    case _TrackHeaderAction.mix:
+                      if (onSetState != null &&
+                          onCreateBus != null &&
+                          onSetBusRoom != null &&
+                          onSetBusState != null) {
+                        unawaited(
+                          showTrackMixDialog(
+                            context: context,
+                            project: project!,
+                            track: track,
+                            label: label,
+                            buses: buses,
+                            onCreateBus: onCreateBus,
+                            onSetBusRoom: onSetBusRoom,
+                            onSetBusState: onSetBusState,
+                            onSetState: onSetState,
+                          ),
+                        );
+                      }
+                      break;
+                    case _TrackHeaderAction.moveUp:
+                      if (onMove != null && trackIndex > 0) {
+                        unawaited(onMove!(project!, track, trackIndex - 1));
+                      }
+                      break;
+                    case _TrackHeaderAction.moveDown:
+                      if (onMove != null && trackIndex + 1 < trackCount) {
+                        unawaited(onMove!(project!, track, trackIndex + 1));
+                      }
+                      break;
+                    case _TrackHeaderAction.muteSound:
+                      submit(track.state.copyWith(muted: !track.state.muted));
+                      break;
+                    case _TrackHeaderAction.effects:
+                      if (onSetState != null) {
+                        unawaited(
+                          showTrackEffectsDialog(
+                            context: context,
+                            project: project!,
+                            track: track,
+                            label: label,
+                            onSetState: onSetState,
+                          ),
+                        );
+                      }
+                      break;
+                    case _TrackHeaderAction.remove:
+                      if (removable && onRemove != null) {
+                        unawaited(onRemove!(project!, track));
+                      }
+                      break;
+                  }
+                },
                 itemBuilder: (context) => [
                   PopupMenuItem(
-                    value: trackIndex - 1,
-                    enabled: trackIndex > 0,
+                    value: _TrackHeaderAction.lock,
+                    enabled: !busy && project != null && onSetState != null,
+                    child: Text(
+                      track.state.locked ? 'Unlock track' : 'Lock track',
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: _TrackHeaderAction.solo,
+                    enabled: !busy && project != null && onSetState != null,
+                    child: Text(
+                      track.state.solo ? 'Unsolo track' : 'Solo track',
+                    ),
+                  ),
+                  if (!visual)
+                    PopupMenuItem(
+                      value: _TrackHeaderAction.mix,
+                      enabled: !busy && project != null && onSetState != null,
+                      child: const Text('Mix track…'),
+                    ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: _TrackHeaderAction.moveUp,
+                    enabled: trackIndex > 0 && !busy && onMove != null,
                     child: const Text('Move up'),
                   ),
                   PopupMenuItem(
-                    value: trackIndex + 1,
-                    enabled: trackIndex + 1 < trackCount,
+                    value: _TrackHeaderAction.moveDown,
+                    enabled:
+                        trackIndex + 1 < trackCount && !busy && onMove != null,
                     child: const Text('Move down'),
                   ),
-                  // A video track's own soundtrack is sound like any other, and
-                  // it needs a mute that is not its visibility. The header has no
-                  // room for a sixth control (a 101-clip count already ellipsized
-                  // at 272 px), so the mute lives here, where it costs no width.
                   if (track.kind == ProjectTimelineTrackKind.video) ...[
                     const PopupMenuDivider(),
                     PopupMenuItem(
-                      value: -2,
+                      value: _TrackHeaderAction.muteSound,
+                      enabled: !busy && project != null && onSetState != null,
                       child: Text(
                         track.state.muted ? 'Unmute sound' : 'Mute sound',
                       ),
                     ),
                   ],
-                  // A track's grade, for the same reason the mute is here: the
-                  // header has five controls at 272 px and a sixth ellipsized a
-                  // 101-clip count, which an existing lane caught. A menu item
-                  // costs no width, and the entry says how many effects are on
-                  // so the grade is discoverable without opening it.
-                  ...(() {
-                    if (track.kind != ProjectTimelineTrackKind.video &&
-                        track.kind != ProjectTimelineTrackKind.text &&
-                        track.kind != ProjectTimelineTrackKind.caption) {
-                      return const <PopupMenuEntry<int>>[];
-                    }
-                    final count = track.state.effects.length;
-                    return <PopupMenuEntry<int>>[
-                      const PopupMenuDivider(),
-                      PopupMenuItem(
-                        value: -3,
-                        child: Text(
-                          count == 0
-                              ? 'Track effects…'
-                              : 'Track effects ($count)…',
-                        ),
+                  if (visual) ...[
+                    const PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: _TrackHeaderAction.effects,
+                      enabled: !busy && project != null && onSetState != null,
+                      child: Text(
+                        track.state.effects.isEmpty
+                            ? 'Track effects…'
+                            : 'Track effects (${track.state.effects.length})…',
                       ),
-                    ];
-                  })(),
+                    ),
+                  ],
+                  if (removable) ...[
+                    const PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: _TrackHeaderAction.remove,
+                      child: const Text('Remove track'),
+                    ),
+                  ],
                 ],
-                onSelected: (target) {
-                  if (target == -2) {
-                    submit(track.state.copyWith(muted: !track.state.muted));
-                    return;
-                  }
-                  if (target == -3) {
-                    unawaited(
-                      showTrackEffectsDialog(
-                        context: context,
-                        project: project,
-                        track: track,
-                        label: label,
-                        onSetState: onSetState,
-                      ),
-                    );
-                    return;
-                  }
-                  unawaited(onMove!(project!, track, target));
-                },
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                  child: Icon(Icons.swap_vert, size: 17),
+                child: const SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: Icon(Icons.more_horiz, size: 18),
                 ),
               ),
-            ),
-            IconButton(
-              key: ValueKey('timeline-track-lock-${track.trackId}'),
-              tooltip: track.state.locked ? 'Unlock track' : 'Lock track',
-              onPressed: busy || project == null || onSetState == null
-                  ? null
-                  : () => submit(
-                      track.state.copyWith(locked: !track.state.locked),
-                    ),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-              visualDensity: VisualDensity.standard,
-              icon: Icon(
-                track.state.locked
-                    ? Icons.lock_outline
-                    : Icons.lock_open_outlined,
-                size: 15,
-              ),
-            ),
-            if (!visual)
+            ],
+            if (!narrow) ...[
               IconButton(
-                key: ValueKey('timeline-track-mix-${track.trackId}'),
-                tooltip: 'Mix $label',
+                key: ValueKey('timeline-track-enabled-${track.trackId}'),
+                tooltip: visual
+                    ? (track.state.visible ? 'Hide track' : 'Show track')
+                    : (track.state.muted ? 'Unmute track' : 'Mute track'),
                 onPressed: busy || project == null || onSetState == null
                     ? null
-                    : () => unawaited(
-                        showTrackMixDialog(
+                    : () => submit(
+                        visual
+                            ? track.state.copyWith(
+                                visible: !track.state.visible,
+                              )
+                            : track.state.copyWith(muted: !track.state.muted),
+                      ),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 40,
+                  height: 40,
+                ),
+                visualDensity: VisualDensity.standard,
+                icon: Icon(
+                  visual
+                      ? (track.state.visible
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined)
+                      : (track.state.muted
+                            ? Icons.volume_off_outlined
+                            : Icons.volume_up_outlined),
+                  size: 15,
+                ),
+              ),
+              // One control carrying both moves: two more icon buttons overflowed
+              // the 272 px compact header, which the compact guards caught.
+              // A tooltip on a custom child does not reach the semantics tree, so the
+              // control announces which track it moves.
+              Semantics(
+                // Its own node: the header is a semantics container, so without this
+                // the control's label merges into the track's and nothing can address
+                // the menu (a screen reader reads one long track node).
+                container: true,
+                label: 'Move track $label',
+                button: true,
+                child: PopupMenuButton<int>(
+                  key: ValueKey('timeline-track-move-${track.trackId}'),
+                  // The tooltip names the track, so the control is unambiguous to a
+                  // screen reader and to scripts/or_ui.py without a generated id.
+                  tooltip: 'Move track $label',
+                  // The menu carries the mute as well as the moves, so it must be
+                  // reachable on a one-track project: gating the whole menu on
+                  // `trackCount > 1` made the mute a control no one could press.
+                  enabled:
+                      !busy &&
+                      project != null &&
+                      ((onMove != null && trackCount > 1) ||
+                          track.kind == ProjectTimelineTrackKind.video ||
+                          track.state.effects.isNotEmpty),
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      value: trackIndex - 1,
+                      enabled: trackIndex > 0,
+                      child: const Text('Move up'),
+                    ),
+                    PopupMenuItem(
+                      value: trackIndex + 1,
+                      enabled: trackIndex + 1 < trackCount,
+                      child: const Text('Move down'),
+                    ),
+                    // A video track's own soundtrack is sound like any other, and
+                    // it needs a mute that is not its visibility. The header has no
+                    // room for a sixth control (a 101-clip count already ellipsized
+                    // at 272 px), so the mute lives here, where it costs no width.
+                    if (track.kind == ProjectTimelineTrackKind.video) ...[
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: -2,
+                        child: Text(
+                          track.state.muted ? 'Unmute sound' : 'Mute sound',
+                        ),
+                      ),
+                    ],
+                    // A track's grade, for the same reason the mute is here: the
+                    // header has five controls at 272 px and a sixth ellipsized a
+                    // 101-clip count, which an existing lane caught. A menu item
+                    // costs no width, and the entry says how many effects are on
+                    // so the grade is discoverable without opening it.
+                    ...(() {
+                      if (track.kind != ProjectTimelineTrackKind.video &&
+                          track.kind != ProjectTimelineTrackKind.text &&
+                          track.kind != ProjectTimelineTrackKind.caption) {
+                        return const <PopupMenuEntry<int>>[];
+                      }
+                      final count = track.state.effects.length;
+                      return <PopupMenuEntry<int>>[
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: -3,
+                          child: Text(
+                            count == 0
+                                ? 'Track effects…'
+                                : 'Track effects ($count)…',
+                          ),
+                        ),
+                      ];
+                    })(),
+                  ],
+                  onSelected: (target) {
+                    if (target == -2) {
+                      submit(track.state.copyWith(muted: !track.state.muted));
+                      return;
+                    }
+                    if (target == -3) {
+                      unawaited(
+                        showTrackEffectsDialog(
                           context: context,
                           project: project,
                           track: track,
                           label: label,
-                          buses: buses,
-                          onCreateBus: onCreateBus,
-                          onSetBusRoom: onSetBusRoom,
-                          onSetBusState: onSetBusState,
                           onSetState: onSetState,
                         ),
+                      );
+                      return;
+                    }
+                    unawaited(onMove!(project!, track, target));
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                    child: Icon(Icons.swap_vert, size: 17),
+                  ),
+                ),
+              ),
+              IconButton(
+                key: ValueKey('timeline-track-lock-${track.trackId}'),
+                tooltip: track.state.locked ? 'Unlock track' : 'Lock track',
+                onPressed: busy || project == null || onSetState == null
+                    ? null
+                    : () => submit(
+                        track.state.copyWith(locked: !track.state.locked),
                       ),
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints.tightFor(
-                  width: 32,
-                  height: 40,
-                ),
-                // An IconButton reserves a wider tap target than its box unless
-                // the density says otherwise, and five 48 px targets do not fit
-                // the 272 px compact header: the row reported "a RenderFlex
-                // overflowed by 25 pixels on the right", measured 2026-11-15
-                // after the mixer button was added. -4 horizontal on its own took
-                // that to 9 px, so this control also loses its vertical padding.
-                visualDensity: const VisualDensity(
-                  horizontal: -4,
-                  vertical: -4,
-                ),
-                icon: Icon(
-                  Icons.tune,
-                  size: 15,
-                  color:
-                      track.state.gainMillidecibels == 0 &&
-                          track.state.panBasisPoints == 0
-                      ? OrColors.textSecondary
-                      : OrColors.selection,
-                ),
-              ),
-            Semantics(
-              button: true,
-              label: 'Solo track ${trackIndex + 1}',
-              child: IconButton(
-                key: ValueKey('timeline-track-solo-${track.trackId}'),
-                tooltip: track.state.solo ? 'Unsolo track' : 'Solo track',
-                onPressed: busy || project == null || onSetState == null
-                    ? null
-                    : () =>
-                          submit(track.state.copyWith(solo: !track.state.solo)),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
                   width: 40,
                   height: 40,
                 ),
                 visualDensity: VisualDensity.standard,
                 icon: Icon(
-                  track.state.solo ? Icons.headphones : Icons.hearing,
+                  track.state.locked
+                      ? Icons.lock_outline
+                      : Icons.lock_open_outlined,
                   size: 15,
                 ),
               ),
-            ),
-            Tooltip(
-              message: track.clipCount == 0
-                  ? 'Remove Track'
-                  : 'Delete clips before removing this track.',
-              child: IconButton(
-                key: ValueKey('timeline-remove-track-${track.trackId}'),
-                tooltip: track.clipCount == 0
+              if (!visual)
+                IconButton(
+                  key: ValueKey('timeline-track-mix-${track.trackId}'),
+                  tooltip: 'Mix $label',
+                  onPressed: busy || project == null || onSetState == null
+                      ? null
+                      : () => unawaited(
+                          showTrackMixDialog(
+                            context: context,
+                            project: project,
+                            track: track,
+                            label: label,
+                            buses: buses,
+                            onCreateBus: onCreateBus,
+                            onSetBusRoom: onSetBusRoom,
+                            onSetBusState: onSetBusState,
+                            onSetState: onSetState,
+                          ),
+                        ),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 32,
+                    height: 40,
+                  ),
+                  // An IconButton reserves a wider tap target than its box unless
+                  // the density says otherwise, and five 48 px targets do not fit
+                  // the 272 px compact header: the row reported "a RenderFlex
+                  // overflowed by 25 pixels on the right", measured 2026-11-15
+                  // after the mixer button was added. -4 horizontal on its own took
+                  // that to 9 px, so this control also loses its vertical padding.
+                  visualDensity: const VisualDensity(
+                    horizontal: -4,
+                    vertical: -4,
+                  ),
+                  icon: Icon(
+                    Icons.tune,
+                    size: 15,
+                    color:
+                        track.state.gainMillidecibels == 0 &&
+                            track.state.panBasisPoints == 0
+                        ? OrColors.textSecondary
+                        : OrColors.selection,
+                  ),
+                ),
+              Semantics(
+                button: true,
+                label: 'Solo track ${trackIndex + 1}',
+                child: IconButton(
+                  key: ValueKey('timeline-track-solo-${track.trackId}'),
+                  tooltip: track.state.solo ? 'Unsolo track' : 'Solo track',
+                  onPressed: busy || project == null || onSetState == null
+                      ? null
+                      : () => submit(
+                          track.state.copyWith(solo: !track.state.solo),
+                        ),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 40,
+                    height: 40,
+                  ),
+                  visualDensity: VisualDensity.standard,
+                  icon: Icon(
+                    track.state.solo ? Icons.headphones : Icons.hearing,
+                    size: 15,
+                  ),
+                ),
+              ),
+              Tooltip(
+                message: track.clipCount == 0
                     ? 'Remove Track'
                     : 'Delete clips before removing this track.',
-                onPressed: removable && onRemove != null
-                    ? () => unawaited(onRemove!(project!, track))
-                    : null,
-                visualDensity: VisualDensity.standard,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 40,
-                  height: 40,
+                child: IconButton(
+                  key: ValueKey('timeline-remove-track-${track.trackId}'),
+                  tooltip: track.clipCount == 0
+                      ? 'Remove Track'
+                      : 'Delete clips before removing this track.',
+                  onPressed: removable && onRemove != null
+                      ? () => unawaited(onRemove!(project!, track))
+                      : null,
+                  visualDensity: VisualDensity.standard,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 40,
+                    height: 40,
+                  ),
+                  icon: const Icon(Icons.remove_circle_outline, size: 16),
                 ),
-                icon: const Icon(Icons.remove_circle_outline, size: 16),
               ),
-            ),
+            ],
           ],
         ),
       ),

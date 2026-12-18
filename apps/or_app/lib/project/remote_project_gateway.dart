@@ -133,9 +133,35 @@ Future<RemoteProjectGateway> attachToHostSurface(
 /// It carries the gateway rather than a second copy of the identifiers, so there is
 /// one place that knows which revision the next command is written against.
 class RemoteProjectSession implements ProjectSessionHandle {
-  const RemoteProjectSession(this.gateway);
+  const RemoteProjectSession(this.gateway, {this.id = ''});
 
   final RemoteProjectGateway gateway;
+
+  /// The project this tab names on the host.
+  ///
+  /// The gateway keeps one editor identity at a time because every existing
+  /// method reads it; a tab carries its id so switching tabs can restore that
+  /// identity without a second copy of the whole gateway.
+  final String id;
+}
+
+/// One tab's host identity: which project, which run, and the next revision.
+class _RemoteIdentity {
+  _RemoteIdentity({
+    required this.projectId,
+    required this.projectInstanceId,
+    required this.path,
+    required this.name,
+    required this.revision,
+    required this.dirty,
+  });
+
+  final String projectId;
+  final String projectInstanceId;
+  final String path;
+  final String name;
+  int revision;
+  bool dirty;
 }
 
 /// The [ProjectGateway] a browser uses.
@@ -154,7 +180,8 @@ class RemoteProjectGateway
         ProjectGateway,
         WebMediaImportGateway,
         ProjectSaveAsGateway,
-        LocalTtsEngineGateway {
+        LocalTtsEngineGateway,
+        HostRecentProjects {
   RemoteProjectGateway({
     required this.transport,
     this.projectId = '',
@@ -191,6 +218,14 @@ class RemoteProjectGateway
 
   /// Whether the handshake has run.
   bool get attached => projectId.isNotEmpty;
+
+  /// Every project this page has open, keyed by project id.
+  ///
+  /// A tab switch is an identity swap, not a second gateway: the shell already
+  /// calls one method at a time, and keeping the map here leaves the hundred
+  /// methods that read `projectId` unchanged.
+  final Map<String, _RemoteIdentity> _identities = {};
+  String? _currentIdentityId;
 
   Future<void>? _attaching;
 
@@ -243,6 +278,63 @@ class RemoteProjectGateway
     if (reportedPath is String) path = reportedPath;
     final reportedDirty = session['dirty'];
     if (reportedDirty is bool) dirty = reportedDirty;
+    if (projectId.isNotEmpty) {
+      _rememberCurrent();
+      _currentIdentityId = projectId;
+    }
+  }
+
+  void _rememberCurrent() {
+    if (projectId.isEmpty) return;
+    _identities[projectId] = _RemoteIdentity(
+      projectId: projectId,
+      projectInstanceId: projectInstanceId,
+      path: path,
+      name: name,
+      revision: revision,
+      dirty: dirty,
+    );
+  }
+
+  void _applyIdentity(_RemoteIdentity identity) {
+    projectId = identity.projectId;
+    projectInstanceId = identity.projectInstanceId;
+    path = identity.path;
+    revision = identity.revision;
+    name = identity.name;
+    dirty = identity.dirty;
+  }
+
+  _RemoteIdentity? _identityForPath(String requestedPath) {
+    for (final identity in _identities.values) {
+      if (identity.path == requestedPath) return identity;
+    }
+    return null;
+  }
+
+  /// Makes one tab's project the identity the next request is aimed at.
+  ///
+  /// The host moves its own active pointer too, because preview, save and the
+  /// assistant follow it. A command envelope still names its project, so an edit
+  /// from a background tab cannot land on the tab in front.
+  Future<void> activate(ProjectSessionHandle session) async {
+    final id = session is RemoteProjectSession ? session.id : '';
+    if (id.isEmpty) {
+      await ensureAttached();
+      return;
+    }
+    final identity = _identities[id];
+    if (identity == null) {
+      await _refreshSession();
+      return;
+    }
+    if (id == _currentIdentityId && attached) return;
+    _currentIdentityId = id;
+    _applyIdentity(identity);
+    await transport.post('/api/projects/activate', {
+      'project_id': identity.projectId,
+    });
+    await _refreshSession();
   }
 
   /// Opens a project on the host, then attaches to it.
@@ -252,13 +344,60 @@ class RemoteProjectGateway
   /// has open. A real path asks the host to open that file, then the handshake
   /// reads the project identity the host actually created.
   @override
-  Future<ProjectSessionHandle> openProject(String requestedPath) async {
-    _forgetAttachment();
-    if (requestedPath.isNotEmpty) {
-      await transport.post('/api/projects/open', {'path': requestedPath});
+  Future<List<HostRecentProject>> recentHostProjects() async {
+    try {
+      final answer = await transport.get('/api/projects/recent');
+      final raw = answer['projects'];
+      if (raw is! List) return const [];
+      return [
+        for (final item in raw)
+          if (item is Map && item['path'] is String)
+            HostRecentProject(
+              path: item['path'] as String,
+              name:
+                  item['name'] is String && (item['name'] as String).isNotEmpty
+                  ? item['name'] as String
+                  : (item['path'] as String),
+              open: item['open'] == true,
+            ),
+      ];
+    } catch (_) {
+      return const [];
     }
-    await ensureAttached();
-    return RemoteProjectSession(this);
+  }
+
+  @override
+  Future<String> suggestedProjectPath(String name) async {
+    try {
+      final answer = await transport.get(
+        '/api/projects/suggested-path?name=${Uri.encodeQueryComponent(name)}',
+      );
+      final path = answer['path'];
+      if (path is String && path.isNotEmpty) return path;
+    } catch (_) {}
+    return name;
+  }
+
+  @override
+  Future<ProjectSessionHandle> openProject(String requestedPath) async {
+    if (requestedPath.isEmpty) {
+      await ensureAttached();
+      _rememberCurrent();
+      _currentIdentityId = projectId.isEmpty ? null : projectId;
+      return RemoteProjectSession(this, id: projectId);
+    }
+    // A project already open in this page is a tab switch, not a second host.
+    final known = _identityForPath(requestedPath);
+    if (known != null) {
+      final session = RemoteProjectSession(this, id: known.projectId);
+      await activate(session);
+      return session;
+    }
+    await transport.post('/api/projects/open', {'path': requestedPath});
+    await _refreshSession();
+    _rememberCurrent();
+    _currentIdentityId = projectId;
+    return RemoteProjectSession(this, id: projectId);
   }
 
   /// Creates a project on the host, then attaches to it.
@@ -267,13 +406,20 @@ class RemoteProjectGateway
     String requestedPath,
     String requestedName,
   ) async {
-    _forgetAttachment();
+    final known = _identityForPath(requestedPath);
+    if (known != null) {
+      final session = RemoteProjectSession(this, id: known.projectId);
+      await activate(session);
+      return session;
+    }
     await transport.post('/api/projects/create', {
       'path': requestedPath,
       'name': requestedName,
     });
-    await ensureAttached();
-    return RemoteProjectSession(this);
+    await _refreshSession();
+    _rememberCurrent();
+    _currentIdentityId = projectId;
+    return RemoteProjectSession(this, id: projectId);
   }
 
   @override
@@ -292,6 +438,7 @@ class RemoteProjectGateway
     name = '';
     dirty = false;
     _attaching = null;
+    _currentIdentityId = null;
   }
 
   /// The timeline's tracks, as the window's own track list draws them.
@@ -770,7 +917,9 @@ class RemoteProjectGateway
 
   @override
   Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session) =>
-      _driveTransport(const {'action': 'play'});
+      // The page plays the mix itself through `/api/preview/audio`; leaving the
+      // host's own device open would sound one programme twice.
+      _driveTransport(const {'action': 'play', 'host_audio': false});
 
   @override
   Future<ProjectPreviewState> previewPause(ProjectSessionHandle session) =>
@@ -2369,13 +2518,27 @@ class RemoteProjectGateway
     required bool discardUnsaved,
     bool discardRecoveryCheckpoint = false,
   }) async {
+    final id = session is RemoteProjectSession ? session.id : '';
+    final target = _identities[id]?.projectId ?? id;
     await ensureAttached();
     final answer = await transport.post('/api/close', {
       'discard_unsaved': discardUnsaved,
       'discard_recovery_checkpoint': discardRecoveryCheckpoint,
+      if (target.isNotEmpty) 'project_id': target,
     });
     if (answer['closed'] == true) {
-      _forgetAttachment();
+      if (id.isNotEmpty) _identities.remove(id);
+      if (id.isEmpty || id == _currentIdentityId) {
+        _forgetAttachment();
+        // The host brings a neighbour forward when the closed tab was in front.
+        // Adopt whatever it now reports so the next request is not aimed at a
+        // project that has gone.
+        try {
+          await _refreshSession();
+        } catch (_) {
+          // Closing the last project is a real Home state, not a failure.
+        }
+      }
       return;
     }
     throw ProjectGatewayException(
@@ -6082,6 +6245,9 @@ class RemoteProjectGateway
 
   @override
   Future<ProjectReadModel> summary(ProjectSessionHandle session) async {
+    if (session is RemoteProjectSession && session.id.isNotEmpty) {
+      await activate(session);
+    }
     await ensureAttached();
     await _refreshSession();
     return _snapshot();

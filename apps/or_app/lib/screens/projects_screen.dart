@@ -70,14 +70,21 @@ class ProjectsScreen extends StatelessWidget {
       // which is a tap refused over a row it cannot reach. `home`, `library` and
       // `settings` already carry this key for the same reason.
       scrollKey: const ValueKey('projects-scroll'),
-      action: canPickProjects
-          ? FilledButton.icon(
+      action: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: OrSpacing.x2,
+        runSpacing: OrSpacing.x1,
+        children: [
+          if (canPickProjects)
+            FilledButton.icon(
               key: const ValueKey('projects-new-project'),
               onPressed: onNewProject,
               icon: const Icon(Icons.add_outlined),
               label: const Text('New Project'),
             )
-          : OrUnavailableButton(
+          else
+            OrUnavailableButton(
               key: const ValueKey('projects-new-project'),
               label: 'New Project',
               icon: Icons.add_outlined,
@@ -85,6 +92,15 @@ class ProjectsScreen extends StatelessWidget {
               reason: androidMessage,
               onPressed: onNewProject,
             ),
+          if (canPickProjects)
+            OutlinedButton.icon(
+              key: const ValueKey('projects-open-project-action'),
+              onPressed: onOpenProject,
+              icon: const Icon(Icons.folder_open_outlined),
+              label: const Text('Open Project'),
+            ),
+        ],
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

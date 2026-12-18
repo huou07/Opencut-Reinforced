@@ -19,7 +19,7 @@ use or_render::MotionImage;
 const MAX_MOTION_OUTPUT_FRAMES: u64 = 200_000;
 
 /// What a materialisation produced, or why it produced nothing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct MotionMaterializationView {
     pub succeeded: bool,
     pub code: String,

@@ -93,6 +93,8 @@ class PlatformMenus extends StatelessWidget {
     if (!kIsWeb && Platform.isMacOS && !debugUseInWindowMenuBar) {
       return PlatformMenuBar(menus: _macOSMenus(), child: child);
     }
+    final compact = MediaQuery.sizeOf(context).width < 760;
+    if (compact) return child;
     return Column(
       children: [
         _inWindowMenuBar(context),

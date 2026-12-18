@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app_bridge/or_app_bridge.dart';
 import 'package:or_app/design/or_theme.dart';
+import 'package:or_app/motion/motion_curve_editor.dart';
+import 'package:or_app/motion/motion_curves.dart';
 import 'package:or_app/motion/motion_insert_log.dart';
 import 'package:or_app/motion/motion_library_controller.dart';
 import 'package:or_app/motion/motion_library_models.dart';
@@ -166,6 +168,39 @@ Map<String, dynamic> _applyFakeEdit(
         'easing': edit['easing'],
       });
       scene['animations'] = animations;
+    case 'set_animation':
+      final animations = (scene['animations'] as List?) ?? <dynamic>[];
+      animations.removeWhere(
+        (animation) =>
+            (animation as Map<String, dynamic>)['node_id'] == id &&
+            animation['property'] == edit['property'],
+      );
+      if (((edit['keyframes'] as List?) ?? const []).isNotEmpty) {
+        final row = <String, dynamic>{
+          'node_id': id,
+          'property': edit['property'],
+          'keyframes': edit['keyframes'],
+          'easing': edit['easing'] ?? 'linear',
+        };
+        if (edit['easing_curve'] != null) {
+          row['easing_curve'] = edit['easing_curve'];
+        }
+        animations.add(row);
+      }
+      scene['animations'] = animations;
+    case 'set_camera':
+      if (((edit['keyframes'] as List?) ?? const []).isEmpty) {
+        scene.remove('camera');
+      } else {
+        final camera = <String, dynamic>{
+          'keyframes': edit['keyframes'],
+          'easing': edit['easing'] ?? 'linear',
+        };
+        if (edit['easing_curve'] != null) {
+          camera['easing_curve'] = edit['easing_curve'];
+        }
+        scene['camera'] = camera;
+      }
   }
   return scene;
 }
@@ -340,6 +375,7 @@ class _FakeMotionGateway implements MotionLibraryGateway {
   String? lastAppendedAsset;
   String? lastReadPath;
   final List<Map<String, dynamic>> edits = [];
+  final List<int> previewTimes = [];
   Map<String, dynamic> scene = jsonDecode(_sceneJson) as Map<String, dynamic>;
 
   /// Adds a resizable, strokeable rectangle to the fake composition so a test can
@@ -581,14 +617,17 @@ class _FakeMotionGateway implements MotionLibraryGateway {
     required String root,
     required String sceneJson,
     required int atMilliseconds,
-  }) async => MotionScenePreviewView(
-    ok: true,
-    code: 'OK',
-    message: '',
-    png: _png,
-    width: 1920,
-    height: 1080,
-  );
+  }) async {
+    previewTimes.add(atMilliseconds);
+    return MotionScenePreviewView(
+      ok: true,
+      code: 'OK',
+      message: '',
+      png: _png,
+      width: 1920,
+      height: 1080,
+    );
+  }
 
   @override
   Future<MotionMaterializationView> materializeScene({
@@ -683,6 +722,13 @@ class _FakeMotionGateway implements MotionLibraryGateway {
       nodes: _fakeNodes(scene),
     );
   }
+
+  @override
+  Future<MotionSceneView> readStarter({
+    required String root,
+    required String sceneJson,
+    required String path,
+  }) => readScene(root: root, path: path);
 
   @override
   Future<MotionSceneView> sceneFromAsset({
@@ -2525,4 +2571,152 @@ void main() {
       reason: 'Enter has to save the scene the button would have saved',
     );
   });
+
+  test('curve parsing and easing mirror the scene engine', () {
+    final curves = MotionSceneCurves.parse(
+      jsonEncode({
+        'duration': {'numerator': 2000, 'denominator': 1000},
+        'animations': [
+          {
+            'node_id': 'title',
+            'property': 'opacity',
+            'easing': 'linear',
+            'easing_curve': [0.42, 0.0, 0.58, 1.0],
+            'keyframes': [
+              {
+                'at': {'numerator': 0, 'denominator': 1000},
+                'value': 0.0,
+              },
+              {
+                'at': {'numerator': 2000, 'denominator': 1000},
+                'value': 1.0,
+                'easing_curve': <double>[0.2, 0.9, 0.4, 1.0],
+              },
+            ],
+          },
+        ],
+        'camera': {
+          'easing': 'ease_out',
+          'keyframes': [
+            {
+              'at': {'numerator': 0, 'denominator': 1000},
+              'zoom': 1.0,
+            },
+            {
+              'at': {'numerator': 2000, 'denominator': 1000},
+              'zoom': 2.0,
+            },
+          ],
+        },
+      }),
+    );
+    expect(curves.durationSeconds, 2);
+    final track = curves.animations.single;
+    expect(track.effectiveCurve(0), [0.42, 0.0, 0.58, 1.0]);
+    expect(track.effectiveCurve(1), [0.2, 0.9, 0.4, 1.0]);
+    expect(
+      track.sampleAt(1),
+      closeTo(motionEaseCurve([0.42, 0.0, 0.58, 1.0], 0.5), 1e-9),
+    );
+    final camera = curves.camera!;
+    expect(camera.sampleChannel('zoom', 1), closeTo(1.75, 1e-9));
+    final moved = motionCurveWithHandle(
+      [0.42, 0.0, 0.58, 1.0],
+      0,
+      Offset(10, 20),
+      const Size(100, 100),
+    );
+    expect(moved[0], closeTo(0.1, 1e-9));
+    expect(moved[1], closeTo(1.4, 1e-9));
+  });
+
+  testWidgets(
+    'the curve editor creates a track, adds a control point and shapes handles',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      late MotionLibraryController controller;
+      late _FakeMotionGateway gateway;
+      await tester.runAsync(() async {
+        (controller, gateway, _) = await buildController();
+        await controller.select(controller.entries.first);
+        await controller.addSelectedToScene();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OrTheme.dark,
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SizedBox(
+                width: 640,
+                child: MotionCurveEditor(controller: controller),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(
+        find.byKey(const ValueKey('motion-curve-add-animation')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('motion-curve-add-confirm')));
+      await tester.pumpAndSettle();
+      expect(
+        gateway.edits.where((edit) => edit['op'] == 'set_animation'),
+        isNotEmpty,
+      );
+      final created = gateway.edits.last;
+      expect((created['keyframes'] as List).length, 2);
+
+      // Drag in the graph: pressing between keys adds a control point and moving
+      // it changes the value.
+      final graph = find.byKey(const ValueKey('motion-curve-graph'));
+      expect(graph, findsOneWidget);
+      final graphBox = tester.getRect(graph);
+      final gesture = await tester.startGesture(graphBox.center);
+      await gesture.moveTo(graphBox.center + const Offset(0, -30));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      final afterPoint = gateway.edits.last;
+      expect(afterPoint['op'], 'set_animation');
+      expect((afterPoint['keyframes'] as List).length, 3);
+
+      // A custom cubic curve is created and its handle drag changes the curve.
+      await tester.tap(
+        find.byKey(const ValueKey('motion-curve-easing-custom')),
+      );
+      await tester.pumpAndSettle();
+      final withCurve = gateway.edits.last;
+      expect(withCurve['op'], 'set_animation');
+      final keyed = withCurve['keyframes'] as List;
+      expect((keyed[1] as Map)['easing_curve'], motionDefaultEasingCurve);
+      final handles = find.byKey(const ValueKey('motion-curve-handles'));
+      expect(handles, findsOneWidget);
+      final handleBox = tester.getRect(handles);
+      final firstHandle = Offset(
+        handleBox.left + motionDefaultEasingCurve[0] * handleBox.width,
+        handleBox.top +
+            (2 - motionDefaultEasingCurve[1]) / 3 * handleBox.height,
+      );
+      final drag = await tester.startGesture(firstHandle);
+      await drag.moveBy(const Offset(-20, -12));
+      await drag.up();
+      await tester.pumpAndSettle();
+      final curved = gateway.edits.last;
+      expect(curved['op'], 'set_animation');
+      expect(
+        ((curved['keyframes'] as List)[1] as Map)['easing_curve'].first,
+        isNot(closeTo(motionDefaultEasingCurve[0], 1e-6)),
+      );
+
+      // The preview scrub renders a frame at the chosen instant.
+      controller.setScenePreviewTime(2);
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump();
+      expect(gateway.previewTimes, contains(2000));
+    },
+  );
 }

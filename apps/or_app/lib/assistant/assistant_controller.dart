@@ -15,8 +15,52 @@ import 'assistant_settings.dart';
 
 import 'acp_json.dart';
 
-/// Owns one assistant conversation: the harness process, its ACP session, the
-/// transcript, and the pointer the OpenCut MCP server reads.
+/// One conversation the panel can switch between.
+///
+/// The transcript, model choices, busy flag and pending permission belong to the
+/// conversation rather than to the panel, so switching sessions neither stops a
+/// running turn nor drops what it has already produced.
+class _Conversation {
+  _Conversation({required this.id, required this.name});
+
+  String id;
+  String name;
+  final List<AssistantEntry> entries = [];
+  int entrySequence = 0;
+  String? openAssistantEntryId;
+  String? openThoughtEntryId;
+  bool localBusy = false;
+  bool hostBusy = false;
+  List<Map<String, Object?>> configOptions = const [];
+  String selectedModel = '';
+  String selectedReasoning = '';
+  int usageUsed = 0;
+  int usageSize = 0;
+  AssistantPermissionRequest? pendingPermission;
+  Completer<String?>? permissionCompleter;
+  int permissionSequence = 0;
+  String status = 'ready';
+  String hostStatus = 'ready';
+  String model = '';
+  String provider = '';
+  int createdAt = 0;
+  int updatedAt = 0;
+  int messageCount = 0;
+  String? errorMessage;
+
+  bool get busy => localBusy || hostBusy;
+
+  void clearTranscript() {
+    entries.clear();
+    openAssistantEntryId = null;
+    openThoughtEntryId = null;
+    usageUsed = 0;
+    usageSize = 0;
+  }
+}
+
+/// Owns the assistant conversations: the harness process, its ACP sessions, the
+/// transcripts, and the pointer the OpenCut MCP server reads.
 ///
 /// The controller never mutates project state itself. Edits happen because the
 /// agent calls OpenCut tools, which attach to the app over local IPC and use
@@ -26,8 +70,12 @@ class AssistantController extends ChangeNotifier {
     AssistantSettingsStore? settingsStore,
     Future<Directory> Function()? supportDirectory,
     AssistantClient Function({
-      required void Function(Map<String, Object?> update) onUpdate,
-      required Future<String?> Function(Map<String, Object?> request)
+      required void Function(String? sessionId, Map<String, Object?> update)
+      onUpdate,
+      required Future<String?> Function(
+        String? sessionId,
+        Map<String, Object?> request,
+      )
       onPermissionRequest,
       required void Function(int exitCode, String stderrTail) onExit,
     })?
@@ -37,8 +85,12 @@ class AssistantController extends ChangeNotifier {
        _clientFactory = clientFactory ?? _defaultClient;
 
   static AssistantClient _defaultClient({
-    required void Function(Map<String, Object?> update) onUpdate,
-    required Future<String?> Function(Map<String, Object?> request)
+    required void Function(String? sessionId, Map<String, Object?> update)
+    onUpdate,
+    required Future<String?> Function(
+      String? sessionId,
+      Map<String, Object?> request,
+    )
     onPermissionRequest,
     required void Function(int exitCode, String stderrTail) onExit,
   }) => createAssistantClient(
@@ -50,8 +102,12 @@ class AssistantController extends ChangeNotifier {
   final AssistantSettingsStore _settingsStore;
   final Future<Directory> Function() _supportDirectory;
   final AssistantClient Function({
-    required void Function(Map<String, Object?> update) onUpdate,
-    required Future<String?> Function(Map<String, Object?> request)
+    required void Function(String? sessionId, Map<String, Object?> update)
+    onUpdate,
+    required Future<String?> Function(
+      String? sessionId,
+      Map<String, Object?> request,
+    )
     onPermissionRequest,
     required void Function(int exitCode, String stderrTail) onExit,
   })
@@ -61,7 +117,9 @@ class AssistantController extends ChangeNotifier {
   AssistantConnectionState _state = AssistantConnectionState.idle;
   AssistantSettings _settings = const AssistantSettings();
   Future<void>? _loadingSettings;
-  bool _busy = false;
+  final List<_Conversation> _conversations = [];
+  _Conversation? _active;
+  int _sessionNumber = 0;
   String? _errorMessage;
   String? _errorHint;
   String _projectPath = '';
@@ -83,28 +141,56 @@ class AssistantController extends ChangeNotifier {
       : 'Starting $_harnessLabel…';
   String? _orCliPath;
   String? _overlayProfile;
-  List<Map<String, Object?>> _configOptions = const [];
-  String _selectedModel = '';
-  String _selectedReasoning = '';
-  int _usageUsed = 0;
-  int _usageSize = 0;
   AssistantEditorContext _context = const AssistantEditorContext();
-  AssistantPermissionRequest? _pendingPermission;
-  Completer<String?>? _permissionCompleter;
   List<Map<String, Object?>> _lastMcpServers = const [];
   String _lastCwd = '';
-  final List<AssistantEntry> _entries = [];
-  int _entrySequence = 0;
-  String? _openAssistantEntryId;
-  String? _openThoughtEntryId;
   bool _disposed = false;
   bool _closing = false;
-  int _permissionSequence = 0;
+
+  _Conversation get _current {
+    final active = _active;
+    if (active != null) return active;
+    final created = _newConversationRecord(id: 'session-local');
+    _conversations.add(created);
+    _active = created;
+    return created;
+  }
+
+  _Conversation _newConversationRecord({String? id, String? name}) {
+    _sessionNumber++;
+    return _Conversation(
+      id: id ?? 'session-local-$_sessionNumber',
+      name: name ?? 'Session $_sessionNumber',
+    );
+  }
+
+  _Conversation? _conversationFor(String? id) {
+    if (id == null || id.isEmpty) return _active;
+    for (final conversation in _conversations) {
+      if (conversation.id == id) return conversation;
+    }
+    return null;
+  }
+
+  List<AssistantEntry> get _entries => _current.entries;
+
+  List<Map<String, Object?>> get _configOptions => _current.configOptions;
+
+  String get _selectedModel => _current.selectedModel;
+
+  String get _selectedReasoning => _current.selectedReasoning;
+
+  int get _usageUsed => _current.usageUsed;
+
+  int get _usageSize => _current.usageSize;
+
+  AssistantPermissionRequest? get _pendingPermission =>
+      _current.pendingPermission;
 
   AssistantConnectionState get state => _state;
   AssistantSettings get settings => _settings;
-  bool get busy => _busy;
-  String? get errorMessage => _errorMessage;
+  bool get busy => _current.busy;
+  String? get errorMessage => _errorMessage ?? _current.errorMessage;
   String? get errorHint => _errorHint;
 
   /// The directory the harness session starts in.
@@ -150,11 +236,312 @@ class AssistantController extends ChangeNotifier {
   AssistantEditorContext get context => _context;
   AssistantPermissionRequest? get pendingPermission => _pendingPermission;
   List<AssistantEntry> get entries => List.unmodifiable(_entries);
-  bool get canSend => _state == AssistantConnectionState.ready && !_busy;
+  bool get canSend => _state == AssistantConnectionState.ready && !busy;
   String get selectedModel => _selectedModel;
   String get selectedReasoning => _selectedReasoning;
 
+  /// Every conversation the panel can list, with the active one marked.
+  List<AssistantSessionSummary> get sessions => [
+    for (final conversation in _conversations)
+      AssistantSessionSummary(
+        id: conversation.id,
+        name: conversation.name,
+        active: identical(conversation, _active),
+        busy: conversation.busy,
+        status: !_isConnected && _state != AssistantConnectionState.connecting
+            ? 'stopped'
+            : conversation.busy
+            ? 'working'
+            : conversation.hostStatus,
+        model: conversation.model.isNotEmpty
+            ? conversation.model
+            : conversation.selectedModel,
+        provider: conversation.provider,
+        createdAt: conversation.createdAt,
+        updatedAt: conversation.updatedAt,
+        messageCount: conversation.messageCount,
+      ),
+  ];
+
+  String get activeSessionId => _active?.id ?? '';
+
+  String get activeSessionName => _active?.name ?? _current.name;
+
+  /// The display name for a session's model, using the live picker labels when
+  /// the session is the active one and the host's value for the rest.
+  String sessionModelLabel(AssistantSessionSummary session) {
+    if (session.active) {
+      for (final choice in modelChoices) {
+        if (choice.value == selectedModel) return choice.name;
+      }
+    }
+    final value = session.model;
+    if (value.isEmpty) return '';
+    final slash = value.lastIndexOf('/');
+    return slash >= 0 && slash + 1 < value.length
+        ? value.substring(slash + 1)
+        : value;
+  }
+
   bool get _isConnected => _state == AssistantConnectionState.ready;
+
+  void _syncSelectionFromConfig(_Conversation conversation) {
+    for (final option in conversation.configOptions) {
+      if (option['id'] == 'model') {
+        final value = (option['currentValue'] as String?) ?? '';
+        if (value.isNotEmpty) {
+          conversation.selectedModel = value;
+          conversation.model = value;
+        }
+      }
+      if (option['id'] == 'reasoning_effort') {
+        conversation.selectedReasoning =
+            (option['currentValue'] as String?) ?? '';
+      }
+    }
+  }
+
+  String _titleFromPrompt(String text) {
+    final line = text.trim().split('\n').first.trim();
+    if (line.isEmpty) return 'Session';
+    final runes = line.runes.toList(growable: false);
+    final prefix = String.fromCharCodes(runes.take(48));
+    return runes.length > 48 ? '$prefix…' : prefix;
+  }
+
+  /// Merges the client's session list into the local conversation records,
+  /// keeping each existing transcript by id rather than replacing it.
+  Future<void> _reloadSessions({
+    bool reset = false,
+    bool allowPlaceholder = true,
+  }) async {
+    final client = _client;
+    if (reset) {
+      _conversations.clear();
+      _active = null;
+    }
+    if (client == null) return;
+    List<AssistantSessionSummary> summaries = const [];
+    try {
+      summaries = await client.listSessions();
+    } catch (_) {
+      // Keep what the controller knows when a list cannot be read.
+    }
+    if (summaries.isEmpty) {
+      final id = client.sessionId;
+      if (id != null && id.isNotEmpty) {
+        final current = _active;
+        summaries = [
+          AssistantSessionSummary(
+            id: id,
+            name: current?.name ?? 'Session 1',
+            active: true,
+            busy: current?.hostBusy ?? false,
+            status: (current?.hostBusy ?? false) ? 'working' : 'ready',
+            model: current?.model ?? '',
+            provider: current?.provider ?? '',
+            updatedAt: current?.updatedAt ?? 0,
+            messageCount: current?.messageCount ?? 0,
+          ),
+        ];
+      }
+    }
+    if (summaries.isEmpty && !allowPlaceholder) {
+      _conversations.clear();
+      _active = null;
+      return;
+    }
+    if (summaries.isNotEmpty) {
+      final existing = {for (final c in _conversations) c.id: c};
+      final merged = <_Conversation>[];
+      for (final summary in summaries) {
+        if (summary.id.isEmpty) continue;
+        final conversation =
+            existing.remove(summary.id) ??
+            _Conversation(id: summary.id, name: summary.name);
+        if (summary.name.isNotEmpty) conversation.name = summary.name;
+        conversation.hostStatus = summary.status;
+        conversation.hostBusy = summary.busy;
+        if (summary.model.isNotEmpty &&
+            (conversation.model.isEmpty ||
+                conversation.configOptions.isEmpty)) {
+          conversation.model = summary.model;
+        }
+        if (summary.provider.isNotEmpty) {
+          conversation.provider = summary.provider;
+        }
+        if (summary.createdAt > 0) conversation.createdAt = summary.createdAt;
+        if (summary.updatedAt > 0) conversation.updatedAt = summary.updatedAt;
+        if (summary.messageCount > 0) {
+          conversation.messageCount = summary.messageCount;
+        }
+        merged.add(conversation);
+      }
+      _conversations
+        ..clear()
+        ..addAll(merged);
+    }
+    String? target;
+    for (final summary in summaries) {
+      if (summary.active && summary.id.isNotEmpty) target = summary.id;
+    }
+    final clientId = client.sessionId;
+    if ((target == null || !_conversations.any((c) => c.id == target)) &&
+        clientId != null) {
+      if (_conversations.any((c) => c.id == clientId)) target = clientId;
+    }
+    if (target != null) {
+      _active = _conversations.where((c) => c.id == target).firstOrNull;
+    }
+    _active ??= _conversations.isEmpty ? null : _conversations.first;
+    final active = _active;
+    if (active != null) {
+      if (client.configOptions.isNotEmpty) {
+        active.configOptions = client.configOptions;
+      }
+      _syncSelectionFromConfig(active);
+    }
+    if (_conversations.isEmpty && allowPlaceholder) {
+      final placeholder = _newConversationRecord();
+      _conversations.add(placeholder);
+      _active = placeholder;
+    }
+  }
+
+  /// Re-reads the sessions from the client; the sessions sheet calls this
+  /// before drawing so names, busy flags and models are current.
+  Future<void> refreshSessions() async {
+    if (_client == null || !_isConnected) {
+      _notify();
+      return;
+    }
+    await _reloadSessions(allowPlaceholder: false);
+    _notify();
+  }
+
+  /// Rebuilds a Web conversation from the host's event log after a reload or
+  /// when opening a session that was created in another page. Local clients
+  /// keep the transcript in the controller and return no history.
+  Future<void> _restoreHistoryIfNeeded(_Conversation conversation) async {
+    if (conversation.entries.isNotEmpty) return;
+    final client = _client;
+    if (client == null) return;
+    List<Map<String, Object?>> events;
+    try {
+      events = await client.sessionHistory(conversation.id);
+    } catch (_) {
+      return;
+    }
+    if (events.isEmpty || conversation.entries.isNotEmpty) return;
+    for (final event in events) {
+      final kind = event['kind'];
+      if (kind == 'user') {
+        final text = event['text'];
+        if (text is String && text.isNotEmpty) {
+          conversation.entries.add(
+            AssistantEntry(
+              id: _nextEntryIdFor(conversation),
+              kind: AssistantEntryKind.user,
+              text: text,
+            ),
+          );
+        }
+      } else if (kind == 'update') {
+        final update = event['update'];
+        if (update is Map) _onUpdate(conversation.id, asObjectMap(update));
+      }
+    }
+    conversation.openAssistantEntryId = null;
+    conversation.openThoughtEntryId = null;
+    _notify();
+  }
+
+  /// Switches the active conversation without discarding the outgoing one.
+  Future<void> switchSession(String id) async {
+    if (_active?.id == id) return;
+    final target = _conversationFor(id);
+    if (target == null) return;
+    final client = _client;
+    if (client != null && _isConnected) {
+      try {
+        await client.selectSession(id);
+      } catch (error) {
+        _errorMessage = error is AcpException
+            ? error.message
+            : 'The assistant could not switch sessions: $error';
+        _notify();
+        return;
+      }
+      target.configOptions = client.configOptions;
+      _syncSelectionFromConfig(target);
+      _state = AssistantConnectionState.ready;
+      _errorMessage = null;
+    }
+    _active = target;
+    await _restoreHistoryIfNeeded(target);
+    _notify();
+  }
+
+  /// Renames one conversation; returns false when the name was refused.
+  Future<bool> renameSession(String id, String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || trimmed.length > 120) return false;
+    final conversation = _conversationFor(id);
+    if (conversation == null) return false;
+    final client = _client;
+    if (client != null && _isConnected) {
+      try {
+        await client.renameSession(id, trimmed);
+      } catch (error) {
+        _errorMessage = error is AcpException
+            ? error.message
+            : 'The assistant could not rename that session: $error';
+        _notify();
+        return false;
+      }
+    }
+    conversation.name = trimmed;
+    conversation.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    _notify();
+    return true;
+  }
+
+  /// Deletes one conversation. A workspace always keeps at least one session,
+  /// so deleting the last one starts a fresh conversation rather than a dead end.
+  Future<bool> deleteSession(String id) async {
+    final conversation = _conversationFor(id);
+    if (conversation == null) return false;
+    final client = _client;
+    if (client != null && _isConnected) {
+      try {
+        await client.deleteSession(id);
+      } catch (error) {
+        _errorMessage = error is AcpException
+            ? error.message
+            : 'The assistant could not delete that session: $error';
+        _notify();
+        return false;
+      }
+    }
+    conversation.permissionCompleter?.complete(null);
+    conversation.permissionCompleter = null;
+    conversation.pendingPermission = null;
+    _conversations.remove(conversation);
+    if (identical(_active, conversation)) _active = null;
+    if (client != null && _isConnected) {
+      await _reloadSessions(allowPlaceholder: false);
+      if (_conversations.isEmpty) {
+        await newConversation();
+      } else {
+        _active ??= _conversations.first;
+        await _restoreHistoryIfNeeded(_active!);
+      }
+    } else if (_conversations.isNotEmpty && _active == null) {
+      _active = _conversations.first;
+    }
+    _notify();
+    return true;
+  }
 
   List<AssistantModelChoice> get modelChoices {
     for (final option in _configOptions) {
@@ -356,12 +743,26 @@ class AssistantController extends ChangeNotifier {
           ? workspace
           : Directory.current.path;
       _lastCwd = cwd;
+      final mcpEnvironment = <Object?>[];
+      for (final key in const [
+        'LD_LIBRARY_PATH',
+        'FFMPEG_INSTALL_PREFIX',
+        'OR_FFMPEG_PREFIX',
+      ]) {
+        final value = Platform.environment[key];
+        if (value != null && value.isNotEmpty) {
+          mcpEnvironment.add({'name': key, 'value': value});
+        }
+      }
       _lastMcpServers = [
         {
           'name': 'or',
           'command': orCli,
           'args': ['mcp', '--pointer', pointerPath],
-          'env': <Object?>[],
+          // The CLI links FFmpeg shared objects; an MCP client narrows the
+          // environment it starts the server in, so the library search path
+          // has to travel with the entry.
+          'env': mcpEnvironment,
         },
       ];
       final client = _clientFactory(
@@ -377,10 +778,11 @@ class AssistantController extends ChangeNotifier {
         cwd: cwd,
         mcpServers: _lastMcpServers,
       );
-      _configOptions = client.configOptions;
       _state = AssistantConnectionState.ready;
       _errorMessage = null;
       _errorHint = null;
+      await _reloadSessions(reset: true);
+      await _restoreHistoryIfNeeded(_current);
       await _applyPreferredOptions();
       _notify();
     } catch (error) {
@@ -396,6 +798,25 @@ class AssistantController extends ChangeNotifier {
           : 'The assistant could not start: $error';
       _errorHint = error is AssistantHarnessFailure ? error.hint : null;
       _notify();
+    }
+  }
+
+  /// Asks the host which ACP harnesses it can actually start.
+  ///
+  /// A browser cannot look in `~/.local/bin`; the host already publishes the
+  /// same detection the desktop uses at `/api/assistant/status`. Returns an
+  /// empty map on a desktop build, where the local detector is the truth.
+  Future<Map<String, Object?>> detectRemoteAssistant() async {
+    if (!kIsWeb) return const {};
+    final probe = _clientFactory(
+      onUpdate: (_, _) {},
+      onPermissionRequest: (_, _) async => null,
+      onExit: (_, _) {},
+    );
+    try {
+      return await probe.remoteStatus();
+    } finally {
+      await probe.dispose();
     }
   }
 
@@ -419,6 +840,12 @@ class AssistantController extends ChangeNotifier {
         onExit: _onExit,
       );
       _client = client;
+      // The page cannot detect a harness itself. It sends the kind the person
+      // chose so the host does not silently fall back to its own order.
+      client.configureRemoteHarness(
+        kind: _settings.harnessKind.wireName,
+        path: _settings.harnessPath,
+      );
       await client.start(
         executable: '',
         arguments: const [],
@@ -426,17 +853,22 @@ class AssistantController extends ChangeNotifier {
         cwd: '',
         mcpServers: const [],
       );
-      _configOptions = client.configOptions;
       _harnessLabel = client.label;
       _remoteWorkspace = client.workspace;
-      _harnessPath = null;
+      _harnessPath = client.remoteHarnessPath.isEmpty
+          ? null
+          : client.remoteHarnessPath;
+      _overlayProfile = client.remoteOverlayProfile.isEmpty
+          ? null
+          : client.remoteOverlayProfile;
       _orCliPath = null;
-      _overlayProfile = null;
       _lastCwd = '';
       _lastMcpServers = const [];
       _state = AssistantConnectionState.ready;
       _errorMessage = null;
       _errorHint = null;
+      await _reloadSessions(reset: true);
+      await _restoreHistoryIfNeeded(_current);
       await _applyPreferredOptions();
       _notify();
     } catch (error) {
@@ -456,26 +888,40 @@ class AssistantController extends ChangeNotifier {
   Future<void> newConversation() async {
     final client = _client;
     if (client == null || !_isConnected) {
-      _entries.clear();
-      _pendingPermission = null;
-      _permissionCompleter?.complete(null);
-      _permissionCompleter = null;
+      final current = _active;
+      if (current != null) {
+        current.clearTranscript();
+        current.localBusy = false;
+        current.errorMessage = null;
+      }
       await connect();
       return;
     }
-    _busy = false;
-    _pendingPermission = null;
-    _permissionCompleter?.complete(null);
-    _permissionCompleter = null;
     try {
       await client.newSession(cwd: _lastCwd, mcpServers: _lastMcpServers);
-      _configOptions = client.configOptions;
-      _entries.clear();
-      _openAssistantEntryId = null;
-      _openThoughtEntryId = null;
       _state = AssistantConnectionState.ready;
       _errorMessage = null;
       _errorHint = null;
+      final id = client.sessionId;
+      await _reloadSessions(reset: false);
+      _Conversation? created;
+      if (id != null && id.isNotEmpty) {
+        created = _conversationFor(id);
+      }
+      if (created == null) {
+        created = _newConversationRecord();
+        _conversations.add(created);
+      }
+      _active = created;
+      created.clearTranscript();
+      created.localBusy = false;
+      created.hostBusy = false;
+      created.errorMessage = null;
+      created.status = 'ready';
+      created.hostStatus = 'ready';
+      created.configOptions = client.configOptions;
+      _syncSelectionFromConfig(created);
+      if (created.name.isEmpty) created.name = 'Session ${_sessionNumber + 1}';
       await _applyPreferredOptions();
     } catch (error) {
       _state = AssistantConnectionState.error;
@@ -487,30 +933,54 @@ class AssistantController extends ChangeNotifier {
 
   Future<void> send(String text) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty || _busy) return;
+    if (trimmed.isEmpty || _current.busy) return;
     if (!_isConnected) {
       await connect();
       if (!_isConnected) return;
     }
     final client = _client;
     if (client == null) return;
-    _entries.add(
+    final conversation = _current;
+    if (client.sessionId != conversation.id) {
+      try {
+        await client.selectSession(conversation.id);
+      } catch (error) {
+        conversation.entries.add(
+          AssistantEntry(
+            id: _nextEntryIdFor(conversation),
+            kind: AssistantEntryKind.error,
+            text: error is AcpException
+                ? error.message
+                : 'The assistant could not reach that session: $error',
+          ),
+        );
+        _notify();
+        return;
+      }
+    }
+    if (conversation.messageCount == 0 &&
+        conversation.name.startsWith('Session ')) {
+      conversation.name = _titleFromPrompt(trimmed);
+    }
+    conversation.messageCount++;
+    conversation.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    conversation.entries.add(
       AssistantEntry(
-        id: _nextEntryId(),
+        id: _nextEntryIdFor(conversation),
         kind: AssistantEntryKind.user,
         text: trimmed,
       ),
     );
-    _openAssistantEntryId = null;
-    _openThoughtEntryId = null;
-    _busy = true;
+    conversation.openAssistantEntryId = null;
+    conversation.openThoughtEntryId = null;
+    conversation.localBusy = true;
     _notify();
     try {
       await client.prompt(trimmed + _context.toPromptAppendix());
     } catch (error) {
-      _entries.add(
+      conversation.entries.add(
         AssistantEntry(
-          id: _nextEntryId(),
+          id: _nextEntryIdFor(conversation),
           kind: AssistantEntryKind.error,
           text: error is AcpException
               ? '${error.message}${error.stderrTail.isEmpty ? '' : '\n${error.stderrTail}'}'
@@ -521,21 +991,24 @@ class AssistantController extends ChangeNotifier {
         _state = AssistantConnectionState.stopped;
       }
     } finally {
-      _busy = false;
-      _openAssistantEntryId = null;
-      _openThoughtEntryId = null;
+      conversation.localBusy = false;
+      conversation.openAssistantEntryId = null;
+      conversation.openThoughtEntryId = null;
+      conversation.updatedAt = DateTime.now().millisecondsSinceEpoch;
       _notify();
     }
   }
 
   void cancel() {
-    if (!_busy) return;
+    if (!_current.busy) return;
     _client?.cancel();
   }
 
   Future<void> setModel(String value) async {
     if (value.isEmpty || value == _selectedModel) return;
-    _selectedModel = value;
+    final conversation = _current;
+    conversation.selectedModel = value;
+    conversation.model = value;
     // A change to the file, not a copy of it: the runtime panel pins a harness
     // path in the same file, and this cached value may predate that. A browser
     // has no such file; the host keeps the live config option for this session.
@@ -549,7 +1022,13 @@ class AssistantController extends ChangeNotifier {
     _notify();
     if (_isConnected) {
       try {
-        await _client?.setConfigOption('model', value);
+        final client = _client;
+        await client?.setConfigOption('model', value);
+        if (client != null) {
+          conversation.configOptions = client.configOptions;
+          _syncSelectionFromConfig(conversation);
+          _notify();
+        }
       } catch (_) {
         // The next turn reports a real failure; the selection stays visible.
       }
@@ -558,7 +1037,8 @@ class AssistantController extends ChangeNotifier {
 
   Future<void> setReasoning(String value) async {
     if (value == _selectedReasoning) return;
-    _selectedReasoning = value;
+    final conversation = _current;
+    conversation.selectedReasoning = value;
     if (!kIsWeb) {
       unawaited(
         _settingsStore
@@ -569,7 +1049,13 @@ class AssistantController extends ChangeNotifier {
     _notify();
     if (_isConnected) {
       try {
-        await _client?.setConfigOption('reasoning_effort', value);
+        final client = _client;
+        await client?.setConfigOption('reasoning_effort', value);
+        if (client != null) {
+          conversation.configOptions = client.configOptions;
+          _syncSelectionFromConfig(conversation);
+          _notify();
+        }
       } catch (_) {
         // Reasoning effort is optional; a provider may not expose it.
       }
@@ -607,16 +1093,21 @@ class AssistantController extends ChangeNotifier {
   }
 
   Future<void> answerPermission(String optionId) async {
-    final completer = _permissionCompleter;
-    _permissionCompleter = null;
-    _pendingPermission = null;
+    final conversation = _current;
+    final completer = conversation.permissionCompleter;
+    conversation.permissionCompleter = null;
+    conversation.pendingPermission = null;
     if (completer != null && !completer.isCompleted) {
       completer.complete(optionId);
     }
     _notify();
   }
 
-  Future<String?> _onPermissionRequest(Map<String, Object?> params) async {
+  Future<String?> _onPermissionRequest(
+    String? sessionId,
+    Map<String, Object?> params,
+  ) async {
+    final conversation = _conversationFor(sessionId) ?? _current;
     final toolCall = asObjectMap(params['toolCall']);
     final title = (toolCall['title'] as String?)?.trim();
     final options = <AssistantPermissionOption>[];
@@ -643,9 +1134,9 @@ class AssistantController extends ChangeNotifier {
     }
     if (options.isEmpty) return null;
     final completer = Completer<String?>();
-    _permissionCompleter = completer;
-    _pendingPermission = AssistantPermissionRequest(
-      id: _permissionSequence++,
+    conversation.permissionCompleter = completer;
+    conversation.pendingPermission = AssistantPermissionRequest(
+      id: conversation.permissionSequence++,
       title: title == null || title.isEmpty ? 'Allow this action?' : title,
       detail: _permissionDetail(toolCall),
       options: options,
@@ -667,48 +1158,55 @@ class AssistantController extends ChangeNotifier {
     return '';
   }
 
-  void _onUpdate(Map<String, Object?> update) {
+  void _onUpdate(String? sessionId, Map<String, Object?> update) {
+    final conversation = _conversationFor(sessionId);
+    if (conversation == null) return;
     final kind = update['sessionUpdate'] as String?;
+    conversation.updatedAt = DateTime.now().millisecondsSinceEpoch;
     switch (kind) {
       case 'agent_message_chunk':
         final text = _contentText(update['content']);
         if (text.isEmpty) return;
         final messageId = update['messageId'] as String?;
-        if (_openAssistantEntryId == null ||
-            (messageId != null && _openAssistantEntryId != messageId)) {
+        if (conversation.openAssistantEntryId == null ||
+            (messageId != null &&
+                conversation.openAssistantEntryId != messageId)) {
           final entry = AssistantEntry(
-            id: _nextEntryId(),
+            id: _nextEntryIdFor(conversation),
             kind: AssistantEntryKind.assistant,
           );
-          _entries.add(entry);
-          _openAssistantEntryId = entry.id;
+          conversation.entries.add(entry);
+          conversation.openAssistantEntryId = entry.id;
         }
-        _entryById(_openAssistantEntryId!)?.text += text;
+        _entryByIdIn(conversation, conversation.openAssistantEntryId!)?.text +=
+            text;
         _notify();
         break;
       case 'agent_thought_chunk':
         final text = _contentText(update['content']);
         if (text.isEmpty) return;
         final messageId = update['messageId'] as String?;
-        if (_openThoughtEntryId == null ||
-            (messageId != null && _openThoughtEntryId != messageId)) {
+        if (conversation.openThoughtEntryId == null ||
+            (messageId != null &&
+                conversation.openThoughtEntryId != messageId)) {
           final entry = AssistantEntry(
-            id: _nextEntryId(),
+            id: _nextEntryIdFor(conversation),
             kind: AssistantEntryKind.thought,
             title: 'Thinking',
           );
-          _entries.add(entry);
-          _openThoughtEntryId = entry.id;
+          conversation.entries.add(entry);
+          conversation.openThoughtEntryId = entry.id;
         }
-        _entryById(_openThoughtEntryId!)?.text += text;
+        _entryByIdIn(conversation, conversation.openThoughtEntryId!)?.text +=
+            text;
         _notify();
         break;
       case 'tool_call':
-        _openAssistantEntryId = null;
-        _openThoughtEntryId = null;
+        conversation.openAssistantEntryId = null;
+        conversation.openThoughtEntryId = null;
         final toolCallId = update['toolCallId'] as String?;
         if (toolCallId == null) return;
-        _entries.add(
+        conversation.entries.add(
           AssistantEntry(
             id: toolCallId,
             kind: AssistantEntryKind.tool,
@@ -725,7 +1223,7 @@ class AssistantController extends ChangeNotifier {
       case 'tool_call_update':
         final toolCallId = update['toolCallId'] as String?;
         if (toolCallId == null) return;
-        final entry = _entryById(toolCallId);
+        final entry = _entryByIdIn(conversation, toolCallId);
         if (entry == null) return;
         final title = update['title'];
         if (title is String && title.isNotEmpty) entry.title = title;
@@ -745,8 +1243,8 @@ class AssistantController extends ChangeNotifier {
         _notify();
         break;
       case 'usage_update':
-        _usageUsed = (asInt(update['used'])).clamp(0, 1 << 62);
-        _usageSize = (asInt(update['size'])).clamp(0, 1 << 62);
+        conversation.usageUsed = (asInt(update['used'])).clamp(0, 1 << 62);
+        conversation.usageSize = (asInt(update['size'])).clamp(0, 1 << 62);
         _notify();
         break;
       default:
@@ -756,14 +1254,23 @@ class AssistantController extends ChangeNotifier {
 
   void _onExit(int exitCode, String stderrTail) {
     if (_disposed || _closing) return;
-    _busy = false;
     _state = AssistantConnectionState.stopped;
     if (stderrTail.trim().isNotEmpty) {
       _errorMessage = stderrTail.trim().split('\n').last;
     }
-    _entries.add(
+    for (final conversation in _conversations) {
+      conversation.localBusy = false;
+      conversation.hostBusy = false;
+      conversation.status = 'stopped';
+      conversation.hostStatus = 'stopped';
+      conversation.permissionCompleter?.complete(null);
+      conversation.permissionCompleter = null;
+      conversation.pendingPermission = null;
+    }
+    final active = _current;
+    active.entries.add(
       AssistantEntry(
-        id: _nextEntryId(),
+        id: _nextEntryIdFor(active),
         kind: AssistantEntryKind.error,
         text: harnessStoppedSentence(exitCode),
       ),
@@ -772,28 +1279,25 @@ class AssistantController extends ChangeNotifier {
   }
 
   Future<void> _applyPreferredOptions() async {
-    _selectedModel = '';
-    for (final option in _configOptions) {
-      if (option['id'] == 'model') {
-        _selectedModel = (option['currentValue'] as String?) ?? '';
-      }
-      if (option['id'] == 'reasoning_effort') {
-        _selectedReasoning = (option['currentValue'] as String?) ?? '';
-      }
-    }
+    final conversation = _current;
+    conversation.selectedModel = '';
+    conversation.selectedReasoning = '';
+    _syncSelectionFromConfig(conversation);
     final models = modelChoices;
     final preferred = _settings.modelValue;
     if (preferred.isNotEmpty &&
         models.any((choice) => choice.value == preferred) &&
-        preferred != _selectedModel) {
+        preferred != conversation.selectedModel) {
       await setModel(preferred);
-    } else if (preferred.isNotEmpty && preferred == _selectedModel) {
+    } else if (preferred.isNotEmpty &&
+        preferred == conversation.selectedModel) {
       _notify();
     }
     final reasoning = _settings.reasoningValue;
+    final choices = reasoningChoices;
     if (reasoning.isNotEmpty &&
-        reasoningChoices.any((choice) => choice.value == reasoning) &&
-        reasoning != _selectedReasoning) {
+        choices.any((choice) => choice.value == reasoning) &&
+        reasoning != conversation.selectedReasoning) {
       await setReasoning(reasoning);
     }
   }
@@ -810,6 +1314,56 @@ class AssistantController extends ChangeNotifier {
       ..clear()
       ..addAll(entries);
     _errorMessage = error;
+    _notify();
+  }
+
+  /// Builds a client from the injected factory and attaches it as a ready
+  /// session without looking for a real harness. For controller and UI tests.
+  @visibleForTesting
+  Future<void> debugAttachClient() async {
+    final client = _clientFactory(
+      onUpdate: _onUpdate,
+      onPermissionRequest: _onPermissionRequest,
+      onExit: _onExit,
+    );
+    _client = client;
+    await client.start(
+      executable: '',
+      arguments: const [],
+      workingDirectory: '',
+      cwd: '',
+      mcpServers: const [],
+    );
+    _state = AssistantConnectionState.ready;
+    _errorMessage = null;
+    _errorHint = null;
+    _lastCwd = '/tmp';
+    _lastMcpServers = const [];
+    await _reloadSessions(reset: true);
+    _notify();
+  }
+
+  /// Seeds named conversations for sheet tests that need no client.
+  @visibleForTesting
+  void debugSeedSessions(List<AssistantSessionSummary> summaries) {
+    _state = AssistantConnectionState.ready;
+    _conversations.clear();
+    for (final summary in summaries) {
+      final conversation = _Conversation(id: summary.id, name: summary.name)
+        ..messageCount = summary.messageCount
+        ..updatedAt = summary.updatedAt
+        ..model = summary.model
+        ..hostStatus = summary.status
+        ..hostBusy = summary.busy
+        ..createdAt = summary.createdAt;
+      _conversations.add(conversation);
+    }
+    _active = _conversations
+        .where((c) => c.id == summaries.where((s) => s.active).firstOrNull?.id)
+        .firstOrNull;
+    if (_active == null && _conversations.isNotEmpty) {
+      _active = _conversations.first;
+    }
     _notify();
   }
 
@@ -847,10 +1401,11 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  String _nextEntryId() => 'entry-${_entrySequence++}';
+  String _nextEntryIdFor(_Conversation conversation) =>
+      'entry-${conversation.entrySequence++}';
 
-  AssistantEntry? _entryById(String id) {
-    for (final entry in _entries) {
+  AssistantEntry? _entryByIdIn(_Conversation conversation, String id) {
+    for (final entry in conversation.entries) {
       if (entry.id == id) return entry;
     }
     return null;
@@ -998,7 +1553,10 @@ class AssistantController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _permissionCompleter?.complete(null);
+    for (final conversation in _conversations) {
+      final completer = conversation.permissionCompleter;
+      if (completer != null && !completer.isCompleted) completer.complete(null);
+    }
     unawaited(_client?.dispose());
     super.dispose();
   }

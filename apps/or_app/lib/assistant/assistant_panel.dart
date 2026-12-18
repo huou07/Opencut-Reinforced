@@ -138,6 +138,23 @@ class _AssistantPanelState extends State<AssistantPanel> {
     await showAssistantSettingsDialog(context: context, controller: controller);
   }
 
+  Future<void> _openSessions() async {
+    await controller.refreshSessions();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: OrColors.backgroundRaised,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (sheetContext) => _AssistantSessionsSheet(
+        controller: controller,
+        compact: widget.compact,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -147,6 +164,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _header(context),
+          _sessionRow(context),
           _contextRow(context),
           const Divider(height: 1),
           if (controller.pendingPermission != null)
@@ -253,6 +271,33 @@ class _AssistantPanelState extends State<AssistantPanel> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _sessionRow(BuildContext context) {
+    final sessions = controller.sessions;
+    final active = sessions.where((session) => session.active).firstOrNull;
+    final name = active?.name ?? controller.activeSessionName;
+    final status = controller.busy
+        ? 'working'
+        : controller.state == AssistantConnectionState.ready
+        ? 'ready'
+        : controller.state.name;
+    final count = sessions.length > 1 ? ' · ${sessions.length} sessions' : '';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        OrSpacing.x2,
+        0,
+        OrSpacing.x2,
+        OrSpacing.x1,
+      ),
+      child: _ContextButton(
+        keyName: 'assistant-session-selector',
+        icon: Icons.forum_outlined,
+        label: '$name$count',
+        tooltip: 'Assistant sessions — active session is $status',
+        onPressed: () => unawaited(_openSessions()),
       ),
     );
   }
@@ -1465,6 +1510,343 @@ class _ToolEntryState extends State<_ToolEntry> {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Lists the assistant conversations and lets a person create, switch, rename
+/// and delete them without losing the outgoing transcript.
+class _AssistantSessionsSheet extends StatefulWidget {
+  const _AssistantSessionsSheet({
+    required this.controller,
+    required this.compact,
+  });
+
+  final AssistantController controller;
+  final bool compact;
+
+  @override
+  State<_AssistantSessionsSheet> createState() =>
+      _AssistantSessionsSheetState();
+}
+
+class _AssistantSessionsSheetState extends State<_AssistantSessionsSheet> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onChanged);
+    unawaited(widget.controller.refreshSessions());
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _newSession() async {
+    await widget.controller.newConversation();
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _switchTo(AssistantSessionSummary session) async {
+    await widget.controller.switchSession(session.id);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _rename(AssistantSessionSummary session) async {
+    final input = TextEditingController(text: session.name);
+    final next = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('Rename session'),
+        content: TextField(
+          key: const ValueKey('assistant-session-rename-input'),
+          controller: input,
+          autofocus: true,
+          maxLength: 120,
+          decoration: const InputDecoration(
+            labelText: 'Session name',
+            isDense: true,
+          ),
+          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('assistant-session-rename-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('assistant-session-rename-save'),
+            onPressed: () => Navigator.of(dialogContext).pop(input.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    input.dispose();
+    if (next == null || next.isEmpty || !mounted) return;
+    final saved = await widget.controller.renameSession(session.id, next);
+    if (!saved && mounted) {
+      OrSnackBar.show(context, 'A session name needs 1 to 120 characters.');
+    }
+  }
+
+  Future<void> _delete(AssistantSessionSummary session) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('Delete session?'),
+        content: Text(
+          '"${session.name}" and its transcript will be removed. '
+          'Project edits stay in the project and remain undoable.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('assistant-session-delete-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('assistant-session-delete-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await widget.controller.deleteSession(session.id);
+  }
+
+  String _statusText(AssistantSessionSummary session) {
+    if (session.busy || session.status == 'working') return 'Working';
+    return switch (session.status) {
+      'stopped' => 'Stopped',
+      'error' => 'Error',
+      'connecting' => 'Connecting',
+      _ => 'Ready',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final sessions = controller.sessions;
+    final media = MediaQuery.of(context);
+    final maxHeight = media.size.height * (widget.compact ? 0.78 : 0.66);
+    return ConstrainedBox(
+      key: const ValueKey('assistant-sessions-sheet'),
+      constraints: BoxConstraints(maxHeight: maxHeight, maxWidth: 560),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  margin: const EdgeInsets.only(top: 8),
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: OrColors.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  OrSpacing.x3,
+                  OrSpacing.x2,
+                  OrSpacing.x2,
+                  OrSpacing.x1,
+                ),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Assistant sessions',
+                        style: TextStyle(
+                          color: OrColors.text,
+                          fontSize: OrType.metadataSize,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      key: const ValueKey('assistant-session-new'),
+                      tooltip: 'New session',
+                      icon: const Icon(Icons.add_comment_outlined, size: 18),
+                      constraints: const BoxConstraints(
+                        minWidth: 40,
+                        minHeight: 40,
+                      ),
+                      onPressed:
+                          controller.state ==
+                              AssistantConnectionState.connecting
+                          ? null
+                          : () => unawaited(_newSession()),
+                    ),
+                    IconButton(
+                      key: const ValueKey('assistant-session-close'),
+                      tooltip: 'Close',
+                      icon: const Icon(Icons.close, size: 18),
+                      constraints: const BoxConstraints(
+                        minWidth: 40,
+                        minHeight: 40,
+                      ),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: sessions.isEmpty
+                    ? Padding(
+                        key: const ValueKey('assistant-sessions-empty'),
+                        padding: const EdgeInsets.all(OrSpacing.x4),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              'No assistant session is open.',
+                              style: TextStyle(
+                                color: OrColors.textSecondary,
+                                fontSize: OrType.metadataSize,
+                              ),
+                            ),
+                            const SizedBox(height: OrSpacing.x2),
+                            FilledButton.tonal(
+                              key: const ValueKey(
+                                'assistant-sessions-empty-new',
+                              ),
+                              onPressed: () => unawaited(_newSession()),
+                              child: const Text('Start a session'),
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView.separated(
+                        key: const ValueKey('assistant-sessions-list'),
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.symmetric(
+                          vertical: OrSpacing.x1,
+                        ),
+                        itemCount: sessions.length,
+                        separatorBuilder: (_, _) =>
+                            const Divider(height: 1, indent: OrSpacing.x3),
+                        itemBuilder: (context, index) {
+                          final session = sessions[index];
+                          return _sessionRow(context, session);
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sessionRow(BuildContext context, AssistantSessionSummary session) {
+    final controller = widget.controller;
+    final model = controller.sessionModelLabel(session);
+    final status = _statusText(session);
+    final turns = session.messageCount > 0
+        ? ' · ${session.messageCount} ${session.messageCount == 1 ? 'turn' : 'turns'}'
+        : '';
+    final subtitle = [status, if (model.isNotEmpty) model].join(' · ');
+    return Semantics(
+      button: true,
+      selected: session.active,
+      label: '${session.name}, $status${model.isEmpty ? '' : ', $model'}',
+      child: InkWell(
+        key: ValueKey('assistant-session-row-${session.id}'),
+        onTap: () => unawaited(_switchTo(session)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            OrSpacing.x3,
+            OrSpacing.x2,
+            OrSpacing.x1,
+            OrSpacing.x2,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  session.active
+                      ? Icons.check_circle
+                      : (session.busy
+                            ? Icons.autorenew
+                            : Icons.chat_bubble_outline),
+                  size: 16,
+                  color: session.active ? OrColors.primary : OrColors.textMuted,
+                ),
+              ),
+              const SizedBox(width: OrSpacing.x2),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      session.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: OrColors.text,
+                        fontSize: OrType.metadataSize,
+                        fontWeight: session.active
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        height: 1.25,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$subtitle$turns',
+                      key: ValueKey('assistant-session-status-${session.id}'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: OrColors.textMuted,
+                        fontSize: OrType.tinySize,
+                        height: 1.25,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                key: ValueKey('assistant-session-rename-${session.id}'),
+                tooltip: 'Rename ${session.name}',
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                onPressed: () => unawaited(_rename(session)),
+              ),
+              IconButton(
+                key: ValueKey('assistant-session-delete-${session.id}'),
+                tooltip: 'Delete ${session.name}',
+                icon: const Icon(Icons.delete_outline, size: 16),
+                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                onPressed: () => unawaited(_delete(session)),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

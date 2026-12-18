@@ -1,6 +1,6 @@
 # Feature — Assistant Panel
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Scope: the in-editor AI panel, its connection to a local DeepSeek Harness over
 ACP, the `or` CLI surface and MCP fallback that edit the open project, and the
@@ -32,6 +32,15 @@ connection. Architecture rationale is
   failing. A reloaded page returns to the same conversation, and Reconnect is
   disabled while a session is connected. Verified 2026-12-16 in the
   [browser receipt](../evidence/2026-12-16/the-browser-owns-the-project.md).
+- On the Web surface the host performs detection and launch: `GET
+  /api/assistant/status` lists every installed harness with its path, the page
+  sends the chosen harness kind on connect, and the host searches the same
+  install roots as the desktop plus versioned nvm/pnpm paths a GUI-launched app
+  cannot see. A `Command Code (ACP)` entry runs `cmd acp` directly. The host
+  passes `LD_LIBRARY_PATH` (and FFmpeg prefix variables) to the `or mcp` entry so
+  the CLI's shared libraries resolve, and translates a copied web-profile
+  `acp-command-code` provider to the `commandcode` provider the `acp` profile
+  registers.
 - The overlay is generated per connection: the active dsh profile's provider
   catalog and default provider/model are copied, the `acp` bundle selects that
   model, and the persona is replaced with OR's editing contract. The overlay

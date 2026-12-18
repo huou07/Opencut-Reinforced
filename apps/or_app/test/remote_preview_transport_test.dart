@@ -71,7 +71,12 @@ void main() {
       isTrue,
       reason: 'one route answers all six, because they are one channel',
     );
-    expect(host.sent[0], {'path': '/api/preview/transport', 'action': 'play'});
+    expect(host.sent[0], {
+      'path': '/api/preview/transport',
+      'action': 'play',
+      // The browser plays the programme itself; the host device stays silent.
+      'host_audio': false,
+    });
     expect(host.sent[1]['action'], 'pause');
     expect(host.sent[2]['action'], 'seek');
     expect(host.sent[2]['position'], {

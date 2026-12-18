@@ -399,6 +399,44 @@ pub trait WebProjectActions: Send + Sync {
             message: "this surface cannot import timelines".to_owned(),
         })
     }
+
+    /// Writes a generated glTF scene beside the project and starts the Three.js
+    /// companion on it, or runs an existing model file.
+    fn render_three_d(
+        &self,
+        gltf: Option<&str>,
+        model_path: Option<&str>,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (gltf, model_path);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot render 3D scenes".to_owned(),
+        })
+    }
+
+    /// The latest state of the host's 3D renderer run for one tool.
+    fn three_d_status(&self, tool: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = tool;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot report 3D renders".to_owned(),
+        })
+    }
+
+    /// Runs one MotionScene library operation on the host: the page cannot
+    /// read the bundled library folder, rasterise a preview or write a
+    /// materialised video through the browser's own filesystem.
+    fn motion_call(
+        &self,
+        operation: &str,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (operation, request);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot run motion operations".to_owned(),
+        })
+    }
 }
 
 /// The project lifecycle behind the page.
@@ -411,6 +449,41 @@ pub trait WebProjectHosting: Send + Sync {
     /// The project every project-scoped request should use, or `None` when the
     /// surface is at Home and no project is open.
     fn surface(&self) -> Option<WebProjectSurface>;
+
+    /// The surface of one project the browser has open.
+    ///
+    /// A command envelope names its project; a workspace can hold several, so
+    /// the request has to reach the host that project belongs to. The default
+    /// keeps a single-project host working.
+    fn surface_for(&self, project_id: &str) -> Option<WebProjectSurface> {
+        let _ = project_id;
+        self.surface()
+    }
+
+    /// Brings one open project to the front.
+    fn activate(&self, project_id: &str) -> Result<(), FrameError> {
+        let _ = project_id;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTIVATE_UNSUPPORTED".to_owned(),
+            message: "this surface does not keep more than one project open".to_owned(),
+        })
+    }
+
+    /// Closes one project by id, or the active one when the id is empty.
+    fn close_project_id(
+        &self,
+        project_id: Option<&str>,
+        discard_unsaved: bool,
+        discard_recovery_checkpoint: bool,
+    ) -> Result<(), FrameError> {
+        let _ = project_id;
+        self.close_project(discard_unsaved, discard_recovery_checkpoint)
+    }
+
+    /// The projects the browser has open, in tab order.
+    fn tabs(&self) -> Vec<serde_json::Value> {
+        self.list_projects()
+    }
 
     /// Creates a project file and makes it the active project.
     fn create_project(&self, path: &str, name: &str) -> Result<(), FrameError> {
@@ -698,6 +771,39 @@ pub trait PreviewFrameHandler: Send + Sync {
             code: "WEB_TRANSPORT_UNSUPPORTED".to_owned(),
             message: "this host has no transport to drive".to_owned(),
         })
+    }
+
+    /// Renders a window of the programme mix as a 16-bit PCM WAV.
+    ///
+    /// A browser has no decoder for the project's sources and no host audio
+    /// device; this is how the page hears the same mix the host and the export
+    /// use. The window is exact timeline time, in rational numbers like every
+    /// other preview time.
+    fn audio_wav(
+        &self,
+        start_numerator: i64,
+        start_denominator: i64,
+        duration_numerator: i64,
+        duration_denominator: i64,
+    ) -> Result<Vec<u8>, FrameError> {
+        let _ = (
+            start_numerator,
+            start_denominator,
+            duration_numerator,
+            duration_denominator,
+        );
+        Err(FrameError {
+            code: "WEB_AUDIO_UNSUPPORTED".to_owned(),
+            message: "this host has no audio mix to send".to_owned(),
+        })
+    }
+
+    /// Starts playback with the host audio device left silent.
+    ///
+    /// A browser page plays the mix through [`Self::audio_wav`]; letting the
+    /// host also open its speakers would sound the same programme twice.
+    fn play_muted(&self) -> Result<PreviewStateSnapshot, FrameError> {
+        self.transport(TransportAction::Play)
     }
 
     /// Clears the peak and loudness meters, and answers where the transport stands.
@@ -1061,6 +1167,84 @@ fn project_list(context: &Context) -> Response {
     )
 }
 
+/// Projects a page can open without typing a host path: the ones already open
+/// and the host's recent-project list, in that order and without duplicates.
+fn project_recent(context: &Context) -> Response {
+    let open = context.projects.list_projects();
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    let mut seen = std::collections::HashSet::<String>::new();
+    for project in &open {
+        let Some(path) = project.get("path").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if path.trim().is_empty() || !seen.insert(path.to_owned()) {
+            continue;
+        }
+        rows.push(serde_json::json!({
+            "path": path,
+            "name": project.get("name").and_then(serde_json::Value::as_str).unwrap_or("Project"),
+            "open": true,
+        }));
+    }
+    if let Some(root) = crate::app_support_root() {
+        let file = root.join("recent-projects.v1.json");
+        if let Ok(text) = std::fs::read_to_string(file) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some(projects) = value.get("projects").and_then(serde_json::Value::as_array)
+                {
+                    for project in projects {
+                        let Some(path) = project.get("path").and_then(serde_json::Value::as_str)
+                        else {
+                            continue;
+                        };
+                        if path.trim().is_empty() || !seen.insert(path.to_owned()) {
+                            continue;
+                        }
+                        rows.push(serde_json::json!({
+                            "path": path,
+                            "name": project.get("name").and_then(serde_json::Value::as_str).unwrap_or("Project"),
+                            "open": false,
+                        }));
+                        if rows.len() >= 16 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Response::json(
+        200,
+        serde_json::json!({ "projects": rows })
+            .to_string()
+            .into_bytes(),
+    )
+}
+
+/// Brings one project the browser has open to the front.
+///
+/// The project stays live; this only moves the pointer the preview, save and
+/// assistant routes follow. A command's own envelope carries its project id, so
+/// an edit in a background tab never depends on which tab is in front.
+fn activate_project(request: &Request, context: &Context) -> Response {
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must be {\"project_id\": ...}",
+        );
+    };
+    let Some(project_id) = body
+        .get("project_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "activating a project needs its id");
+    };
+    lifecycle_response(context.projects.activate(project_id))
+}
+
 fn save_project_as(request: &Request, context: &Context) -> Response {
     let Some(body) = request.json() else {
         return Response::error(400, "WEB_INVALID_BODY", "the body must be {\"path\": ...}");
@@ -1330,6 +1514,7 @@ fn route(request: &Request, context: &Context) -> Route {
             // window and another way in the page that window serves.
             "/api/credits" => return Route::Respond(credits(context)),
             "/api/projects" => return Route::Respond(project_list(context)),
+            "/api/projects/recent" => return Route::Respond(project_recent(context)),
             "/api/projects/suggested-path" => {
                 return Route::Respond(suggested_project_path(request));
             }
@@ -1348,7 +1533,13 @@ fn route(request: &Request, context: &Context) -> Route {
                     .param("after")
                     .and_then(|value| value.parse::<u64>().ok())
                     .unwrap_or(0);
-                return Route::Respond(json_response(context.assistant.events(after)));
+                let session_id = request
+                    .param("session_id")
+                    .filter(|value| !value.trim().is_empty());
+                return Route::Respond(json_response(context.assistant.events(after, session_id)));
+            }
+            "/api/assistant/sessions" => {
+                return Route::Respond(json_response(context.assistant.sessions()));
             }
             "/api/media" => return Route::Respond(media_page(request, context)),
             "/api/media/artifact" => return Route::Respond(read_media_artifact(request, context)),
@@ -1365,6 +1556,12 @@ fn route(request: &Request, context: &Context) -> Route {
         }
         if path == "/api/preview/frame" {
             return Route::Respond(preview_frame(request, context));
+        }
+        if path == "/api/preview/audio" {
+            return Route::Respond(preview_audio(request, context));
+        }
+        if path == "/api/3d/status" {
+            return Route::Respond(three_d_status_action(request, context));
         }
         if path == "/api/preview/transition" {
             return Route::Respond(preview_transition(request, context));
@@ -1394,7 +1591,16 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/assistant/connect" => Route::Respond(assistant_connect(request, context)),
             "/api/assistant/prompt" => Route::Respond(assistant_prompt(request, context)),
             "/api/assistant/new-session" => Route::Respond(assistant_new_session(context)),
-            "/api/assistant/cancel" => Route::Respond(assistant_cancel(context)),
+            "/api/assistant/sessions/select" => {
+                Route::Respond(assistant_select_session(request, context))
+            }
+            "/api/assistant/sessions/rename" => {
+                Route::Respond(assistant_rename_session(request, context))
+            }
+            "/api/assistant/sessions/delete" => {
+                Route::Respond(assistant_delete_session(request, context))
+            }
+            "/api/assistant/cancel" => Route::Respond(assistant_cancel(request, context)),
             "/api/assistant/permission" => Route::Respond(assistant_permission(request, context)),
             "/api/assistant/config" => Route::Respond(assistant_config(request, context)),
             "/api/assistant/disconnect" => {
@@ -1410,6 +1616,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/projects/create" => Route::Respond(create_project(request, context)),
             "/api/projects/save-as" => Route::Respond(save_project_as(request, context)),
             "/api/projects/open" => Route::Respond(open_project(request, context)),
+            "/api/projects/activate" => Route::Respond(activate_project(request, context)),
             "/api/recovery/apply" => Route::Respond(recovery_action(request, context, true)),
             "/api/recovery/discard" => Route::Respond(recovery_action(request, context, false)),
             "/api/save" => Route::Respond(save(context)),
@@ -1462,6 +1669,8 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/motion/illustration" => {
                 Route::Respond(materialize_illustration_action(request, context))
             }
+            "/api/motion/call" => Route::Respond(motion_call_action(request, context)),
+            "/api/3d/render" => Route::Respond(render_three_d_action(request, context)),
             "/api/composition/list" => Route::Respond(composition_list_action(request, context)),
             "/api/composition/fingerprint" => {
                 Route::Respond(composition_fingerprint_action(request, context))
@@ -1922,6 +2131,99 @@ fn import_catalogue_asset_action(request: &Request, context: &Context) -> Respon
         expected_revision,
         asset_id,
     ) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn render_three_d_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot render 3D scenes",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must name a scene file or a model path",
+        );
+    };
+    let gltf = body
+        .get("gltf")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.trim().is_empty());
+    let model_path = body
+        .get("model_path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if gltf.is_none() && model_path.is_none() {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "a 3D render needs a generated scene or a model path",
+        );
+    }
+    match actions.render_three_d(gltf, model_path) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn three_d_status_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot report 3D renders",
+        );
+    };
+    let tool = request.param("tool").unwrap_or("gltf");
+    match actions.three_d_status(tool) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn motion_call_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot run motion operations",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must name a motion operation",
+        );
+    };
+    let operation = body
+        .get("operation")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let payload = body
+        .get("request")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    match actions.motion_call(operation, &payload) {
         Ok(value) => Response::json(200, value.to_string().into_bytes()),
         Err(error) => action_error_response(error),
     }
@@ -2604,7 +2906,8 @@ fn assistant_error_response(error: FrameError) -> Response {
         | "ASSISTANT_SESSION_FAILED"
         | "ASSISTANT_PROMPT_FAILED"
         | "ASSISTANT_WRITE_FAILED" => 503,
-        "ASSISTANT_ALREADY_CONNECTED" => 409,
+        "ASSISTANT_ALREADY_CONNECTED" | "ASSISTANT_BUSY" => 409,
+        "ASSISTANT_SESSION_UNKNOWN" => 404,
         "ASSISTANT_NOT_CONNECTED" | "ASSISTANT_NO_SESSION" | "ASSISTANT_PERMISSION_UNKNOWN" => 409,
         _ => 400,
     };
@@ -2629,6 +2932,13 @@ fn assistant_connect(request: &Request, context: &Context) -> Response {
     assistant_result(context.assistant.connect(target, wanted))
 }
 
+fn assistant_session_id(body: &serde_json::Value) -> Option<&str> {
+    body.get("session_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
 fn assistant_prompt(request: &Request, context: &Context) -> Response {
     let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
     let Some(text) = body.get("text").and_then(serde_json::Value::as_str) else {
@@ -2642,7 +2952,11 @@ fn assistant_prompt(request: &Request, context: &Context) -> Response {
         return Response::error(400, "ASSISTANT_PROMPT_EMPTY", "the prompt text is empty");
     }
     let target = context.projects.assistant_target();
-    assistant_result(context.assistant.prompt(target, text))
+    assistant_result(
+        context
+            .assistant
+            .prompt(target, text, assistant_session_id(&body)),
+    )
 }
 
 fn assistant_new_session(context: &Context) -> Response {
@@ -2650,8 +2964,46 @@ fn assistant_new_session(context: &Context) -> Response {
     assistant_result(context.assistant.new_session(target))
 }
 
-fn assistant_cancel(context: &Context) -> Response {
-    assistant_result(context.assistant.cancel())
+fn assistant_select_session(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    let Some(session_id) = assistant_session_id(&body) else {
+        return Response::error(
+            400,
+            "ASSISTANT_SESSION_ID_MISSING",
+            "selecting a session needs its session_id",
+        );
+    };
+    assistant_result(context.assistant.select_session(session_id))
+}
+
+fn assistant_rename_session(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    let Some(name) = body.get("name").and_then(serde_json::Value::as_str) else {
+        return Response::error(
+            400,
+            "ASSISTANT_SESSION_NAME_INVALID",
+            "renaming a session needs a name",
+        );
+    };
+    assistant_result(
+        context
+            .assistant
+            .rename_session(assistant_session_id(&body), name),
+    )
+}
+
+fn assistant_delete_session(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    assistant_result(
+        context
+            .assistant
+            .delete_session(assistant_session_id(&body)),
+    )
+}
+
+fn assistant_cancel(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    assistant_result(context.assistant.cancel(assistant_session_id(&body)))
 }
 
 fn assistant_permission(request: &Request, context: &Context) -> Response {
@@ -2683,7 +3035,11 @@ fn assistant_config(request: &Request, context: &Context) -> Response {
             "the configuration value is missing",
         );
     };
-    assistant_result(context.assistant.set_config(config_id, value))
+    assistant_result(
+        context
+            .assistant
+            .set_config(config_id, value, assistant_session_id(&body)),
+    )
 }
 
 fn application(request: &Request, context: &Context) -> Response {
@@ -2697,13 +3053,21 @@ fn application(request: &Request, context: &Context) -> Response {
     // The destination of an export start, read before the request is consumed.
     // It is what the download route is allowed to hand back; see `Context::exports`.
     let export_destination = export_start_destination(&body);
+    // A browser workspace can have several projects open. The envelope already
+    // names the one this request belongs to, so route it before the type decode
+    // consumes the body.
+    let project_id = body
+        .pointer("/request/project_id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
     let application_request: ApplicationRequest = match serde_json::from_value(body) {
         Ok(request) => request,
         Err(error) => {
             return Response::error(400, "WEB_INVALID_REQUEST", &error.to_string());
         }
     };
-    let surface = match project_surface(context) {
+    let surface = match project_surface_for(context, &project_id) {
         Ok(surface) => surface,
         Err(response) => return response,
     };
@@ -2953,6 +3317,14 @@ fn project_surface(context: &Context) -> Result<WebProjectSurface, Response> {
     context.projects.surface().ok_or_else(no_project)
 }
 
+/// The surface one request's envelope names, falling back to the active project.
+fn project_surface_for(context: &Context, project_id: &str) -> Result<WebProjectSurface, Response> {
+    context
+        .projects
+        .surface_for(project_id)
+        .ok_or_else(no_project)
+}
+
 /// Turns a lifecycle refusal into the same HTTP shape the rest of the surface uses.
 fn lifecycle_response(result: Result<(), FrameError>) -> Response {
     match result {
@@ -3036,6 +3408,21 @@ fn describe(context: &Context) -> Response {
                 serde_json::Value::String(path.to_string_lossy().into_owned()),
             );
         }
+        // The projects this browser has open, so a reload can restore the strip
+        // instead of collapsing to the one in front. A host that keeps only one
+        // still describes that one, so the page always has a tab to draw.
+        let mut tabs = context.projects.tabs();
+        if tabs.is_empty() {
+            tabs.push(serde_json::json!({
+                "path": result.summary.name,
+                "name": result.summary.name,
+                "project_id": result.summary.project_id.to_string(),
+                "project_instance_id": result.summary.project_instance_id.to_string(),
+                "active": true,
+                "open": true,
+            }));
+        }
+        object.insert("tabs".to_owned(), serde_json::Value::Array(tabs));
     }
     match serde_json::to_vec(&body) {
         Ok(bytes) => Response::json(200, bytes),
@@ -3079,10 +3466,15 @@ fn close_session(request: &Request, context: &Context) -> Response {
         .get("discard_recovery_checkpoint")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
-    match context
-        .projects
-        .close_project(discard_unsaved, discard_recovery_checkpoint)
-    {
+    let project_id = body
+        .get("project_id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| !id.trim().is_empty());
+    match context.projects.close_project_id(
+        project_id,
+        discard_unsaved,
+        discard_recovery_checkpoint,
+    ) {
         Ok(()) => Response::json(200, br#"{"closed":true}"#.to_vec()),
         // A refusal a caller acts on is a conflict, not a broken host: the same two codes the
         // rest of the surface uses, at 409 so a page can tell them from "try again later".
@@ -3661,6 +4053,10 @@ fn preview_transport(request: &Request, context: &Context) -> Response {
             "the body must be a JSON object naming an action",
         );
     };
+    let host_audio = body
+        .get("host_audio")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
     let action = match body.get("action").and_then(serde_json::Value::as_str) {
         Some("play") => TransportAction::Play,
         Some("pause") => TransportAction::Pause,
@@ -3713,9 +4109,129 @@ fn preview_transport(request: &Request, context: &Context) -> Response {
             );
         }
     };
-    match frames.transport(action) {
+    let driven = if !host_audio && action == TransportAction::Play {
+        frames.play_muted()
+    } else {
+        frames.transport(action)
+    };
+    match driven {
         Ok(state) => Response::json(200, state_json(state).to_string().into_bytes()),
         Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+/// A window of the programme mix, for the browser's own audio sink.
+///
+/// The host mixes through the same path as preview playback and export; the
+/// page asks for a bounded window so a long project is never held in memory.
+fn preview_audio(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(frames) = surface.frames.as_ref() else {
+        return Response::error(
+            503,
+            "WEB_PREVIEW_ABSENT",
+            "this host has no preview runtime to mix audio with",
+        );
+    };
+    let number = |name: &str| -> Option<i64> {
+        request
+            .param(name)
+            .and_then(|value| value.parse::<i64>().ok())
+    };
+    let (
+        Some(start_numerator),
+        Some(start_denominator),
+        Some(duration_numerator),
+        Some(duration_denominator),
+    ) = (
+        number("start_numerator"),
+        number("start_denominator"),
+        number("duration_numerator"),
+        number("duration_denominator"),
+    )
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_TIME",
+            "start and duration numerators and denominators are required integers",
+        );
+    };
+    if start_denominator <= 0
+        || duration_denominator <= 0
+        || duration_numerator <= 0
+        || duration_numerator > duration_denominator * 60
+    {
+        return Response::error(
+            400,
+            "WEB_INVALID_TIME",
+            "the window needs a positive duration and denominators, up to 60 seconds",
+        );
+    }
+    match frames.audio_wav(
+        start_numerator,
+        start_denominator,
+        duration_numerator,
+        duration_denominator,
+    ) {
+        Ok(bytes) => {
+            // A media element anchors to the host playhead by seeking inside the
+            // WAV it fetched; without byte ranges the browser cannot seek and the
+            // sound falls behind the picture for the whole window.
+            let length = bytes.len() as u64;
+            match request
+                .header("range")
+                .map(|header| parse_range(header, length))
+            {
+                None => Response::WithHeaders {
+                    status: 200,
+                    content_type: "audio/wav",
+                    headers: vec![("Accept-Ranges", "bytes".to_owned())],
+                    body: bytes,
+                },
+                Some(Ok(range)) => {
+                    let start = range.start as usize;
+                    let end = (range.end as usize + 1).min(bytes.len());
+                    Response::WithHeaders {
+                        status: 206,
+                        content_type: "audio/wav",
+                        headers: vec![
+                            ("Accept-Ranges", "bytes".to_owned()),
+                            (
+                                "Content-Range",
+                                format!("bytes {}-{}/{}", range.start, range.end, length),
+                            ),
+                        ],
+                        body: bytes[start..end].to_vec(),
+                    }
+                }
+                Some(Err(RangeError::Unsupported)) => Response::error(
+                    416,
+                    "WEB_RANGE_UNSUPPORTED",
+                    "this surface serves one range at a time; retry without a multi-range header",
+                ),
+                Some(Err(RangeError::Malformed)) => Response::error(
+                    400,
+                    "WEB_RANGE_MALFORMED",
+                    "the Range header is not a byte range",
+                ),
+                Some(Err(RangeError::Unsatisfiable)) => {
+                    let body = serde_json::json!({
+                        "code": "WEB_RANGE_UNSATISFIABLE",
+                        "message": format!("the audio window is {length} bytes and the range is outside it"),
+                    });
+                    Response::WithHeaders {
+                        status: 416,
+                        content_type: "application/json; charset=utf-8",
+                        headers: vec![("Content-Range", format!("bytes */{length}"))],
+                        body: body.to_string().into_bytes(),
+                    }
+                }
+            }
+        }
+        Err(error) => Response::error(503, &error.code, &error.message),
     }
 }
 

@@ -10,6 +10,16 @@ import 'project_gateway.dart';
 String projectErrorMessage(
   ProjectGatewayException error,
 ) => switch (error.code) {
+  'ASSISTANT_BUSY' =>
+    'That assistant session is still answering a prompt. Stop it or wait for '
+        'the turn to finish, then send again.',
+  'ASSISTANT_SESSION_UNKNOWN' =>
+    'That assistant session is no longer open. Pick another session or create a '
+        'new one.',
+  'ASSISTANT_SESSION_NAME_INVALID' =>
+    'A session name needs between 1 and 120 characters.',
+  'ASSISTANT_PROMPT_TOO_LONG' =>
+    'That prompt is longer than 16 000 characters. Trim it and send again.',
   // The commonest refusal in the engine, and the one nobody could read. It has no sentence
   // because it is the FALLBACK for a malformed envelope: the code is right for what it
   // describes and useless to a person, who sees "operation arguments are invalid" and is told

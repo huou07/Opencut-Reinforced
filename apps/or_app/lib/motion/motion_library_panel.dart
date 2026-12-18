@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:or_app_bridge/or_app_bridge.dart';
 
@@ -17,6 +18,12 @@ import 'motion_library_controller.dart';
 import 'motion_library_models.dart';
 import 'motion_scene_editor.dart';
 import 'motion_starters.dart';
+
+/// The last segment of a host path, without asking dart:io for its separator.
+String motionBaseName(String path) {
+  final parts = path.split(RegExp(r'[\\/]'));
+  return parts.isEmpty ? path : parts.last;
+}
 
 const List<String> motionAssetCategories = [
   'background',
@@ -111,7 +118,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     }
     final path = await pick();
     if (path == null || path.isEmpty) return;
-    final name = path.split(Platform.pathSeparator).last;
+    final name = motionBaseName(path);
     final asset = await controller.importImage(
       path,
       name: name.replaceAll(RegExp(r'\.png$'), ''),
@@ -138,7 +145,14 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     }
     final path = await pick();
     if (path == null || path.isEmpty) return;
-    final separator = Platform.pathSeparator;
+    if (kIsWeb) {
+      widget.onNotice(
+        'A browser cannot list the folder around a frame. Import a single image '
+        'here, or open the project on the host to import a sequence.',
+      );
+      return;
+    }
+    final separator = path.contains('\\') ? '\\' : '/';
     final folder = path.split(separator)..removeLast();
     final name = folder.isEmpty ? path : folder.last;
     // Behaviour is routed through a top-level function so a lane can test the derivation
@@ -918,7 +932,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
   }
 
   Widget _thumbnail(String path, double width, double height) {
-    if (path.isEmpty || !File(path).existsSync()) {
+    if (path.isEmpty || kIsWeb || !File(path).existsSync()) {
       return Container(
         width: width,
         height: height,
@@ -1256,6 +1270,14 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
               onPressed: () =>
                   unawaited(showMotionSceneEditor(context, controller)),
               icon: const Icon(Icons.open_in_full),
+            ),
+            IconButton(
+              key: const ValueKey('motion-scene-curves'),
+              iconSize: 16,
+              tooltip: 'Edit animation and camera curves',
+              onPressed: () =>
+                  unawaited(showMotionSceneEditor(context, controller)),
+              icon: const Icon(Icons.show_chart),
             ),
             IconButton(
               key: const ValueKey('motion-scene-clear'),

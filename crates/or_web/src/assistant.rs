@@ -35,12 +35,21 @@ struct Harness {
     arguments: &'static [&'static str],
 }
 
-const HARNESSES: [Harness; 4] = [
+const HARNESSES: [Harness; 5] = [
     Harness {
         kind: "dsh",
         label: "DeepSeek Harness",
         command: "dsh",
         arguments: &["--profile", "acp"],
+    },
+    // The Command Code CLI speaks ACP itself; the desktop's DSH web profile
+    // reaches it through an adapter plugin that the `acp` profile does not
+    // load, so OR launches the real adapter directly when it is installed.
+    Harness {
+        kind: "command-code",
+        label: "Command Code (ACP)",
+        command: "cmd",
+        arguments: &["acp"],
     },
     Harness {
         kind: "claude-code",
@@ -81,11 +90,6 @@ impl EventLog {
         }
     }
 
-    fn clear(&mut self) {
-        self.sequence = 0;
-        self.events.clear();
-    }
-
     fn after(&self, sequence: u64) -> Vec<Value> {
         self.events
             .iter()
@@ -124,12 +128,195 @@ struct ConnectionState {
     pid: Option<u32>,
 }
 
+/// Rejects a session name that could not be shown as a label.
+const MAX_SESSION_NAME_CHARS: usize = 120;
+
+/// One ACP session the host keeps alive, with its own transcript events.
+///
+/// A harness process can serve several conversations at once. Keeping their
+/// events, configuration and busy flag per session is what lets a page switch
+/// between them without losing what each one is doing.
+#[derive(Default)]
+struct AgentSession {
+    session_id: String,
+    name: String,
+    created_at: u64,
+    updated_at: u64,
+    config_options: Vec<Value>,
+    provider: Option<String>,
+    model: Option<String>,
+    events: EventLog,
+    busy: bool,
+    prompt_count: u64,
+}
+
+impl AgentSession {
+    fn new(session_id: String, name: String) -> Self {
+        let now = now_millis();
+        Self {
+            session_id,
+            name,
+            created_at: now,
+            updated_at: now,
+            ..Self::default()
+        }
+    }
+
+    fn summary(&self, active: bool, connected: bool) -> Value {
+        let status = if !connected {
+            "stopped"
+        } else if self.busy {
+            "working"
+        } else {
+            "ready"
+        };
+        json!({
+            "session_id": self.session_id,
+            "name": self.name,
+            "active": active,
+            "busy": self.busy,
+            "status": status,
+            "model": self.model,
+            "provider": self.provider,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "message_count": self.prompt_count,
+        })
+    }
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn default_session_name(sessions: &[AgentSession]) -> String {
+    for number in 1..=100_000 {
+        let name = format!("Session {number}");
+        if sessions.iter().all(|session| session.name != name) {
+            return name;
+        }
+    }
+    "Session".to_owned()
+}
+
+/// A short title derived from the first prompt, used only while the name is
+/// still the default one the host minted.
+fn prompt_title(text: &str) -> String {
+    let line = text.trim().lines().next().unwrap_or("").trim();
+    let mut title: String = line.chars().take(48).collect();
+    if line.chars().count() > 48 {
+        title.push('…');
+    }
+    if title.is_empty() {
+        "Session".to_owned()
+    } else {
+        title
+    }
+}
+
 #[derive(Default)]
 struct Core {
     state: ConnectionState,
     pending: HashMap<i64, mpsc::Sender<Result<Value, String>>>,
-    events: EventLog,
+    sessions: Vec<AgentSession>,
     permissions: HashMap<String, Value>,
+}
+
+impl Core {
+    fn session_index(&self, id: &str) -> Option<usize> {
+        self.sessions
+            .iter()
+            .position(|session| session.session_id == id)
+    }
+
+    fn session(&self, id: Option<&str>) -> Option<&AgentSession> {
+        let id = id.filter(|value| !value.trim().is_empty()).or_else(|| {
+            self.state
+                .session_id
+                .as_deref()
+                .filter(|value| !value.is_empty())
+        })?;
+        self.sessions
+            .iter()
+            .find(|session| session.session_id == id)
+    }
+
+    fn session_mut(&mut self, id: Option<&str>) -> Option<&mut AgentSession> {
+        let id = id
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| self.state.session_id.clone())?;
+        self.sessions
+            .iter_mut()
+            .find(|session| session.session_id == id)
+    }
+
+    fn push_event(&mut self, session_id: Option<String>, event: Value) {
+        if let Some(session) = self.session_mut(session_id.as_deref()) {
+            session.events.push(event);
+            session.updated_at = now_millis();
+        }
+    }
+
+    fn set_active(&mut self, id: Option<String>) {
+        self.state.session_id = id;
+        let found = {
+            let active = self.state.session_id.clone();
+            self.session(active.as_deref()).map(|session| {
+                (
+                    session.config_options.clone(),
+                    session.provider.clone(),
+                    session.model.clone(),
+                )
+            })
+        };
+        if let Some((config_options, provider, model)) = found {
+            self.state.config_options = config_options;
+            self.state.provider = provider;
+            self.state.model = model;
+        } else {
+            self.state.config_options.clear();
+        }
+    }
+
+    fn session_summaries(&self) -> Vec<Value> {
+        self.sessions
+            .iter()
+            .map(|session| {
+                session.summary(
+                    self.state.session_id.as_deref() == Some(session.session_id.as_str()),
+                    self.state.connected,
+                )
+            })
+            .collect()
+    }
+}
+
+fn session_payload(core: &Core, session_id: &str, event_sequence: u64) -> Value {
+    let session = core.session(Some(session_id));
+    json!({
+        "session_id": session_id,
+        "name": session.map(|value| value.name.clone()).unwrap_or_default(),
+        "config_options": session.map(|value| value.config_options.clone()).unwrap_or_default(),
+        "provider": session.and_then(|value| value.provider.clone()),
+        "model": session.and_then(|value| value.model.clone()),
+        "event_sequence": event_sequence,
+        "sessions": core.session_summaries(),
+        "active_session_id": core.state.session_id,
+        "running": core.state.connected,
+        "harness": core.state.selected,
+        "harness_label": core.state.harness_label,
+        "harness_path": core.state.harness_path,
+        "agent_info": core.state.agent_info,
+        "capabilities": core.state.capabilities,
+        "overlay_profile": core.state.overlay_profile,
+        "workspace": core.state.workspace,
+        "project_name": core.state.project_name,
+        "error": core.state.error,
+    })
 }
 
 /// The process-wide assistant service behind a WebServer.
@@ -159,11 +346,15 @@ impl AssistantService {
     }
 
     pub fn status(&self) -> Value {
-        let state = self
-            .core
-            .lock()
-            .map(|core| core.state_snapshot())
-            .unwrap_or_else(|_| StateSnapshot::unavailable());
+        let core = self.core.lock();
+        let (state, sessions, active) = match core {
+            Ok(core) => (
+                core.state_snapshot(),
+                core.session_summaries(),
+                core.state.session_id.clone(),
+            ),
+            Err(_) => (StateSnapshot::unavailable(), Vec::new(), None),
+        };
         json!({
             "running": state.running,
             "connecting": state.connecting,
@@ -176,6 +367,8 @@ impl AssistantService {
             "model": state.model,
             "overlay_profile": state.overlay_profile,
             "session_id": state.session_id,
+            "sessions": sessions,
+            "active_session_id": active,
             "config_options": state.config_options,
             "workspace": state.workspace,
             "project_name": state.project_name,
@@ -185,21 +378,56 @@ impl AssistantService {
         })
     }
 
-    pub fn events(&self, after: u64) -> Value {
+    pub fn sessions(&self) -> Value {
+        let core = self.core.lock().map_err(|_| {
+            assistant_error(
+                "ASSISTANT_STATE_UNAVAILABLE",
+                "the assistant state is unavailable",
+            )
+        });
+        match core {
+            Ok(core) => json!({
+                "sessions": core.session_summaries(),
+                "active_session_id": core.state.session_id,
+                "running": core.state.connected,
+                "connecting": core.state.connecting,
+                "error": core.state.error,
+            }),
+            Err(error) => json!({
+                "sessions": [],
+                "active_session_id": null,
+                "running": false,
+                "error": error.message,
+            }),
+        }
+    }
+
+    pub fn events(&self, after: u64, session_id: Option<&str>) -> Value {
         let core = match self.core.lock() {
             Ok(core) => core,
             Err(_) => {
                 return json!({
                     "events": [],
                     "last_sequence": 0,
+                    "session_id": null,
                     "running": false,
                     "error": "the assistant state is unavailable",
                 });
             }
         };
+        let Some(session) = core.session(session_id) else {
+            return json!({
+                "events": [],
+                "last_sequence": 0,
+                "session_id": core.state.session_id,
+                "running": core.state.connected,
+                "error": core.state.error,
+            });
+        };
         json!({
-            "events": core.events.after(after),
-            "last_sequence": core.events.sequence,
+            "events": session.events.after(after),
+            "last_sequence": session.events.sequence,
+            "session_id": session.session_id,
             "running": core.state.connected,
             "error": core.state.error,
         })
@@ -212,7 +440,7 @@ impl AssistantService {
         target: Option<AssistantTarget>,
         wanted: Option<&str>,
     ) -> Result<Value, FrameError> {
-        {
+        let create_new = {
             let core = self.core.lock().map_err(|_| {
                 assistant_error(
                     "ASSISTANT_STATE_UNAVAILABLE",
@@ -229,23 +457,18 @@ impl AssistantService {
                 // A page can reload or reconnect while the host still owns a
                 // live session. Adopt that session rather than refusing the
                 // only path back into it.
-                return Ok(json!({
-                    "running": true,
-                    "harness": core.state.selected,
-                    "harness_label": core.state.harness_label,
-                    "harness_path": core.state.harness_path,
-                    "agent_info": core.state.agent_info,
-                    "capabilities": core.state.capabilities,
-                    "provider": core.state.provider,
-                    "model": core.state.model,
-                    "overlay_profile": core.state.overlay_profile,
-                    "session_id": core.state.session_id,
-                    "config_options": core.state.config_options,
-                    "workspace": core.state.workspace,
-                    "project_name": core.state.project_name,
-                    "event_sequence": core.events.sequence,
-                }));
+                if let Some(session) = core.session(None) {
+                    let id = session.session_id.clone();
+                    let sequence = session.events.sequence;
+                    return Ok(session_payload(&core, &id, sequence));
+                }
+                true
+            } else {
+                false
             }
+        };
+        if create_new {
+            return self.new_session(target);
         }
 
         let harness = find_requested_harness(wanted)?;
@@ -300,9 +523,10 @@ impl AssistantService {
                     "the assistant state is unavailable",
                 )
             })?;
-            core.events.clear();
+            core.sessions.clear();
             core.permissions.clear();
             core.pending.clear();
+            core.set_active(None);
             core.state = ConnectionState {
                 connecting: true,
                 selected: Some(harness.kind.to_owned()),
@@ -325,7 +549,9 @@ impl AssistantService {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         for (key, value) in env::vars() {
-            if key.starts_with("DSH_") {
+            // Keep the home the overlay was read from: stripping it made the
+            // host read one DSH home while the child booted another.
+            if key.starts_with("DSH_") && key != "DSH_HOME" {
                 command.env_remove(&key);
             } else {
                 command.env(key, value);
@@ -366,11 +592,28 @@ impl AssistantService {
             spawn_stderr(Arc::clone(&self.core), stderr);
         }
 
+        // The CLI is a Rust binary that may link FFmpeg shared objects; the
+        // harness's MCP client starts it in a narrower environment than the
+        // host, so the library search path has to travel with the entry.
+        // Without it `or mcp` fails with `libavutil.so.60: cannot open shared
+        // object file` and the harness reports only "Internal error".
+        let mut mcp_env: Vec<Value> = Vec::new();
+        for key in [
+            "LD_LIBRARY_PATH",
+            "FFMPEG_INSTALL_PREFIX",
+            "OR_FFMPEG_PREFIX",
+        ] {
+            if let Ok(value) = env::var(key)
+                && !value.is_empty()
+            {
+                mcp_env.push(json!({ "name": key, "value": value }));
+            }
+        }
         let mcp = json!([{
             "name": "or",
             "command": or_cli.to_string_lossy(),
             "args": ["mcp", "--pointer", pointer.to_string_lossy()],
-            "env": [],
+            "env": mcp_env,
         }]);
         let initialized = match self.send_request(
             "initialize",
@@ -421,35 +664,31 @@ impl AssistantService {
                     "the assistant state is unavailable",
                 )
             })?;
+            let name = default_session_name(&core.sessions);
+            let provider = core.state.provider.clone();
+            let model = core.state.model.clone();
+            let mut session = AgentSession::new(session_id.to_owned(), name);
+            session.config_options = config_options;
+            session.provider = provider;
+            session.model = model;
+            if let Some((provider, model)) = model_from_options(&session.config_options) {
+                session.provider = Some(provider);
+                session.model = Some(model);
+            }
+            core.sessions.push(session);
+            core.set_active(Some(session_id.to_owned()));
             core.state.agent_info = initialized.get("agentInfo").cloned();
             core.state.capabilities = initialized.get("agentCapabilities").cloned();
-            core.state.session_id = Some(session_id.to_owned());
-            core.state.config_options = config_options;
             core.state.connected = true;
             core.state.connecting = false;
             core.state.error = None;
-            json!({
-                "running": true,
-                "harness": core.state.selected,
-                "harness_label": core.state.harness_label,
-                "harness_path": core.state.harness_path,
-                "agent_info": core.state.agent_info,
-                "capabilities": core.state.capabilities,
-                "provider": core.state.provider,
-                "model": core.state.model,
-                "overlay_profile": core.state.overlay_profile,
-                "session_id": core.state.session_id,
-                "config_options": core.state.config_options,
-                "workspace": core.state.workspace,
-                "project_name": core.state.project_name,
-                "event_sequence": core.events.sequence,
-            })
+            session_payload(&core, session_id, 0)
         };
         Ok(result)
     }
 
     pub fn new_session(&self, target: Option<AssistantTarget>) -> Result<Value, FrameError> {
-        let (session_id, workspace) = {
+        let workspace = {
             let core = self.core.lock().map_err(|_| {
                 assistant_error(
                     "ASSISTANT_STATE_UNAVAILABLE",
@@ -462,10 +701,7 @@ impl AssistantService {
                     "The assistant is not connected.",
                 ));
             }
-            (
-                core.state.session_id.clone(),
-                core.state.workspace.clone().unwrap_or_default(),
-            )
+            core.state.workspace.clone().unwrap_or_default()
         };
         let workspace_path = PathBuf::from(&workspace);
         let pointer = write_pointer(&target, &workspace_path)
@@ -473,24 +709,12 @@ impl AssistantService {
         let or_cli = find_or_cli().ok_or_else(|| {
             assistant_error("ASSISTANT_OR_CLI_MISSING", "The or CLI was not found.")
         })?;
-        if let Some(session_id) = session_id {
-            let _ = self.send_request(
-                "session/close",
-                json!({"sessionId": session_id}),
-                Some(Duration::from_secs(10)),
-            );
-        }
         let created = self
             .send_request(
                 "session/new",
                 json!({
                     "cwd": workspace,
-                    "mcpServers": [{
-                        "name": "or",
-                        "command": or_cli.to_string_lossy(),
-                        "args": ["mcp", "--pointer", pointer.to_string_lossy()],
-                        "env": [],
-                    }],
+                    "mcpServers": mcp_servers(&or_cli, &pointer),
                 }),
                 Some(Duration::from_secs(60)),
             )
@@ -517,20 +741,221 @@ impl AssistantService {
                 "the assistant state is unavailable",
             )
         })?;
-        core.state.session_id = Some(session_id.clone());
-        core.state.config_options = config_options.clone();
-        core.events.clear();
-        core.permissions.clear();
+        let name = default_session_name(&core.sessions);
+        let mut session = AgentSession::new(session_id.clone(), name);
+        session.config_options = config_options;
+        session.provider = core.state.provider.clone();
+        session.model = core.state.model.clone();
+        if let Some((provider, model)) = model_from_options(&session.config_options) {
+            session.provider = Some(provider);
+            session.model = Some(model);
+        }
+        core.sessions.push(session);
+        core.set_active(Some(session_id.clone()));
+        Ok(session_payload(&core, &session_id, 0))
+    }
+
+    pub fn select_session(&self, session_id: &str) -> Result<Value, FrameError> {
+        let session_id = session_id.trim();
+        if session_id.is_empty() {
+            return Err(assistant_error(
+                "ASSISTANT_NO_SESSION",
+                "No assistant session id was given.",
+            ));
+        }
+        let mut core = self.core.lock().map_err(|_| {
+            assistant_error(
+                "ASSISTANT_STATE_UNAVAILABLE",
+                "the assistant state is unavailable",
+            )
+        })?;
+        if core.session_index(session_id).is_none() {
+            return Err(assistant_error(
+                "ASSISTANT_SESSION_UNKNOWN",
+                "That assistant session is no longer open.",
+            ));
+        }
+        core.set_active(Some(session_id.to_owned()));
+        let sequence = core
+            .session(Some(session_id))
+            .map(|session| session.events.sequence)
+            .unwrap_or(0);
+        Ok(session_payload(&core, session_id, sequence))
+    }
+
+    pub fn rename_session(
+        &self,
+        session_id: Option<&str>,
+        name: &str,
+    ) -> Result<Value, FrameError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || trimmed.chars().count() > MAX_SESSION_NAME_CHARS {
+            return Err(assistant_error(
+                "ASSISTANT_SESSION_NAME_INVALID",
+                "A session name needs 1 to 120 characters.",
+            ));
+        }
+        let mut core = self.core.lock().map_err(|_| {
+            assistant_error(
+                "ASSISTANT_STATE_UNAVAILABLE",
+                "the assistant state is unavailable",
+            )
+        })?;
+        let id = session_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .or_else(|| core.state.session_id.clone())
+            .ok_or_else(|| {
+                assistant_error("ASSISTANT_NO_SESSION", "The assistant has no session.")
+            })?;
+        let Some(index) = core.session_index(&id) else {
+            return Err(assistant_error(
+                "ASSISTANT_SESSION_UNKNOWN",
+                "That assistant session is no longer open.",
+            ));
+        };
+        core.sessions[index].name = trimmed.to_owned();
+        core.sessions[index].updated_at = now_millis();
         Ok(json!({
-            "session_id": session_id,
-            "config_options": config_options,
-            "event_sequence": core.events.sequence,
+            "session_id": id,
+            "name": trimmed,
+            "sessions": core.session_summaries(),
+            "active_session_id": core.state.session_id,
         }))
     }
 
-    pub fn prompt(&self, target: Option<AssistantTarget>, text: &str) -> Result<Value, FrameError> {
-        let (session_id, workspace) = {
+    pub fn delete_session(&self, session_id: Option<&str>) -> Result<Value, FrameError> {
+        let target = {
             let core = self.core.lock().map_err(|_| {
+                assistant_error(
+                    "ASSISTANT_STATE_UNAVAILABLE",
+                    "the assistant state is unavailable",
+                )
+            })?;
+            let requested = session_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+            match requested {
+                Some(id) => {
+                    let Some(index) = core.session_index(&id) else {
+                        return Err(assistant_error(
+                            "ASSISTANT_SESSION_UNKNOWN",
+                            "That assistant session is no longer open.",
+                        ));
+                    };
+                    Some((index, id))
+                }
+                None => core
+                    .state
+                    .session_id
+                    .clone()
+                    .and_then(|id| core.session_index(&id).map(|index| (index, id))),
+            }
+        };
+        let Some((index_hint, id)) = target else {
+            let core = self.core.lock().map_err(|_| {
+                assistant_error(
+                    "ASSISTANT_STATE_UNAVAILABLE",
+                    "the assistant state is unavailable",
+                )
+            })?;
+            return Ok(json!({
+                "closed": false,
+                "sessions": core.session_summaries(),
+                "active_session_id": core.state.session_id,
+                "running": core.state.connected,
+            }));
+        };
+        let _ = self.send_request(
+            "session/close",
+            json!({"sessionId": id}),
+            Some(Duration::from_secs(10)),
+        );
+        let mut core = self.core.lock().map_err(|_| {
+            assistant_error(
+                "ASSISTANT_STATE_UNAVAILABLE",
+                "the assistant state is unavailable",
+            )
+        })?;
+        let index = core
+            .session_index(&id)
+            .unwrap_or(index_hint.min(core.sessions.len().saturating_sub(1)));
+        if index < core.sessions.len() && core.sessions[index].session_id == id {
+            core.sessions.remove(index);
+        } else if let Some(found) = core.session_index(&id) {
+            core.sessions.remove(found);
+        }
+        if core.state.session_id.as_deref() == Some(id.as_str()) {
+            let next = core
+                .sessions
+                .get(index)
+                .or_else(|| {
+                    if index > 0 {
+                        core.sessions.get(index - 1)
+                    } else {
+                        None
+                    }
+                })
+                .map(|session| session.session_id.clone());
+            core.set_active(next);
+        }
+        let sessions = core.session_summaries();
+        let active = core.state.session_id.clone();
+        let payload = match active.clone() {
+            Some(active_id) => {
+                let sequence = core
+                    .session(Some(&active_id))
+                    .map(|session| session.events.sequence)
+                    .unwrap_or(0);
+                let mut value = session_payload(&core, &active_id, sequence);
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("closed".to_owned(), json!(true));
+                    object.insert("deleted_session_id".to_owned(), json!(id));
+                }
+                value
+            }
+            None => json!({
+                "closed": true,
+                "deleted_session_id": id,
+                "session_id": null,
+                "name": "",
+                "config_options": [],
+                "provider": null,
+                "model": null,
+                "event_sequence": 0,
+                "sessions": sessions,
+                "active_session_id": null,
+                "running": core.state.connected,
+                "harness": core.state.selected,
+                "harness_label": core.state.harness_label,
+                "harness_path": core.state.harness_path,
+                "agent_info": core.state.agent_info,
+                "capabilities": core.state.capabilities,
+                "overlay_profile": core.state.overlay_profile,
+                "workspace": core.state.workspace,
+                "project_name": core.state.project_name,
+                "error": core.state.error,
+            }),
+        };
+        Ok(payload)
+    }
+
+    pub fn prompt(
+        &self,
+        target: Option<AssistantTarget>,
+        text: &str,
+        session_id: Option<&str>,
+    ) -> Result<Value, FrameError> {
+        if text.chars().count() > 16_000 {
+            return Err(assistant_error(
+                "ASSISTANT_PROMPT_TOO_LONG",
+                "The prompt is longer than 16 000 characters.",
+            ));
+        }
+        let (session_id, workspace) = {
+            let mut core = self.core.lock().map_err(|_| {
                 assistant_error(
                     "ASSISTANT_STATE_UNAVAILABLE",
                     "the assistant state is unavailable",
@@ -542,33 +967,72 @@ impl AssistantService {
                     "The assistant is not connected.",
                 ));
             }
-            let workspace = core.state.workspace.clone().unwrap_or_default();
-            (
-                core.state.session_id.clone().ok_or_else(|| {
+            let id = session_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .or_else(|| core.state.session_id.clone())
+                .ok_or_else(|| {
                     assistant_error("ASSISTANT_NO_SESSION", "The assistant has no session.")
-                })?,
-                workspace,
-            )
+                })?;
+            let Some(index) = core.session_index(&id) else {
+                return Err(assistant_error(
+                    "ASSISTANT_SESSION_UNKNOWN",
+                    "That assistant session is no longer open.",
+                ));
+            };
+            if core.sessions[index].busy {
+                return Err(assistant_error(
+                    "ASSISTANT_BUSY",
+                    "That assistant session is already answering a prompt.",
+                ));
+            }
+            let session = &mut core.sessions[index];
+            if session.prompt_count == 0 && session.name.starts_with("Session ") {
+                session.name = prompt_title(text);
+            }
+            session.prompt_count += 1;
+            session.busy = true;
+            session.updated_at = now_millis();
+            let workspace = core.state.workspace.clone().unwrap_or_default();
+            (id, workspace)
         };
         // The pointer is re-read by `or mcp` on every tool call, so rewriting it
         // before each turn is enough for project switches to reach the agent.
         if let Err(message) = write_pointer(&target, &PathBuf::from(&workspace)) {
+            if let Ok(mut core) = self.core.lock()
+                && let Some(session) = core.session_mut(Some(&session_id))
+            {
+                session.busy = false;
+            }
             return Err(assistant_error("ASSISTANT_POINTER_FAILED", &message));
         }
-        let result = self
-            .send_request(
-                "session/prompt",
-                json!({
-                    "sessionId": session_id,
-                    "prompt": [{"type": "text", "text": text}],
-                }),
-                None,
-            )
-            .map_err(|message| assistant_error("ASSISTANT_PROMPT_FAILED", &message))?;
-        Ok(json!({"ok": true, "result": result}))
+        if let Ok(mut core) = self.core.lock() {
+            core.push_event(
+                Some(session_id.clone()),
+                json!({"kind": "user", "text": text}),
+            );
+        }
+        let response = self.send_request(
+            "session/prompt",
+            json!({
+                "sessionId": session_id,
+                "prompt": [{"type": "text", "text": text}],
+            }),
+            None,
+        );
+        if let Ok(mut core) = self.core.lock()
+            && let Some(session) = core.session_mut(Some(&session_id))
+        {
+            session.busy = false;
+            session.updated_at = now_millis();
+        }
+        let result =
+            response.map_err(|message| assistant_error("ASSISTANT_PROMPT_FAILED", &message))?;
+        Ok(json!({"ok": true, "session_id": session_id, "result": result}))
     }
 
-    pub fn cancel(&self) -> Result<Value, FrameError> {
+    pub fn cancel(&self, session_id: Option<&str>) -> Result<Value, FrameError> {
         let (session_id, stdin) = {
             let core = self.core.lock().map_err(|_| {
                 assistant_error(
@@ -576,9 +1040,20 @@ impl AssistantService {
                     "the assistant state is unavailable",
                 )
             })?;
-            let session_id = core.state.session_id.clone().ok_or_else(|| {
-                assistant_error("ASSISTANT_NO_SESSION", "The assistant has no session.")
-            })?;
+            let session_id = session_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .or_else(|| core.state.session_id.clone())
+                .ok_or_else(|| {
+                    assistant_error("ASSISTANT_NO_SESSION", "The assistant has no session.")
+                })?;
+            if core.session_index(&session_id).is_none() {
+                return Err(assistant_error(
+                    "ASSISTANT_SESSION_UNKNOWN",
+                    "That assistant session is no longer open.",
+                ));
+            }
             let stdin = core.state.stdin.clone().ok_or_else(|| {
                 assistant_error("ASSISTANT_NOT_CONNECTED", "The assistant is not connected.")
             })?;
@@ -593,10 +1068,15 @@ impl AssistantService {
             }),
         )
         .map_err(|message| assistant_error("ASSISTANT_WRITE_FAILED", &message))?;
-        Ok(json!({"cancelled": true}))
+        Ok(json!({"cancelled": true, "session_id": session_id}))
     }
 
-    pub fn set_config(&self, config_id: &str, value: &str) -> Result<Value, FrameError> {
+    pub fn set_config(
+        &self,
+        config_id: &str,
+        value: &str,
+        session_id: Option<&str>,
+    ) -> Result<Value, FrameError> {
         let session_id = {
             let core = self.core.lock().map_err(|_| {
                 assistant_error(
@@ -604,9 +1084,21 @@ impl AssistantService {
                     "the assistant state is unavailable",
                 )
             })?;
-            core.state.session_id.clone().ok_or_else(|| {
-                assistant_error("ASSISTANT_NO_SESSION", "The assistant has no session.")
-            })?
+            let session_id = session_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .or_else(|| core.state.session_id.clone())
+                .ok_or_else(|| {
+                    assistant_error("ASSISTANT_NO_SESSION", "The assistant has no session.")
+                })?;
+            if core.session_index(&session_id).is_none() {
+                return Err(assistant_error(
+                    "ASSISTANT_SESSION_UNKNOWN",
+                    "That assistant session is no longer open.",
+                ));
+            }
+            session_id
         };
         let result = self
             .send_request(
@@ -626,19 +1118,24 @@ impl AssistantService {
                 "the assistant state is unavailable",
             )
         })?;
+        let Some(index) = core.session_index(&session_id) else {
+            return Err(assistant_error(
+                "ASSISTANT_SESSION_UNKNOWN",
+                "That assistant session is no longer open.",
+            ));
+        };
+        core.sessions[index].config_options = options.clone();
+        core.sessions[index].updated_at = now_millis();
         if config_id == "model"
-            && let Some((provider, model)) = options
-                .iter()
-                .find(|option| option.get("id").and_then(Value::as_str) == Some("model"))
-                .and_then(|option| option.get("currentValue"))
-                .and_then(Value::as_str)
-                .and_then(model_selection)
+            && let Some((provider, model)) = model_from_options(&options)
         {
-            core.state.provider = Some(provider);
-            core.state.model = Some(model);
+            core.sessions[index].provider = Some(provider);
+            core.sessions[index].model = Some(model);
         }
-        core.state.config_options = options.clone();
-        Ok(json!({"config_options": options}))
+        if core.state.session_id.as_deref() == Some(session_id.as_str()) {
+            core.set_active(Some(session_id.clone()));
+        }
+        Ok(json!({"config_options": options, "session_id": session_id}))
     }
 
     pub fn answer_permission(
@@ -680,32 +1177,11 @@ impl AssistantService {
     }
 
     pub fn close_session(&self) -> Result<Value, FrameError> {
-        let session_id = {
-            let core = self.core.lock().map_err(|_| {
-                assistant_error(
-                    "ASSISTANT_STATE_UNAVAILABLE",
-                    "the assistant state is unavailable",
-                )
-            })?;
-            core.state.session_id.clone()
-        };
-        if let Some(session_id) = session_id {
-            let _ = self.send_request(
-                "session/close",
-                json!({"sessionId": session_id}),
-                Some(Duration::from_secs(10)),
-            );
+        let mut value = self.delete_session(None)?;
+        if let Some(object) = value.as_object_mut() {
+            object.insert("closed".to_owned(), json!(true));
         }
-        let mut core = self.core.lock().map_err(|_| {
-            assistant_error(
-                "ASSISTANT_STATE_UNAVAILABLE",
-                "the assistant state is unavailable",
-            )
-        })?;
-        core.state.session_id = None;
-        core.state.config_options.clear();
-        core.events.clear();
-        Ok(json!({"closed": true}))
+        Ok(value)
     }
 
     pub fn disconnect(&self) -> Value {
@@ -722,6 +1198,7 @@ impl AssistantService {
                 .map(|(_, sender)| sender)
                 .collect::<Vec<_>>();
             core.permissions.clear();
+            core.sessions.clear();
             core.state.connected = false;
             core.state.connecting = false;
             core.state.session_id = None;
@@ -880,10 +1357,18 @@ fn handle_line(core: &Arc<Mutex<Core>>, line: &str) {
         match method {
             "session/update" => {
                 if let Ok(mut core) = core.lock() {
-                    core.events.push(json!({
-                        "kind": "update",
-                        "update": params.get("update").cloned().unwrap_or(Value::Null),
-                    }));
+                    let session_id = params
+                        .get("sessionId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .or_else(|| core.state.session_id.clone());
+                    core.push_event(
+                        session_id,
+                        json!({
+                            "kind": "update",
+                            "update": params.get("update").cloned().unwrap_or(Value::Null),
+                        }),
+                    );
                 }
             }
             "session/request_permission" => {
@@ -892,12 +1377,22 @@ fn handle_line(core: &Arc<Mutex<Core>>, line: &str) {
                 };
                 let key = id.to_string();
                 if let Ok(mut core) = core.lock() {
+                    let session_id = params
+                        .get("sessionId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .or_else(|| core.state.session_id.clone());
                     core.permissions.insert(key, id);
-                    core.events.push(json!({
-                        "kind": "permission",
-                        "request_id": object.get("id").cloned().unwrap_or(Value::Null),
-                        "request": params,
-                    }));
+                    // The permission belongs to one conversation; keep its event
+                    // there so switching sessions shows the right prompt.
+                    core.push_event(
+                        session_id,
+                        json!({
+                            "kind": "permission",
+                            "request_id": object.get("id").cloned().unwrap_or(Value::Null),
+                            "request": params,
+                        }),
+                    );
                 }
             }
             _ => {
@@ -959,6 +1454,18 @@ fn handle_exit(core: &Arc<Mutex<Core>>) {
         core.state.connecting = false;
         core.state.stdin = None;
         core.state.session_id = None;
+        core.state.config_options.clear();
+        let now = now_millis();
+        for session in &mut core.sessions {
+            session.busy = false;
+            session.updated_at = now;
+            if !closing {
+                session.events.push(json!({
+                    "kind": "exit",
+                    "stderr": stderr,
+                }));
+            }
+        }
         if !closing {
             core.state.error = Some(redact_secrets(if stderr.trim().is_empty() {
                 "The assistant harness ended."
@@ -968,10 +1475,6 @@ fn handle_exit(core: &Arc<Mutex<Core>>) {
                     .lines()
                     .last()
                     .unwrap_or("The assistant harness ended.")
-            }));
-            core.events.push(json!({
-                "kind": "exit",
-                "stderr": stderr,
             }));
         }
         (pending, closing, stderr)
@@ -999,6 +1502,38 @@ fn model_selection(value: &str) -> Option<(String, String)> {
     let provider = parts.first()?.as_str()?.to_owned();
     let model = parts.get(1)?.as_str()?.to_owned();
     Some((provider, model))
+}
+
+fn model_from_options(options: &[Value]) -> Option<(String, String)> {
+    options
+        .iter()
+        .find(|option| option.get("id").and_then(Value::as_str) == Some("model"))
+        .and_then(|option| option.get("currentValue"))
+        .and_then(Value::as_str)
+        .and_then(model_selection)
+}
+
+/// The MCP entry handed to a new ACP session, carrying the library search
+/// path the Rust CLI needs when the harness narrows the child environment.
+fn mcp_servers(or_cli: &Path, pointer: &Path) -> Value {
+    let mut environment: Vec<Value> = Vec::new();
+    for key in [
+        "LD_LIBRARY_PATH",
+        "FFMPEG_INSTALL_PREFIX",
+        "OR_FFMPEG_PREFIX",
+    ] {
+        if let Ok(value) = env::var(key)
+            && !value.is_empty()
+        {
+            environment.push(json!({ "name": key, "value": value }));
+        }
+    }
+    json!([{
+        "name": "or",
+        "command": or_cli.to_string_lossy(),
+        "args": ["mcp", "--pointer", pointer.to_string_lossy()],
+        "env": environment,
+    }])
 }
 
 fn write_json(stdin: &Arc<Mutex<ChildStdin>>, value: &Value) -> Result<(), String> {
@@ -1144,6 +1679,7 @@ fn find_harness(harness: &Harness) -> Option<PathBuf> {
         "claude-code" => "OR_CLAUDE_CODE_ACP_PATH",
         "codex" => "OR_CODEX_ACP_PATH",
         "opencode" => "OR_OPENCODE_PATH",
+        "command-code" => "OR_COMMAND_CODE_ACP_PATH",
         _ => "",
     };
     if !override_name.is_empty()
@@ -1184,19 +1720,57 @@ fn find_or_cli() -> Option<PathBuf> {
     find_executable("or")
 }
 
-fn find_executable(name: &str) -> Option<PathBuf> {
+/// The install roots an ACP harness is commonly found in.
+///
+/// This is the same set the desktop's `assistant_settings.dart` searches, plus
+/// the versioned Node roots a GUI-launched app cannot see: a Debian session
+/// PATH is not the shell's, so `dsh` installed through nvm/pnpm is invisible
+/// unless its directory is named here.
+fn harness_directories() -> Vec<PathBuf> {
     let mut directories: Vec<PathBuf> = Vec::new();
     if let Some(home) = env::var_os("HOME") {
         let home = PathBuf::from(home);
-        directories.push(home.join(".local/bin"));
-        directories.push(home.join(".dsh/bin"));
-        directories.push(home.join(".bun/bin"));
-        directories.push(home.join(".cargo/bin"));
-        directories.push(home.join(".opencode/bin"));
+        for relative in [
+            ".local/bin",
+            ".dsh/bin",
+            ".dsh/bin/runtime",
+            ".bun/bin",
+            ".cargo/bin",
+            ".opencode/bin",
+            ".npm-global/bin",
+            ".volta/bin",
+            ".claude/local",
+            ".codex/bin",
+            ".local/share/pnpm",
+        ] {
+            directories.push(home.join(relative));
+        }
+        // nvm keeps one bin per Node version; newest first.
+        let versions = home.join(".nvm/versions/node");
+        if let Ok(entries) = std::fs::read_dir(&versions) {
+            let mut bins: Vec<PathBuf> = entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path().join("bin"))
+                .filter(|path| path.is_dir())
+                .collect();
+            bins.sort();
+            bins.reverse();
+            directories.extend(bins);
+        }
     }
-    directories.push(PathBuf::from("/usr/local/bin"));
-    directories.push(PathBuf::from("/usr/bin"));
-    directories.push(PathBuf::from("/opt/deepseek-harness/bin"));
+    for root in [
+        "/usr/local/bin",
+        "/usr/bin",
+        "/opt/dsh/bin",
+        "/opt/deepseek-harness/bin",
+    ] {
+        directories.push(PathBuf::from(root));
+    }
+    directories
+}
+
+fn find_executable(name: &str) -> Option<PathBuf> {
+    let mut directories = harness_directories();
     if let Some(path) = env::var_os("PATH") {
         directories.extend(env::split_paths(&path));
     }
@@ -1210,16 +1784,7 @@ fn find_executable(name: &str) -> Option<PathBuf> {
 }
 
 fn augmented_path() -> std::ffi::OsString {
-    let mut parts: Vec<PathBuf> = Vec::new();
-    if let Some(home) = env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        parts.push(home.join(".local/bin"));
-        parts.push(home.join(".dsh/bin"));
-        parts.push(home.join(".bun/bin"));
-        parts.push(home.join(".cargo/bin"));
-    }
-    parts.push(PathBuf::from("/usr/local/bin"));
-    parts.push(PathBuf::from("/usr/bin"));
+    let mut parts = harness_directories();
     if let Some(path) = env::var_os("PATH") {
         parts.extend(std::env::split_paths(&path));
     }
@@ -1325,10 +1890,19 @@ fn find_harness_overlay() -> Option<HarnessOverlay> {
             continue;
         };
         let defaults = yaml_entry(&text, "agent-default-model");
-        let provider = yaml_value(defaults.as_deref(), "provider").unwrap_or_default();
+        let mut provider = yaml_value(defaults.as_deref(), "provider").unwrap_or_default();
         let model = yaml_value(defaults.as_deref(), "model").unwrap_or_default();
         if provider.is_empty() || model.is_empty() {
             continue;
+        }
+        // The web profile names `acp-command-code` because its UI delegates to
+        // Command Code through the `@zaimokuza/dsh-acp-adapter` plugin. The
+        // `acp` profile does not load that plugin ("no adapter registered for
+        // provider ..." at `session/new`), but its own llm-pi-ai layer does
+        // register the underlying `commandcode` provider, which serves the same
+        // models. Translate so the copied overlay boots on the profile OR uses.
+        if provider == "acp-command-code" && block.contains("commandcode:") {
+            provider = "commandcode".to_owned();
         }
         // The ACP profile has no usable provider of its own. The profile the
         // person runs (desktop, or web on a headless install) names one; its key

@@ -30,6 +30,10 @@ class AppTopBar extends StatelessWidget {
     this.onSaveProject,
     this.onSaveProjectAs,
     this.onCloseProject,
+    this.onOpenTabs,
+    this.tabCount = 0,
+    this.activeTabName = '',
+    this.activeTabDirty = false,
   });
 
   final String title;
@@ -62,6 +66,12 @@ class AppTopBar extends StatelessWidget {
   final VoidCallback? onSaveProject;
   final VoidCallback? onSaveProjectAs;
   final VoidCallback? onCloseProject;
+
+  /// On a compact window the strip is replaced by a project switcher sheet.
+  final VoidCallback? onOpenTabs;
+  final int tabCount;
+  final String activeTabName;
+  final bool activeTabDirty;
 
   @override
   Widget build(BuildContext context) {
@@ -123,7 +133,7 @@ class AppTopBar extends StatelessWidget {
               // in place the title had 10 px and its own save dot overflowed
               // by 5. Below 360 px the box is redundant with the leading back
               // control, so the title keeps the room instead.
-              if (!compact || constraints.maxWidth >= 360)
+              if (!compact || constraints.maxWidth >= 480)
                 OrFocusRing(
                   radius: 8,
                   child: InkWell(
@@ -174,7 +184,7 @@ class AppTopBar extends StatelessWidget {
               // brand block, divider and actions came to 302 px against 296 px
               // of room, so the title row overflowed. The framing gaps shrink
               // in the compact bar; no control is removed.
-              if (!compact || constraints.maxWidth >= 360) ...[
+              if (!compact || constraints.maxWidth >= 480) ...[
                 SizedBox(width: compact ? OrSpacing.x2 : OrSpacing.x4),
                 Container(width: 1, height: 24, color: OrColors.border),
               ],
@@ -261,6 +271,35 @@ class AppTopBar extends StatelessWidget {
                   ],
                 ),
               ),
+              // A phone-width window keeps the tab model but not the desktop
+              // strip: one button opens a sheet with the grouped projects.
+              if (compact && tabCount > 1 && onOpenTabs != null)
+                IconButton(
+                  key: const ValueKey('project-tabs-open'),
+                  tooltip:
+                      'Open projects ($tabCount)${activeTabName.isEmpty ? '' : ' · $activeTabName'}',
+                  onPressed: onOpenTabs,
+                  icon: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      const Icon(Icons.tab, size: 19),
+                      if (activeTabDirty)
+                        Positioned(
+                          right: -2,
+                          top: -1,
+                          child: Container(
+                            width: 6,
+                            height: 6,
+                            decoration: const BoxDecoration(
+                              color: OrColors.warning,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  color: OrColors.textSecondary,
+                ),
               // All five project actions stay as icons in the one bar. At
               // 800 px the previous design painted Undo and Close off-screen,
               // so the icons are the floor and the labels above them are what

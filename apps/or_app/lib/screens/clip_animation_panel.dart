@@ -8,6 +8,7 @@ import '../design/or_typography.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'clip_motion_presets.dart';
+import 'keyframe_graph.dart';
 
 /// Keyframes for the selected clip, edited at the playhead.
 ///
@@ -544,7 +545,11 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
             ),
           ],
         ),
-        if (keyframes.isNotEmpty)
+        if (keyframes.isNotEmpty) ...[
+          const SizedBox(height: OrSpacing.x1),
+          // The chips stay first: they are the compact, always-visible controls a
+          // panel test and a small window reach without scrolling; the graph is the
+          // shape editor below them.
           Wrap(
             spacing: OrSpacing.x1,
             runSpacing: OrSpacing.x1,
@@ -566,6 +571,22 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
                 ),
             ],
           ),
+          const SizedBox(height: OrSpacing.x1),
+          KeyframeGraph(
+            points: keyframes,
+            clipSeconds: _clipSeconds,
+            playheadSeconds: _elapsedSeconds,
+            minimum: channel.minimum,
+            maximum: channel.maximum,
+            fieldKey: channel.wire,
+            enabled: widget.enabled && !_saving,
+            onChanged: (next) {
+              unawaited(_save(channel.write(_animation, next)));
+            },
+            displayValue: channel.display,
+            humanRange: channel.humanRange,
+          ),
+        ],
       ],
     );
   }

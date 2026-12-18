@@ -4,8 +4,12 @@ import 'assistant_remote_client.dart';
 
 /// The browser has no process, so it talks to the host that owns the session.
 AssistantClient createAssistantClient({
-  required void Function(Map<String, Object?> update) onUpdate,
-  required Future<String?> Function(Map<String, Object?> request)
+  required void Function(String? sessionId, Map<String, Object?> update)
+  onUpdate,
+  required Future<String?> Function(
+    String? sessionId,
+    Map<String, Object?> request,
+  )
   onPermissionRequest,
   required void Function(int exitCode, String stderrTail) onExit,
 }) => RemoteAssistantClient(
