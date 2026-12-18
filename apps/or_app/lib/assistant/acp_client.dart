@@ -65,6 +65,7 @@ abstract class AssistantClient {
   Future<void> deleteSession(String sessionId);
 
   /// The host's recorded events for one conversation, oldest first.
+  ///
   /// A local client keeps transcripts in the controller, so it has none.
   Future<List<Map<String, Object?>>> sessionHistory(String sessionId);
 
