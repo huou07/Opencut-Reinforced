@@ -147,7 +147,11 @@ chroma key) with host-installed verified models, and `or timeline detect-beats`
 runs Beat This! (or the BananaV comparison) on real audio and writes timeline
 markers. Workspace guides describe these verbs and the quality bar; CLI and
 bridge remain one validated command path, so an Assistant edit is previewable,
-editable and exportable in both desktop and served web UI.
+editable and exportable in both desktop and served web UI. When the active
+harness model declares image input, `read_image` returns real screenshots and
+native preview frames for visual review; when the model route does not, the
+assistant must say so and rely on CLI/layout checks instead of claiming visual
+approval.
 
 ## MotionScene from chat
 

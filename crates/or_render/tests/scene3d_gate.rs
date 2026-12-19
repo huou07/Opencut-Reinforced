@@ -25,7 +25,12 @@ fn scene3d_hero_quality_gate_frames() {
             .render_scene3d(&scene, seconds, 1280, 720, None)
             .expect("scene renders");
         eprintln!("procedural {label} in {:?}", started.elapsed());
-        write_png(&format!("{out_dir}/scene3d-{label}.png"), 1280, 720, &pixels);
+        write_png(
+            &format!("{out_dir}/scene3d-{label}.png"),
+            1280,
+            720,
+            &pixels,
+        );
     }
     if let Ok(model_dir) = std::env::var("OR_SCENE3D_MODEL_DIR") {
         let mut value: serde_json::Value = serde_json::from_str(&scene).unwrap();
@@ -51,7 +56,12 @@ fn scene3d_hero_quality_gate_frames() {
                 )
                 .expect("model scene renders");
             eprintln!("model {label} in {:?}", started.elapsed());
-            write_png(&format!("{out_dir}/scene3d-model-{label}.png"), 1280, 720, &pixels);
+            write_png(
+                &format!("{out_dir}/scene3d-model-{label}.png"),
+                1280,
+                720,
+                &pixels,
+            );
         }
     }
 }

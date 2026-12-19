@@ -16,13 +16,11 @@ fn detect_audio(
                 .ok_or_else(|| CliError::usage(json, "no model store on this host"))?;
             let model_path = or_ai::model_artifact_path(&root, &manifest)
                 .ok_or_else(|| CliError::usage(json, "install the beat-this-small0 model first"))?;
-            let samples = or_media::denoise::decode_mono_at(
-                source,
-                or_audio::beats::BEAT_THIS_RATE,
-            )
-            .map_err(|error| {
-                CliError::new(4, json, "beats", "AUDIO_DECODE_FAILED", error.to_string())
-            })?;
+            let samples =
+                or_media::denoise::decode_mono_at(source, or_audio::beats::BEAT_THIS_RATE)
+                    .map_err(|error| {
+                        CliError::new(4, json, "beats", "AUDIO_DECODE_FAILED", error.to_string())
+                    })?;
             or_audio::beats::analyse_beat_this(&model_path, &samples).map_err(|error| {
                 CliError::new(4, json, "beats", "BEAT_INFERENCE_FAILED", error.to_string())
             })?
@@ -105,7 +103,11 @@ pub(super) fn run_beats(args: &[OsString], json: bool) -> Result<String, CliErro
                     "{} ({}) {}\n{}",
                     manifest.model_id,
                     manifest.license,
-                    if installed { "installed" } else { "not installed" },
+                    if installed {
+                        "installed"
+                    } else {
+                        "not installed"
+                    },
                     root.display()
                 ))
             }
@@ -118,12 +120,14 @@ pub(super) fn run_beats(args: &[OsString], json: bool) -> Result<String, CliErro
                 .ok_or_else(|| CliError::usage(json, "no model store on this host"))?;
             if or_ai::model_artifact_present(&root, &manifest) {
                 if json {
-                    return Ok(json_string(json!({"model_id": manifest.model_id, "installed": true})));
+                    return Ok(json_string(
+                        json!({"model_id": manifest.model_id, "installed": true}),
+                    ));
                 }
                 return Ok(format!("{} is already installed", manifest.model_id));
             }
-            let source = std::fs::File::open(&file)
-                .map_err(|error| CliError::io_at(error, &file, json))?;
+            let source =
+                std::fs::File::open(&file).map_err(|error| CliError::io_at(error, &file, json))?;
             match or_ai::install_verified_model(&root, &manifest, source, || false) {
                 Ok(installed) => {
                     if json {
@@ -134,7 +138,11 @@ pub(super) fn run_beats(args: &[OsString], json: bool) -> Result<String, CliErro
                             "sha256": installed.sha256,
                         })))
                     } else {
-                        Ok(format!("Installed {} to {}", installed.model_id, installed.path.display()))
+                        Ok(format!(
+                            "Installed {} to {}",
+                            installed.model_id,
+                            installed.path.display()
+                        ))
                     }
                 }
                 Err(error) => Err(CliError::new(
@@ -168,15 +176,15 @@ pub(super) fn run_beats(args: &[OsString], json: bool) -> Result<String, CliErro
         }
         _ => Err(CliError::usage(
             json,
-            format!("unknown beats action; expected {}", join_actions(&BEATS_ACTIONS)),
+            format!(
+                "unknown beats action; expected {}",
+                join_actions(&BEATS_ACTIONS)
+            ),
         )),
     }
 }
 
-pub(super) fn timeline_detect_beats(
-    options: &Options,
-    json: bool,
-) -> Result<String, CliError> {
+pub(super) fn timeline_detect_beats(options: &Options, json: bool) -> Result<String, CliError> {
     let (path, attached) = media_project_path(options, json)?;
     let media_id = parse_media_id(&required_name(options, "--media", json)?, json)?;
     let detector = options

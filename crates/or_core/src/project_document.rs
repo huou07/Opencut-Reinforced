@@ -766,7 +766,7 @@ impl ProjectDocument {
             sequences: project.sequences,
             shaders: project.shaders,
         })
-        .map_err(|_| ProjectCodecError::InvalidV19Data)
+        .map_err(|_| ProjectCodecError::InvalidV17Data)
     }
 
     /// Version 18 adds live 3D scene media sources; its payload shape is version
@@ -4071,6 +4071,44 @@ mod tests {
     }
 
     #[test]
+    fn a_version_18_scene_project_opens_and_rewrites_as_version_19() {
+        let scene = crate::sunset_drive_preset().to_json();
+        let media = MediaItem::scene3d(
+            MediaId::from_str("55555555-5555-4555-8555-555555555555").unwrap(),
+            scene.clone(),
+        )
+        .expect("scene media");
+        let document = ProjectDocument {
+            media: vec![media],
+            ..fixed_project()
+        };
+        let encoded = encode_project(&document).expect("encodes as the current version");
+        let mut value: Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(value["schema_version"], 19);
+        value["schema_version"] = json!(18);
+        let decoded = decode_project(&value.to_string()).expect("a version 18 scene project opens");
+        assert_eq!(decoded.media_items().len(), 1);
+        assert_eq!(
+            decoded.media_items()[0].source().scene_document(),
+            Some(scene.as_str())
+        );
+        let rewritten: Value =
+            serde_json::from_str(&encode_project(&decoded).expect("rewrites")).unwrap();
+        assert_eq!(rewritten["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn a_version_20_file_is_refused_as_newer_rather_than_damaged() {
+        let input = encoded_project_with_revision("0")
+            .replace("\"schema_version\":1", "\"schema_version\":20");
+
+        assert_eq!(
+            decode_project(&input),
+            Err(ProjectCodecError::UnsupportedSchemaVersion(20))
+        );
+    }
+
+    #[test]
     fn v1_migration_preserves_identity_revision_and_name_then_encodes_v8() {
         let migrated = decode_project(&encoded_project_with_revision("7")).unwrap();
         assert_eq!(migrated.id().to_string(), PROJECT_ID);
@@ -5011,6 +5049,11 @@ mod tests {
             blend: BlendMode::Multiply,
             mask: Some(Mask::default()),
             chroma_key: Some(ChromaKey::default()),
+            background_removal: Some(crate::BackgroundRemoval {
+                model_id: "u2netp".to_owned(),
+                edge_shift_basis_points: -250,
+                feather_basis_points: 750,
+            }),
             curves: Some(ToneCurves::default()),
             wheels: Some(crate::ColourWheels::default()),
             lut: Some(LutReference {

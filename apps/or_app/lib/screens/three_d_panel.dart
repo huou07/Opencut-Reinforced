@@ -48,7 +48,12 @@ class ThreeDPanel extends StatefulWidget {
   final String projectPath;
   final Future<void> Function(String path) onImportOutput;
   final Future<String?> Function()? pickModel;
-  final Future<Uint8List> Function(String sceneJson, int timeMs, int width, int height)?
+  final Future<Uint8List> Function(
+    String sceneJson,
+    int timeMs,
+    int width,
+    int height,
+  )?
   onPreviewScene;
   final Future<String?> Function(String sceneJson)? onAddScene;
   final Future<void> Function(String mediaId, String sceneJson)? onUpdateScene;
@@ -66,6 +71,27 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
   double _sceneTimeMs = 4000;
   double _sceneSun = 0.155;
   int _sceneColor = 0x780809;
+  ThreeDTransform _nativeObject = const ThreeDTransform(
+    x: 1.6,
+    y: 0.78,
+    rotationY: 180,
+    scale: 1.85,
+  );
+  double _nativeMetallic = 0.70;
+  double _nativeRoughness = 0.28;
+  double _nativeSpeed = 7.5;
+  double _nativeSunIntensity = 5.2;
+  double _nativeAmbientIntensity = 0.36;
+  double _nativeExposure = 1.08;
+  double _nativeFogDensity = 0.0015;
+  double _nativeCameraStartX = -8.0;
+  double _nativeCameraStartY = 1.28;
+  double _nativeCameraStartZ = 1.15;
+  double _nativeCameraEndX = -2.1;
+  double _nativeCameraEndY = 2.25;
+  double _nativeCameraEndZ = 7.6;
+  double _nativeFovStart = 30.0;
+  double _nativeFovEnd = 41.0;
   String? _sceneMediaId;
   String _shape = 'cube';
   int _color = 0x3B82F6;
@@ -403,26 +429,58 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
     });
   }
 
+  void _resetNativeScene() {
+    setState(() {
+      _sceneModel.clear();
+      _sceneTimeMs = 4000;
+      _sceneSun = 0.155;
+      _sceneColor = 0x780809;
+      _nativeObject = const ThreeDTransform(
+        x: 1.6,
+        y: 0.78,
+        rotationY: 180,
+        scale: 1.85,
+      );
+      _nativeMetallic = 0.70;
+      _nativeRoughness = 0.28;
+      _nativeSpeed = 7.5;
+      _nativeSunIntensity = 5.2;
+      _nativeAmbientIntensity = 0.36;
+      _nativeExposure = 1.08;
+      _nativeFogDensity = 0.0015;
+      _nativeCameraStartX = -8.0;
+      _nativeCameraStartY = 1.28;
+      _nativeCameraStartZ = 1.15;
+      _nativeCameraEndX = -2.1;
+      _nativeCameraEndY = 2.25;
+      _nativeCameraEndZ = 7.6;
+      _nativeFovStart = 30.0;
+      _nativeFovEnd = 41.0;
+    });
+  }
+
   String _sceneJson() {
     final channel = ((_sceneColor >> 16) & 0xFF) / 255.0;
     final green = ((_sceneColor >> 8) & 0xFF) / 255.0;
     final blue = (_sceneColor & 0xFF) / 255.0;
     final model = _sceneModel.text.trim();
+    final object = _nativeObject;
+    double lerp(double from, double to, double t) => from + (to - from) * t;
     final car = <String, Object?>{
       'id': 'car',
       'kind': model.isEmpty ? 'car' : 'model',
       if (model.isNotEmpty) 'model': model,
       'transform': {
-        'position': [1.6, model.isEmpty ? 0.0 : 0.78, 0.0],
-        'rotation': [0.0, model.isEmpty ? 0.0 : 180.0, 0.0],
-        'scale': model.isEmpty ? [1.0, 1.0, 1.0] : [1.85, 1.85, 1.85],
+        'position': [object.x, object.y, object.z],
+        'rotation': [object.rotationX, object.rotationY, object.rotationZ],
+        'scale': [object.scale, object.scale, object.scale],
       },
       'color': [channel, green, blue],
-      'metallic': 0.70,
-      'roughness': 0.28,
+      'metallic': _nativeMetallic,
+      'roughness': _nativeRoughness,
       'motion': {
         'kind': 'drive',
-        'speed': 7.5,
+        'speed': _nativeSpeed,
         'distance': 0.0,
         'axis': [0.0, 0.0, -1.0],
         'loop_motion': false,
@@ -442,36 +500,48 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
         'ground_color': [0.060, 0.040, 0.050],
         'sun_direction': [-0.24, _sceneSun, -1.0],
         'sun_color': [1.0, 0.52, 0.20],
-        'sun_intensity': 5.2,
-        'ambient_intensity': 0.36,
+        'sun_intensity': _nativeSunIntensity,
+        'ambient_intensity': _nativeAmbientIntensity,
         'fog_color': [0.56, 0.20, 0.16],
-        'fog_density': 0.0015,
-        'exposure': 1.08,
+        'fog_density': _nativeFogDensity,
+        'exposure': _nativeExposure,
       },
       'camera': {
-        'fov_degrees': 38.0,
+        'fov_degrees': _nativeFovStart,
         'near': 0.1,
         'far': 2000.0,
         'keyframes': [
           {
             'at_ms': 0,
-            'position': [-8.0, 1.28, 1.15],
+            'position': [
+              _nativeCameraStartX,
+              _nativeCameraStartY,
+              _nativeCameraStartZ,
+            ],
             'target': [0.0, 0.72, 0.0],
-            'fov_degrees': 30.0,
+            'fov_degrees': _nativeFovStart,
             'easing': 'ease_in_out',
           },
           {
             'at_ms': 3200,
-            'position': [-4.6, 1.95, 5.4],
-            'target': [0.0, 0.82, -0.4],
-            'fov_degrees': 36.0,
+            'position': [
+              lerp(_nativeCameraStartX, _nativeCameraEndX, 0.4),
+              lerp(_nativeCameraStartY, _nativeCameraEndY, 0.4),
+              lerp(_nativeCameraStartZ, _nativeCameraEndZ, 0.4),
+            ],
+            'target': [0.06, 0.756, -0.64],
+            'fov_degrees': lerp(_nativeFovStart, _nativeFovEnd, 0.4),
             'easing': 'ease_in_out',
           },
           {
             'at_ms': 8000,
-            'position': [-2.1, 2.25, 7.6],
+            'position': [
+              _nativeCameraEndX,
+              _nativeCameraEndY,
+              _nativeCameraEndZ,
+            ],
             'target': [0.15, 0.78, -1.6],
-            'fov_degrees': 41.0,
+            'fov_degrees': _nativeFovEnd,
             'easing': 'linear',
           },
         ],
@@ -521,12 +591,7 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
       _done = null;
     });
     try {
-      final bytes = await preview(
-        _sceneJson(),
-        _sceneTimeMs.round(),
-        640,
-        360,
-      );
+      final bytes = await preview(_sceneJson(), _sceneTimeMs.round(), 640, 360);
       if (!mounted) return;
       setState(() {
         _scenePreview = bytes;
@@ -660,6 +725,117 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
           readout: '${(_sceneTimeMs / 1000).toStringAsFixed(1)}s',
           onChanged: (value) => setState(() => _sceneTimeMs = value),
         ),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Object and material',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('three-d-native-reset'),
+              onPressed: _busy ? null : _resetNativeScene,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                minimumSize: Size.zero,
+              ),
+              child: const Text('Reset scene'),
+            ),
+          ],
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-pos-x',
+          label: 'Pos X',
+          value: _nativeObject.x,
+          minimum: -10,
+          maximum: 10,
+          readout: _nativeObject.x.toStringAsFixed(2),
+          onChanged: (value) =>
+              setState(() => _nativeObject = _nativeObject.copyWith(x: value)),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-pos-y',
+          label: 'Pos Y',
+          value: _nativeObject.y,
+          minimum: -5,
+          maximum: 10,
+          readout: _nativeObject.y.toStringAsFixed(2),
+          onChanged: (value) =>
+              setState(() => _nativeObject = _nativeObject.copyWith(y: value)),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-pos-z',
+          label: 'Pos Z',
+          value: _nativeObject.z,
+          minimum: -10,
+          maximum: 10,
+          readout: _nativeObject.z.toStringAsFixed(2),
+          onChanged: (value) =>
+              setState(() => _nativeObject = _nativeObject.copyWith(z: value)),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-rot-y',
+          label: 'Rotate Y',
+          value: _nativeObject.rotationY,
+          minimum: -180,
+          maximum: 180,
+          readout: '${_nativeObject.rotationY.round()}°',
+          onChanged: (value) => setState(
+            () => _nativeObject = _nativeObject.copyWith(rotationY: value),
+          ),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-scale',
+          label: 'Scale',
+          value: _nativeObject.scale,
+          minimum: 0.3,
+          maximum: 4,
+          readout: _nativeObject.scale.toStringAsFixed(2),
+          onChanged: (value) => setState(
+            () => _nativeObject = _nativeObject.copyWith(scale: value),
+          ),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-metallic',
+          label: 'Metallic',
+          value: _nativeMetallic,
+          minimum: 0,
+          maximum: 1,
+          readout: _nativeMetallic.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _nativeMetallic = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-roughness',
+          label: 'Roughness',
+          value: _nativeRoughness,
+          minimum: 0.05,
+          maximum: 1,
+          readout: _nativeRoughness.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _nativeRoughness = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-speed',
+          label: 'Motion',
+          value: _nativeSpeed,
+          minimum: 0,
+          maximum: 30,
+          readout: _nativeSpeed.toStringAsFixed(1),
+          onChanged: (value) => setState(() => _nativeSpeed = value),
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        Text(
+          'Light and atmosphere',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         _sliderRow(
           keyName: 'three-d-native-sun',
           label: 'Sun height',
@@ -668,6 +844,123 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
           maximum: 0.50,
           readout: _sceneSun.toStringAsFixed(2),
           onChanged: (value) => setState(() => _sceneSun = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-sun-intensity',
+          label: 'Sun power',
+          value: _nativeSunIntensity,
+          minimum: 0,
+          maximum: 10,
+          readout: _nativeSunIntensity.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _nativeSunIntensity = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-ambient',
+          label: 'Ambient',
+          value: _nativeAmbientIntensity,
+          minimum: 0,
+          maximum: 3,
+          readout: _nativeAmbientIntensity.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _nativeAmbientIntensity = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-exposure',
+          label: 'Exposure',
+          value: _nativeExposure,
+          minimum: 0.3,
+          maximum: 3,
+          readout: _nativeExposure.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _nativeExposure = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-fog',
+          label: 'Fog',
+          value: _nativeFogDensity,
+          minimum: 0,
+          maximum: 0.01,
+          readout: _nativeFogDensity.toStringAsFixed(4),
+          onChanged: (value) => setState(() => _nativeFogDensity = value),
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        Text(
+          'Camera keyframes (0 s to 8 s)',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-cam-start-x',
+          label: 'Start X',
+          value: _nativeCameraStartX,
+          minimum: -20,
+          maximum: 20,
+          readout: _nativeCameraStartX.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _nativeCameraStartX = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-cam-start-y',
+          label: 'Start Y',
+          value: _nativeCameraStartY,
+          minimum: 0.1,
+          maximum: 15,
+          readout: _nativeCameraStartY.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _nativeCameraStartY = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-cam-start-z',
+          label: 'Start Z',
+          value: _nativeCameraStartZ,
+          minimum: -20,
+          maximum: 20,
+          readout: _nativeCameraStartZ.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _nativeCameraStartZ = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-cam-end-x',
+          label: 'End X',
+          value: _nativeCameraEndX,
+          minimum: -20,
+          maximum: 20,
+          readout: _nativeCameraEndX.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _nativeCameraEndX = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-cam-end-y',
+          label: 'End Y',
+          value: _nativeCameraEndY,
+          minimum: 0.1,
+          maximum: 15,
+          readout: _nativeCameraEndY.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _nativeCameraEndY = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-cam-end-z',
+          label: 'End Z',
+          value: _nativeCameraEndZ,
+          minimum: -20,
+          maximum: 20,
+          readout: _nativeCameraEndZ.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _nativeCameraEndZ = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-fov-start',
+          label: 'Start FOV',
+          value: _nativeFovStart,
+          minimum: 15,
+          maximum: 90,
+          readout: '${_nativeFovStart.round()}°',
+          onChanged: (value) => setState(() => _nativeFovStart = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-fov-end',
+          label: 'End FOV',
+          value: _nativeFovEnd,
+          minimum: 15,
+          maximum: 90,
+          readout: '${_nativeFovEnd.round()}°',
+          onChanged: (value) => setState(() => _nativeFovEnd = value),
         ),
         Text(
           'Car colour',
@@ -684,7 +977,9 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
           children: [
             for (final option in _colors)
               ChoiceChip(
-                key: ValueKey('three-d-native-color-${option.$1.toLowerCase()}'),
+                key: ValueKey(
+                  'three-d-native-color-${option.$1.toLowerCase()}',
+                ),
                 label: Text(option.$1),
                 selected: _sceneColor == option.$2,
                 onSelected: _busy
@@ -865,7 +1160,10 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
                     key: const ValueKey('three-d-mode'),
                     segments: const [
                       ButtonSegment(value: 'native', label: Text('Native 3D')),
-                      ButtonSegment(value: 'primitive', label: Text('Three.js')),
+                      ButtonSegment(
+                        value: 'primitive',
+                        label: Text('Three.js'),
+                      ),
                       ButtonSegment(value: 'model', label: Text('Model file')),
                     ],
                     selected: {_mode},

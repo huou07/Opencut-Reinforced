@@ -26,9 +26,38 @@ or compatibility promise.
   model store installed) as the default detector and an attributed BananaV
   low-flux comparison; `or timeline detect-beats` adds editable markers via CLI,
   desktop and web.
+- **Motion-compensated temporal matte refinement and content-keyed cache.**
+  Background removal now warps neighbouring source-frame cutouts through a
+  coarse multi-block motion estimate and blends alpha and edge colour only where
+  mapped source luma and alpha agree, so stills and holds skip neighbour
+  inference, disocclusions keep the current frame and static frames do not
+  change. The matte cache is a 160 MiB LRU keyed by source URI, decoded-frame
+  content fingerprint, size, model/edge settings and the installed model file
+  stamp; replacing a file or reinstalling/removing a model invalidates it, and
+  preview/export remain deterministic regardless of seek order.
+- **Beat-aligned playhead snapping and cuts.** With Snap enabled, scrubbing the
+  shared desktop/web ruler or lane playhead snaps to the nearest marker within
+  the same 250 ms tolerance `timeline.snap` uses for clip moves, trims and
+  transitions, and shows marker feedback; Split at playhead can therefore cut
+  exactly on a beat while marker edits remain ordinary undoable commands.
+- **Native 3D panel editing controls.** The 3D tool's native scene panel exposes
+  model file, object position/rotation/scale, metallic/roughness, motion speed,
+  sun height/intensity, ambient light, exposure, fog and start/end camera
+  keyframe positions/FOV, with Preview real frame, Add scene, Update linked
+  scene and Reset scene; a widget test pins the generated `or.scene3d/1` JSON.
 
 ### Fixed
 
+- **Linux viewer texture crash under rapid project mutations.** When no preview
+  frame was ready, `or_viewer_texture` returned `FALSE` from `copy_pixels`
+  without setting the `GError` the Flutter engine requires; the engine
+  dereferenced the null error and crashed the raster thread during fast CLI
+  edits. Every `FALSE` path now sets a `GError` and a later missing update
+  re-serves the last retained frame instead of warning or crashing.
+- **Test and formatting regressions from the creative-workflow commit.** The
+  widget-test gateway fake now implements the new 3D/beat methods, the stale
+  group-of-one linking test expects the current schema-19 error, and the
+  workspace is rustfmt-clean.
 - Text/caption background boxes now use the shaped line box for their vertical
   extent, so the backing box wraps the glyphs instead of starting under the
   baseline (regression test added).

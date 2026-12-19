@@ -112,9 +112,11 @@ A scene media item's source is the whole `or.scene3d/1` JSON document, bounded t
 1 MiB and validated on read; it is rendered natively by `or_render`, never as a
 baked clip. Relative model paths stay beside the project directory (the scene's
 `3d add`/`3d update` commands copy dependencies there), and a missing model is a
-render-time refusal, not an unreadable project. Background removal is an optional
-clip visual setting (`model_id`, `edge_shift_basis_points`, `feather_basis_points`)
-and is covered by the same version-19 refusal rules.
+render-time refusal, not an unreadable project. A version-18 scene project opens and rewrites as version 19 with background
+removal absent; a version-20 file is refused as newer rather than being parsed
+as 19. Background removal is an optional clip visual setting (`model_id`,
+`edge_shift_basis_points`, `feather_basis_points`) and is covered by the same
+version-19 refusal rules.
 
 ## Invariants a reader must preserve
 

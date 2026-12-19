@@ -141,15 +141,27 @@ track references that media id. Editing the stored scene changes every clip that
 uses it and preview/export re-render the live scene — the scene document is the
 source, and no external render is required. `or 3d` authors/validates scenes,
 renders preview frames and adds/updates scene media; the same schema is saved and
-reopened by desktop app UI and served web UI. Models are relative paths copied
-beside the project; project schema 18 carries the source kind and schema 19
-carries per-clip background removal.
+reopened by desktop app UI and served web UI. The timeline's **3D** tool opens
+the native scene panel on desktop and served web: a relative model file, object
+position/rotation/scale, metallic/roughness, motion speed, sun height/intensity,
+ambient light, exposure, fog and start/end camera keyframe position and FOV
+drive the live `or.scene3d/1` document; **Preview** renders a host PNG, **Add
+scene** inserts the media and a clip at the end of the first unlocked video
+track, and **Update scene** rewrites the media so every linked clip re-renders.
+`apps/or_app/test/three_d_native_panel_test.dart` pins those controls to the
+generated scene document. Models are relative paths copied beside the project;
+project schema 18 carries the source kind and schema 19 carries per-clip
+background removal.
 
 `or timeline detect-beats --media <id>` analyses a clip's audio on the host
 (Beat This! model by default, BananaV low-flux comparison optional) and adds
 ordinary timeline markers labelled Beat N / downbeat. Markers are editable like
-any other marker and can be used for snapping and beat-synced transitions in the
-UI, CLI and Assistant.
+any other marker (add, move, rename, delete) and `timeline.snap` resolves clip
+moves, trims and transitions against timeline zero, other clip edges and markers
+within its 250 ms tolerance. When Snap is enabled, scrubbing the ruler or lane
+playhead snaps to the nearest marker with the same 250 ms tolerance and shows
+the marker feedback, so Split at playhead cuts on a beat; the behaviour lives in
+the shared Flutter timeline on desktop and served web alike.
 
 ## Deferred
 

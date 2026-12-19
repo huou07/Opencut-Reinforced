@@ -19,6 +19,8 @@ constexpr size_t kMaxFrameBytes = 256 * 1024 * 1024;
 
 struct RetainedFrame {
   std::vector<uint8_t> rgba;
+  uint32_t width = 0;
+  uint32_t height = 0;
 };
 
 typedef struct _OrViewerTexture OrViewerTexture;
@@ -60,11 +62,18 @@ bool load_ffi(OrViewerFfiApi* api) {
   return found;
 }
 
+void set_copy_error(GError** error, const char* message) {
+  if (error != nullptr && *error == nullptr) {
+    *error = g_error_new_literal(
+        g_quark_from_static_string("or-viewer-texture"), 1, message);
+  }
+}
+
 gboolean copy_pixels(FlPixelBufferTexture* texture,
                      const uint8_t** pixels,
                      uint32_t* width,
                      uint32_t* height,
-                     GError**) {
+                     GError** error) {
   auto* self = reinterpret_cast<_OrViewerTexture*>(texture);
   std::lock_guard<std::mutex> guard(*self->mutex);
   if (self->retained->size() >= kMaxRetainedFrames) {
@@ -72,15 +81,34 @@ gboolean copy_pixels(FlPixelBufferTexture* texture,
   }
 
   OrViewerFfiApi api{};
-  if (!load_ffi(&api)) return FALSE;
+  if (!load_ffi(&api)) {
+    // Flutter's Linux pixel-buffer wrapper dereferences the GError on FALSE
+    // without checking for null; a silent FALSE crashes the raster thread.
+    set_copy_error(error, "the OR viewer texture bridge is unavailable");
+    return FALSE;
+  }
   RetainedFrame frame;
   OrViewerPixelBuffer lease{};
-  if (!api.acquire_latest(&lease)) return FALSE;
+  if (!api.acquire_latest(&lease)) {
+    // A preview update can be marked before the host publishes the frame.
+    // Re-serving the last retained frame avoids a warning on every raster
+    // tick; only a request before any frame has ever been drawn fails.
+    if (!self->retained->empty()) {
+      const RetainedFrame& last = self->retained->back();
+      *pixels = last.rgba.data();
+      *width = last.width;
+      *height = last.height;
+      return TRUE;
+    }
+    set_copy_error(error, "no preview frame is ready yet");
+    return FALSE;
+  }
   if (lease.pixels == nullptr || lease.width == 0 || lease.height == 0 ||
       lease.width > UINT32_MAX || lease.height > UINT32_MAX ||
       lease.width > SIZE_MAX / lease.height / 4 ||
       lease.width * lease.height * 4 > kMaxFrameBytes) {
     api.release_frame(lease.release_context);
+    set_copy_error(error, "the preview frame has invalid dimensions");
     return FALSE;
   }
   const size_t byte_count = lease.width * lease.height * 4;
@@ -95,6 +123,8 @@ gboolean copy_pixels(FlPixelBufferTexture* texture,
   *pixels = frame.rgba.data();
   *width = static_cast<uint32_t>(lease.width);
   *height = static_cast<uint32_t>(lease.height);
+  frame.width = *width;
+  frame.height = *height;
   self->retained->push_back(std::move(frame));
   return TRUE;
 }

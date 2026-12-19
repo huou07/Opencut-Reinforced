@@ -238,8 +238,7 @@ impl MediaSourceRef {
     }
 
     pub fn scene3d(scene: String) -> Result<Self, MediaSourceUriError> {
-        if scene.len() > crate::MAX_SCENE3D_BYTES
-            || crate::Scene3dDocument::parse(&scene).is_err()
+        if scene.len() > crate::MAX_SCENE3D_BYTES || crate::Scene3dDocument::parse(&scene).is_err()
         {
             return Err(MediaSourceUriError::InvalidScene);
         }
@@ -521,8 +520,8 @@ impl MediaItem {
         let document = crate::Scene3dDocument::parse(&scene)?;
         let duration = RationalTime::new(document.duration_ms as i64, 1000)
             .map_err(|_| crate::Scene3dError::InvalidField)?;
-        let rate = RationalRate::new(document.fps, 1)
-            .map_err(|_| crate::Scene3dError::InvalidField)?;
+        let rate =
+            RationalRate::new(document.fps, 1).map_err(|_| crate::Scene3dError::InvalidField)?;
         let width = NonZeroU32::new(document.width).ok_or(crate::Scene3dError::InvalidField)?;
         let height = NonZeroU32::new(document.height).ok_or(crate::Scene3dError::InvalidField)?;
         let metadata = MediaMetadata {

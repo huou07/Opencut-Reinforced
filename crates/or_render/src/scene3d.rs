@@ -241,7 +241,12 @@ impl CpuMesh {
     fn push_quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3) {
         let n = b.sub(a).cross(c.sub(a)).normalized();
         let base = self.vertices.len() as u32;
-        for (p, uv) in [(a, [0.0, 0.0]), (b, [1.0, 0.0]), (c, [1.0, 1.0]), (d, [0.0, 1.0])] {
+        for (p, uv) in [
+            (a, [0.0, 0.0]),
+            (b, [1.0, 0.0]),
+            (c, [1.0, 1.0]),
+            (d, [0.0, 1.0]),
+        ] {
             self.vertices.push(Vertex {
                 position: p.0,
                 normal: n.0,
@@ -254,7 +259,10 @@ impl CpuMesh {
 
     fn push_quad_flat(&mut self, points: [Vec3; 4], normal: Vec3) {
         let base = self.vertices.len() as u32;
-        for (p, uv) in points.into_iter().zip([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]) {
+        for (p, uv) in points
+            .into_iter()
+            .zip([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+        {
             self.vertices.push(Vertex {
                 position: p.0,
                 normal: normal.normalized().0,
@@ -265,45 +273,66 @@ impl CpuMesh {
             .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
-    fn add_transformed_box(
-        &mut self,
-        m: Mat4,
-        center: [f32; 3],
-        size: [f32; 3],
-        bevel: bool,
-    ) {
+    fn add_transformed_box(&mut self, m: Mat4, center: [f32; 3], size: [f32; 3], bevel: bool) {
         let hx = size[0] * 0.5;
         let hy = size[1] * 0.5;
         let hz = size[2] * 0.5;
         let c = |x: f32, y: f32, z: f32| {
-            transform_point(
-                m,
-                Vec3::new(center[0] + x, center[1] + y, center[2] + z),
-            )
+            transform_point(m, Vec3::new(center[0] + x, center[1] + y, center[2] + z))
         };
         let faces = [
             (
-                [c(-hx, -hy, hz), c(hx, -hy, hz), c(hx, hy, hz), c(-hx, hy, hz)],
+                [
+                    c(-hx, -hy, hz),
+                    c(hx, -hy, hz),
+                    c(hx, hy, hz),
+                    c(-hx, hy, hz),
+                ],
                 Vec3::new(0.0, 0.0, 1.0),
             ),
             (
-                [c(hx, -hy, -hz), c(-hx, -hy, -hz), c(-hx, hy, -hz), c(hx, hy, -hz)],
+                [
+                    c(hx, -hy, -hz),
+                    c(-hx, -hy, -hz),
+                    c(-hx, hy, -hz),
+                    c(hx, hy, -hz),
+                ],
                 Vec3::new(0.0, 0.0, -1.0),
             ),
             (
-                [c(hx, -hy, hz), c(hx, -hy, -hz), c(hx, hy, -hz), c(hx, hy, hz)],
+                [
+                    c(hx, -hy, hz),
+                    c(hx, -hy, -hz),
+                    c(hx, hy, -hz),
+                    c(hx, hy, hz),
+                ],
                 Vec3::new(1.0, 0.0, 0.0),
             ),
             (
-                [c(-hx, -hy, -hz), c(-hx, -hy, hz), c(-hx, hy, hz), c(-hx, hy, -hz)],
+                [
+                    c(-hx, -hy, -hz),
+                    c(-hx, -hy, hz),
+                    c(-hx, hy, hz),
+                    c(-hx, hy, -hz),
+                ],
                 Vec3::new(-1.0, 0.0, 0.0),
             ),
             (
-                [c(-hx, hy, hz), c(hx, hy, hz), c(hx, hy, -hz), c(-hx, hy, -hz)],
+                [
+                    c(-hx, hy, hz),
+                    c(hx, hy, hz),
+                    c(hx, hy, -hz),
+                    c(-hx, hy, -hz),
+                ],
                 Vec3::new(0.0, 1.0, 0.0),
             ),
             (
-                [c(-hx, -hy, -hz), c(hx, -hy, -hz), c(hx, -hy, hz), c(-hx, -hy, hz)],
+                [
+                    c(-hx, -hy, -hz),
+                    c(hx, -hy, -hz),
+                    c(hx, -hy, hz),
+                    c(-hx, -hy, hz),
+                ],
                 Vec3::new(0.0, -1.0, 0.0),
             ),
         ];
@@ -351,10 +380,22 @@ impl CpuMesh {
         for i in 0..segments {
             let (y0, z0, a0) = ring[i as usize];
             let (y1, z1, a1) = ring[i as usize + 1];
-            let a = transform_point(m, Vec3::new(center.0[0] - half, center.0[1] + y0, center.0[2] + z0));
-            let b = transform_point(m, Vec3::new(center.0[0] + half, center.0[1] + y0, center.0[2] + z0));
-            let c = transform_point(m, Vec3::new(center.0[0] + half, center.0[1] + y1, center.0[2] + z1));
-            let d = transform_point(m, Vec3::new(center.0[0] - half, center.0[1] + y1, center.0[2] + z1));
+            let a = transform_point(
+                m,
+                Vec3::new(center.0[0] - half, center.0[1] + y0, center.0[2] + z0),
+            );
+            let b = transform_point(
+                m,
+                Vec3::new(center.0[0] + half, center.0[1] + y0, center.0[2] + z0),
+            );
+            let c = transform_point(
+                m,
+                Vec3::new(center.0[0] + half, center.0[1] + y1, center.0[2] + z1),
+            );
+            let d = transform_point(
+                m,
+                Vec3::new(center.0[0] - half, center.0[1] + y1, center.0[2] + z1),
+            );
             let mid = (a0 + a1) * 0.5;
             let n_local = Vec3::new(0.0, mid.cos(), mid.sin());
             let n_world = transform_normal(m, n_local);
@@ -375,11 +416,19 @@ impl CpuMesh {
             let a1 = std::f32::consts::TAU * (i + 1) as f32 / segments as f32;
             let p0 = transform_point(
                 m,
-                Vec3::new(base.0[0] + a0.cos() * radius, base.0[1], base.0[2] + a0.sin() * radius),
+                Vec3::new(
+                    base.0[0] + a0.cos() * radius,
+                    base.0[1],
+                    base.0[2] + a0.sin() * radius,
+                ),
             );
             let p1 = transform_point(
                 m,
-                Vec3::new(base.0[0] + a1.cos() * radius, base.0[1], base.0[2] + a1.sin() * radius),
+                Vec3::new(
+                    base.0[0] + a1.cos() * radius,
+                    base.0[1],
+                    base.0[2] + a1.sin() * radius,
+                ),
             );
             self.push_triangle(apex, p0, p1);
             self.push_triangle(base_c, p1, p0);
@@ -418,40 +467,6 @@ impl CpuMesh {
     }
 }
 
-struct MeshBuilder {
-    meshes: Vec<CpuMesh>,
-    red: [f32; 3],
-    metallic: f32,
-    roughness: f32,
-}
-
-impl MeshBuilder {
-    fn new(color: [f32; 3], metallic: f32, roughness: f32) -> Self {
-        Self {
-            meshes: vec![CpuMesh::new(color, metallic, roughness, 0.0)],
-            red: color,
-            metallic,
-            roughness,
-        }
-    }
-
-    fn new_mesh(&mut self, color: [f32; 3], metallic: f32, roughness: f32, emissive: f32) -> usize {
-        self.meshes
-            .push(CpuMesh::new(color, metallic, roughness, emissive));
-        self.meshes.len() - 1
-    }
-
-    fn base(&mut self) -> &mut CpuMesh {
-        &mut self.meshes[0]
-    }
-}
-
-struct CompiledScene {
-    meshes: Vec<CpuMesh>,
-    camera: CameraPose,
-    scene: Scene3dDocument,
-}
-
 fn push_scene_meshes(
     scene: &Scene3dDocument,
     time_ms: f64,
@@ -483,7 +498,14 @@ fn push_scene_meshes(
                     object.transform.rotation,
                     object.transform.scale,
                 );
-                build_car(m, object.color, object.metallic, object.roughness, spin, &mut all);
+                build_car(
+                    m,
+                    object.color,
+                    object.metallic,
+                    object.roughness,
+                    spin,
+                    &mut all,
+                );
             }
             SceneObjectKind::Road => {
                 let width_road = object.params.get("width").copied().unwrap_or(14.0);
@@ -536,8 +558,12 @@ fn push_scene_meshes(
                 all.push(mesh);
             }
             SceneObjectKind::Model => {
-                let path = object.model.as_deref().ok_or_else(|| "model object needs model path".to_owned())?;
-                let base = base_dir.ok_or_else(|| "model objects need a scene folder".to_owned())?;
+                let path = object
+                    .model
+                    .as_deref()
+                    .ok_or_else(|| "model object needs model path".to_owned())?;
+                let base =
+                    base_dir.ok_or_else(|| "model objects need a scene folder".to_owned())?;
                 let full = base.join(path);
                 let recolor = (object.color[0] > object.color[1] * 1.6).then_some(object.color);
                 let mut loaded = load_gltf_meshes_cached(&full, time_ms, recolor)?;
@@ -548,15 +574,24 @@ fn push_scene_meshes(
                 );
                 for mesh in &mut loaded {
                     for vertex in &mut mesh.vertices {
-                        let p = transform_point(world, Vec3::new(vertex.position[0], vertex.position[1], vertex.position[2]));
-                        let n = transform_normal(world, Vec3::new(vertex.normal[0], vertex.normal[1], vertex.normal[2]));
+                        let p = transform_point(
+                            world,
+                            Vec3::new(vertex.position[0], vertex.position[1], vertex.position[2]),
+                        );
+                        let n = transform_normal(
+                            world,
+                            Vec3::new(vertex.normal[0], vertex.normal[1], vertex.normal[2]),
+                        );
                         vertex.position = p.0;
                         vertex.normal = n.0;
                     }
                 }
                 all.extend(loaded);
             }
-            SceneObjectKind::Box | SceneObjectKind::Sphere | SceneObjectKind::Cylinder | SceneObjectKind::Cone => {
+            SceneObjectKind::Box
+            | SceneObjectKind::Sphere
+            | SceneObjectKind::Cylinder
+            | SceneObjectKind::Cone => {
                 let mut mesh = CpuMesh::new(object.color, object.metallic, object.roughness, 0.0);
                 let m = mat4_from_transform(
                     object.transform.position,
@@ -570,9 +605,13 @@ fn push_scene_meshes(
                     SceneObjectKind::Box => {
                         mesh.add_transformed_box(m, [0.0, sy * 0.5, 0.0], [sx, sy, sz], false)
                     }
-                    SceneObjectKind::Sphere => {
-                        mesh.add_sphere(m, Vec3::new(0.0, sy * 0.5, 0.0), sx.max(sy).max(sz) * 0.5, 12, 18)
-                    }
+                    SceneObjectKind::Sphere => mesh.add_sphere(
+                        m,
+                        Vec3::new(0.0, sy * 0.5, 0.0),
+                        sx.max(sy).max(sz) * 0.5,
+                        12,
+                        18,
+                    ),
                     SceneObjectKind::Cylinder => {
                         // Axis Y cylinder via extruded circle (use x-axis cylinder with rotation).
                         let rot = mat4_rot_z(-90.0);
@@ -597,7 +636,14 @@ fn push_scene_meshes(
     Ok(all)
 }
 
-fn build_car(m: Mat4, color: [f32; 3], metallic: f32, roughness: f32, spin_deg: f32, out: &mut Vec<CpuMesh>) {
+fn build_car(
+    m: Mat4,
+    color: [f32; 3],
+    metallic: f32,
+    roughness: f32,
+    spin_deg: f32,
+    out: &mut Vec<CpuMesh>,
+) {
     let mut body = CpuMesh::new(color, metallic, roughness, 0.0);
     // Sleek side profile extruded across the body width (car faces -Z).
     let profile = [
@@ -686,7 +732,12 @@ fn build_car(m: Mat4, color: [f32; 3], metallic: f32, roughness: f32, spin_deg: 
     out.push(headlights);
     out.push(taillights);
     // Wheels: tire + rim on each corner, spinning around X.
-    for (x, z) in [(-0.92f32, -1.40f32), (0.92, -1.40), (-0.92, 1.42), (0.92, 1.42)] {
+    for (x, z) in [
+        (-0.92f32, -1.40f32),
+        (0.92, -1.40),
+        (-0.92, 1.42),
+        (0.92, 1.42),
+    ] {
         let wheel_center = Vec3::new(x, 0.37, z);
         let spin = mat4_mul(
             mat4_translate(wheel_center.0[0], wheel_center.0[1], wheel_center.0[2]),
@@ -712,7 +763,12 @@ fn build_road(object: &SceneObject, width: f32, length: f32, scroll: f32, out: &
         object.transform.scale,
     );
     let mut asphalt = CpuMesh::new(object.color, object.metallic, object.roughness, 0.0);
-    asphalt.add_transformed_box(m, [0.0, -0.05, -length * 0.5 + 40.0], [width, 0.10, length], false);
+    asphalt.add_transformed_box(
+        m,
+        [0.0, -0.05, -length * 0.5 + 40.0],
+        [width, 0.10, length],
+        false,
+    );
     out.push(asphalt);
     let mut markings = CpuMesh::new([0.82, 0.72, 0.45], 0.0, 0.7, 0.0);
     let period = 12.0;
@@ -740,7 +796,12 @@ fn build_road(object: &SceneObject, width: f32, length: f32, scroll: f32, out: &
     // Verge / ground shoulders.
     let ground = [0.075, 0.055, 0.065];
     let mut land = CpuMesh::new(ground, 0.0, 0.95, 0.0);
-    land.add_transformed_box(m, [0.0, -0.16, -length * 0.5 + 40.0], [width + 180.0, 0.10, length + 160.0], false);
+    land.add_transformed_box(
+        m,
+        [0.0, -0.16, -length * 0.5 + 40.0],
+        [width + 180.0, 0.10, length + 160.0],
+        false,
+    );
     out.push(land);
 }
 
@@ -765,7 +826,9 @@ fn build_scenery(
 ) {
     let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
     let mut rnd = || {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((state >> 33) as f32) / 2147483648.0
     };
     for i in 0..trees {
@@ -773,10 +836,7 @@ fn build_scenery(
         let z = 16.0 - (i as f32 / 2.0) * 15.0 - rnd() * 5.0;
         let x = side * (11.5 + rnd() * 13.0);
         let scale = 0.75 + rnd() * 0.85;
-        let m = mat4_mul(
-            mat4_translate(x, 0.0, z),
-            mat4_scale(scale, scale, scale),
-        );
+        let m = mat4_mul(mat4_translate(x, 0.0, z), mat4_scale(scale, scale, scale));
         let color = [
             0.065 + rnd() * 0.035,
             0.110 + rnd() * 0.05,
@@ -814,7 +874,9 @@ fn build_scenery(
         for row in 0..rows {
             let wy = h * (0.30 + row as f32 * 0.13);
             for col in 0..cols {
-                if rnd() < 0.42 { continue; }
+                if rnd() < 0.42 {
+                    continue;
+                }
                 let wz = -d * 0.5 + d * (0.25 + col as f32 * 0.25);
                 windows.add_transformed_box(m, [0.0, wy, wz], [w * 0.42, 1.1, 0.12], false);
             }
@@ -850,8 +912,11 @@ fn load_gltf_meshes_cached(
     time_ms: f64,
     recolor: Option<[f32; 3]>,
 ) -> Result<Vec<CpuMesh>, String> {
-    static CACHE: OnceLock<Mutex<HashMap<(std::path::PathBuf, [u32; 3]), Vec<CpuMesh>>>> = OnceLock::new();
-    let color_key = recolor.map_or([0, 0, 0], |c| [c[0].to_bits(), c[1].to_bits(), c[2].to_bits()]);
+    static CACHE: OnceLock<Mutex<HashMap<(std::path::PathBuf, [u32; 3]), Vec<CpuMesh>>>> =
+        OnceLock::new();
+    let color_key = recolor.map_or([0, 0, 0], |c| {
+        [c[0].to_bits(), c[1].to_bits(), c[2].to_bits()]
+    });
     let key = (path.to_path_buf(), color_key);
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(found) = cache.lock().ok().and_then(|map| map.get(&key).cloned()) {
@@ -874,7 +939,8 @@ fn load_gltf_meshes_cached(
 }
 
 fn load_gltf_meshes_uncached(path: &std::path::Path, time_ms: f64) -> Result<Vec<CpuMesh>, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read model {}: {e}", path.display()))?;
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("cannot read model {}: {e}", path.display()))?;
     let (json_bytes, bin_chunk): (&[u8], Option<&[u8]>) = if bytes.starts_with(b"glTF") {
         if bytes.len() < 20 {
             return Err("truncated GLB".to_owned());
@@ -886,7 +952,8 @@ fn load_gltf_meshes_uncached(path: &std::path::Path, time_ms: f64) -> Result<Vec
             .ok_or("bad GLB JSON length")?;
         let json = &bytes[20..json_end];
         let bin = if json_end + 8 <= bytes.len() {
-            let bin_len = u32::from_le_bytes(bytes[json_end..json_end + 4].try_into().unwrap()) as usize;
+            let bin_len =
+                u32::from_le_bytes(bytes[json_end..json_end + 4].try_into().unwrap()) as usize;
             let start = json_end + 8;
             let end = start
                 .checked_add(bin_len)
@@ -966,7 +1033,11 @@ fn load_gltf_meshes_uncached(path: &std::path::Path, time_ms: f64) -> Result<Vec
         .and_then(|s| s.get(0))
         .and_then(|s| s.get("nodes"))
         .and_then(|n| n.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_u64().map(|n| n as usize)).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_u64().map(|n| n as usize))
+                .collect()
+        })
         .unwrap_or_else(|| (0..nodes.len()).collect());
     for node_index in scene_roots {
         visit_gltf_node(
@@ -1032,17 +1103,36 @@ fn visit_gltf_node(
     let translation = node
         .get("translation")
         .and_then(|v| v.as_array())
-        .map(|a| [a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32, a[2].as_f64().unwrap_or(0.0) as f32])
+        .map(|a| {
+            [
+                a[0].as_f64().unwrap_or(0.0) as f32,
+                a[1].as_f64().unwrap_or(0.0) as f32,
+                a[2].as_f64().unwrap_or(0.0) as f32,
+            ]
+        })
         .unwrap_or([0.0; 3]);
     let rotation = node
         .get("rotation")
         .and_then(|v| v.as_array())
-        .map(|a| [a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32, a[2].as_f64().unwrap_or(0.0) as f32, a[3].as_f64().unwrap_or(1.0) as f32])
+        .map(|a| {
+            [
+                a[0].as_f64().unwrap_or(0.0) as f32,
+                a[1].as_f64().unwrap_or(0.0) as f32,
+                a[2].as_f64().unwrap_or(0.0) as f32,
+                a[3].as_f64().unwrap_or(1.0) as f32,
+            ]
+        })
         .unwrap_or([0.0, 0.0, 0.0, 1.0]);
     let scale = node
         .get("scale")
         .and_then(|v| v.as_array())
-        .map(|a| [a[0].as_f64().unwrap_or(1.0) as f32, a[1].as_f64().unwrap_or(1.0) as f32, a[2].as_f64().unwrap_or(1.0) as f32])
+        .map(|a| {
+            [
+                a[0].as_f64().unwrap_or(1.0) as f32,
+                a[1].as_f64().unwrap_or(1.0) as f32,
+                a[2].as_f64().unwrap_or(1.0) as f32,
+            ]
+        })
         .unwrap_or([1.0; 3]);
     let local = mat4_from_trs(translation, rotation, scale);
     let world = mat4_mul(parent, local);
@@ -1054,17 +1144,22 @@ fn visit_gltf_node(
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
             for primitive in prims {
-                let mat_index = primitive.get("material").and_then(|v| v.as_u64()).map(|v| v as usize);
+                let mat_index = primitive
+                    .get("material")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as usize);
                 let material = mat_index.and_then(|i| materials.get(i));
                 let pbr = material.and_then(|m| m.get("pbrMetallicRoughness"));
                 let color = pbr
                     .and_then(|p| p.get("baseColorFactor"))
                     .and_then(|v| v.as_array())
-                    .map(|a| [
-                        a.first().and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
-                        a.get(1).and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
-                        a.get(2).and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
-                    ])
+                    .map(|a| {
+                        [
+                            a.first().and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+                            a.get(1).and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+                            a.get(2).and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+                        ]
+                    })
                     .unwrap_or([0.8, 0.8, 0.8]);
                 let metallic = pbr
                     .and_then(|p| p.get("metallicFactor"))
@@ -1077,18 +1172,27 @@ fn visit_gltf_node(
                 let emissive = material
                     .and_then(|m| m.get("emissiveFactor"))
                     .and_then(|v| v.as_array())
-                    .map(|a| a.iter().filter_map(|v| v.as_f64()).map(|v| v as f32).fold(0.0, f32::max))
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_f64())
+                            .map(|v| v as f32)
+                            .fold(0.0, f32::max)
+                    })
                     .unwrap_or(0.0);
                 let base_texture = pbr
                     .and_then(|p| p.get("baseColorTexture"))
                     .and_then(|t| t.get("index"))
                     .and_then(|v| v.as_u64())
-                    .and_then(|idx| load_gltf_texture(idx as usize, textures, images, views, buffers).ok());
+                    .and_then(|idx| {
+                        load_gltf_texture(idx as usize, textures, images, views, buffers).ok()
+                    });
                 let orm_texture = pbr
                     .and_then(|p| p.get("metallicRoughnessTexture"))
                     .and_then(|t| t.get("index"))
                     .and_then(|v| v.as_u64())
-                    .and_then(|idx| load_gltf_texture(idx as usize, textures, images, views, buffers).ok());
+                    .and_then(|idx| {
+                        load_gltf_texture(idx as usize, textures, images, views, buffers).ok()
+                    });
                 let attrs = primitive.get("attributes");
                 let Some(pos_accessor) = attrs
                     .and_then(|a| a.get("POSITION"))
@@ -1124,19 +1228,39 @@ fn visit_gltf_node(
                     if i0 >= positions.len() || i1 >= positions.len() || i2 >= positions.len() {
                         continue;
                     }
-                    let p0 = transform_point(world, Vec3::new(positions[i0][0], positions[i0][1], positions[i0][2]));
-                    let p1 = transform_point(world, Vec3::new(positions[i1][0], positions[i1][1], positions[i1][2]));
-                    let p2 = transform_point(world, Vec3::new(positions[i2][0], positions[i2][1], positions[i2][2]));
+                    let p0 = transform_point(
+                        world,
+                        Vec3::new(positions[i0][0], positions[i0][1], positions[i0][2]),
+                    );
+                    let p1 = transform_point(
+                        world,
+                        Vec3::new(positions[i1][0], positions[i1][1], positions[i1][2]),
+                    );
+                    let p2 = transform_point(
+                        world,
+                        Vec3::new(positions[i2][0], positions[i2][1], positions[i2][2]),
+                    );
                     let base = mesh_out.vertices.len() as u32;
                     let face_n = p1.sub(p0).cross(p2.sub(p0)).normalized();
                     for (p, i) in [(p0, i0), (p1, i1), (p2, i2)] {
                         let n = if has_normals {
-                            transform_normal(world, Vec3::new(normals[i][0], normals[i][1], normals[i][2]))
+                            transform_normal(
+                                world,
+                                Vec3::new(normals[i][0], normals[i][1], normals[i][2]),
+                            )
                         } else {
                             face_n
                         };
-                        let uv = uv0.as_ref().and_then(|u| u.get(i)).copied().unwrap_or([0.0, 0.0]);
-                        mesh_out.vertices.push(Vertex { position: p.0, normal: n.0, uv });
+                        let uv = uv0
+                            .as_ref()
+                            .and_then(|u| u.get(i))
+                            .copied()
+                            .unwrap_or([0.0, 0.0]);
+                        mesh_out.vertices.push(Vertex {
+                            position: p.0,
+                            normal: n.0,
+                            uv,
+                        });
                     }
                     mesh_out.indices.extend([base, base + 1, base + 2]);
                 }
@@ -1203,14 +1327,23 @@ fn read_accessor_vec3(
 ) -> Result<Vec<[f32; 3]>, String> {
     let acc = accessors.get(accessor).ok_or("missing accessor")?;
     let count = acc.get("count").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    let component = acc.get("componentType").and_then(|v| v.as_u64()).unwrap_or(5126);
-    let view_index = acc.get("bufferView").and_then(|v| v.as_u64()).ok_or("accessor has no view")? as usize;
+    let component = acc
+        .get("componentType")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(5126);
+    let view_index = acc
+        .get("bufferView")
+        .and_then(|v| v.as_u64())
+        .ok_or("accessor has no view")? as usize;
     let view = views.get(view_index).ok_or("missing bufferView")?;
     let buffer_index = view.get("buffer").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
     let buffer = buffers.get(buffer_index).ok_or("missing buffer")?;
     let base = view.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize
         + acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    let stride = view.get("byteStride").and_then(|v| v.as_u64()).unwrap_or(12) as usize;
+    let stride = view
+        .get("byteStride")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(12) as usize;
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
         let off = base + i * stride;
@@ -1244,8 +1377,14 @@ fn read_accessor_vec2(
 ) -> Result<Vec<[f32; 2]>, String> {
     let acc = accessors.get(accessor).ok_or("missing accessor")?;
     let count = acc.get("count").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    let component = acc.get("componentType").and_then(|v| v.as_u64()).unwrap_or(5126);
-    let view_index = acc.get("bufferView").and_then(|v| v.as_u64()).ok_or("accessor has no view")? as usize;
+    let component = acc
+        .get("componentType")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(5126);
+    let view_index = acc
+        .get("bufferView")
+        .and_then(|v| v.as_u64())
+        .ok_or("accessor has no view")? as usize;
     let view = views.get(view_index).ok_or("missing bufferView")?;
     let buffer_index = view.get("buffer").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
     let buffer = buffers.get(buffer_index).ok_or("missing buffer")?;
@@ -1271,10 +1410,7 @@ fn read_accessor_vec2(
             ]);
         } else {
             let scale = 1.0 / 255.0;
-            out.push([
-                buffer[off] as f32 * scale,
-                buffer[off + 1] as f32 * scale,
-            ]);
+            out.push([buffer[off] as f32 * scale, buffer[off + 1] as f32 * scale]);
         }
     }
     Ok(out)
@@ -1374,8 +1510,14 @@ fn read_accessor_indices(
 ) -> Result<Vec<u32>, String> {
     let acc = accessors.get(accessor).ok_or("missing accessor")?;
     let count = acc.get("count").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    let component = acc.get("componentType").and_then(|v| v.as_u64()).unwrap_or(5123);
-    let view_index = acc.get("bufferView").and_then(|v| v.as_u64()).ok_or("accessor has no view")? as usize;
+    let component = acc
+        .get("componentType")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(5123);
+    let view_index = acc
+        .get("bufferView")
+        .and_then(|v| v.as_u64())
+        .ok_or("accessor has no view")? as usize;
     let view = views.get(view_index).ok_or("missing bufferView")?;
     let buffer_index = view.get("buffer").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
     let buffer = buffers.get(buffer_index).ok_or("missing buffer")?;
@@ -1789,7 +1931,12 @@ fn resources(device: &wgpu::Device, sample_count: u32) -> Arc<Scene3dResources> 
     });
     let mesh_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("or_render.scene3d.mesh_pipeline_layout"),
-        bind_group_layouts: &[&scene_layout, &mesh_layout, &shadow_tex_layout, &texture_layout],
+        bind_group_layouts: &[
+            &scene_layout,
+            &mesh_layout,
+            &shadow_tex_layout,
+            &texture_layout,
+        ],
         push_constant_ranges: &[],
     });
     let mesh_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1855,7 +2002,11 @@ fn resources(device: &wgpu::Device, sample_count: u32) -> Arc<Scene3dResources> 
     if let Ok(mut map) = cache.lock() {
         map.insert(key, Arc::clone(&resources));
     }
-    let _ = (&resources.shadow_shader, &resources.sky_shader, &resources.mesh_shader);
+    let _ = (
+        &resources.shadow_shader,
+        &resources.sky_shader,
+        &resources.mesh_shader,
+    );
     resources
 }
 
@@ -1920,14 +2071,65 @@ fn scene_uniform_bytes(
     let mut out = Vec::with_capacity(336);
     push_mat4(&mut out, view_proj);
     push_mat4(&mut out, light_view_proj);
-    push_vec4(&mut out, [camera.position[0], camera.position[1], camera.position[2], env.exposure]);
-    push_vec4(&mut out, [env.sun_direction[0], env.sun_direction[1], env.sun_direction[2], env.sun_intensity]);
-    push_vec4(&mut out, [env.sun_color[0], env.sun_color[1], env.sun_color[2], env.ambient_intensity]);
+    push_vec4(
+        &mut out,
+        [
+            camera.position[0],
+            camera.position[1],
+            camera.position[2],
+            env.exposure,
+        ],
+    );
+    push_vec4(
+        &mut out,
+        [
+            env.sun_direction[0],
+            env.sun_direction[1],
+            env.sun_direction[2],
+            env.sun_intensity,
+        ],
+    );
+    push_vec4(
+        &mut out,
+        [
+            env.sun_color[0],
+            env.sun_color[1],
+            env.sun_color[2],
+            env.ambient_intensity,
+        ],
+    );
     push_vec4(&mut out, [1.0, 1.0, 1.0, env.ambient_intensity]);
-    push_vec4(&mut out, [env.fog_color[0], env.fog_color[1], env.fog_color[2], env.fog_density]);
-    push_vec4(&mut out, [env.sky_top[0], env.sky_top[1], env.sky_top[2], 0.0]);
-    push_vec4(&mut out, [env.sky_horizon[0], env.sky_horizon[1], env.sky_horizon[2], 0.0]);
-    push_vec4(&mut out, [env.ground_color[0], env.ground_color[1], env.ground_color[2], 0.0]);
+    push_vec4(
+        &mut out,
+        [
+            env.fog_color[0],
+            env.fog_color[1],
+            env.fog_color[2],
+            env.fog_density,
+        ],
+    );
+    push_vec4(
+        &mut out,
+        [env.sky_top[0], env.sky_top[1], env.sky_top[2], 0.0],
+    );
+    push_vec4(
+        &mut out,
+        [
+            env.sky_horizon[0],
+            env.sky_horizon[1],
+            env.sky_horizon[2],
+            0.0,
+        ],
+    );
+    push_vec4(
+        &mut out,
+        [
+            env.ground_color[0],
+            env.ground_color[1],
+            env.ground_color[2],
+            0.0,
+        ],
+    );
     push_vec4(&mut out, [right.0[0], right.0[1], right.0[2], 0.0]);
     push_vec4(&mut out, [up.0[0], up.0[1], up.0[2], 0.0]);
     push_vec4(&mut out, [forward.0[0], forward.0[1], forward.0[2], 0.0]);
@@ -1939,7 +2141,10 @@ fn scene_uniform_bytes(
 fn mesh_uniform_bytes(mesh: &CpuMesh) -> Vec<u8> {
     let mut out = Vec::with_capacity(32);
     push_vec4(&mut out, [mesh.color[0], mesh.color[1], mesh.color[2], 1.0]);
-    push_vec4(&mut out, [mesh.metallic, mesh.roughness, mesh.emissive, 1.0]);
+    push_vec4(
+        &mut out,
+        [mesh.metallic, mesh.roughness, mesh.emissive, 1.0],
+    );
     out
 }
 
@@ -1977,7 +2182,11 @@ pub fn render_scene_json(
         &device.queue,
         &wgpu::TextureDescriptor {
             label: Some("or_render.scene3d.white"),
-            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -1989,25 +2198,30 @@ pub fn render_scene_json(
         &[255, 255, 255, 255],
     );
     let white_view = white_texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let upload_texture = |texture: &CpuTexture, label: &str| -> (wgpu::Texture, wgpu::TextureView) {
-        let tex = device.device.create_texture_with_data(
-            &device.queue,
-            &wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: texture.width.max(1), height: texture.height.max(1), depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            },
-            wgpu::util::TextureDataOrder::LayerMajor,
-            &texture.pixels,
-        );
-        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        (tex, view)
-    };
+    let upload_texture =
+        |texture: &CpuTexture, label: &str| -> (wgpu::Texture, wgpu::TextureView) {
+            let tex = device.device.create_texture_with_data(
+                &device.queue,
+                &wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: texture.width.max(1),
+                        height: texture.height.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &texture.pixels,
+            );
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            (tex, view)
+        };
 
     let aspect = width as f32 / height as f32;
     let view = mat4_look_at(
@@ -2015,7 +2229,12 @@ pub fn render_scene_json(
         Vec3::new(camera.target[0], camera.target[1], camera.target[2]),
         Vec3::new(0.0, 1.0, 0.0),
     );
-    let proj = mat4_perspective(camera.fov_degrees, aspect, scene.camera.near, scene.camera.far);
+    let proj = mat4_perspective(
+        camera.fov_degrees,
+        aspect,
+        scene.camera.near,
+        scene.camera.far,
+    );
     let view_proj = mat4_mul(proj, view);
 
     let sun_dir = Vec3::new(
@@ -2036,11 +2255,13 @@ pub fn render_scene_json(
     let light_view_proj = mat4_mul(light_proj, light_view);
 
     let scene_bytes = scene_uniform_bytes(view_proj, light_view_proj, camera, &scene, aspect);
-    let scene_buffer = device.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("or_render.scene3d.scene_uniforms"),
-        contents: &scene_bytes,
-        usage: wgpu::BufferUsages::UNIFORM,
-    });
+    let scene_buffer = device
+        .device
+        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("or_render.scene3d.scene_uniforms"),
+            contents: &scene_bytes,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
     let scene_bind_group = device.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("or_render.scene3d.scene_bind"),
         layout: &res.scene_layout,
@@ -2051,11 +2272,14 @@ pub fn render_scene_json(
     });
     let mut shadow_uniform_bytes = Vec::with_capacity(64);
     push_mat4(&mut shadow_uniform_bytes, light_view_proj);
-    let shadow_uniform_buffer = device.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("or_render.scene3d.shadow_uniforms"),
-        contents: &shadow_uniform_bytes,
-        usage: wgpu::BufferUsages::UNIFORM,
-    });
+    let shadow_uniform_buffer =
+        device
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.scene3d.shadow_uniforms"),
+                contents: &shadow_uniform_bytes,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
     let shadow_uniform_bind = device.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("or_render.scene3d.shadow_uniform_bind"),
         layout: &res.shadow_layout,
@@ -2081,21 +2305,27 @@ pub fn render_scene_json(
         }
         let vertex_bytes = bytemuck_like_vertices(&mesh.vertices);
         let index_bytes = bytemuck_like_indices(&mesh.indices);
-        let vertex = device.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("or_render.scene3d.vertex"),
-            contents: &vertex_bytes,
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let index = device.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("or_render.scene3d.index"),
-            contents: &index_bytes,
-            usage: wgpu::BufferUsages::INDEX,
-        });
-        let uniform = device.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("or_render.scene3d.mesh_uniforms"),
-            contents: &mesh_uniform_bytes(mesh),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let vertex = device
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.scene3d.vertex"),
+                contents: &vertex_bytes,
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let index = device
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.scene3d.index"),
+                contents: &index_bytes,
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        let uniform = device
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.scene3d.mesh_uniforms"),
+                contents: &mesh_uniform_bytes(mesh),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
         let bind_group = device.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("or_render.scene3d.mesh_bind"),
             layout: &res.mesh_layout,
@@ -2107,7 +2337,8 @@ pub fn render_scene_json(
         let mut owned_textures = Vec::new();
         let texture_bind_group = if mesh.base_texture.is_some() || mesh.orm_texture.is_some() {
             let (base_tex, base_view) = if let Some(texture) = mesh.base_texture.as_ref() {
-                let (tex, view) = upload_texture(texture.as_ref(), "or_render.scene3d.base_texture");
+                let (tex, view) =
+                    upload_texture(texture.as_ref(), "or_render.scene3d.base_texture");
                 owned_textures.push(tex);
                 (Some(()), view)
             } else {
@@ -2125,9 +2356,18 @@ pub fn render_scene_json(
                 label: Some("or_render.scene3d.texture_bind"),
                 layout: &res.texture_layout,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&base_view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&texture_sampler) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&orm_view) },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&base_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&texture_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&orm_view),
+                    },
                 ],
             })
         } else {
@@ -2135,9 +2375,18 @@ pub fn render_scene_json(
                 label: Some("or_render.scene3d.white_texture_bind"),
                 layout: &res.texture_layout,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&white_view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&texture_sampler) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&white_view) },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&white_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&texture_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&white_view),
+                    },
                 ],
             })
         };
@@ -2171,7 +2420,11 @@ pub fn render_scene_json(
     // Main resolve target and MSAA attachment.
     let resolve_texture = device.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("or_render.scene3d.resolve"),
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -2182,7 +2435,11 @@ pub fn render_scene_json(
     let resolve_view = resolve_texture.create_view(&wgpu::TextureViewDescriptor::default());
     let color_texture = device.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("or_render.scene3d.color"),
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
         sample_count,
         dimension: wgpu::TextureDimension::D2,
@@ -2193,7 +2450,11 @@ pub fn render_scene_json(
     let color_view = color_texture.create_view(&wgpu::TextureViewDescriptor::default());
     let depth_texture = device.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("or_render.scene3d.depth"),
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
         sample_count,
         dimension: wgpu::TextureDimension::D2,
@@ -2218,9 +2479,11 @@ pub fn render_scene_json(
         ],
     });
 
-    let mut encoder = device.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("or_render.scene3d.encoder"),
-    });
+    let mut encoder = device
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("or_render.scene3d.encoder"),
+        });
     // Shadow pass.
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2307,7 +2570,11 @@ pub fn render_scene_json(
                 rows_per_image: Some(height),
             },
         },
-        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
     );
     let submission = device.queue.submit(Some(encoder.finish()));
     let slice = readback_buffer.slice(..);
@@ -2318,11 +2585,17 @@ pub fn render_scene_json(
     device
         .device
         .poll(wgpu::PollType::WaitForSubmissionIndex(submission))
-        .map_err(|error| RenderError::DevicePoll { message: error.to_string() })?;
+        .map_err(|error| RenderError::DevicePoll {
+            message: error.to_string(),
+        })?;
     receiver
         .recv()
-        .map_err(|error| RenderError::ReadbackMap { message: error.to_string() })?
-        .map_err(|error| RenderError::ReadbackMap { message: error.to_string() })?;
+        .map_err(|error| RenderError::ReadbackMap {
+            message: error.to_string(),
+        })?
+        .map_err(|error| RenderError::ReadbackMap {
+            message: error.to_string(),
+        })?;
     let mapped = slice.get_mapped_range();
     let mut pixels = Vec::with_capacity((width * height * 4) as usize);
     for row in 0..height as usize {
@@ -2384,7 +2657,14 @@ impl RenderDevice {
         size: RenderSize,
         base_dir: Option<&std::path::Path>,
     ) -> Result<Vec<u8>, RenderError> {
-        render_scene_json(self, scene_json, time_seconds, size.width(), size.height(), base_dir)
+        render_scene_json(
+            self,
+            scene_json,
+            time_seconds,
+            size.width(),
+            size.height(),
+            base_dir,
+        )
     }
 }
 

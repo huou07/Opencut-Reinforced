@@ -802,15 +802,27 @@ For each frame the segmentation model proposes the subject region; unknown edge
 pixels are solved with local foreground/background colour sampling plus edge-aware
 guided filtering into straight-alpha RGBA, including foreground colour
 decontamination so a green fringe is not carried over the composite. Results are
-cached by source URI, source time, frame size, model and edge settings, so
-repeated loops of the same footage reuse the matte. Preview and export run the
-same `or_media::matting` path (`crates/or_app_bridge/src/preview.rs`), so alpha
-compositing, transforms and transitions agree. The settings are bounded in the
-project and round-trip through schema 19. Verified with the real OIIA green-screen
-clip (fur/spin edges, alpha over light/dark/3D backgrounds, preview/export
-parity); a moving-camera matte still depends on per-frame model quality, and
-temporal-flow propagation is not yet part of the implementation — the cache keeps
-repeated source frames stable.
+cached in a bounded 160 MiB LRU keyed by source URI, a content fingerprint of the
+decoded frame, frame size, model, edge settings and the installed model file's
+size/mtime stamp: stills and held frames decode the same picture at every
+timestamp and reuse one matte, relinking a file with different bytes misses the
+cache, and reinstalling or replacing a model file invalidates both the cache and
+its verification memo. Identical neighbour frames are skipped. When a video clip
+has a different previous and next source frame, a coarse multi-block motion
+estimate warps each neighbour's raw cutout into the current frame and blends its
+alpha and edge colour only where the mapped source luma matches and the alpha
+estimates agree; disoccluded content keeps the current frame's answer and static
+frames are unchanged. Preview and export run the same `or_media::matting` path
+(`crates/or_app_bridge/src/preview.rs`), so alpha compositing, transforms and
+transitions agree deterministically regardless of seek order. Settings are
+bounded in the project and round-trip through schema 19. Unit lanes cover the
+motion-compensated refinement and input validation; the real OIIA green-screen
+clip is measured with both models over light/dark/checker backgrounds, adjacent
+frame stability and preview/export output (see the 2026-12-19 evidence receipt).
+A missing installed model is a clear refusal (`MATTING_MODEL_MISSING`), never a
+silent substitution or chroma-key fallback; `or matte install|remove --model`
+manages the host model store and removing or replacing a file invalidates the
+preview cache and verification memo through the installed-model stamp.
 
 ## Beat detection (2026-12-19)
 
@@ -826,7 +838,14 @@ kept) and exists for comparison; on the requested track it measured 288 beats at
 107.3 BPM with no downbeats against Beat This!'s 228 beats at 80.5 BPM with 57
 downbeats, so Beat This! is the default. `or beats analyze --source ...` exposes
 both; `or timeline detect-beats --media ...` adds ordinary markers on the host
-(same command path in desktop and web UI, inspector BEATS card).
+(same command path in desktop and web UI, inspector BEATS card). Waveform and
+spectral-flux inspection on the real "3 Strikes" track confirmed the Beat This!
+grid: 228 beats (57 downbeats spaced ~2.98 s, four beats at 80.5 BPM, median
+inter-beat interval 0.745 s, CV 5.8%), 2.27× the random spectral-flux level and
+88% within 50 ms of a local flux peak; BananaV's 288 beats were irregular (IBI CV
+38.3%) with no downbeats. Timeline marker editing and `timeline.snap` let clip
+edges, trims and transitions align to those markers, and the shared playhead
+scrub snaps to markers so cuts land on beats.
 
 ## Deferred
 

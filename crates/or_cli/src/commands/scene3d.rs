@@ -3,13 +3,7 @@ use super::*;
 const SCENE3D_ACTIONS: [&str; 5] = ["scaffold", "validate", "preview", "add", "update"];
 
 fn scene3d_error(error: or_core::Scene3dError, json: bool) -> CliError {
-    CliError::new(
-        4,
-        json,
-        "scene3d",
-        "INVALID_SCENE3D",
-        error.to_string(),
-    )
+    CliError::new(4, json, "scene3d", "INVALID_SCENE3D", error.to_string())
 }
 
 fn read_scene(path: &Path, json: bool) -> Result<String, CliError> {
@@ -205,14 +199,9 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                 .or_else(|| file.parent().map(Path::to_path_buf))
                 .unwrap_or_default();
             let started = Instant::now();
-            let renderer =
-                or_render::RenderDevice::shared().map_err(|message| CliError::new(
-                    4,
-                    json,
-                    "scene3d",
-                    "RENDER_UNAVAILABLE",
-                    message,
-                ))?;
+            let renderer = or_render::RenderDevice::shared().map_err(|message| {
+                CliError::new(4, json, "scene3d", "RENDER_UNAVAILABLE", message)
+            })?;
             let pixels = renderer
                 .render_scene3d(
                     &text,
@@ -221,9 +210,12 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                     height,
                     Some(model_dir.as_path()),
                 )
-                .map_err(|error| CliError::new(4, json, "scene3d", "RENDER_FAILED", error.to_string()))?;
-            let png = or_render::encode_png(width, height, &pixels)
-                .map_err(|error| CliError::new(4, json, "scene3d", "PNG_FAILED", error.code().to_owned()))?;
+                .map_err(|error| {
+                    CliError::new(4, json, "scene3d", "RENDER_FAILED", error.to_string())
+                })?;
+            let png = or_render::encode_png(width, height, &pixels).map_err(|error| {
+                CliError::new(4, json, "scene3d", "PNG_FAILED", error.code().to_owned())
+            })?;
             if let Some(parent) = out.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|error| CliError::io_at(error, parent, json))?;
@@ -270,25 +262,25 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
             } else {
                 MediaId::generate()
             };
-            let item = MediaItem::scene3d(media_id, prepared).map_err(|e| scene3d_error(e, json))?;
+            let item =
+                MediaItem::scene3d(media_id, prepared).map_err(|e| scene3d_error(e, json))?;
             let command = if action == "update" {
                 "media.relink"
             } else {
                 "media.add"
             };
-            let result = timeline_mutation(
-                &target,
-                attached,
-                command,
-                json!({"item": item}),
-                json,
-            )?;
+            let result =
+                timeline_mutation(&target, attached, command, json!({"item": item}), json)?;
             if json {
                 Ok(json_string(json!({"media": item, "command": result})))
             } else {
                 Ok(format!(
                     "{} 3D scene media {} at revision {}",
-                    if action == "update" { "Updated" } else { "Added" },
+                    if action == "update" {
+                        "Updated"
+                    } else {
+                        "Added"
+                    },
                     media_id,
                     result.after_revision
                 ))
@@ -296,7 +288,10 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
         }
         _ => Err(CliError::usage(
             json,
-            format!("unknown 3D action; expected {}", join_actions(&SCENE3D_ACTIONS)),
+            format!(
+                "unknown 3D action; expected {}",
+                join_actions(&SCENE3D_ACTIONS)
+            ),
         )),
     }
 }

@@ -2685,12 +2685,16 @@ mod desktop {
                                 })?;
                             let source_time = clip_source_time(clip, offset)?;
                             Some(matte_cutout(
+                                self,
+                                program.key,
+                                program.frame_rate,
                                 clip,
                                 removal,
                                 original_pixels,
                                 frame_width,
                                 frame_height,
                                 source_time,
+                                cancellation,
                             )?)
                         } else {
                             None
@@ -3699,19 +3703,40 @@ mod desktop {
     /// existed first. A curve added without this predicate silently exported the
     /// ungraded frame while the panel showed the curve: measured as a flat `0x28`
     /// frame sitting unchanged under a curve that maps 40 to 67.
-    fn matte_cutout(
+    fn frame_fingerprint(pixels: &[u8], width: u32, height: u32) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        hash ^= u64::from(width) << 32 | u64::from(height);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        let mut chunks = pixels.chunks_exact(8);
+        for chunk in &mut chunks {
+            let word = u64::from_le_bytes(chunk.try_into().expect("eight bytes"));
+            hash ^= word;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for &byte in chunks.remainder() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+
+    fn raw_matte_cutout(
         clip: &VideoClip,
         removal: &or_core::BackgroundRemoval,
         pixels: &[u8],
         width: u32,
         height: u32,
-        source_time: RationalTime,
-    ) -> Result<Vec<u8>, PreviewError> {
+        fingerprint: u64,
+    ) -> Result<std::sync::Arc<Vec<u8>>, PreviewError> {
         use std::sync::{Mutex, OnceLock};
-        static CACHE: OnceLock<Mutex<std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>>> =
-            OnceLock::new();
-        static VERIFIED: OnceLock<Mutex<std::collections::HashSet<std::path::PathBuf>>> =
-            OnceLock::new();
+        struct MatteCache {
+            entries: std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>,
+            order: std::collections::VecDeque<String>,
+            bytes: usize,
+        }
+        static CACHE: OnceLock<Mutex<MatteCache>> = OnceLock::new();
+        static VERIFIED: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+        const CACHE_BYTE_LIMIT: usize = 160 * 1024 * 1024;
         let manifest = or_ai::matting_model(&removal.model_id).ok_or_else(|| {
             PreviewError::new(
                 "MATTING_MODEL_UNKNOWN",
@@ -3733,11 +3758,27 @@ mod desktop {
                 ),
             )
         })?;
+        // The model file can be removed and reinstalled at the same path. Its
+        // length and mtime stamp make both the verification memo and the frame
+        // cache invalidate when that happens.
+        let stamp = std::fs::metadata(&model_path)
+            .ok()
+            .and_then(|meta| {
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0);
+                Some(format!("{}:{}", meta.len(), modified))
+            })
+            .unwrap_or_else(|| "missing".to_owned());
+        let verification_key = format!("{}|{stamp}", model_path.display());
         let verified = VERIFIED
             .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
             .lock()
             .ok()
-            .is_some_and(|set| set.contains(&model_path));
+            .is_some_and(|set| set.contains(&verification_key));
         if !verified {
             or_ai::verify_installed_model(&root, &manifest)
                 .map_err(|error| PreviewError::new("MATTING_MODEL_INVALID", error.to_string()))?;
@@ -3745,23 +3786,34 @@ mod desktop {
                 .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
                 .lock()
             {
-                set.insert(model_path.clone());
+                set.insert(verification_key);
             }
         }
-        let seconds = source_time.numerator() as f64 / f64::from(source_time.denominator().max(1));
+        // The frame's content, not its timeline time, names the cached cutout:
+        // a still image or a held frame decodes the same picture at every
+        // timestamp, and relinking a file with different bytes must miss the
+        // cache. The model stamp invalidates the same entry when a model file
+        // is replaced or reinstalled.
         let key = format!(
-            "{}|{}|{}x{}|{}|{}|{}",
+            "{}|{fingerprint:016x}|{width}x{height}|{}|{}|{}|{stamp}",
             clip.source.uri(),
-            (seconds * 1000.0).round() as i64,
-            width,
-            height,
             removal.model_id,
             removal.edge_shift_basis_points,
             removal.feather_basis_points,
         );
-        let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
-        if let Some(hit) = cache.lock().ok().and_then(|map| map.get(&key).cloned()) {
-            return Ok((*hit).clone());
+        let cache = CACHE.get_or_init(|| {
+            Mutex::new(MatteCache {
+                entries: std::collections::HashMap::new(),
+                order: std::collections::VecDeque::new(),
+                bytes: 0,
+            })
+        });
+        if let Ok(mut state) = cache.lock()
+            && let Some(hit) = state.entries.get(&key).cloned()
+        {
+            state.order.retain(|entry| entry != &key);
+            state.order.push_back(key);
+            return Ok(hit);
         }
         let cutout = or_media::matting::apply_background_removal(
             &model_path,
@@ -3780,13 +3832,137 @@ mod desktop {
             }
             other => PreviewError::new("MATTING_INFERENCE_FAILED", other.to_string()),
         })?;
-        if let Ok(mut map) = cache.lock() {
-            if map.len() >= 256 {
-                map.clear();
+        let shared = std::sync::Arc::new(cutout);
+        if let Ok(mut state) = cache.lock() {
+            if let Some(previous) = state.entries.remove(&key) {
+                state.bytes = state.bytes.saturating_sub(previous.len());
             }
-            map.insert(key, std::sync::Arc::new(cutout.clone()));
+            state.order.retain(|entry| entry != &key);
+            state.bytes += shared.len();
+            state
+                .entries
+                .insert(key.clone(), std::sync::Arc::clone(&shared));
+            state.order.push_back(key);
+            while state.bytes > CACHE_BYTE_LIMIT && state.order.len() > 1 {
+                if let Some(oldest) = state.order.pop_front()
+                    && let Some(removed) = state.entries.remove(&oldest)
+                {
+                    state.bytes = state.bytes.saturating_sub(removed.len());
+                }
+            }
         }
-        Ok(cutout)
+        Ok(shared)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn matte_cutout(
+        resources: &RenderResources,
+        program_key: ProgramKey,
+        frame_rate: Option<or_core::RationalRate>,
+        clip: &VideoClip,
+        removal: &or_core::BackgroundRemoval,
+        pixels: &[u8],
+        width: u32,
+        height: u32,
+        source_time: RationalTime,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<u8>, PreviewError> {
+        let fingerprint = frame_fingerprint(pixels, width, height);
+        let current = raw_matte_cutout(clip, removal, pixels, width, height, fingerprint)?;
+        if clip.frozen
+            || clip.nested.is_some()
+            || matches!(clip.source, MediaSourceRef::Scene3d { .. })
+        {
+            return Ok((*current).clone());
+        }
+        let Some(frame_rate) = frame_rate else {
+            return Ok((*current).clone());
+        };
+        let Ok(one_frame) =
+            RationalTime::new(i64::from(frame_rate.denominator()), frame_rate.numerator())
+        else {
+            return Ok((*current).clone());
+        };
+        let Ok(source_delta) = clip.playback_rate.apply(one_frame) else {
+            return Ok((*current).clone());
+        };
+        let mut neighbours: Vec<(bool, or_media::VideoFrame, std::sync::Arc<Vec<u8>>)> =
+            Vec::with_capacity(2);
+        for (is_previous, neighbour_time) in [
+            (true, source_time.checked_sub(source_delta)),
+            (false, source_time.checked_add(source_delta)),
+        ] {
+            let Ok(neighbour_time) = neighbour_time else {
+                continue;
+            };
+            if neighbour_time.numerator() < 0 {
+                continue;
+            }
+            match resources.decode_video_frame(
+                program_key,
+                &clip.source,
+                neighbour_time,
+                cancellation,
+            ) {
+                Ok(Some(frame)) => {
+                    let descriptor = frame.descriptor();
+                    if descriptor.width() != width || descriptor.height() != height {
+                        continue;
+                    }
+                    let frame_pixels = frame.pixels();
+                    if frame_pixels.len() != (width as usize) * (height as usize) * 4 {
+                        continue;
+                    }
+                    let neighbour_fingerprint = frame_fingerprint(frame_pixels, width, height);
+                    if neighbour_fingerprint == fingerprint {
+                        continue;
+                    }
+                    let cutout = raw_matte_cutout(
+                        clip,
+                        removal,
+                        frame_pixels,
+                        width,
+                        height,
+                        neighbour_fingerprint,
+                    )?;
+                    neighbours.push((is_previous, frame, cutout));
+                }
+                Ok(None) => {}
+                Err(or_media::DecodeError::Cancelled) => {
+                    return Err(PreviewError::new(
+                        "PREVIEW_CANCELLED",
+                        "preview request was superseded",
+                    ));
+                }
+                Err(_) => {}
+            }
+        }
+        if neighbours.is_empty() {
+            return Ok((*current).clone());
+        }
+        let previous = neighbours
+            .iter()
+            .find(|(is_previous, _, _)| *is_previous)
+            .map(|(_, frame, cutout)| or_media::matting::TemporalMatteFrame {
+                source_rgba: frame.pixels(),
+                cutout_rgba: cutout.as_slice(),
+            });
+        let next = neighbours
+            .iter()
+            .find(|(is_previous, _, _)| !*is_previous)
+            .map(|(_, frame, cutout)| or_media::matting::TemporalMatteFrame {
+                source_rgba: frame.pixels(),
+                cutout_rgba: cutout.as_slice(),
+            });
+        or_media::matting::refine_temporal(
+            pixels,
+            current.as_slice(),
+            width,
+            height,
+            previous,
+            next,
+        )
+        .map_err(|error| PreviewError::new("MATTING_INFERENCE_FAILED", error.to_string()))
     }
 
     fn rgba_frame_needs_processing(clip: &VideoClip, transitions: &[VisualTransition]) -> bool {

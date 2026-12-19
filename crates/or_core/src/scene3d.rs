@@ -249,8 +249,7 @@ impl Scene3dDocument {
         if text.len() > MAX_SCENE3D_BYTES {
             return Err(Scene3dError::TooLarge);
         }
-        let document: Self =
-            serde_json::from_str(text).map_err(|_| Scene3dError::InvalidJson)?;
+        let document: Self = serde_json::from_str(text).map_err(|_| Scene3dError::InvalidJson)?;
         document.validate()?;
         Ok(document)
     }
@@ -376,10 +375,7 @@ impl Scene3dDocument {
             fov_degrees: fov,
         };
         if time_ms <= first.at_ms as f64 {
-            return pose_of(
-                first,
-                first.fov_degrees.unwrap_or(self.camera.fov_degrees),
-            );
+            return pose_of(first, first.fov_degrees.unwrap_or(self.camera.fov_degrees));
         }
         for pair in keys.windows(2) {
             let (a, b) = (&pair[0], &pair[1]);
@@ -404,10 +400,7 @@ impl Scene3dDocument {
             }
         }
         let last = &keys[keys.len() - 1];
-        pose_of(
-            last,
-            last.fov_degrees.unwrap_or(self.camera.fov_degrees),
-        )
+        pose_of(last, last.fov_degrees.unwrap_or(self.camera.fov_degrees))
     }
 }
 
@@ -433,9 +426,7 @@ pub fn prepare_scene_for_project(
             let bytes = std::fs::read(&model_path).map_err(|_| Scene3dError::ModelUnreadable)?;
             std::fs::write(&target, bytes).map_err(|_| Scene3dError::ModelUnreadable)?;
         }
-        let name = file_name
-            .to_string_lossy()
-            .replace('\\', "/");
+        let name = file_name.to_string_lossy().replace('\\', "/");
         object.model = Some(name);
     }
     document.validate()?;

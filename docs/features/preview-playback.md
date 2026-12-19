@@ -67,9 +67,17 @@ output rather than a schematic, and a failed scene/model render is surfaced as a
 error. The project directory is the model base directory; relative paths are
 bounded and model/texture decoding is validated in core. Background removal uses
 the same per-frame matting checkpoint in preview and export and is cached by
-source time/settings; the timeline's shape, transforms and compositing stay the
-same shared wgpu path. Read-only expectations: preview never mutates the project
-and preview/export parity is covered by the lane tests and measured frames.
+source URI, decoded-frame content fingerprint, size, settings and the installed
+model file stamp; identical frames (stills, holds, repeated GIF frames) skip
+neighbour inference, and a coarse block-motion temporal pass warps adjacent
+source frames to stabilise edge alpha without changing static frames. The
+timeline's shape, transforms and compositing stay the same shared wgpu path.
+On Linux the pixel-buffer viewer texture plugin sets a `GError` on every `FALSE`
+return (a silent `FALSE` crashed the raster thread dereferencing a null
+`GError->message` when a preview update arrived before a frame was ready) and
+re-serves its last retained frame when a later update is not ready yet. Read-only
+expectations: preview never mutates the project and preview/export parity is
+covered by the lane tests and measured frames.
 
 ## Evidence
 

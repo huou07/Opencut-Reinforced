@@ -2593,8 +2593,10 @@ fn write_workspace_project(
             .unwrap_or_default(),
     });
     let bytes = serde_json::to_vec(&marker).map_err(|error| error.to_string())?;
-    let temporary =
-        workspace.join(format!("{WEB_WORKSPACE_POINTER}.tmp-{}", std::process::id()));
+    let temporary = workspace.join(format!(
+        "{WEB_WORKSPACE_POINTER}.tmp-{}",
+        std::process::id()
+    ));
     write_private(&temporary, &bytes).map_err(|error| error.to_string())?;
     if let Err(error) = std::fs::rename(&temporary, &path) {
         let _ = std::fs::remove_file(&temporary);

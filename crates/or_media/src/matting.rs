@@ -103,9 +103,7 @@ fn bilinear_rgba_to_rgb(
             let fx = src_x - x0 as f32;
             let mut rgb = [0.0f32; 3];
             for (channel, value) in rgb.iter_mut().enumerate() {
-                let p = |px: usize, py: usize| {
-                    rgba[(py * width + px) * 4 + channel] as f32 / 255.0
-                };
+                let p = |px: usize, py: usize| rgba[(py * width + px) * 4 + channel] as f32 / 255.0;
                 let top = p(x0, y0) * (1.0 - fx) + p(x1, y0) * fx;
                 let bottom = p(x0, y1) * (1.0 - fx) + p(x1, y1) * fx;
                 *value = top * (1.0 - fy) + bottom * fy;
@@ -162,8 +160,7 @@ fn run_saliency(
     let mut chw = vec![0.0f32; 3 * edge * edge];
     for (index, rgb) in resized.iter().enumerate() {
         for channel in 0..3 {
-            chw[channel * edge * edge + index] =
-                (rgb[channel] - mean[channel]) / std[channel];
+            chw[channel * edge * edge + index] = (rgb[channel] - mean[channel]) / std[channel];
         }
     }
     let mut session = session
@@ -302,10 +299,7 @@ fn guided_filter_alpha(
             a_g[i] = (c12 * c1 + c22 * c2 + c23 * c3) / det;
             a_b[i] = (c13 * c1 + c23 * c2 + c33 * c3) / det;
         }
-        b_term[i] = mean_p[i]
-            - a_r[i] * mean_r[i]
-            - a_g[i] * mean_g[i]
-            - a_b[i] * mean_b[i];
+        b_term[i] = mean_p[i] - a_r[i] * mean_r[i] - a_g[i] * mean_g[i] - a_b[i] * mean_b[i];
     }
     let ma_r = boxed(&a_r);
     let ma_g = boxed(&a_g);
@@ -316,13 +310,7 @@ fn guided_filter_alpha(
     }
 }
 
-fn box_filter(
-    source: &[f32],
-    width: usize,
-    height: usize,
-    radius: usize,
-    output: &mut [f32],
-) {
+fn box_filter(source: &[f32], width: usize, height: usize, radius: usize, output: &mut [f32]) {
     let mut temp = vec![0.0f32; width * height];
     for y in 0..height {
         for x in 0..width {
@@ -427,7 +415,13 @@ pub fn apply_background_removal(
     let trimap = eroded;
     let guide: Vec<[f32; 3]> = rgba
         .chunks_exact(4)
-        .map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0])
+        .map(|p| {
+            [
+                p[0] as f32 / 255.0,
+                p[1] as f32 / 255.0,
+                p[2] as f32 / 255.0,
+            ]
+        })
         .collect();
     let mut alpha = vec![0.0f32; width * height];
     let mut output = rgba.to_vec();
@@ -543,10 +537,15 @@ pub fn apply_background_removal(
                             // the sampled foreground instead.
                             let spill = (solved[1] - solved[0].max(solved[2])).max(0.0)
                                 + (solved[0] - solved[1].max(solved[2])).max(0.0) * 0.0;
-                            let trust_fg = if spill > 0.04 { 1.0 } else { (1.0 - best_alpha).clamp(0.0, 1.0) * 0.7 };
+                            let trust_fg = if spill > 0.04 {
+                                1.0
+                            } else {
+                                (1.0 - best_alpha).clamp(0.0, 1.0) * 0.7
+                            };
                             let pixel = &mut output[index * 4..index * 4 + 4];
                             for channel in 0..3 {
-                                let value = solved[channel] * (1.0 - trust_fg) + fg[channel] * trust_fg;
+                                let value =
+                                    solved[channel] * (1.0 - trust_fg) + fg[channel] * trust_fg;
                                 pixel[channel] = (value * 255.0).round().clamp(0.0, 255.0) as u8;
                             }
                         }
@@ -559,6 +558,336 @@ pub fn apply_background_removal(
     guided_filter_alpha(&guide, &mut alpha, width, height, feather_radius.max(1));
     for (index, alpha) in alpha.into_iter().enumerate() {
         output[index * 4 + 3] = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+    }
+    Ok(output)
+}
+
+/// A neighbouring frame's source pixels and raw per-frame cutout.
+///
+/// Both slices are straight RGBA at the same dimensions as the frame being
+/// refined. The raw cutout is what `apply_background_removal` produced for that
+/// neighbour before temporal refinement.
+pub struct TemporalMatteFrame<'a> {
+    pub source_rgba: &'a [u8],
+    pub cutout_rgba: &'a [u8],
+}
+
+struct MotionBlock {
+    offset_x: f32,
+    offset_y: f32,
+    confidence: f32,
+}
+
+fn luma_plane(rgba: &[u8], width: usize, height: usize, factor: usize) -> (Vec<f32>, usize, usize) {
+    let scaled_width = (width + factor - 1) / factor;
+    let scaled_height = (height + factor - 1) / factor;
+    let mut out = vec![0.0f32; scaled_width * scaled_height];
+    for sy in 0..scaled_height {
+        let y0 = sy * factor;
+        let y1 = (y0 + factor).min(height);
+        for sx in 0..scaled_width {
+            let x0 = sx * factor;
+            let x1 = (x0 + factor).min(width);
+            let mut sum = 0.0f32;
+            let mut count = 0u32;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let index = (y * width + x) * 4;
+                    let r = rgba[index] as f32 / 255.0;
+                    let g = rgba[index + 1] as f32 / 255.0;
+                    let b = rgba[index + 2] as f32 / 255.0;
+                    sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    count += 1;
+                }
+            }
+            out[sy * scaled_width + sx] = if count == 0 { 0.0 } else { sum / count as f32 };
+        }
+    }
+    (out, scaled_width, scaled_height)
+}
+
+fn estimate_motion(
+    previous: &[f32],
+    current: &[f32],
+    width: usize,
+    height: usize,
+) -> (usize, Vec<MotionBlock>) {
+    let block = if width < 48 { 4 } else { 8 };
+    let radius = if width < 48 { 2isize } else { 4isize };
+    let blocks_x = (width + block - 1) / block;
+    let blocks_y = (height + block - 1) / block;
+    let mut blocks = Vec::with_capacity(blocks_x * blocks_y);
+    for by in 0..blocks_y {
+        let y0 = by * block;
+        let y1 = (y0 + block).min(height);
+        for bx in 0..blocks_x {
+            let x0 = bx * block;
+            let x1 = (x0 + block).min(width);
+            let mut best_cost = f32::INFINITY;
+            let mut best_mean = f32::INFINITY;
+            let mut best = (0isize, 0isize);
+            for dy in -radius..=radius {
+                for dx in -radius..=radius {
+                    if x0 as isize + dx < 0
+                        || y0 as isize + dy < 0
+                        || x1 as isize + dx > width as isize
+                        || y1 as isize + dy > height as isize
+                    {
+                        continue;
+                    }
+                    let mut sad = 0.0f32;
+                    let mut count = 0u32;
+                    for y in y0..y1 {
+                        let row_current = y * width;
+                        let row_previous = (y as isize + dy) as usize * width;
+                        for x in x0..x1 {
+                            let px = (x as isize + dx) as usize;
+                            sad += (current[row_current + x] - previous[row_previous + px]).abs();
+                            count += 1;
+                        }
+                    }
+                    let mean = if count == 0 { 0.0 } else { sad / count as f32 };
+                    // A small motion penalty keeps a still block still when noise
+                    // makes an offset tie with the zero vector.
+                    let cost = mean + 0.0004 * ((dx.abs() + dy.abs()) as f32);
+                    if cost < best_cost {
+                        best_cost = cost;
+                        best_mean = mean;
+                        best = (dx, dy);
+                    }
+                }
+            }
+            let confidence = ((0.11 - best_mean) / 0.08).clamp(0.0, 1.0);
+            blocks.push(MotionBlock {
+                offset_x: best.0 as f32,
+                offset_y: best.1 as f32,
+                confidence,
+            });
+        }
+    }
+    (block, blocks)
+}
+
+fn sample_bilinear(plane: &[f32], width: usize, height: usize, x: f32, y: f32) -> Option<f32> {
+    if x < 0.0
+        || y < 0.0
+        || x > (width.saturating_sub(1)) as f32
+        || y > (height.saturating_sub(1)) as f32
+    {
+        return None;
+    }
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let x1 = (x0 + 1).min(width - 1);
+    let y1 = (y0 + 1).min(height - 1);
+    let fx = x - x0 as f32;
+    let fy = y - y0 as f32;
+    let top = plane[y0 * width + x0] * (1.0 - fx) + plane[y0 * width + x1] * fx;
+    let bottom = plane[y1 * width + x0] * (1.0 - fx) + plane[y1 * width + x1] * fx;
+    Some(top * (1.0 - fy) + bottom * fy)
+}
+
+fn sample_premultiplied_rgba(
+    cutout: &[u8],
+    width: usize,
+    height: usize,
+    x: f32,
+    y: f32,
+) -> Option<(f32, [f32; 3])> {
+    if x < 0.0
+        || y < 0.0
+        || x > (width.saturating_sub(1)) as f32
+        || y > (height.saturating_sub(1)) as f32
+    {
+        return None;
+    }
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let x1 = (x0 + 1).min(width - 1);
+    let y1 = (y0 + 1).min(height - 1);
+    let fx = x - x0 as f32;
+    let fy = y - y0 as f32;
+    let sample = |px: usize, py: usize| -> [f32; 4] {
+        let index = (py * width + px) * 4;
+        let alpha = cutout[index + 3] as f32 / 255.0;
+        [
+            cutout[index] as f32 / 255.0 * alpha,
+            cutout[index + 1] as f32 / 255.0 * alpha,
+            cutout[index + 2] as f32 / 255.0 * alpha,
+            alpha,
+        ]
+    };
+    let p00 = sample(x0, y0);
+    let p10 = sample(x1, y0);
+    let p01 = sample(x0, y1);
+    let p11 = sample(x1, y1);
+    let w00 = (1.0 - fx) * (1.0 - fy);
+    let w10 = fx * (1.0 - fy);
+    let w01 = (1.0 - fx) * fy;
+    let w11 = fx * fy;
+    let a = p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11;
+    if a <= 1e-4 {
+        return Some((0.0, [0.0; 3]));
+    }
+    let r = (p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) / a;
+    let g = (p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) / a;
+    let b = (p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) / a;
+    Some((a, [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)]))
+}
+
+/// Stabilise a raw straight-alpha cutout against its neighbouring frames.
+///
+/// The neighbour is motion-compensated at a coarse, multi-block scale (the
+/// subject in a meme clip rotates and a camera pans, so a global translation is
+/// not enough), then its alpha and edge colour are blended into the current
+/// frame only where the two source pictures match and the alpha estimates agree.
+/// Static frames are unchanged; disoccluded content keeps the current frame's
+/// answer rather than trailing a ghost. Results are a pure function of the
+/// current and neighbour frames, so preview and export at one time agree even
+/// when preview seeks out of order.
+pub fn refine_temporal(
+    current_source_rgba: &[u8],
+    current_cutout_rgba: &[u8],
+    width: u32,
+    height: u32,
+    previous: Option<TemporalMatteFrame<'_>>,
+    next: Option<TemporalMatteFrame<'_>>,
+) -> Result<Vec<u8>, MatteError> {
+    let width = width as usize;
+    let height = height as usize;
+    let expected = width * height * 4;
+    if width < 8
+        || height < 8
+        || current_source_rgba.len() != expected
+        || current_cutout_rgba.len() != expected
+    {
+        return Err(MatteError::InvalidInput);
+    }
+    let neighbours: Vec<TemporalMatteFrame<'_>> = [previous, next].into_iter().flatten().collect();
+    if neighbours.is_empty() {
+        return Ok(current_cutout_rgba.to_vec());
+    }
+    for frame in &neighbours {
+        if frame.source_rgba.len() != expected || frame.cutout_rgba.len() != expected {
+            return Err(MatteError::InvalidInput);
+        }
+    }
+    let longest = width.max(height);
+    let factor = ((longest + 159) / 160).max(1);
+    let (current_luma, scaled_width, scaled_height) =
+        luma_plane(current_source_rgba, width, height, factor);
+    struct Prepared<'a> {
+        cutout: &'a [u8],
+        luma: Vec<f32>,
+        block: usize,
+        blocks_x: usize,
+        blocks: Vec<MotionBlock>,
+    }
+    let mut prepared = Vec::with_capacity(neighbours.len());
+    for frame in &neighbours {
+        let (neighbour_luma, _, _) = luma_plane(frame.source_rgba, width, height, factor);
+        let (block, blocks) =
+            estimate_motion(&neighbour_luma, &current_luma, scaled_width, scaled_height);
+        let blocks_x = (scaled_width + block - 1) / block;
+        prepared.push(Prepared {
+            cutout: frame.cutout_rgba,
+            luma: neighbour_luma,
+            block,
+            blocks_x,
+            blocks,
+        });
+    }
+    let mut output = current_cutout_rgba.to_vec();
+    for y in 0..height {
+        let scaled_y = y / factor;
+        let block_y = scaled_y / prepared[0].block;
+        for x in 0..width {
+            let index = (y * width + x) * 4;
+            let current_alpha = current_cutout_rgba[index + 3] as f32 / 255.0;
+            if current_alpha <= 0.002 || current_alpha >= 0.998 {
+                // The temporal pass cannot improve a definite 0 or 1 without
+                // shifting the silhouette; leave the trimap's confident regions.
+                continue;
+            }
+            let scaled_x = x / factor;
+            let mut alpha_weighted = current_alpha;
+            let mut total_weight = 1.0f32;
+            let mut colour = [
+                current_cutout_rgba[index] as f32 / 255.0 * current_alpha,
+                current_cutout_rgba[index + 1] as f32 / 255.0 * current_alpha,
+                current_cutout_rgba[index + 2] as f32 / 255.0 * current_alpha,
+            ];
+            let mut any_neighbour = false;
+            for neighbour in &prepared {
+                let block_x = scaled_x / neighbour.block;
+                let block_index = (block_y
+                    .min((scaled_height + neighbour.block - 1) / neighbour.block - 1))
+                    * neighbour.blocks_x
+                    + block_x.min(neighbour.blocks_x - 1);
+                let block = &neighbour.blocks[block_index];
+                if block.confidence <= 0.02 {
+                    continue;
+                }
+                let previous_x = x as f32 + block.offset_x * factor as f32;
+                let previous_y = y as f32 + block.offset_y * factor as f32;
+                let Some((neighbour_alpha, neighbour_colour)) = sample_premultiplied_rgba(
+                    neighbour.cutout,
+                    width,
+                    height,
+                    previous_x,
+                    previous_y,
+                ) else {
+                    continue;
+                };
+                let current_luma_here = current_luma[scaled_y * scaled_width + scaled_x];
+                let mapped_luma = sample_bilinear(
+                    &neighbour.luma,
+                    scaled_width,
+                    scaled_height,
+                    previous_x / factor as f32,
+                    previous_y / factor as f32,
+                )
+                .unwrap_or(0.0);
+                let luma_difference = (current_luma_here - mapped_luma).abs();
+                let trust = ((0.16 - luma_difference) / 0.11).clamp(0.0, 1.0);
+                if trust <= 0.01 {
+                    continue;
+                }
+                let alpha_difference = (current_alpha - neighbour_alpha).abs();
+                let agreement = if alpha_difference < 0.25 {
+                    1.0
+                } else if alpha_difference < 0.55 {
+                    0.55
+                } else if alpha_difference < 0.85 {
+                    0.20
+                } else {
+                    0.05
+                };
+                let weight = 0.42 * block.confidence * trust * agreement;
+                if weight <= 0.002 || neighbour_alpha <= 0.002 {
+                    continue;
+                }
+                any_neighbour = true;
+                alpha_weighted += weight * neighbour_alpha;
+                total_weight += weight;
+                colour[0] += neighbour_colour[0] * neighbour_alpha * weight;
+                colour[1] += neighbour_colour[1] * neighbour_alpha * weight;
+                colour[2] += neighbour_colour[2] * neighbour_alpha * weight;
+            }
+            if !any_neighbour {
+                continue;
+            }
+            let alpha = (alpha_weighted / total_weight).clamp(0.0, 1.0);
+            let alpha_denominator = alpha * total_weight;
+            output[index + 3] = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+            if alpha_denominator > 1e-4 {
+                for channel in 0..3 {
+                    output[index + channel] =
+                        ((colour[channel] / alpha_denominator).clamp(0.0, 1.0) * 255.0).round()
+                            as u8;
+                }
+            }
+        }
     }
     Ok(output)
 }
@@ -580,6 +909,141 @@ mod tests {
                     edge_shift_basis_points: 0,
                     feather_basis_points: 0,
                 },
+            ),
+            Err(MatteError::InvalidInput)
+        ));
+    }
+
+    fn synthetic_frame(
+        width: usize,
+        height: usize,
+        centre_x: f32,
+        noise_seed: usize,
+    ) -> (Vec<u8>, Vec<u8>, Vec<f32>) {
+        let mut source = vec![0u8; width * height * 4];
+        let mut cutout = vec![0u8; width * height * 4];
+        let mut truth = vec![0.0f32; width * height];
+        let radius = 18.0f32;
+        for y in 0..height {
+            for x in 0..width {
+                let dx = x as f32 - centre_x;
+                let dy = y as f32 - height as f32 / 2.0;
+                let distance = (dx * dx + dy * dy).sqrt();
+                let alpha = ((radius + 2.0 - distance) / 4.0).clamp(0.0, 1.0);
+                truth[y * width + x] = alpha;
+                let backdrop = 24.0 + (x as f32 * 0.4 + y as f32 * 0.2);
+                let texture = 150.0
+                    + (((x / 3) * 17 + (y / 3) * 29) % 90) as f32
+                    + ((x + y) % 7) as f32 * 3.0;
+                let (r, g, b) = if alpha > 0.0 {
+                    (
+                        (backdrop * (1.0 - alpha) + texture * alpha) as u8,
+                        (backdrop * (1.0 - alpha) + (texture * 0.8) as f32 * alpha) as u8,
+                        (backdrop * (1.0 - alpha) + (texture * 0.6) as f32 * alpha) as u8,
+                    )
+                } else {
+                    (
+                        backdrop as u8,
+                        (backdrop * 0.9) as u8,
+                        (backdrop * 0.8) as u8,
+                    )
+                };
+                let index = (y * width + x) * 4;
+                source[index] = r;
+                source[index + 1] = g;
+                source[index + 2] = b;
+                source[index + 3] = 255;
+                let edge = alpha > 0.01 && alpha < 0.99;
+                let flicker = if edge {
+                    let pattern = ((x * 7 + y * 13 + noise_seed * 31) % 11) as f32 / 11.0 - 0.5;
+                    pattern * 0.42
+                } else {
+                    0.0
+                };
+                let noisy = (alpha + flicker).clamp(0.0, 1.0);
+                cutout[index] = r;
+                cutout[index + 1] = g;
+                cutout[index + 2] = b;
+                cutout[index + 3] = (noisy * 255.0).round() as u8;
+            }
+        }
+        (source, cutout, truth)
+    }
+
+    #[test]
+    fn temporal_refinement_reduces_edge_error_without_moving_the_subject() {
+        let (width, height) = (64usize, 64usize);
+        let (previous_source, previous_cutout, _) = synthetic_frame(width, height, 28.0, 1);
+        let (current_source, current_cutout, truth) = synthetic_frame(width, height, 32.0, 4);
+        let raw_error: f32 = (0..width * height)
+            .map(|i| (current_cutout[i * 4 + 3] as f32 / 255.0 - truth[i]).abs())
+            .sum();
+        let refined = refine_temporal(
+            &current_source,
+            &current_cutout,
+            width as u32,
+            height as u32,
+            Some(TemporalMatteFrame {
+                source_rgba: &previous_source,
+                cutout_rgba: &previous_cutout,
+            }),
+            None,
+        )
+        .expect("refine");
+        let refined_error: f32 = (0..width * height)
+            .map(|i| (refined[i * 4 + 3] as f32 / 255.0 - truth[i]).abs())
+            .sum();
+        assert!(
+            refined_error < raw_error * 0.95,
+            "raw {raw_error}, refined {refined_error}"
+        );
+        // The motion is 4 px to the right, so a temporal blend without motion
+        // compensation would pull the silhouette left and raise the error.
+        let wrong_source = previous_source.clone();
+        let (_, still_cutout, _) = synthetic_frame(width, height, 29.6, 1);
+        let uncompensated = refine_temporal(
+            &current_source,
+            &current_cutout,
+            width as u32,
+            height as u32,
+            Some(TemporalMatteFrame {
+                source_rgba: &wrong_source,
+                cutout_rgba: &still_cutout,
+            }),
+            None,
+        )
+        .expect("refine");
+        let uncompensated_error: f32 = (0..width * height)
+            .map(|i| (uncompensated[i * 4 + 3] as f32 / 255.0 - truth[i]).abs())
+            .sum();
+        assert!(
+            refined_error < uncompensated_error,
+            "compensated {refined_error}, uncompensated {uncompensated_error}"
+        );
+    }
+
+    #[test]
+    fn temporal_refinement_passes_a_single_frame_through_unchanged() {
+        let (source, cutout, _) = synthetic_frame(64, 64, 32.0, 0);
+        let refined = refine_temporal(&source, &cutout, 64, 64, None, None).expect("refine");
+        assert_eq!(refined, cutout);
+    }
+
+    #[test]
+    fn temporal_refinement_refuses_mismatched_neighbour_frames() {
+        let (source, cutout, _) = synthetic_frame(64, 64, 32.0, 0);
+        let short = vec![0u8; 16];
+        assert!(matches!(
+            refine_temporal(
+                &source,
+                &cutout,
+                64,
+                64,
+                Some(TemporalMatteFrame {
+                    source_rgba: &short,
+                    cutout_rgba: &short,
+                }),
+                None,
             ),
             Err(MatteError::InvalidInput)
         ));

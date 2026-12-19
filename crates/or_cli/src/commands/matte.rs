@@ -1,6 +1,6 @@
 use super::*;
 
-const MATTE_ACTIONS: [&str; 3] = ["models", "install", "render"];
+const MATTE_ACTIONS: [&str; 4] = ["models", "install", "render", "remove"];
 
 pub(super) fn run_matte(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
@@ -30,7 +30,9 @@ pub(super) fn run_matte(args: &[OsString], json: bool) -> Result<String, CliErro
                 })
                 .collect();
             if json {
-                Ok(json_string(json!({"model_root": root.display().to_string(), "models": rows})))
+                Ok(json_string(
+                    json!({"model_root": root.display().to_string(), "models": rows}),
+                ))
             } else {
                 let mut out = format!("Model store: {}\n", root.display());
                 for row in &rows {
@@ -39,7 +41,11 @@ pub(super) fn run_matte(args: &[OsString], json: bool) -> Result<String, CliErro
                         row["model_id"].as_str().unwrap_or(""),
                         row["license"].as_str().unwrap_or(""),
                         row["size_bytes"].as_f64().unwrap_or(0.0) / 1_048_576.0,
-                        if row["installed"].as_bool().unwrap_or(false) { "installed" } else { "not installed" }
+                        if row["installed"].as_bool().unwrap_or(false) {
+                            "installed"
+                        } else {
+                            "not installed"
+                        }
                     ));
                 }
                 Ok(out)
@@ -55,12 +61,17 @@ pub(super) fn run_matte(args: &[OsString], json: bool) -> Result<String, CliErro
                 .ok_or_else(|| CliError::usage(json, "no model store on this host"))?;
             if or_ai::model_artifact_present(&root, &manifest) {
                 if json {
-                    return Ok(json_string(json!({"model_id": model_id, "installed": true})));
+                    return Ok(json_string(
+                        json!({"model_id": model_id, "installed": true}),
+                    ));
                 }
-                return Ok(format!("{model_id} is already installed in {}", root.display()));
+                return Ok(format!(
+                    "{model_id} is already installed in {}",
+                    root.display()
+                ));
             }
-            let source = std::fs::File::open(&file)
-                .map_err(|error| CliError::io_at(error, &file, json))?;
+            let source =
+                std::fs::File::open(&file).map_err(|error| CliError::io_at(error, &file, json))?;
             match or_ai::install_verified_model(&root, &manifest, source, || false) {
                 Ok(installed) => {
                     if json {
@@ -71,7 +82,11 @@ pub(super) fn run_matte(args: &[OsString], json: bool) -> Result<String, CliErro
                             "sha256": installed.sha256,
                         })))
                     } else {
-                        Ok(format!("Installed {} to {}", installed.model_id, installed.path.display()))
+                        Ok(format!(
+                            "Installed {} to {}",
+                            installed.model_id,
+                            installed.path.display()
+                        ))
                     }
                 }
                 Err(error) => Err(CliError::new(
@@ -81,6 +96,35 @@ pub(super) fn run_matte(args: &[OsString], json: bool) -> Result<String, CliErro
                     "MODEL_INSTALL_FAILED",
                     error.to_string(),
                 )),
+            }
+        }
+        "remove" => {
+            let options = Options::parse(&args[1..], &["--model"], &[], json)?;
+            let model_id = required_name(&options, "--model", json)?;
+            let manifest = or_ai::matting_model(&model_id)
+                .ok_or_else(|| CliError::usage(json, "unknown matting model; use matte models"))?;
+            let root = or_app_bridge::model_store_directory()
+                .ok_or_else(|| CliError::usage(json, "no model store on this host"))?;
+            if !or_ai::model_artifact_present(&root, &manifest) {
+                return Err(CliError::new(
+                    4,
+                    json,
+                    "matte",
+                    "MODEL_NOT_INSTALLED",
+                    format!("{model_id} is not installed in {}", root.display()),
+                ));
+            }
+            or_ai::remove_installed_model(&root, &manifest).map_err(|error| {
+                CliError::new(4, json, "matte", "MODEL_REMOVE_FAILED", error.to_string())
+            })?;
+            if json {
+                Ok(json_string(json!({
+                    "model_id": model_id,
+                    "installed": false,
+                    "removed": true,
+                })))
+            } else {
+                Ok(format!("Removed {model_id} from {}", root.display()))
             }
         }
         "render" => {
@@ -103,7 +147,8 @@ pub(super) fn run_matte(args: &[OsString], json: bool) -> Result<String, CliErro
                 .ok_or_else(|| CliError::usage(json, "install the matting model first"))?;
             let input = required_path(&options, "--input", json)?;
             let out = required_path(&options, "--out", json)?;
-            let bytes = std::fs::read(&input).map_err(|error| CliError::io_at(error, &input, json))?;
+            let bytes =
+                std::fs::read(&input).map_err(|error| CliError::io_at(error, &input, json))?;
             let edge_shift = options
                 .value("--edge-shift")
                 .map(|v| optional_i32_from(v, "--edge-shift", json))
@@ -143,7 +188,10 @@ pub(super) fn run_matte(args: &[OsString], json: bool) -> Result<String, CliErro
         }
         _ => Err(CliError::usage(
             json,
-            format!("unknown matte action; expected {}", join_actions(&MATTE_ACTIONS)),
+            format!(
+                "unknown matte action; expected {}",
+                join_actions(&MATTE_ACTIONS)
+            ),
         )),
     }
 }

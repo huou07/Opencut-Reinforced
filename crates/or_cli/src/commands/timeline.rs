@@ -939,13 +939,15 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
                 if model == "none" {
                     visual.background_removal = None;
                 } else {
-                    let mut removal = visual.background_removal.take().unwrap_or(
-                        or_core::BackgroundRemoval {
-                            model_id: model.to_owned(),
-                            edge_shift_basis_points: 0,
-                            feather_basis_points: 0,
-                        },
-                    );
+                    let mut removal =
+                        visual
+                            .background_removal
+                            .take()
+                            .unwrap_or(or_core::BackgroundRemoval {
+                                model_id: model.to_owned(),
+                                edge_shift_basis_points: 0,
+                                feather_basis_points: 0,
+                            });
                     removal.model_id = model.to_owned();
                     if !removal.is_valid() {
                         return Err(CliError::usage(

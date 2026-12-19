@@ -18260,6 +18260,45 @@ class _FakeProjectGateway implements ProjectGateway {
     throw UnsupportedError('the desktop draws through a texture');
   }
 
+  @override
+  Future<ProjectActionResult> detectMediaBeats(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required ProjectRationalTime timelineOffset,
+    String detector = 'beat-this',
+    double sensitivity = 50,
+    double minConfidence = 0.5,
+    bool addMarkers = true,
+  }) async => const ProjectActionResult(succeeded: true);
+
+  @override
+  Future<Uint8List> previewScene3d(
+    ProjectSessionHandle session,
+    String sceneJson, {
+    required int timeMs,
+    int width = 640,
+    int height = 360,
+  }) async => Uint8List(0);
+
+  @override
+  Future<ProjectScene3dAddResult> addScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String sceneJson,
+  ) async => const ProjectScene3dAddResult(
+    result: ProjectActionResult(succeeded: true),
+    mediaId: '00000000-0000-4000-8000-000000000001',
+  );
+
+  @override
+  Future<ProjectActionResult> updateScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String sceneJson,
+  ) async => const ProjectActionResult(succeeded: true);
+
   /// The surface a start or stop answered with, so a lane can drive the Settings
   /// row without a socket: the panel only reads the state it is handed back.
   ProjectWebSurfaceState webSurface = const ProjectWebSurfaceState.stopped();

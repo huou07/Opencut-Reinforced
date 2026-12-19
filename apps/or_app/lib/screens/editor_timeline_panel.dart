@@ -26,6 +26,7 @@ import 'timeline_menu_rule.dart';
 import 'timeline_project_identity.dart';
 import 'editor_timeline_painters.dart';
 import '../support/timeline_labels.dart';
+import '../support/timeline_snap.dart';
 import 'editor_timeline_shared.dart';
 
 /// Number of `EditorTimelinePanel` builds, for rebuild-cost tests.
@@ -597,6 +598,14 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   /// The pointer emits far more targets than a frame can be rendered for, so a
   /// move smaller than half a pixel changes nothing the user can see and is
   /// dropped before it reaches the preview.
+  /// The pointer's playhead position, snapping to a timeline marker when
+  /// snapping is on.
+  ///
+  /// Cuts are made at the playhead, so beat-aligned cuts need the playhead to
+  /// catch a detected beat marker the same way a clip edge does. The 250 ms
+  /// tolerance is `timeline.snap`'s own threshold; the marker's exact rational
+  /// time is used rather than a rounded millisecond so the cut lands on the
+  /// marker without drift.
   void _scrubAt(ProjectRationalTime position) {
     final onScrubTo = widget.onScrubTo;
     if (onScrubTo == null) return;
@@ -609,23 +618,54 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       // so every scrub surface stops at the sequence end.
       target = end;
     }
+    var snappedMarker = widget.snapEnabled
+        ? snapPlayheadToMarker(
+            target,
+            widget.markerPage?.items ?? const <ProjectTimelineMarker>[],
+          ).marker
+        : null;
+    if (snappedMarker != null) {
+      target = snappedMarker.timelineTime;
+    }
+    final firstTrackId = widget.tracks?.items.isNotEmpty == true
+        ? widget.tracks!.items.first.trackId
+        : '';
+    final snapGuide = snappedMarker == null
+        ? (_snapGuide?.targetKind == ProjectTimelineSnapTargetKind.marker
+              ? null
+              : _snapGuide)
+        : _TimelineSnapGuide(
+            trackId: firstTrackId,
+            time: snappedMarker.timelineTime,
+            targetKind: ProjectTimelineSnapTargetKind.marker,
+            markerId: snappedMarker.markerId,
+          );
     final previous = _scrubPosition;
     if (_scrubbing &&
         previous != null &&
         (target.secondsForDisplay - previous.secondsForDisplay).abs() <
             0.5 / math.max(1.0, _pixelsPerSecond)) {
+      if (!identical(snapGuide, _snapGuide)) {
+        setState(() => _snapGuide = snapGuide);
+      }
       return;
     }
     setState(() {
       _scrubbing = true;
       _scrubPosition = target;
+      _snapGuide = snapGuide;
     });
     onScrubTo(target);
   }
 
   void _endScrub() {
     if (!_scrubbing) return;
-    setState(() => _scrubbing = false);
+    setState(() {
+      _scrubbing = false;
+      if (_snapGuide?.targetKind == ProjectTimelineSnapTargetKind.marker) {
+        _snapGuide = null;
+      }
+    });
   }
 
   Widget _buildProjectTimeline(

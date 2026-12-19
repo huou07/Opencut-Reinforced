@@ -67,7 +67,11 @@ fn sessions() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<Session>>>> {
 }
 
 fn load_session(path: &Path) -> Result<Arc<Mutex<Session>>, BeatError> {
-    if let Some(existing) = sessions().lock().ok().and_then(|map| map.get(path).cloned()) {
+    if let Some(existing) = sessions()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(path).cloned())
+    {
         return Ok(existing);
     }
     if !path.is_file() {
@@ -116,9 +120,7 @@ fn bands() -> Vec<Band> {
     let lowest = hz_to_mel(F_MIN);
     let highest = hz_to_mel(F_MAX);
     let edges: Vec<f64> = (0..MELS + 2)
-        .map(|index| {
-            mel_to_hz(lowest + (highest - lowest) * index as f64 / (MELS + 1) as f64)
-        })
+        .map(|index| mel_to_hz(lowest + (highest - lowest) * index as f64 / (MELS + 1) as f64))
         .collect();
     let nyquist = f64::from(BEAT_THIS_RATE) / 2.0;
     let bin_hz = |bin: usize| nyquist * bin as f64 / (BINS - 1) as f64;
@@ -296,20 +298,18 @@ fn peaks(logits: &[f32]) -> Vec<(f64, f32)> {
             let middle = run.iter().sum::<usize>() as f64 / run.len() as f64;
             let centre = run[run.len() / 2];
             let logit = logits[centre];
-            let refined =
-                if run.len() == 1 && centre > 0 && centre + 1 < logits.len() {
-                    let (before, after) =
-                        (f64::from(logits[centre - 1]), f64::from(logits[centre + 1]));
-                    let curve = before - 2.0 * f64::from(logit) + after;
-                    if curve < 0.0 {
-                        (middle + 0.5 * (before - after) / curve)
-                            .clamp(middle - 0.5, middle + 0.5)
-                    } else {
-                        middle
-                    }
+            let refined = if run.len() == 1 && centre > 0 && centre + 1 < logits.len() {
+                let (before, after) =
+                    (f64::from(logits[centre - 1]), f64::from(logits[centre + 1]));
+                let curve = before - 2.0 * f64::from(logit) + after;
+                if curve < 0.0 {
+                    (middle + 0.5 * (before - after) / curve).clamp(middle - 0.5, middle + 0.5)
                 } else {
                     middle
-                };
+                }
+            } else {
+                middle
+            };
             (refined, logit)
         })
         .collect()
@@ -382,7 +382,10 @@ pub fn analyse_beat_this(model_path: &Path, samples: &[f32]) -> Result<BeatDetec
             }
         }
     }
-    let mut gaps: Vec<f64> = beats.windows(2).map(|pair| pair[1].time - pair[0].time).collect();
+    let mut gaps: Vec<f64> = beats
+        .windows(2)
+        .map(|pair| pair[1].time - pair[0].time)
+        .collect();
     gaps.sort_by(f64::total_cmp);
     let tempo = gaps
         .get(gaps.len() / 2)
@@ -463,8 +466,8 @@ pub fn analyse_bananav(samples: &[f32], rate: u32, sensitivity: f64) -> BeatDete
             0.5 - 0.5 * (std::f64::consts::TAU * t).cos()
         })
         .collect();
-    let bins = ((BV_TOP_HZ / (low_rate / BV_WINDOW as f64)).round() as usize)
-        .clamp(1, BV_WINDOW / 2);
+    let bins =
+        ((BV_TOP_HZ / (low_rate / BV_WINDOW as f64)).round() as usize).clamp(1, BV_WINDOW / 2);
     let mut planner = RealFftPlanner::<f64>::new();
     let fft = planner.plan_fft_forward(BV_WINDOW);
     let mut input = fft.make_input_vec();
@@ -513,7 +516,9 @@ pub fn analyse_bananav(samples: &[f32], rate: u32, sensitivity: f64) -> BeatDete
         let (a, b) = (i.saturating_sub(75), (i + 76).min(n));
         let k = (b - a) as f64;
         let mean = (sums[b] - sums[a]) / k;
-        let spread = ((squares[b] - squares[a]) / k - mean * mean).max(0.0).sqrt();
+        let spread = ((squares[b] - squares[a]) / k - mean * mean)
+            .max(0.0)
+            .sqrt();
         let strength = ((f64::from(v) - mean) / spread.max(1e-9)) as f32;
         if strength <= 0.0 {
             continue;
@@ -570,11 +575,7 @@ fn bananav_tempo(flux: &[f32]) -> Option<f64> {
         if lag >= n {
             return 0.0;
         }
-        let s: f64 = x[..n - lag]
-            .iter()
-            .zip(&x[lag..])
-            .map(|(a, b)| a * b)
-            .sum();
+        let s: f64 = x[..n - lag].iter().zip(&x[lag..]).map(|(a, b)| a * b).sum();
         s / (n - lag) as f64
     };
     let r0 = r(0);
@@ -641,8 +642,8 @@ mod tests {
             for i in 0..2000 {
                 if at + i < samples.len() {
                     let t = i as f64 / f64::from(rate);
-                    samples[at + i] += ((std::f64::consts::TAU * 80.0 * t).sin()
-                        * (-t * 25.0).exp()) as f32;
+                    samples[at + i] +=
+                        ((std::f64::consts::TAU * 80.0 * t).sin() * (-t * 25.0).exp()) as f32;
                 }
             }
         }

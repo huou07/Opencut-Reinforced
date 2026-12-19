@@ -8855,4 +8855,46 @@ mod transition_easing_tests {
         );
         assert_eq!(TransitionEasing::parse("elastic"), None);
     }
+
+    #[test]
+    fn background_removal_accepts_only_installed_models_and_bounded_edges() {
+        let valid = BackgroundRemoval {
+            model_id: "u2netp".to_owned(),
+            edge_shift_basis_points: -5_000,
+            feather_basis_points: 10_000,
+        };
+        assert!(valid.is_valid());
+        assert!(
+            BackgroundRemoval {
+                model_id: "isnet-general".to_owned(),
+                edge_shift_basis_points: 5_000,
+                feather_basis_points: 0,
+            }
+            .is_valid()
+        );
+        assert!(
+            !BackgroundRemoval {
+                model_id: "chroma".to_owned(),
+                edge_shift_basis_points: 0,
+                feather_basis_points: 0,
+            }
+            .is_valid()
+        );
+        assert!(
+            !BackgroundRemoval {
+                model_id: "u2netp".to_owned(),
+                edge_shift_basis_points: 5_001,
+                feather_basis_points: 0,
+            }
+            .is_valid()
+        );
+        assert!(
+            !BackgroundRemoval {
+                model_id: "u2netp".to_owned(),
+                edge_shift_basis_points: 0,
+                feather_basis_points: 10_001,
+            }
+            .is_valid()
+        );
+    }
 }

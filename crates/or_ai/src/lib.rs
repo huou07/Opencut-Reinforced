@@ -9,10 +9,10 @@ mod protocol;
 mod transcription;
 
 pub use model::{
-    InstalledModel, MAX_MODEL_ARTIFACT_BYTES, ModelManifest, ModelValidationError,
-    beat_model, cleanup_abandoned_model_staging, default_whisper_model, install_verified_model,
-    matting_model, matting_models, model_artifact_path, model_artifact_present, remove_installed_model, verify_installed_model, whisper_model,
-    whisper_model_label, whisper_models,
+    InstalledModel, MAX_MODEL_ARTIFACT_BYTES, ModelManifest, ModelValidationError, beat_model,
+    cleanup_abandoned_model_staging, default_whisper_model, install_verified_model, matting_model,
+    matting_models, model_artifact_path, model_artifact_present, remove_installed_model,
+    verify_installed_model, whisper_model, whisper_model_label, whisper_models,
 };
 pub use protocol::{
     AiTask, MAX_CONTROL_MESSAGE_BYTES, ManagedFileRef, ProtocolEnvelope, ProtocolError,
