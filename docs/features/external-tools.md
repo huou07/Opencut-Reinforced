@@ -1,6 +1,6 @@
 # External Tools and Companion Programs
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Scope: how OR detects, explains, launches and records the external programs a
 project can use, and what a result has to satisfy before it counts as part of a
@@ -258,7 +258,7 @@ bundled with OR.
 | SVGO | Smaller, cleaner SVG files | `svgo` CLI on a chosen file | Optimised SVG; OR has no SVG importer today | Deferred on the same importer gap |
 | Rive | Interactive vector motion with a state machine | Native runtime needed; editor is proprietary | `.riv` playback, not an editable OR object | Excluded |
 | dotLottie | Lottie-format vector animation | `dotlottie-rs` could parse, but OR has no Lottie renderer | Would need a new asset pipeline | Deferred |
-| Three.js | 3D scenes, camera moves, motion graphics | Headless Chromium sidecar renders frames; OR imports them | PNG frames or a rendered clip; the scene file is provenance | Companion candidate; own ADR and resource envelope required |
+| Three.js | 3D scenes, camera moves, motion graphics | **Native Rust/wgpu implementation in OR Core** now owns editable 3D scene clips, real preview and export; useful Three.js algorithms/shaders/scene semantics are ported with MIT notices, not a headless Chromium render | `or.scene3d/1` project scene documents and live timeline clips; `.glb` models stay project assets | Ported capabilities; no JavaScript runtime or companion job is used for 3D scenes (legacy companion remains only for its own tools) |
 | React Three Fiber | React binding over Three.js | Only inside a browser project | Same as Three.js | Not standalone |
 | Drei | Helpers and assets for R3F | Only inside a browser project; fetches remote assets | Same as Three.js, plus offline-determinism risk | Not standalone |
 | react-three-rapier | Physics for R3F scenes | Rust `rapier3d` is the native path | — | Not adopted |

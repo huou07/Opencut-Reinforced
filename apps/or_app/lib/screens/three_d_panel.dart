@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -37,19 +39,34 @@ class ThreeDPanel extends StatefulWidget {
     required this.projectPath,
     required this.onImportOutput,
     this.pickModel,
+    this.onPreviewScene,
+    this.onAddScene,
+    this.onUpdateScene,
   });
 
   final ThreeDSceneService service;
   final String projectPath;
   final Future<void> Function(String path) onImportOutput;
   final Future<String?> Function()? pickModel;
+  final Future<Uint8List> Function(String sceneJson, int timeMs, int width, int height)?
+  onPreviewScene;
+  final Future<String?> Function(String sceneJson)? onAddScene;
+  final Future<void> Function(String mediaId, String sceneJson)? onUpdateScene;
 
   @override
   State<ThreeDPanel> createState() => _ThreeDPanelState();
 }
 
 class _ThreeDPanelState extends State<ThreeDPanel> {
-  bool _useModel = false;
+  String _mode = 'native';
+  bool get _useModel => _mode == 'model';
+  bool get _native => _mode == 'native';
+  final TextEditingController _sceneModel = TextEditingController();
+  Uint8List? _scenePreview;
+  double _sceneTimeMs = 4000;
+  double _sceneSun = 0.155;
+  int _sceneColor = 0x780809;
+  String? _sceneMediaId;
   String _shape = 'cube';
   int _color = 0x3B82F6;
   String _motion = 'turntable';
@@ -68,6 +85,7 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
   void dispose() {
     _poll?.cancel();
     _model.dispose();
+    _sceneModel.dispose();
     super.dispose();
   }
 
@@ -380,9 +398,331 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
     final path = await pick();
     if (path == null || path.isEmpty || !mounted) return;
     setState(() {
-      _useModel = true;
+      _mode = 'model';
       _model.text = path;
     });
+  }
+
+  String _sceneJson() {
+    final channel = ((_sceneColor >> 16) & 0xFF) / 255.0;
+    final green = ((_sceneColor >> 8) & 0xFF) / 255.0;
+    final blue = (_sceneColor & 0xFF) / 255.0;
+    final model = _sceneModel.text.trim();
+    final car = <String, Object?>{
+      'id': 'car',
+      'kind': model.isEmpty ? 'car' : 'model',
+      if (model.isNotEmpty) 'model': model,
+      'transform': {
+        'position': [1.6, model.isEmpty ? 0.0 : 0.78, 0.0],
+        'rotation': [0.0, model.isEmpty ? 0.0 : 180.0, 0.0],
+        'scale': model.isEmpty ? [1.0, 1.0, 1.0] : [1.85, 1.85, 1.85],
+      },
+      'color': [channel, green, blue],
+      'metallic': 0.70,
+      'roughness': 0.28,
+      'motion': {
+        'kind': 'drive',
+        'speed': 7.5,
+        'distance': 0.0,
+        'axis': [0.0, 0.0, -1.0],
+        'loop_motion': false,
+      },
+      'params': <String, Object?>{},
+    };
+    final document = <String, Object?>{
+      'format': 'or.scene3d/1',
+      'name': 'Sunset drive',
+      'width': 1920,
+      'height': 1080,
+      'fps': 30,
+      'duration_ms': 8000,
+      'environment': {
+        'sky_top': [0.030, 0.025, 0.120],
+        'sky_horizon': [1.05, 0.30, 0.08],
+        'ground_color': [0.060, 0.040, 0.050],
+        'sun_direction': [-0.24, _sceneSun, -1.0],
+        'sun_color': [1.0, 0.52, 0.20],
+        'sun_intensity': 5.2,
+        'ambient_intensity': 0.36,
+        'fog_color': [0.56, 0.20, 0.16],
+        'fog_density': 0.0015,
+        'exposure': 1.08,
+      },
+      'camera': {
+        'fov_degrees': 38.0,
+        'near': 0.1,
+        'far': 2000.0,
+        'keyframes': [
+          {
+            'at_ms': 0,
+            'position': [-8.0, 1.28, 1.15],
+            'target': [0.0, 0.72, 0.0],
+            'fov_degrees': 30.0,
+            'easing': 'ease_in_out',
+          },
+          {
+            'at_ms': 3200,
+            'position': [-4.6, 1.95, 5.4],
+            'target': [0.0, 0.82, -0.4],
+            'fov_degrees': 36.0,
+            'easing': 'ease_in_out',
+          },
+          {
+            'at_ms': 8000,
+            'position': [-2.1, 2.25, 7.6],
+            'target': [0.15, 0.78, -1.6],
+            'fov_degrees': 41.0,
+            'easing': 'linear',
+          },
+        ],
+      },
+      'objects': [
+        {
+          'id': 'road',
+          'kind': 'road',
+          'transform': {
+            'position': [0.0, 0.0, 0.0],
+            'rotation': [0.0, 0.0, 0.0],
+            'scale': [1.0, 1.0, 1.0],
+          },
+          'color': [0.085, 0.085, 0.10],
+          'metallic': 0.0,
+          'roughness': 0.86,
+          'params': {'width': 15.0, 'length': 360.0, 'lanes': 2.0},
+        },
+        car,
+        {
+          'id': 'scenery',
+          'kind': 'scenery',
+          'transform': {
+            'position': [0.0, 0.0, 0.0],
+            'rotation': [0.0, 0.0, 0.0],
+            'scale': [1.0, 1.0, 1.0],
+          },
+          'color': [0.16, 0.10, 0.12],
+          'metallic': 0.0,
+          'roughness': 0.9,
+          'params': {'trees': 36.0, 'buildings': 10.0, 'seed': 7.0},
+        },
+      ],
+    };
+    return jsonEncode(document);
+  }
+
+  Future<void> _previewNativeScene() async {
+    final preview = widget.onPreviewScene;
+    if (preview == null) {
+      setState(() => _error = 'This window cannot render a 3D preview.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _done = null;
+    });
+    try {
+      final bytes = await preview(
+        _sceneJson(),
+        _sceneTimeMs.round(),
+        640,
+        360,
+      );
+      if (!mounted) return;
+      setState(() {
+        _scenePreview = bytes;
+        _busy = false;
+        _done = 'Previewed the real native renderer output.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  Future<void> _addNativeScene() async {
+    final add = widget.onAddScene;
+    if (add == null) {
+      setState(() => _error = 'This window cannot add a 3D scene.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _done = null;
+    });
+    try {
+      final mediaId = await add(_sceneJson());
+      if (!mounted) return;
+      setState(() {
+        _sceneMediaId = mediaId;
+        _busy = false;
+        _done = mediaId == null
+            ? null
+            : 'Added the live 3D scene to the project and timeline.';
+        _error = mediaId == null
+            ? 'The 3D scene could not be added to the project.'
+            : null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  Future<void> _updateNativeScene() async {
+    final update = widget.onUpdateScene;
+    final mediaId = _sceneMediaId;
+    if (update == null || mediaId == null) {
+      setState(() => _error = 'Add the scene first before updating it.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _done = null;
+    });
+    try {
+      await update(mediaId, _sceneJson());
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _done = 'Updated the linked 3D scene.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  Widget _nativeControls() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_scenePreview != null)
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.memory(
+                _scenePreview!,
+                key: const ValueKey('three-d-native-preview'),
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+              ),
+            ),
+          )
+        else
+          Container(
+            key: const ValueKey('three-d-native-placeholder'),
+            padding: const EdgeInsets.all(OrSpacing.x2),
+            decoration: BoxDecoration(
+              color: OrColors.backgroundRecessed,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: OrColors.border),
+            ),
+            child: const Text(
+              'The preview is a real frame rendered by OR\'s native 3D '
+              'renderer (car, sunset road, scenery, lighting, shadows and '
+              'camera reveal). Add the scene as a live clip and edit it later.',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+                height: 1.35,
+              ),
+            ),
+          ),
+        const SizedBox(height: OrSpacing.x2),
+        TextField(
+          key: const ValueKey('three-d-native-model'),
+          controller: _sceneModel,
+          enabled: !_busy,
+          decoration: const InputDecoration(
+            labelText: 'Model file beside project (optional .glb)',
+            isDense: true,
+          ),
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        _sliderRow(
+          keyName: 'three-d-native-time',
+          label: 'Time',
+          value: _sceneTimeMs,
+          minimum: 0,
+          maximum: 8000,
+          readout: '${(_sceneTimeMs / 1000).toStringAsFixed(1)}s',
+          onChanged: (value) => setState(() => _sceneTimeMs = value),
+        ),
+        _sliderRow(
+          keyName: 'three-d-native-sun',
+          label: 'Sun height',
+          value: _sceneSun,
+          minimum: 0.05,
+          maximum: 0.50,
+          readout: _sceneSun.toStringAsFixed(2),
+          onChanged: (value) => setState(() => _sceneSun = value),
+        ),
+        Text(
+          'Car colour',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        Wrap(
+          spacing: OrSpacing.x1,
+          runSpacing: OrSpacing.x1,
+          children: [
+            for (final option in _colors)
+              ChoiceChip(
+                key: ValueKey('three-d-native-color-${option.$1.toLowerCase()}'),
+                label: Text(option.$1),
+                selected: _sceneColor == option.$2,
+                onSelected: _busy
+                    ? null
+                    : (_) => setState(() => _sceneColor = option.$2),
+              ),
+          ],
+        ),
+        const SizedBox(height: OrSpacing.x2),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                key: const ValueKey('three-d-native-preview-button'),
+                onPressed: _busy ? null : _previewNativeScene,
+                child: const Text('Preview real frame'),
+              ),
+            ),
+            const SizedBox(width: OrSpacing.x1),
+            Expanded(
+              child: FilledButton(
+                key: const ValueKey('three-d-native-add'),
+                onPressed: _busy ? null : _addNativeScene,
+                child: const Text('Add scene'),
+              ),
+            ),
+          ],
+        ),
+        if (_sceneMediaId != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          OutlinedButton(
+            key: const ValueKey('three-d-native-update'),
+            onPressed: _busy ? null : _updateNativeScene,
+            child: const Text('Update linked scene'),
+          ),
+        ],
+      ],
+    );
   }
 
   Future<void> _render() async {
@@ -502,7 +842,12 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    _useModel
+                    _native
+                        ? 'Author a live native 3D scene: real wgpu rendering, '
+                              'sunset lighting, shadows, camera keyframes and '
+                              'timeline compositing. Preview frames come from '
+                              'the same renderer the export uses.'
+                        : _useModel
                         ? 'Run a glTF or GLB model through the host Three.js '
                               'renderer. The result is an ordinary video clip, '
                               'so preview and export use it like any other.'
@@ -516,19 +861,22 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
                     ),
                   ),
                   const SizedBox(height: OrSpacing.x2),
-                  SegmentedButton<bool>(
+                  SegmentedButton<String>(
                     key: const ValueKey('three-d-mode'),
                     segments: const [
-                      ButtonSegment(value: false, label: Text('Build scene')),
-                      ButtonSegment(value: true, label: Text('Model file')),
+                      ButtonSegment(value: 'native', label: Text('Native 3D')),
+                      ButtonSegment(value: 'primitive', label: Text('Three.js')),
+                      ButtonSegment(value: 'model', label: Text('Model file')),
                     ],
-                    selected: {_useModel},
+                    selected: {_mode},
                     onSelectionChanged: _busy
                         ? null
-                        : (values) => setState(() => _useModel = values.first),
+                        : (values) => setState(() => _mode = values.first),
                   ),
                   const SizedBox(height: OrSpacing.x2),
-                  if (_useModel) ...[
+                  if (_native) ...[
+                    _nativeControls(),
+                  ] else if (_useModel) ...[
                     TextField(
                       key: const ValueKey('three-d-model-path'),
                       controller: _model,
@@ -693,13 +1041,14 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
                       _cameraControls(),
                   ],
                   const SizedBox(height: OrSpacing.x3),
-                  FilledButton(
-                    key: const ValueKey('three-d-render'),
-                    onPressed: _busy ? null : _render,
-                    child: Text(
-                      _busy ? 'Rendering…' : 'Render and add to timeline',
+                  if (!_native)
+                    FilledButton(
+                      key: const ValueKey('three-d-render'),
+                      onPressed: _busy ? null : _render,
+                      child: Text(
+                        _busy ? 'Rendering…' : 'Render and add to timeline',
+                      ),
                     ),
-                  ),
                   if (_busy) ...[
                     const SizedBox(height: OrSpacing.x2),
                     const LinearProgressIndicator(),

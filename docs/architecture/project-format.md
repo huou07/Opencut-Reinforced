@@ -1,6 +1,6 @@
 # `.orproj` Project Format
 
-Last reviewed: 2026-11-01
+Last reviewed: 2026-12-19
 
 Type: reference contract for the on-disk project file, for contributors and for
 tooling that reads or validates it.
@@ -50,7 +50,7 @@ UTF-8 JSON:
 ```json
 {
   "format": "opencut-reinforced-project",
-  "schema_version": 13,
+  "schema_version": 19,
   "project": {
     "id": "01234567-89ab-4def-8123-456789abcdef",
     "revision": 0,
@@ -62,7 +62,7 @@ UTF-8 JSON:
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | string | Always `opencut-reinforced-project` |
-| `schema_version` | integer | Document layout version; current **13** |
+| `schema_version` | integer | Document layout version; current **19** |
 | `project` | object | Project identity and revision |
 
 The authoritative constant is `CURRENT_PROJECT_SCHEMA_VERSION` in
@@ -86,6 +86,12 @@ commit that changes it.
 | 11 | Optional `audio` block on a clip's visual settings, so a video clip's own soundtrack carries gain, pan, fades and noise reduction; absent means defaults, so every version 9 and 10 file opens unchanged |
 | 12 | `blend`, `mask`, `chroma_key`, `curves`, `wheels`, `lut` and `adjustment` on a clip's visual settings. Payload is version 11's — every added field is optional — and the number moved because `deny_unknown_fields` means an older build would otherwise report the file as damaged |
 | 13 | An optional `asset_id` on a media item, naming the bundled catalogue entry whose bytes the file is. Payload is version 11's; the number moved for a different reason from 12 — not `deny_unknown_fields` (the field is `serde(default)`) but **silent loss**: an older build would accept the file and drop the field at its first save, so the credit a licence requires would vanish with no message. `MediaItem::validate()` refuses an id this build cannot resolve, and `or assets credits --project` reads it |
+| 14 | Effect controls become a keyed map; version 13 and older rows are read and migrated. The version also makes a build that cannot read the map refuse the file rather than call it damaged |
+| 15 | Held sequences for compound clips (`sequences` on the project), so one project can hold nested timelines |
+| 16 | Author-written shaders (`shaders` on the project), omitted when empty |
+| 17 | A layer can name a held shader; the payload shape is version 16's, and the version records the new clip field so a version 16 build refuses the file instead of calling it damaged |
+| 18 | Live 3D scene media sources (`MediaSourceRef::Scene3d`): a media item whose source is a validated `or.scene3d/1` document stored in the project. Its model references are relative paths copied beside the project |
+| 19 | Optional `background_removal` on a clip's visual settings: model id, edge shift and feather, absent when unused. The payload is version 18's plus that optional field; the bump prevents a version 18 build from silently dropping the matte |
 
 The codec and migration tests are the authority; if this table and those tests
 disagree, the tests are right.
@@ -99,6 +105,16 @@ project on the host, not just a fixture. From here on, editing `DurableClipSetti
 *is* editing the format and needs a version and a migration; editing `ClipSettings`
 is a domain change that the mirror's drift lane will refuse until somebody decides
 which of the two they meant.
+
+### Live 3D scene media (v18) and background removal (v19)
+
+A scene media item's source is the whole `or.scene3d/1` JSON document, bounded to
+1 MiB and validated on read; it is rendered natively by `or_render`, never as a
+baked clip. Relative model paths stay beside the project directory (the scene's
+`3d add`/`3d update` commands copy dependencies there), and a missing model is a
+render-time refusal, not an unreadable project. Background removal is an optional
+clip visual setting (`model_id`, `edge_shift_basis_points`, `feather_basis_points`)
+and is covered by the same version-19 refusal rules.
 
 ## Invariants a reader must preserve
 

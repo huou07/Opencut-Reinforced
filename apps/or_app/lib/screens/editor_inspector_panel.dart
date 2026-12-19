@@ -330,6 +330,7 @@ class EditorInspectorPanel extends StatefulWidget {
     this.pickLutTable,
     required this.onUpdate,
     required this.onUpdateAudio,
+    this.onDetectBeats,
     this.onUpdatePlaybackRate,
     this.onSetReversed,
     this.onSetFrozen,
@@ -408,6 +409,14 @@ class EditorInspectorPanel extends StatefulWidget {
     bool frozen,
   )?
   onSetFrozen;
+  final Future<ProjectReadModel?> Function(
+    ProjectReadModel project,
+    String mediaId,
+    ProjectRationalTime timelineOffset,
+    String detector,
+    bool addMarkers,
+  )?
+  onDetectBeats;
   final VoidCallback? onClose;
 
   /// Where the playhead sits on the sequence, so a keyframe can be added at
@@ -731,6 +740,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
 
   /// The chroma key the inspector will write, or null for none.
   ProjectTimelineChromaKey? _chromaKey;
+
+  /// The model-assisted background removal this clip carries, or null for none.
+  ProjectTimelineBackgroundRemoval? _backgroundRemoval;
+
+  String _beatDetector = 'beat-this';
+  bool _beatBusy = false;
 
   /// The curve set as text, the same form the engine stores. Empty means the
   /// identity, which is also how a project says it never graded.
@@ -1506,6 +1521,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _cornerPin = settings.cornerPin;
     if (_cornerPin != null) _writeCornerPinFields(_cornerPin!);
     _chromaKey = settings.chromaKey;
+    _backgroundRemoval = settings.backgroundRemoval;
     _adjustment = settings.adjustment;
     _updateAdjustment = false;
     _lutName = settings.lutName;
@@ -1764,6 +1780,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       mask: mask,
       cornerPin: cornerPin,
       chromaKey: chromaKey,
+      backgroundRemoval: _backgroundRemoval,
       // The panel shows all three, so it writes all three: a mode, a mask and a
       // key are what a person sees in these controls, and a panel that showed
       // one and did not write it would be lying. The viewer gesture leaves them
@@ -1772,6 +1789,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       updateMask: true,
       updateCornerPin: true,
       updateChromaKey: true,
+      updateBackgroundRemoval: true,
       adjustment: _adjustment,
       updateAdjustment: _updateAdjustment,
       curveMaster: _curveMaster,
@@ -1959,6 +1977,65 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       similarityBasisPoints: similarity,
       smoothnessBasisPoints: smoothness,
       spillBasisPoints: spill,
+    );
+  }
+
+  Future<void> _detectBeats() async {
+    final clip = widget.clip;
+    final project = widget.project;
+    final detect = widget.onDetectBeats;
+    final mediaId = clip?.mediaId;
+    if (clip == null || project == null || detect == null || mediaId == null) {
+      return;
+    }
+    setState(() => _beatBusy = true);
+    try {
+      final updated = await detect(
+        project,
+        mediaId,
+        clip.timelineStart,
+        _beatDetector,
+        true,
+      );
+      if (!mounted) return;
+      if (updated != null && mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text('Beats detected; markers added to the timeline.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _beatBusy = false);
+    }
+  }
+
+  Widget _backgroundRemovalChip(String? modelId, String label) {
+    final selected = _backgroundRemoval?.modelId == modelId;
+    return ChoiceChip(
+      key: ValueKey('inspector-background-removal-${modelId ?? 'none'}'),
+      label: Text(
+        label,
+        style: TextStyle(
+          color: selected ? OrColors.text : OrColors.textSecondary,
+          fontSize: OrType.tinySize,
+        ),
+      ),
+      selected: selected,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      backgroundColor: OrColors.backgroundRaised,
+      side: const BorderSide(color: OrColors.border),
+      onSelected: (_) => setState(() {
+        _backgroundRemoval = modelId == null
+            ? null
+            : ProjectTimelineBackgroundRemoval(
+                modelId: modelId,
+                edgeShiftBasisPoints:
+                    _backgroundRemoval?.edgeShiftBasisPoints ?? 0,
+                featherBasisPoints: _backgroundRemoval?.featherBasisPoints ?? 0,
+              );
+      }),
     );
   }
 
@@ -5496,6 +5573,182 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                       'key_spill',
                       'Spill removal (%)',
                       signed: false,
+                    ),
+                  ],
+                  if (widget.clip?.mediaId != null &&
+                      (widget.clip?.hasAudio ?? false) &&
+                      widget.onDetectBeats != null) ...[
+                    const SizedBox(height: OrSpacing.x3),
+                    Text(
+                      'BEATS',
+                      style: TextStyle(
+                        color: OrColors.textMuted,
+                        fontSize: OrType.tinySize,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: OrSpacing.x1),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButton<String>(
+                            key: const ValueKey('inspector-beat-detector'),
+                            value: _beatDetector,
+                            isDense: true,
+                            dropdownColor: OrColors.backgroundRaised,
+                            style: TextStyle(
+                              color: OrColors.text,
+                              fontSize: OrType.tinySize,
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'beat-this',
+                                child: Text('Beat This! (model)'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'bananav',
+                                child: Text('BananaV flux (compare)'),
+                              ),
+                            ],
+                            onChanged: (value) {
+                              if (value != null) {
+                                setState(() => _beatDetector = value);
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: OrSpacing.x1),
+                        TextButton(
+                          key: const ValueKey('inspector-detect-beats'),
+                          onPressed: _beatBusy ? null : _detectBeats,
+                          child: Text(_beatBusy ? 'Detecting…' : 'Detect'),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: OrSpacing.x3),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'BACKGROUND REMOVAL',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.tinySize,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (_backgroundRemoval != null)
+                        TextButton(
+                          key: const ValueKey(
+                            'inspector-background-removal-off',
+                          ),
+                          onPressed: () =>
+                              setState(() => _backgroundRemoval = null),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: OrSpacing.x1,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            'Remove',
+                            style: TextStyle(
+                              color: OrColors.textSecondary,
+                              fontSize: OrType.tinySize,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  Wrap(
+                    spacing: OrSpacing.x1,
+                    runSpacing: OrSpacing.x1,
+                    children: [
+                      _backgroundRemovalChip(null, 'Off'),
+                      _backgroundRemovalChip('u2netp', 'U2-Netp'),
+                      _backgroundRemovalChip('isnet-general', 'IS-Net'),
+                    ],
+                  ),
+                  if (_backgroundRemoval != null) ...[
+                    const SizedBox(height: OrSpacing.x1),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 76,
+                          child: Text(
+                            'Edge',
+                            style: TextStyle(
+                              color: OrColors.textSecondary,
+                              fontSize: OrType.tinySize,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            key: const ValueKey(
+                              'inspector-background-removal-edge',
+                            ),
+                            value: _backgroundRemoval!.edgeShiftBasisPoints
+                                .toDouble()
+                                .clamp(-5000, 5000),
+                            min: -5000,
+                            max: 5000,
+                            onChanged: (value) => setState(() {
+                              final current = _backgroundRemoval!;
+                              _backgroundRemoval =
+                                  ProjectTimelineBackgroundRemoval(
+                                    modelId: current.modelId,
+                                    edgeShiftBasisPoints: value.round(),
+                                    featherBasisPoints:
+                                        current.featherBasisPoints,
+                                  );
+                            }),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 76,
+                          child: Text(
+                            'Feather',
+                            style: TextStyle(
+                              color: OrColors.textSecondary,
+                              fontSize: OrType.tinySize,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            key: const ValueKey(
+                              'inspector-background-removal-feather',
+                            ),
+                            value: _backgroundRemoval!.featherBasisPoints
+                                .toDouble()
+                                .clamp(0, 10000),
+                            min: 0,
+                            max: 10000,
+                            onChanged: (value) => setState(() {
+                              final current = _backgroundRemoval!;
+                              _backgroundRemoval =
+                                  ProjectTimelineBackgroundRemoval(
+                                    modelId: current.modelId,
+                                    edgeShiftBasisPoints:
+                                        current.edgeShiftBasisPoints,
+                                    featherBasisPoints: value.round(),
+                                  );
+                            }),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                   const SizedBox(height: OrSpacing.x3),

@@ -1,6 +1,6 @@
 # Feature — Project Lifecycle
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-19
 
 Scope: create, open, save, reopen, recover, relink and recent-project behaviour
 from the user's point of view, and the invariants that make it safe.
@@ -67,7 +67,12 @@ leaves a recovery checkpoint that the user can inspect, apply or discard.
 
 Create/open/save/recovery/recovery-inspection and conflict handling; recent
 projects on desktop and Android SAF rebind; relink for desktop local files and
-Android SAF items; folder import. The served Web page uses the same host lifecycle
+Android SAF items; folder import. Schema 18 saves live 3D scene media (its model
+dependencies are copied beside the project; a missing model is reported at
+render time, not as a corrupt project) and schema 19 saves optional per-clip
+background removal; a newer schema is refused with the standard newer-version
+message rather than opened as damaged. Verified by reopening the showcase project
+in both surfaces and re-rendering a clip after an edit. The served Web page uses the same host lifecycle
 and local project workspace; its recent list is stored in the browser.
 
 ## Deferred

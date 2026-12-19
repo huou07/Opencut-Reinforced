@@ -109,6 +109,9 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.threeDService,
     this.onImportCompanionOutput,
     this.pickModelFile,
+    this.onPreviewScene3d,
+    this.onAddScene3dClip,
+    this.onUpdateScene3d,
     this.projectPath = '',
     this.pickLutTable,
     this.onImportCaptions,
@@ -183,6 +186,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onUpdateTimelineClipPlaybackRate,
     this.onSetTimelineClipReversed,
     this.onSetTimelineClipFrozen,
+    this.onDetectMediaBeats,
     this.onSave,
     this.onRename,
     this.onUndo,
@@ -290,6 +294,16 @@ class EditorShellPreviewScreen extends StatefulWidget {
 
   /// Returns one glTF/GLB model path, or null when cancelled.
   final Future<String?> Function()? pickModelFile;
+  final Future<Uint8List> Function(
+    String sceneJson,
+    int timeMs,
+    int width,
+    int height,
+  )?
+  onPreviewScene3d;
+  final Future<String?> Function(String sceneJson)? onAddScene3dClip;
+  final Future<void> Function(String mediaId, String sceneJson)?
+  onUpdateScene3d;
 
   /// The project file the generated glTF scene is written beside.
   final String projectPath;
@@ -724,6 +738,14 @@ class EditorShellPreviewScreen extends StatefulWidget {
     bool frozen,
   )?
   onSetTimelineClipFrozen;
+  final Future<ProjectReadModel?> Function(
+    ProjectReadModel project,
+    String mediaId,
+    ProjectRationalTime timelineOffset,
+    String detector,
+    bool addMarkers,
+  )?
+  onDetectMediaBeats;
   final VoidCallback? onSave;
   final VoidCallback? onRename;
   final VoidCallback? onUndo;
@@ -2903,6 +2925,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   projectPath: widget.projectPath,
                   onImportCompanionOutput: widget.onImportCompanionOutput,
                   pickModelFile: widget.pickModelFile,
+                  onPreviewScene3d: widget.onPreviewScene3d,
+                  onAddScene3dClip: widget.onAddScene3dClip,
+                  onUpdateScene3d: widget.onUpdateScene3d,
                   onNotice: (message) => OrSnackBar.show(context, message),
                 ),
               ),
@@ -3010,6 +3035,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                                   ),
                               onUpdate:
                                   widget.onUpdateTimelineClipVisualSettings,
+                              onDetectBeats: widget.onDetectMediaBeats,
                               onUpdateAudio:
                                   widget.onUpdateTimelineClipAudioSettings,
                               onUpdatePlaybackRate:
@@ -3692,6 +3718,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   (total, page) => total + page.totalCount,
                 ),
                 onUpdate: widget.onUpdateTimelineClipVisualSettings,
+                onDetectBeats: widget.onDetectMediaBeats,
                 onUpdateAudio: widget.onUpdateTimelineClipAudioSettings,
                 onUpdatePlaybackRate: widget.onUpdateTimelineClipPlaybackRate,
                 onClose: onClose,
@@ -3748,6 +3775,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 projectPath: widget.projectPath,
                 onImportCompanionOutput: widget.onImportCompanionOutput,
                 pickModelFile: widget.pickModelFile,
+                onPreviewScene3d: widget.onPreviewScene3d,
+                onAddScene3dClip: widget.onAddScene3dClip,
+                onUpdateScene3d: widget.onUpdateScene3d,
                 onNotice: (message) => OrSnackBar.show(context, message),
                 // Null when there is no session, so the reset is absent rather
                 // than a button that cannot reset.
@@ -4379,6 +4409,9 @@ class _EditorToolPanel extends StatelessWidget {
     this.projectPath = '',
     this.onImportCompanionOutput,
     this.pickModelFile,
+    this.onPreviewScene3d,
+    this.onAddScene3dClip,
+    this.onUpdateScene3d,
     required this.onNotice,
     this.onClose,
     this.sequence,
@@ -4599,6 +4632,16 @@ class _EditorToolPanel extends StatelessWidget {
   final String projectPath;
   final Future<void> Function(String path)? onImportCompanionOutput;
   final Future<String?> Function()? pickModelFile;
+  final Future<Uint8List> Function(
+    String sceneJson,
+    int timeMs,
+    int width,
+    int height,
+  )?
+  onPreviewScene3d;
+  final Future<String?> Function(String sceneJson)? onAddScene3dClip;
+  final Future<void> Function(String mediaId, String sceneJson)?
+  onUpdateScene3d;
   final ValueChanged<String> onNotice;
   final VoidCallback? onClose;
 
@@ -4835,6 +4878,9 @@ class _EditorToolPanel extends StatelessWidget {
         projectPath: projectPath,
         onImportOutput: onImportCompanionOutput ?? (_) async {},
         pickModel: pickModelFile,
+        onPreviewScene: onPreviewScene3d,
+        onAddScene: onAddScene3dClip,
+        onUpdateScene: onUpdateScene3d,
       );
     }
     if (selectedTool == 'Motion') {

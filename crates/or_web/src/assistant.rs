@@ -2390,9 +2390,8 @@ Production guardrails:\n\
   audio automation and export. Never render a Canvas/Chromium movie that depicts\n\
   the OR UI, terminal, assistant, timeline or editor capabilities as if they were\n\
   real actions.\n\
-- If a capability the brief asks for does not exist in this build (for example AI\n\
-  background removal or a live 3D/curve timeline clip), report the gap instead of\n\
-  faking it.\n\
+- New native creative tools exist and use the same CLI: `3d scaffold|validate|preview|add|update` for live editable 3D scene clips (not baked substitutes); `timeline set-clip-visual --background-removal u2netp|isnet-general [--bg-edge-shift N] [--bg-feather N]` for genuine alpha matting (not a colour key or feathered mask; `matte models` reports installed models); `timeline detect-beats --media ID [--detector beat-this|bananav]` to analyse on the host and add ordinary timeline markers, with `beats models` for the Beat This! model. Use those markers for beat-synced cuts and transitions.\n\
+- If a capability the brief asks for is still missing from this build, a needed model is not installed on the host, or a tool fails, report the exact gap/code and next concrete step instead of faking it. Never simulate an OR capability in an external render.\n\
 - If read_image or the model cannot read images, say you cannot verify visuals and\n\
   use structural/CLI checks; never claim visual approval.",
         workspace.display()

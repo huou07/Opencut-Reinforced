@@ -2129,6 +2129,9 @@ class _AppShellState extends State<AppShell> {
                 label: '3D model',
                 extensions: const ['gltf', 'glb'],
               ),
+              onPreviewScene3d: _previewScene3d,
+              onAddScene3dClip: _addScene3dClip,
+              onUpdateScene3d: _updateScene3dMedia,
               pickLutTable: _pickLutTable,
               onImportCaptions: _importTimelineCaptions,
               onExportCaptions: _exportTimelineCaptions,
@@ -2198,6 +2201,7 @@ class _AppShellState extends State<AppShell> {
               onUpdateTimelineClipPlaybackRate: _updateTimelineClipPlaybackRate,
               onSetTimelineClipReversed: _setTimelineClipReversed,
               onSetTimelineClipFrozen: _setTimelineClipFrozen,
+              onDetectMediaBeats: _detectMediaBeats,
               onMoveTimelineClip: _moveTimelineClip,
               onMoveTimelineClips: _moveTimelineClips,
               onDuplicateTimelineClip: _duplicateTimelineClip,
@@ -8110,6 +8114,24 @@ class _AppShellState extends State<AppShell> {
     ),
   );
 
+  Future<ProjectReadModel?> _detectMediaBeats(
+    ProjectReadModel expected,
+    String mediaId,
+    ProjectRationalTime timelineOffset,
+    String detector,
+    bool addMarkers,
+  ) => _runProjectActionAtSnapshot(
+    expected,
+    (session, current) => widget.projectGateway.detectMediaBeats(
+      session,
+      current,
+      mediaId: mediaId,
+      timelineOffset: timelineOffset,
+      detector: detector,
+      addMarkers: addMarkers,
+    ),
+  );
+
   Future<void> _moveTimelineClip(
     ProjectReadModel expected,
     ProjectTimelineClip clip,
@@ -8716,6 +8738,181 @@ class _AppShellState extends State<AppShell> {
   /// the ordinary probe and `media.add`, then placed at the end of the first
   /// unlocked video track as an ordinary `timeline.insert-clip`. Preview and
   /// export then see a normal clip with no special 3D path.
+  Future<Uint8List> _previewScene3d(
+    String sceneJson,
+    int timeMs,
+    int width,
+    int height,
+  ) async {
+    final session = _activeSession;
+    if (session == null) {
+      throw const ProjectGatewayException(
+        'PROJECT_NOT_OPEN',
+        'Open a project before previewing a 3D scene.',
+      );
+    }
+    return widget.projectGateway.previewScene3d(
+      session,
+      sceneJson,
+      timeMs: timeMs,
+      width: width,
+      height: height,
+    );
+  }
+
+  Future<String?> _addScene3dClip(String sceneJson) async {
+    final session = _activeSession;
+    if (session == null) return null;
+    if (_busy) {
+      _refuseWhileRunning();
+      return null;
+    }
+    try {
+      final current = await widget.projectGateway.summary(session);
+      if (!mounted || !identical(session, _activeSession)) return null;
+      setState(() => _activeProject = current);
+      final added = await widget.projectGateway.addScene3d(
+        session,
+        current,
+        sceneJson,
+      );
+      if (!added.result.succeeded) {
+        if (mounted) {
+          _showProjectError(
+            ProjectGatewayException(
+              added.result.errorCode,
+              added.result.message,
+            ),
+          );
+        }
+        return null;
+      }
+      var model =
+          added.result.view ?? await widget.projectGateway.summary(session);
+      if (!mounted) return added.mediaId;
+      setState(() => _activeProject = model);
+      var tracks = await widget.projectGateway.listTimelineTracks(session);
+      var track = tracks.items
+          .where(
+            (candidate) =>
+                candidate.kind == ProjectTimelineTrackKind.video &&
+                !candidate.state.locked,
+          )
+          .firstOrNull;
+      if (track == null) {
+        final withTrack = await widget.projectGateway.addTimelineTrack(
+          session,
+          model,
+          ProjectTimelineTrackKind.video,
+        );
+        if (!withTrack.succeeded || withTrack.view == null) {
+          if (mounted) {
+            _showProjectError(
+              ProjectGatewayException(withTrack.errorCode, withTrack.message),
+            );
+          }
+          return added.mediaId;
+        }
+        model = withTrack.view!;
+        tracks = await widget.projectGateway.listTimelineTracks(session);
+        track = tracks.items
+            .where(
+              (candidate) =>
+                  candidate.kind == ProjectTimelineTrackKind.video &&
+                  !candidate.state.locked,
+            )
+            .firstOrNull;
+      }
+      if (track == null) return added.mediaId;
+      var end = 0.0;
+      var offset = 0;
+      for (;;) {
+        final page = await widget.projectGateway.listTimelineClips(
+          session,
+          trackId: track.trackId,
+          offset: offset,
+          limit: 100,
+        );
+        for (final clip in page.items) {
+          final clipEnd =
+              clip.timelineStart.secondsForDisplay +
+              clip.timelineDuration.secondsForDisplay;
+          if (clipEnd > end) end = clipEnd;
+        }
+        final next = page.nextOffset;
+        if (next == null || page.items.isEmpty) break;
+        offset = next;
+      }
+      var duration = ProjectRationalTime(BigInt.from(8), 1);
+      try {
+        final decoded = jsonDecode(sceneJson);
+        if (decoded is Map<String, dynamic>) {
+          final ms = decoded['duration_ms'];
+          if (ms is num && ms > 0) {
+            duration = ProjectRationalTime(BigInt.from(ms.round()), 1000);
+          }
+        }
+      } catch (_) {}
+      final inserted = await widget.projectGateway.insertTimelineClip(
+        session,
+        model,
+        trackId: track.trackId,
+        mediaId: added.mediaId,
+        timelineStart: ProjectRationalTime(
+          BigInt.from((end * 24000).round()),
+          24000,
+        ),
+        sourceStart: ProjectRationalTime(BigInt.zero, 1),
+        duration: duration,
+      );
+      if (!mounted) return added.mediaId;
+      if (inserted.succeeded) {
+        final view =
+            inserted.view ?? await widget.projectGateway.summary(session);
+        setState(() => _activeProject = view);
+        unawaited(_refreshTimeline(session, project: view));
+        _showUnavailable('Added the native 3D scene to the timeline.');
+      } else {
+        _showProjectError(
+          ProjectGatewayException(inserted.errorCode, inserted.message),
+        );
+      }
+      return added.mediaId;
+    } catch (error) {
+      if (mounted) _showUnavailable('$error');
+      return null;
+    }
+  }
+
+  Future<bool> _updateScene3dMedia(String mediaId, String sceneJson) async {
+    final session = _activeSession;
+    if (session == null) return false;
+    try {
+      final current = await widget.projectGateway.summary(session);
+      final result = await widget.projectGateway.updateScene3d(
+        session,
+        current,
+        mediaId,
+        sceneJson,
+      );
+      if (!mounted) return result.succeeded;
+      if (!result.succeeded) {
+        _showProjectError(
+          ProjectGatewayException(result.errorCode, result.message),
+        );
+        return false;
+      }
+      final view = result.view ?? await widget.projectGateway.summary(session);
+      setState(() => _activeProject = view);
+      unawaited(_refreshTimeline(session, project: view));
+      _showUnavailable('Updated the 3D scene; linked clips will re-render it.');
+      return true;
+    } catch (error) {
+      if (mounted) _showUnavailable('$error');
+      return false;
+    }
+  }
+
   Future<void> _importCompanionOutput(String path) async {
     final session = _activeSession;
     if (session == null) return;

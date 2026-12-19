@@ -502,6 +502,107 @@ fn action_value(result: ProjectActionResult) -> serde_json::Value {
 }
 
 impl WebProjectActions for SurfaceProjectActions {
+    fn scene3d_preview(
+        &self,
+        scene_json: &str,
+        time_ms: u64,
+        width: u32,
+        height: u32,
+    ) -> Result<serde_json::Value, FrameError> {
+        use base64::Engine as _;
+        let png = self
+            .host
+            .preview_scene3d(scene_json.to_owned(), time_ms, width, height)
+            .map_err(bridge_frame_error)?;
+        Ok(serde_json::json!({
+            "png_base64": base64::engine::general_purpose::STANDARD.encode(&png),
+        }))
+    }
+
+    fn scene3d_add(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        scene_json: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let result = self.host.add_scene3d_media(
+            project_id.to_owned(),
+            project_instance_id.to_owned(),
+            expected_revision,
+            scene_json.to_owned(),
+        );
+        let mut value = action_value(result.result);
+        if let Some(object) = value.as_object_mut() {
+            object.insert("media_id".to_owned(), serde_json::json!(result.media_id));
+        }
+        Ok(value)
+    }
+
+    fn scene3d_update(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        media_id: &str,
+        scene_json: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let result = self.host.update_scene3d_media(
+            project_id.to_owned(),
+            project_instance_id.to_owned(),
+            expected_revision,
+            media_id.to_owned(),
+            scene_json.to_owned(),
+        );
+        Ok(action_value(result))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn detect_beats(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        media_id: &str,
+        detector: &str,
+        sensitivity: f64,
+        min_confidence: f64,
+        add_markers: bool,
+        offset_numerator: i64,
+        offset_denominator: u32,
+    ) -> Result<serde_json::Value, FrameError> {
+        let detected = self.host.detect_beats_for_media(
+            project_id.to_owned(),
+            project_instance_id.to_owned(),
+            expected_revision,
+            media_id.to_owned(),
+            detector.to_owned(),
+            sensitivity,
+            min_confidence,
+            add_markers,
+            offset_numerator,
+            offset_denominator,
+        );
+        let mut value = action_value(detected.result);
+        if let Some(object) = value.as_object_mut() {
+            object.insert("detector".to_owned(), serde_json::json!(detected.detector));
+            object.insert(
+                "beat_count".to_owned(),
+                serde_json::json!(detected.beat_count),
+            );
+            object.insert(
+                "downbeat_count".to_owned(),
+                serde_json::json!(detected.downbeat_count),
+            );
+            object.insert(
+                "markers_added".to_owned(),
+                serde_json::json!(detected.markers_added),
+            );
+            object.insert("tempo".to_owned(), serde_json::json!(detected.tempo));
+            object.insert("seconds".to_owned(), serde_json::json!(detected.seconds));
+        }
+        Ok(value)
+    }
     fn clean_audio(
         &self,
         source: &str,

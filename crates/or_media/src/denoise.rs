@@ -114,6 +114,12 @@ pub fn decode_mono(source: &Path) -> Result<Vec<f32>, DenoiseError> {
         .map(|pcm| pcm.channels.into_iter().next().unwrap_or_default())
 }
 
+/// Decodes `source` to mono `f32` at an explicit rate (e.g. Beat This! 22050 Hz).
+pub fn decode_mono_at(source: &Path, rate: u32) -> Result<Vec<f32>, DenoiseError> {
+    decode(source, Some((ChannelLayout::MONO, rate)))
+        .map(|pcm| pcm.channels.into_iter().next().unwrap_or_default())
+}
+
 /// The rate a noise floor is measured at.
 pub const MONO_SAMPLE_RATE: u32 = 48_000;
 

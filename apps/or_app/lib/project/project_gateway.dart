@@ -1264,6 +1264,13 @@ class ProjectActionResult {
   final ProjectReadModel? view;
 }
 
+class ProjectScene3dAddResult {
+  const ProjectScene3dAddResult({required this.result, required this.mediaId});
+
+  final ProjectActionResult result;
+  final String mediaId;
+}
+
 /// What a batch relink did, file by file.
 ///
 /// `succeeded` says the batch RAN, not that every file was fixed: a folder that
@@ -2250,6 +2257,7 @@ class ProjectTimelineVisualSettings {
     this.blend = ProjectTimelineBlend.normal,
     this.mask,
     this.chromaKey,
+    this.backgroundRemoval,
     this.brightnessAmountMilli = 0,
     this.contrastAmountMilli = 1000,
     this.saturationAmountMilli = 1000,
@@ -2324,6 +2332,7 @@ class ProjectTimelineVisualSettings {
     this.updateBlend = false,
     this.updateMask = false,
     this.updateChromaKey = false,
+    this.updateBackgroundRemoval = false,
     this.updateCornerPin = false,
   });
 
@@ -2369,6 +2378,7 @@ class ProjectTimelineVisualSettings {
     updateBlend: true,
     updateMask: true,
     updateChromaKey: true,
+    updateBackgroundRemoval: true,
     brightnessAmountMilli: 0,
     contrastAmountMilli: 1000,
     saturationAmountMilli: 1000,
@@ -2430,6 +2440,9 @@ class ProjectTimelineVisualSettings {
 
   /// A colour in this layer that becomes transparent, or null.
   final ProjectTimelineChromaKey? chromaKey;
+
+  /// Model-assisted alpha matting for this layer, or null for none.
+  final ProjectTimelineBackgroundRemoval? backgroundRemoval;
 
   /// Tone curves as `input:output` pairs, one string per curve. Empty means the
   /// curve is the identity. The text form is the storage form so the panel shows
@@ -2620,6 +2633,9 @@ class ProjectTimelineVisualSettings {
   /// a green screen it never asked for.
   final bool updateChromaKey;
 
+  /// Whether an update writes [backgroundRemoval].
+  final bool updateBackgroundRemoval;
+
   /// A copy of this value with the named fields replaced.
   ///
   /// Every field is here on purpose: the viewer gesture and the Reset button
@@ -2647,6 +2663,7 @@ class ProjectTimelineVisualSettings {
     ProjectTimelineMask? mask,
     ProjectTimelineCornerPin? cornerPin,
     ProjectTimelineChromaKey? chromaKey,
+    ProjectTimelineBackgroundRemoval? backgroundRemoval,
     String? curveMaster,
     String? curveRed,
     String? curveGreen,
@@ -2718,10 +2735,12 @@ class ProjectTimelineVisualSettings {
     bool? updateBlend,
     bool? updateMask,
     bool? updateChromaKey,
+    bool? updateBackgroundRemoval,
     bool? updateCornerPin,
     bool clearMask = false,
     bool clearCornerPin = false,
     bool clearChromaKey = false,
+    bool clearBackgroundRemoval = false,
     bool clearAudio = false,
     bool clearTransitionInDuration = false,
     bool clearTransitionOutDuration = false,
@@ -2744,6 +2763,9 @@ class ProjectTimelineVisualSettings {
     mask: clearMask ? null : (mask ?? this.mask),
     cornerPin: clearCornerPin ? null : (cornerPin ?? this.cornerPin),
     chromaKey: clearChromaKey ? null : (chromaKey ?? this.chromaKey),
+    backgroundRemoval: clearBackgroundRemoval
+        ? null
+        : (backgroundRemoval ?? this.backgroundRemoval),
     curveMaster: curveMaster ?? this.curveMaster,
     curveRed: curveRed ?? this.curveRed,
     curveGreen: curveGreen ?? this.curveGreen,
@@ -2839,6 +2861,8 @@ class ProjectTimelineVisualSettings {
     updateBlend: updateBlend ?? this.updateBlend,
     updateMask: updateMask ?? this.updateMask,
     updateChromaKey: updateChromaKey ?? this.updateChromaKey,
+    updateBackgroundRemoval:
+        updateBackgroundRemoval ?? this.updateBackgroundRemoval,
     updateCornerPin: updateCornerPin ?? this.updateCornerPin,
   );
 }
@@ -3096,6 +3120,20 @@ class ProjectTimelineCornerPin {
 /// The matte is computed in chroma, not in RGB, so a screen does not have to be
 /// evenly lit for the key to work: two pixels that differ only in brightness
 /// share a matte.
+/// Model-assisted alpha matting for one layer.
+class ProjectTimelineBackgroundRemoval {
+  const ProjectTimelineBackgroundRemoval({
+    required this.modelId,
+    this.edgeShiftBasisPoints = 0,
+    this.featherBasisPoints = 0,
+  });
+
+  /// Installed model identity: `u2netp` or `isnet-general`.
+  final String modelId;
+  final int edgeShiftBasisPoints;
+  final int featherBasisPoints;
+}
+
 class ProjectTimelineChromaKey {
   const ProjectTimelineChromaKey({
     this.red = 0,
@@ -5237,6 +5275,21 @@ abstract interface class ProjectGateway {
     required String label,
   });
 
+  /// Detects beats/downbeats on the host for [mediaId] and, when [addMarkers]
+  /// is true, adds ordinary timeline markers at each beat (offset by
+  /// [timelineOffset]). Returns the host's action result so the caller can
+  /// refresh the timeline, including the new markers.
+  Future<ProjectActionResult> detectMediaBeats(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required ProjectRationalTime timelineOffset,
+    String detector = 'beat-this',
+    double sensitivity = 50,
+    double minConfidence = 0.5,
+    bool addMarkers = true,
+  });
+
   /// Moves a marker inside the sequence a drill-in is showing.
   Future<ProjectActionResult> moveSequenceMarker(
     ProjectSessionHandle session,
@@ -5313,6 +5366,30 @@ abstract interface class ProjectGateway {
     String source, {
     required String assetId,
   });
+
+  /// Render a real preview frame of a native 3D scene held by this project.
+  Future<Uint8List> previewScene3d(
+    ProjectSessionHandle session,
+    String sceneJson, {
+    required int timeMs,
+    int width = 640,
+    int height = 360,
+  });
+
+  /// Add a live native 3D scene media item to the project.
+  Future<ProjectScene3dAddResult> addScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String sceneJson,
+  );
+
+  /// Replace the live scene document behind an existing scene media item.
+  Future<ProjectActionResult> updateScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String sceneJson,
+  );
   Future<ProjectActionResult> relinkMedia(
     ProjectSessionHandle session,
     ProjectReadModel current,

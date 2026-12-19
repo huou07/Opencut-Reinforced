@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 or_core = { path = "../or_core" }
 or_runtime = { path = "../or_runtime" }
+ort = "=2.0.0-rc.13"
+realfft = "3"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
 cpal = "=0.18.1"

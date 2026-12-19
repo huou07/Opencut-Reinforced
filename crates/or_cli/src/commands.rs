@@ -33,7 +33,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) mod beats;
+pub(super) mod matte;
 pub(super) mod motion;
+pub(super) mod scene3d;
 pub(super) mod timeline;
 
 pub(super) enum CommandOutput {
@@ -498,6 +501,9 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
         "effects" => run_effects(&args[1..], json)?,
         "lut" => run_lut(&args[1..], json)?,
         "motion" => motion::run_motion(&args[1..], json)?,
+        "3d" => scene3d::run_scene3d(&args[1..], json)?,
+        "matte" => matte::run_matte(&args[1..], json)?,
+        "beats" => beats::run_beats(&args[1..], json)?,
         "timeline" => timeline::run_timeline(&args[1..], json)?,
         "captions" => run_captions(&args[1..], json)?,
         "export" => run_export(&args[1..], json)?,
@@ -4166,6 +4172,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "loudness-target",
     "set-master",
     "snap",
+    "detect-beats",
     "add-marker",
     "move-marker",
     "rename-marker",

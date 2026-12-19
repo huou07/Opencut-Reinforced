@@ -961,7 +961,7 @@ fn app_data_root() -> Option<PathBuf> {
     None
 }
 
-fn model_store_root() -> Option<PathBuf> {
+pub(crate) fn model_store_root() -> Option<PathBuf> {
     app_data_root().map(|root| root.join("Models"))
 }
 

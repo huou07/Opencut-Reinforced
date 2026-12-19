@@ -2124,6 +2124,46 @@ class RemoteProjectGateway
     'label': label,
   }, session);
 
+  @override
+  Future<ProjectActionResult> detectMediaBeats(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required ProjectRationalTime timelineOffset,
+    String detector = 'beat-this',
+    double sensitivity = 50,
+    double minConfidence = 0.5,
+    bool addMarkers = true,
+  }) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/beats/detect', {
+      'project_id': current.projectId,
+      'project_instance_id': current.projectInstanceId,
+      'expected_revision': current.revision.toInt(),
+      'media_id': mediaId,
+      'detector': detector,
+      'sensitivity': sensitivity,
+      'min_confidence': minConfidence,
+      'add_markers': addMarkers,
+      'offset_numerator': timelineOffset.numerator.toInt(),
+      'offset_denominator': timelineOffset.denominator,
+    });
+    if (answer['succeeded'] != true) {
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: (answer['error_code'] as String?) ?? 'BEAT_DETECTION_FAILED',
+        message:
+            (answer['message'] as String?) ?? 'the host refused beat detection',
+      );
+    }
+    final view = await _refreshSummary();
+    return ProjectActionResult(
+      succeeded: true,
+      message: (answer['message'] as String?) ?? '',
+      view: view,
+    );
+  }
+
   /// Renames a marker. Its id and time do not move.
   @override
   Future<ProjectActionResult> renameTimelineMarker(
@@ -2858,6 +2898,7 @@ class RemoteProjectGateway
     final opacity = part('opacity');
     final mask = value['mask'];
     final key = value['chroma_key'];
+    final backgroundRemoval = value['background_removal'];
     final pin = value['corner_pin'];
     final curves = part('curves');
     final wheels = value['wheels'];
@@ -2984,6 +3025,21 @@ class RemoteProjectGateway
                 key,
                 'spill_basis_points',
                 fallback: 5000,
+              ),
+            )
+          : null,
+      backgroundRemoval: backgroundRemoval is Map<String, Object?>
+          ? ProjectTimelineBackgroundRemoval(
+              modelId: backgroundRemoval['model_id'] is String
+                  ? backgroundRemoval['model_id']! as String
+                  : '',
+              edgeShiftBasisPoints: number(
+                backgroundRemoval,
+                'edge_shift_basis_points',
+              ),
+              featherBasisPoints: number(
+                backgroundRemoval,
+                'feather_basis_points',
               ),
             )
           : null,
@@ -3166,6 +3222,16 @@ class RemoteProjectGateway
               'similarity_basis_points': key.similarityBasisPoints,
               'smoothness_basis_points': key.smoothnessBasisPoints,
               'spill_basis_points': key.spillBasisPoints,
+            };
+    }
+    if (settings.updateBackgroundRemoval) {
+      final removal = settings.backgroundRemoval;
+      visual['background_removal'] = removal == null
+          ? null
+          : {
+              'model_id': removal.modelId,
+              'edge_shift_basis_points': removal.edgeShiftBasisPoints,
+              'feather_basis_points': removal.featherBasisPoints,
             };
     }
     if (settings.updateCornerPin) {
@@ -5975,6 +6041,98 @@ class RemoteProjectGateway
   /// runs the same probe and `media.add` command the window runs. The revision
   /// and dirty flag come from the host's summary because the import answer is
   /// about a file, not about a project revision.
+  @override
+  Future<Uint8List> previewScene3d(
+    ProjectSessionHandle session,
+    String sceneJson, {
+    required int timeMs,
+    int width = 640,
+    int height = 360,
+  }) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/3d/scene/preview', {
+      'scene': sceneJson,
+      'time_ms': timeMs,
+      'width': width,
+      'height': height,
+    });
+    final encoded = answer['png_base64'];
+    if (encoded is! String || encoded.isEmpty) {
+      throw const ProjectGatewayException(
+        'SCENE3D_PREVIEW_FAILED',
+        'the host answered without a 3D preview frame',
+      );
+    }
+    return base64Decode(encoded);
+  }
+
+  @override
+  Future<ProjectScene3dAddResult> addScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String sceneJson,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/3d/scene/add', {
+      'project_id': current.projectId,
+      'project_instance_id': current.projectInstanceId,
+      'expected_revision': current.revision.toInt(),
+      'scene': sceneJson,
+    });
+    if (answer['succeeded'] != true) {
+      return ProjectScene3dAddResult(
+        mediaId: '',
+        result: ProjectActionResult(
+          succeeded: false,
+          errorCode: (answer['error_code'] as String?) ?? 'SCENE3D_ADD_FAILED',
+          message:
+              (answer['message'] as String?) ?? 'the host refused the 3D scene',
+        ),
+      );
+    }
+    final view = await _refreshSummary();
+    return ProjectScene3dAddResult(
+      mediaId: (answer['media_id'] as String?) ?? '',
+      result: ProjectActionResult(
+        succeeded: true,
+        message: (answer['message'] as String?) ?? '',
+        view: view,
+      ),
+    );
+  }
+
+  @override
+  Future<ProjectActionResult> updateScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String sceneJson,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/3d/scene/update', {
+      'project_id': current.projectId,
+      'project_instance_id': current.projectInstanceId,
+      'expected_revision': current.revision.toInt(),
+      'media_id': mediaId,
+      'scene': sceneJson,
+    });
+    if (answer['succeeded'] != true) {
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: (answer['error_code'] as String?) ?? 'SCENE3D_UPDATE_FAILED',
+        message:
+            (answer['message'] as String?) ??
+            'the host refused the 3D scene update',
+      );
+    }
+    final view = await _refreshSummary();
+    return ProjectActionResult(
+      succeeded: true,
+      message: (answer['message'] as String?) ?? '',
+      view: view,
+    );
+  }
+
   @override
   Future<ProjectActionResult> importMedia(
     ProjectSessionHandle session,

@@ -1,6 +1,6 @@
 # Feature — Visual Settings, Effects, Colour and Audio Controls
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Scope: per-clip visual and audio parameters, the closed effect/transition set, and
 the colour assumptions behind preview and export.
@@ -783,6 +783,50 @@ Measured on a 640×360 H.264+AAC clip exported to MP4: the tone stays at −24.1
 and the hiss falls from −51.4 dB to −66.8 dB with 18 dB reduction. Text, caption
 and audio-track behaviour is unchanged, and the media-library "clean audio" action
 still writes a new cleaned WAV; the timeline action no longer needs it.
+
+## Background removal and alpha matting (2026-12-19)
+
+The existing chroma key remains a colour-distance effect for clean green/blue
+screens. Background removal is a separate per-clip visual setting
+(`background_removal`: model id, edge shift, feather) and is **model-assisted
+alpha matting**, not a colour key, feathered mask or coarse segmentation mask.
+OR installs a verified ONNX model through the existing model store
+(`or_ai::matting_models`): `u2netp` (U-2-Net small, Apache-2.0 weights / MIT
+rembg packaging, ~4.6 MB) and `isnet-general` (IS-Net/DIS general-use, Apache-2.0
+weights / MIT rembg packaging, ~179 MB). The host machine runs inference through
+the shared ONNX Runtime path (CPU now, two intra-op threads); the desktop app and
+served web UI both control that host and refuse clearly when the model is not
+installed. No client-side inference and no new model-management subsystem.
+
+For each frame the segmentation model proposes the subject region; unknown edge
+pixels are solved with local foreground/background colour sampling plus edge-aware
+guided filtering into straight-alpha RGBA, including foreground colour
+decontamination so a green fringe is not carried over the composite. Results are
+cached by source URI, source time, frame size, model and edge settings, so
+repeated loops of the same footage reuse the matte. Preview and export run the
+same `or_media::matting` path (`crates/or_app_bridge/src/preview.rs`), so alpha
+compositing, transforms and transitions agree. The settings are bounded in the
+project and round-trip through schema 19. Verified with the real OIIA green-screen
+clip (fur/spin edges, alpha over light/dark/3D backgrounds, preview/export
+parity); a moving-camera matte still depends on per-frame model quality, and
+temporal-flow propagation is not yet part of the implementation — the cache keeps
+repeated source frames stable.
+
+## Beat detection (2026-12-19)
+
+`or_audio::beats` runs beat/tempo analysis in the core host. The default
+`beat-this` detector uses Beat This! small0 (MIT code and weights; model manifest
+`beat-this-small0`, ONNX export of the 10 MB model, Foscarin,
+Schlüter and Widmer 2024), with 22.05 kHz mono features (1024-tap Hann STFT/441-hop,
+128 Slaney mels, ln(1+1000x)), 1500-frame windows with 6-frame borders and
+parabolic peak placement; outputs beat times with confidence, downbeats and
+tempo. The optional `bananav` detector is the attributed port of BananaV
+`bv_mixer::beats` low-end flux/peak/autocorrelation (GPL-3.0-or-later, notice
+kept) and exists for comparison; on the requested track it measured 288 beats at
+107.3 BPM with no downbeats against Beat This!'s 228 beats at 80.5 BPM with 57
+downbeats, so Beat This! is the default. `or beats analyze --source ...` exposes
+both; `or timeline detect-beats --media ...` adds ordinary markers on the host
+(same command path in desktop and web UI, inspector BEATS card).
 
 ## Deferred
 

@@ -22,7 +22,7 @@ use std::{
 };
 
 const PROJECT_FORMAT_MARKER: &str = "opencut-reinforced-project";
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 17;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 19;
 
 /// Canonical persistent state for a project.
 ///
@@ -766,7 +766,35 @@ impl ProjectDocument {
             sequences: project.sequences,
             shaders: project.shaders,
         })
-        .map_err(|_| ProjectCodecError::InvalidV17Data)
+        .map_err(|_| ProjectCodecError::InvalidV19Data)
+    }
+
+    /// Version 18 adds live 3D scene media sources; its payload shape is version
+    /// 17's with the new media source variant handled by the shared media decoder.
+    fn from_v18(project: ProjectStateV11) -> Result<Self, ProjectCodecError> {
+        Self::from_v16(ProjectStateV10 {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media: project.media,
+            timeline: project.timeline,
+            sequences: project.sequences,
+            shaders: project.shaders,
+        })
+        .map_err(|_| ProjectCodecError::InvalidV18Data)
+    }
+
+    fn from_v19(project: ProjectStateV11) -> Result<Self, ProjectCodecError> {
+        Self::from_v16(ProjectStateV10 {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media: project.media,
+            timeline: project.timeline,
+            sequences: project.sequences,
+            shaders: project.shaders,
+        })
+        .map_err(|_| ProjectCodecError::InvalidV19Data)
     }
 
     fn from_v15(project: ProjectStateV9) -> Result<Self, ProjectCodecError> {
@@ -1403,6 +1431,22 @@ struct ProjectFileV17 {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ProjectFileV18 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV11,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV19 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV11,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProjectStateV8 {
     id: ProjectId,
     revision: ProjectRevision,
@@ -1529,6 +1573,8 @@ struct DurableVisualSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chroma_key: Option<ChromaKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    background_removal: Option<crate::BackgroundRemoval>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     corner_pin: Option<CornerPin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     curves: Option<ToneCurves>,
@@ -1614,6 +1660,7 @@ impl DurableVisualSettings {
             blend: self.blend,
             mask: self.mask,
             chroma_key: self.chroma_key,
+            background_removal: self.background_removal,
             corner_pin: self.corner_pin,
             curves: self.curves,
             wheels: self.wheels,
@@ -1639,6 +1686,7 @@ impl From<&VisualSettings> for DurableVisualSettings {
             blend: settings.blend,
             mask: settings.mask,
             chroma_key: settings.chroma_key,
+            background_removal: settings.background_removal.clone(),
             corner_pin: settings.corner_pin,
             curves: settings.curves.clone(),
             wheels: settings.wheels,
@@ -2686,9 +2734,30 @@ impl From<&ProjectDocument> for ProjectFileV8 {
     }
 }
 
+impl From<&ProjectDocument> for ProjectFileV18 {
+    fn from(document: &ProjectDocument) -> Self {
+        let previous = ProjectFileV17::from(document);
+        Self {
+            format: previous.format,
+            schema_version: CURRENT_PROJECT_SCHEMA_VERSION,
+            project: previous.project,
+        }
+    }
+}
+
+impl From<&ProjectDocument> for ProjectFileV19 {
+    fn from(document: &ProjectDocument) -> Self {
+        let previous = ProjectFileV17::from(document);
+        Self {
+            format: previous.format,
+            schema_version: CURRENT_PROJECT_SCHEMA_VERSION,
+            project: previous.project,
+        }
+    }
+}
+
 impl From<&ProjectDocument> for ProjectFileV17 {
-    /// The current writer. Everything a version 16 file carried, plus a layer's
-    /// shader reference, which lives inside the clip settings.
+    /// The version 17 writer (kept for older-codec tests).
     fn from(document: &ProjectDocument) -> Self {
         Self {
             format: PROJECT_FORMAT_MARKER.to_owned(),
@@ -2889,6 +2958,8 @@ pub enum ProjectCodecError {
     /// Version 17 data is invalid: a layer names a shader it cannot hold, or a
     /// parameter is outside the range a device can be handed.
     InvalidV17Data,
+    InvalidV18Data,
+    InvalidV19Data,
     /// Version 15 or later data that names something this build does not know.
     ///
     /// A project naming a value the engine has no variant for — an effect, a track
@@ -2986,6 +3057,12 @@ impl fmt::Display for ProjectCodecError {
             Self::InvalidV17Data => {
                 formatter.write_str("project schema version 17 data is invalid")
             }
+            Self::InvalidV18Data => {
+                formatter.write_str("project schema version 18 data is invalid")
+            }
+            Self::InvalidV19Data => {
+                formatter.write_str("project schema version 19 data is invalid")
+            }
             Self::InvalidV16Data => {
                 formatter.write_str("project schema version 16 data is invalid")
             }
@@ -3011,27 +3088,27 @@ pub fn encode_project(document: &ProjectDocument) -> Result<String, ProjectCodec
     // given check arrived in. A caller told "version 14 data is invalid" while writing
     // a version 16 file would be looking for a bug in a format nobody wrote — a
     // mismatch the cycle lane caught.
-    validate_media_library(&document.media, ProjectCodecError::InvalidV17Data)?;
+    validate_media_library(&document.media, ProjectCodecError::InvalidV19Data)?;
     document
         .timeline
         .validate(&document.media)
-        .map_err(|_| ProjectCodecError::InvalidV17Data)?;
+        .map_err(|_| ProjectCodecError::InvalidV19Data)?;
     document
         .validate_sequences()
-        .map_err(|_| ProjectCodecError::InvalidV17Data)?;
+        .map_err(|_| ProjectCodecError::InvalidV19Data)?;
     // A project may not hold two shaders under one id, and may not hold more of them
     // than the bound. Both are checked where they are WRITTEN, not only where they are
     // read: a file this build produced must be a file this build would accept.
     if document.shaders.len() > crate::MAX_HELD_SHADERS {
-        return Err(ProjectCodecError::InvalidV17Data);
+        return Err(ProjectCodecError::InvalidV19Data);
     }
     let mut shader_ids = std::collections::HashSet::with_capacity(document.shaders.len());
     for shader in &document.shaders {
         if !shader_ids.insert(shader.id) {
-            return Err(ProjectCodecError::InvalidV17Data);
+            return Err(ProjectCodecError::InvalidV19Data);
         }
     }
-    let mut encoded = serde_json::to_string_pretty(&ProjectFileV17::from(document))
+    let mut encoded = serde_json::to_string_pretty(&ProjectFileV19::from(document))
         .map_err(|_| ProjectCodecError::SerializationFailure)?;
     encoded.push('\n');
     Ok(encoded)
@@ -3198,12 +3275,30 @@ pub fn decode_project(encoded: &str) -> Result<ProjectDocument, ProjectCodecErro
         }
         17 => {
             let file: ProjectFileV17 = serde_json::from_str(encoded).map_err(|error| {
-                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV17Data)
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV19Data)
             })?;
             if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 17 {
-                return Err(ProjectCodecError::InvalidV17Data);
+                return Err(ProjectCodecError::InvalidV19Data);
             }
             ProjectDocument::from_v17(file.project)
+        }
+        18 => {
+            let file: ProjectFileV18 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV18Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 18 {
+                return Err(ProjectCodecError::InvalidV18Data);
+            }
+            ProjectDocument::from_v18(file.project)
+        }
+        19 => {
+            let file: ProjectFileV19 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV19Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 19 {
+                return Err(ProjectCodecError::InvalidV19Data);
+            }
+            ProjectDocument::from_v19(file.project)
         }
         _ => Err(ProjectCodecError::UnsupportedSchemaVersion(schema_version)),
     }
@@ -3278,7 +3373,7 @@ mod tests {
         assert_ne!(damaged, encoded, "the fixture must actually be patched");
         assert_eq!(
             decode_project(&damaged),
-            Err(ProjectCodecError::InvalidV17Data),
+            Err(ProjectCodecError::InvalidV19Data),
             "a damaged current-version file must not be reported against an older version"
         );
     }
@@ -3442,7 +3537,7 @@ mod tests {
         };
         let encoded = encode_project(&document).expect("a project holding a shader");
         assert!(
-            encoded.contains(r#""schema_version": 17"#),
+            encoded.contains(r#""schema_version": 19"#),
             "the writer must declare the version that carries shaders"
         );
         assert!(encoded.contains(r#""shaders""#), "{encoded}");
@@ -3495,7 +3590,7 @@ mod tests {
         };
         assert_eq!(
             encode_project(&document).expect_err("the encoder catches nothing here"),
-            ProjectCodecError::InvalidV17Data
+            ProjectCodecError::InvalidV19Data
         );
     }
 
@@ -3894,7 +3989,7 @@ mod tests {
         assert_ne!(patched, encoded, "the fixture must actually be patched");
         assert_eq!(
             decode_project(&patched),
-            Err(ProjectCodecError::InvalidV17Data)
+            Err(ProjectCodecError::InvalidV19Data)
         );
     }
 
@@ -4247,7 +4342,7 @@ mod tests {
             json!(true);
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV17Data)
+            Err(ProjectCodecError::InvalidV19Data)
         );
 
         let mut invalid = value;
@@ -4255,7 +4350,7 @@ mod tests {
             json!("x".repeat(MAX_TIMELINE_TEXT_BYTES + 1));
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV17Data)
+            Err(ProjectCodecError::InvalidV19Data)
         );
     }
 
@@ -4611,7 +4706,7 @@ mod tests {
         for case in cases {
             assert_eq!(
                 decode_project(&case.to_string()),
-                Err(ProjectCodecError::InvalidV17Data)
+                Err(ProjectCodecError::InvalidV19Data)
             );
         }
 
@@ -4622,7 +4717,7 @@ mod tests {
         ]);
         assert_eq!(
             decode_project(&out_of_order.to_string()),
-            Err(ProjectCodecError::InvalidV17Data)
+            Err(ProjectCodecError::InvalidV19Data)
         );
 
         let too_many = (0..=crate::MAX_TIMELINE_MARKERS)
@@ -4638,7 +4733,7 @@ mod tests {
         too_many_value["project"]["timeline"]["markers"] = json!(too_many);
         assert_eq!(
             decode_project(&too_many_value.to_string()),
-            Err(ProjectCodecError::InvalidV17Data)
+            Err(ProjectCodecError::InvalidV19Data)
         );
     }
 
@@ -5117,7 +5212,7 @@ mod tests {
         assert_ne!(patched, encoded, "the fixture must be patched");
         assert_eq!(
             decode_project(&patched).expect_err("a dangling reference must be refused"),
-            ProjectCodecError::InvalidV17Data
+            ProjectCodecError::InvalidV19Data
         );
     }
 
@@ -5196,7 +5291,7 @@ mod tests {
         };
         assert_eq!(
             encode_project(&document).expect_err("a cycle must be refused where it is made"),
-            ProjectCodecError::InvalidV17Data
+            ProjectCodecError::InvalidV19Data
         );
         // And the guard is the READER's too, because it is the same walk: patching a
         // valid file so the outer clip names the sequence that contains it produces a
@@ -5209,7 +5304,7 @@ mod tests {
         assert_ne!(patched, valid, "the fixture must be patched");
         assert_eq!(
             decode_project(&patched).expect_err("a cycle in a file must be refused"),
-            ProjectCodecError::InvalidV17Data
+            ProjectCodecError::InvalidV19Data
         );
     }
 

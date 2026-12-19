@@ -426,6 +426,81 @@ pub trait WebProjectActions: Send + Sync {
     /// Runs one MotionScene library operation on the host: the page cannot
     /// read the bundled library folder, rasterise a preview or write a
     /// materialised video through the browser's own filesystem.
+    fn scene3d_preview(
+        &self,
+        scene_json: &str,
+        time_ms: u64,
+        width: u32,
+        height: u32,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (scene_json, time_ms, width, height);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot render native 3D scenes".to_owned(),
+        })
+    }
+
+    fn scene3d_add(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        scene_json: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (project_id, project_instance_id, expected_revision, scene_json);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot add 3D scenes".to_owned(),
+        })
+    }
+
+    fn scene3d_update(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        media_id: &str,
+        scene_json: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (project_id, project_instance_id, expected_revision, media_id, scene_json);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot update 3D scenes".to_owned(),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn detect_beats(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        media_id: &str,
+        detector: &str,
+        sensitivity: f64,
+        min_confidence: f64,
+        add_markers: bool,
+        offset_numerator: i64,
+        offset_denominator: u32,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (
+            project_id,
+            project_instance_id,
+            expected_revision,
+            media_id,
+            detector,
+            sensitivity,
+            min_confidence,
+            add_markers,
+            offset_numerator,
+            offset_denominator,
+        );
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot detect beats".to_owned(),
+        })
+    }
+
     fn motion_call(
         &self,
         operation: &str,
@@ -1679,6 +1754,10 @@ fn route(request: &Request, context: &Context) -> Route {
             }
             "/api/motion/call" => Route::Respond(motion_call_action(request, context)),
             "/api/3d/render" => Route::Respond(render_three_d_action(request, context)),
+            "/api/3d/scene/preview" => Route::Respond(scene3d_preview_action(request, context)),
+            "/api/3d/scene/add" => Route::Respond(scene3d_add_action(request, context)),
+            "/api/3d/scene/update" => Route::Respond(scene3d_update_action(request, context)),
+            "/api/beats/detect" => Route::Respond(beats_detect_action(request, context)),
             "/api/composition/list" => Route::Respond(composition_list_action(request, context)),
             "/api/composition/fingerprint" => {
                 Route::Respond(composition_fingerprint_action(request, context))
@@ -2180,6 +2259,98 @@ fn render_three_d_action(request: &Request, context: &Context) -> Response {
         );
     }
     match actions.render_three_d(gltf, model_path) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn scene3d_preview_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(503, "WEB_PROJECT_ACTION_UNSUPPORTED", "this surface cannot render native 3D scenes");
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a scene document");
+    };
+    let scene = body.get("scene").and_then(serde_json::Value::as_str).unwrap_or("");
+    let time_ms = body.get("time_ms").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let width = body.get("width").and_then(serde_json::Value::as_u64).unwrap_or(1920) as u32;
+    let height = body.get("height").and_then(serde_json::Value::as_u64).unwrap_or(1080) as u32;
+    match actions.scene3d_preview(scene, time_ms, width, height) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn scene3d_add_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(503, "WEB_PROJECT_ACTION_UNSUPPORTED", "this surface cannot add 3D scenes");
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a scene document");
+    };
+    let project_id = body.get("project_id").and_then(serde_json::Value::as_str).unwrap_or("");
+    let instance = body.get("project_instance_id").and_then(serde_json::Value::as_str).unwrap_or("");
+    let revision = body.get("expected_revision").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let scene = body.get("scene").and_then(serde_json::Value::as_str).unwrap_or("");
+    match actions.scene3d_add(project_id, instance, revision, scene) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn scene3d_update_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(503, "WEB_PROJECT_ACTION_UNSUPPORTED", "this surface cannot update 3D scenes");
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a scene document");
+    };
+    let project_id = body.get("project_id").and_then(serde_json::Value::as_str).unwrap_or("");
+    let instance = body.get("project_instance_id").and_then(serde_json::Value::as_str).unwrap_or("");
+    let revision = body.get("expected_revision").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let media_id = body.get("media_id").and_then(serde_json::Value::as_str).unwrap_or("");
+    let scene = body.get("scene").and_then(serde_json::Value::as_str).unwrap_or("");
+    match actions.scene3d_update(project_id, instance, revision, media_id, scene) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+
+fn beats_detect_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(503, "WEB_PROJECT_ACTION_UNSUPPORTED", "this surface cannot detect beats");
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name the media item and detector");
+    };
+    let project_id = body.get("project_id").and_then(serde_json::Value::as_str).unwrap_or("");
+    let instance = body.get("project_instance_id").and_then(serde_json::Value::as_str).unwrap_or("");
+    let revision = body.get("expected_revision").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let media_id = body.get("media_id").and_then(serde_json::Value::as_str).unwrap_or("");
+    let detector = body.get("detector").and_then(serde_json::Value::as_str).unwrap_or("beat-this");
+    let sensitivity = body.get("sensitivity").and_then(serde_json::Value::as_f64).unwrap_or(50.0);
+    let min_confidence = body.get("min_confidence").and_then(serde_json::Value::as_f64).unwrap_or(0.5);
+    let add_markers = body.get("add_markers").and_then(serde_json::Value::as_bool).unwrap_or(true);
+    let offset_numerator = body.get("offset_numerator").and_then(serde_json::Value::as_i64).unwrap_or(0);
+    let offset_denominator = body.get("offset_denominator").and_then(serde_json::Value::as_u64).unwrap_or(1) as u32;
+    match actions.detect_beats(project_id, instance, revision, media_id, detector, sensitivity, min_confidence, add_markers, offset_numerator, offset_denominator) {
         Ok(value) => Response::json(200, value.to_string().into_bytes()),
         Err(error) => action_error_response(error),
     }

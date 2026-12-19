@@ -1003,6 +1003,14 @@ pub struct ProjectTimelineVisualSettingsView {
     pub key_smoothness_basis_points: u16,
     pub key_spill_basis_points: u16,
     pub update_chroma_key: bool,
+    /// Model-assisted alpha matting for this layer. `background_removal_model`
+    /// is empty when absent; `update_background_removal` decides whether an
+    /// update writes it, so a caller that only moves the picture cannot erase it.
+    pub background_removal_present: bool,
+    pub background_removal_model: String,
+    pub background_removal_edge_shift_basis_points: i16,
+    pub background_removal_feather_basis_points: u16,
+    pub update_background_removal: bool,
     /// Whether the clip's corners are pinned. The eight numbers below carry the
     /// identity when there is no pin, so a reader that skipped this flag could
     /// not tell "no pin" from "a pin exactly on the frame".

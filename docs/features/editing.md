@@ -1,6 +1,6 @@
 # Feature — Timeline Editing
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Scope: the editing core — tracks, clips, exact-time operations, selection,
 snapping, undo, and the interaction surface that drives them.
@@ -130,6 +130,26 @@ into one contiguous run. Every split, move and rate update is an ordinary
 undoable command; a copy of the clip keeps the keyframes the core's recut rules
 carry to each piece. Preview and export need no special path because each piece
 is a normal clip with its own exact playback rate.
+
+## Live 3D scene clips and beat markers
+
+A 3D scene is project data, not a baked video. `crates/or_core/src/scene3d.rs`
+defines the bounded `or.scene3d/1` document (camera keyframes with OR easing,
+sun/environment lighting, typed objects, model references) and
+`MediaSourceRef::Scene3d` stores it as a media item; a timeline clip on a video
+track references that media id. Editing the stored scene changes every clip that
+uses it and preview/export re-render the live scene — the scene document is the
+source, and no external render is required. `or 3d` authors/validates scenes,
+renders preview frames and adds/updates scene media; the same schema is saved and
+reopened by desktop app UI and served web UI. Models are relative paths copied
+beside the project; project schema 18 carries the source kind and schema 19
+carries per-clip background removal.
+
+`or timeline detect-beats --media <id>` analyses a clip's audio on the host
+(Beat This! model by default, BananaV low-flux comparison optional) and adds
+ordinary timeline markers labelled Beat N / downbeat. Markers are editable like
+any other marker and can be used for snapping and beat-synced transitions in the
+UI, CLI and Assistant.
 
 ## Deferred
 

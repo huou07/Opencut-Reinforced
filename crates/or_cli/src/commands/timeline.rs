@@ -494,6 +494,9 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
                     "--key-similarity",
                     "--key-smoothness",
                     "--key-spill",
+                    "--background-removal",
+                    "--bg-edge-shift",
+                    "--bg-feather",
                     "--preset",
                     "--curve-master",
                     "--curve-red",
@@ -928,6 +931,58 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
             }
             if touches_key {
                 visual.chroma_key = Some(key);
+            }
+            if let Some(value) = options.value("--background-removal") {
+                let model = value
+                    .to_str()
+                    .ok_or_else(|| CliError::usage(json, "--background-removal must be text"))?;
+                if model == "none" {
+                    visual.background_removal = None;
+                } else {
+                    let mut removal = visual.background_removal.take().unwrap_or(
+                        or_core::BackgroundRemoval {
+                            model_id: model.to_owned(),
+                            edge_shift_basis_points: 0,
+                            feather_basis_points: 0,
+                        },
+                    );
+                    removal.model_id = model.to_owned();
+                    if !removal.is_valid() {
+                        return Err(CliError::usage(
+                            json,
+                            "--background-removal expects u2netp, isnet-general or none",
+                        ));
+                    }
+                    visual.background_removal = Some(removal);
+                }
+            }
+            if let Some(value) = optional_i32(&options, "--bg-edge-shift", json)? {
+                let mut removal = visual.background_removal.take().ok_or_else(|| {
+                    CliError::usage(
+                        json,
+                        "--bg-edge-shift needs --background-removal MODEL first",
+                    )
+                })?;
+                removal.edge_shift_basis_points = i16::try_from(value).map_err(|_| {
+                    CliError::usage(json, "--bg-edge-shift must fit in -5000..5000")
+                })?;
+                if !removal.is_valid() {
+                    return Err(CliError::usage(
+                        json,
+                        "--bg-edge-shift must be between -5000 and 5000",
+                    ));
+                }
+                visual.background_removal = Some(removal);
+            }
+            if let Some(value) = optional_u16(&options, "--bg-feather", json)? {
+                let mut removal = visual.background_removal.take().ok_or_else(|| {
+                    CliError::usage(json, "--bg-feather needs --background-removal MODEL first")
+                })?;
+                removal.feather_basis_points = value;
+                if !removal.is_valid() {
+                    return Err(CliError::usage(json, "--bg-feather must be at most 10000"));
+                }
+                visual.background_removal = Some(removal);
             }
             if let Some(value) = options.value("--transition-in") {
                 visual.transition_in = parse_transition_reference(value, "--transition-in", json)?;
@@ -2794,6 +2849,25 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
                 json,
             )?;
             Ok(render_timeline_command(&result, attached, json, None))
+        }
+        "detect-beats" => {
+            let options = Options::parse(
+                action_args,
+                &[
+                    "--project",
+                    "--attach",
+                    "--media",
+                    "--detector",
+                    "--sensitivity",
+                    "--min-confidence",
+                    "--markers",
+                    "--offset",
+                ],
+                &[],
+                json,
+            )?;
+            let output = super::beats::timeline_detect_beats(&options, json)?;
+            Ok(output)
         }
         "add-marker" => {
             let options = Options::parse(

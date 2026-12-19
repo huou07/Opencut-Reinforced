@@ -12,6 +12,8 @@ pub enum MediaImportError {
     Probe(MediaProbeError),
     InvalidSourceUri(MediaSourceUriError),
     InvalidMetadata(MediaMetadataValidationError),
+    /// An authored 3D scene document could not be read or validated.
+    InvalidScene(String),
     /// The catalogue asset id named for this import cannot be recorded: this build
     /// ships no such asset, or the entry is a recipe with no file to be the bytes of.
     ///
@@ -48,10 +50,12 @@ impl MediaImportError {
             Self::InvalidSourceUri(
                 MediaSourceUriError::Invalid
                 | MediaSourceUriError::InvalidSafDocumentUri
-                | MediaSourceUriError::NotLocalFile,
+                | MediaSourceUriError::NotLocalFile
+                | MediaSourceUriError::InvalidScene,
             ) => "INVALID_SOURCE_URI",
             Self::InvalidSourceUri(MediaSourceUriError::TooLong) => "SOURCE_URI_TOO_LONG",
             Self::InvalidMetadata(_) => "INVALID_MEDIA_METADATA",
+            Self::InvalidScene(_) => "INVALID_SCENE3D",
             Self::UnusableAsset(_) => "INVALID_ASSET",
             Self::DecoderUnavailable { .. } => "UNSUPPORTED_CODEC",
             Self::DecodeUnavailable { .. } => "DECODE_UNAVAILABLE",
@@ -67,12 +71,14 @@ impl MediaImportError {
             Self::InvalidSourceUri(
                 MediaSourceUriError::Invalid
                 | MediaSourceUriError::InvalidSafDocumentUri
-                | MediaSourceUriError::NotLocalFile,
+                | MediaSourceUriError::NotLocalFile
+                | MediaSourceUriError::InvalidScene,
             ) => "media source could not be represented as a local file URI",
             Self::InvalidSourceUri(MediaSourceUriError::TooLong) => {
                 "media source URI exceeds the configured byte limit"
             }
             Self::InvalidMetadata(_) => "media probe returned invalid media metadata",
+            Self::InvalidScene(_) => "the 3D scene document is invalid",
             Self::UnusableAsset(error) => error.invalid_asset_message(),
             Self::DecoderUnavailable { .. } => {
                 "this build has no decoder for one of the file's media codecs"
@@ -113,6 +119,9 @@ impl fmt::Display for MediaImportError {
                 "This vector file could not be turned into a picture: {reason}. \
                  Open it in the app that made it and export a PNG instead."
             ),
+            Self::InvalidScene(reason) => {
+                write!(formatter, "This 3D scene could not be imported: {reason}")
+            }
             _ => formatter.write_str(self.message()),
         }
     }
@@ -124,6 +133,7 @@ impl Error for MediaImportError {
             Self::Probe(error) => Some(error),
             Self::InvalidSourceUri(error) => Some(error),
             Self::InvalidMetadata(error) | Self::UnusableAsset(error) => Some(error),
+            Self::InvalidScene(_) => None,
             Self::SourceNotFound
             | Self::SourceUnavailable
             | Self::DecoderUnavailable { .. }
@@ -139,6 +149,18 @@ impl Error for MediaImportError {
 /// exact native file that was inspected. This function does not mutate a
 /// project; callers must submit the returned item through `media.add`.
 pub fn prepare_media_import(path: &Path) -> Result<MediaItem, MediaImportError> {
+    if path
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("or3d"))
+    {
+        let text = fs::read_to_string(path).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => MediaImportError::SourceNotFound,
+            _ => MediaImportError::SourceUnavailable,
+        })?;
+        return MediaItem::scene3d(MediaId::generate(), text)
+            .map_err(|error| MediaImportError::InvalidScene(error.to_string()));
+    }
     let canonical_path = fs::canonicalize(path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => MediaImportError::SourceNotFound,
         _ => MediaImportError::SourceUnavailable,

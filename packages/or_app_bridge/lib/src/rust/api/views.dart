@@ -2693,6 +2693,15 @@ class ProjectTimelineVisualSettingsView {
   final int keySpillBasisPoints;
   final bool updateChromaKey;
 
+  /// Model-assisted alpha matting for this layer. `background_removal_model`
+  /// is empty when absent; `update_background_removal` decides whether an
+  /// update writes it, so a caller that only moves the picture cannot erase it.
+  final bool backgroundRemovalPresent;
+  final String backgroundRemovalModel;
+  final int backgroundRemovalEdgeShiftBasisPoints;
+  final int backgroundRemovalFeatherBasisPoints;
+  final bool updateBackgroundRemoval;
+
   /// Whether the clip's corners are pinned. The eight numbers below carry the
   /// identity when there is no pin, so a reader that skipped this flag could
   /// not tell "no pin" from "a pin exactly on the frame".
@@ -2926,6 +2935,11 @@ class ProjectTimelineVisualSettingsView {
     required this.keySmoothnessBasisPoints,
     required this.keySpillBasisPoints,
     required this.updateChromaKey,
+    required this.backgroundRemovalPresent,
+    required this.backgroundRemovalModel,
+    required this.backgroundRemovalEdgeShiftBasisPoints,
+    required this.backgroundRemovalFeatherBasisPoints,
+    required this.updateBackgroundRemoval,
     required this.cornerPinPresent,
     required this.cornerPinTopLeftXBasisPoints,
     required this.cornerPinTopLeftYBasisPoints,
@@ -3064,6 +3078,11 @@ class ProjectTimelineVisualSettingsView {
       keySmoothnessBasisPoints.hashCode ^
       keySpillBasisPoints.hashCode ^
       updateChromaKey.hashCode ^
+      backgroundRemovalPresent.hashCode ^
+      backgroundRemovalModel.hashCode ^
+      backgroundRemovalEdgeShiftBasisPoints.hashCode ^
+      backgroundRemovalFeatherBasisPoints.hashCode ^
+      updateBackgroundRemoval.hashCode ^
       cornerPinPresent.hashCode ^
       cornerPinTopLeftXBasisPoints.hashCode ^
       cornerPinTopLeftYBasisPoints.hashCode ^
@@ -3204,6 +3223,13 @@ class ProjectTimelineVisualSettingsView {
           keySmoothnessBasisPoints == other.keySmoothnessBasisPoints &&
           keySpillBasisPoints == other.keySpillBasisPoints &&
           updateChromaKey == other.updateChromaKey &&
+          backgroundRemovalPresent == other.backgroundRemovalPresent &&
+          backgroundRemovalModel == other.backgroundRemovalModel &&
+          backgroundRemovalEdgeShiftBasisPoints ==
+              other.backgroundRemovalEdgeShiftBasisPoints &&
+          backgroundRemovalFeatherBasisPoints ==
+              other.backgroundRemovalFeatherBasisPoints &&
+          updateBackgroundRemoval == other.updateBackgroundRemoval &&
           cornerPinPresent == other.cornerPinPresent &&
           cornerPinTopLeftXBasisPoints == other.cornerPinTopLeftXBasisPoints &&
           cornerPinTopLeftYBasisPoints == other.cornerPinTopLeftYBasisPoints &&

@@ -1,6 +1,6 @@
 # Remote Web Surface
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Scope: how the host serves the same editor to a browser, which projects and host
 tools the page can use, and what it deliberately does not do. The trust question is
@@ -296,6 +296,23 @@ moves it, every `/api/query` and `/api/command` envelope is routed by its
 `project_id`, and the page's tab title is an actionable semantics button. The
 browser opens a second project as a tab, switches between tabs with independent
 revisions and undo history, and restores the tab list after reload.
+
+## 2026-12-19: native 3D scenes, matting and beats are host work
+
+The page speaks to the same host loop for the new creative capabilities:
+`POST /api/3d/scene/preview` returns a PNG rendered by the host's native wgpu
+scene renderer for a scene JSON and time; `POST /api/3d/scene/add` and
+`POST /api/3d/scene/update` validate a scene document and add/update it as live
+`Scene3d` media through the canonical media/timeline command path (revision
+checked); the timeline's `3D` tool opens the scene panel on both surfaces. The
+inspector's background removal fields and the BEATS card dispatch the same
+`or timeline set-clip-visual --background-removal` / `or timeline detect-beats`
+commands used by the CLI and Assistant, and `/api/query`/`/api/command` return
+the resulting clip settings and markers. The host owns model installation
+(`matte models` / `beats models`), inference and beat analysis; the page never
+runs a model in the browser, and a missing model is an actionable refusal from
+the host. Both surfaces share the schema-18 scene store and schema-19 background
+removal fields, and preview/export remain host-rendered.
 
 ## What it deliberately does not do
 

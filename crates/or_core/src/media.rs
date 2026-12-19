@@ -213,6 +213,10 @@ pub enum MediaSourceRef {
     AndroidSafDocumentUri {
         uri: AndroidSafDocumentUri,
     },
+    /// A live 3D scene document saved in the project (no external media file).
+    Scene3d {
+        scene: String,
+    },
 }
 
 impl MediaSourceRef {
@@ -233,17 +237,36 @@ impl MediaSourceRef {
         AndroidSafDocumentUri::parse(uri).map(|uri| Self::AndroidSafDocumentUri { uri })
     }
 
+    pub fn scene3d(scene: String) -> Result<Self, MediaSourceUriError> {
+        if scene.len() > crate::MAX_SCENE3D_BYTES
+            || crate::Scene3dDocument::parse(&scene).is_err()
+        {
+            return Err(MediaSourceUriError::InvalidScene);
+        }
+        Ok(Self::Scene3d { scene })
+    }
+
+    pub fn scene_document(&self) -> Option<&str> {
+        match self {
+            Self::Scene3d { scene } => Some(scene),
+            _ => None,
+        }
+    }
+
     pub fn uri(&self) -> &str {
         match self {
             Self::FileUri { uri } => uri.as_str(),
             Self::AndroidSafDocumentUri { uri } => uri.as_str(),
+            Self::Scene3d { .. } => "or-scene3d://",
         }
     }
 
     pub fn to_file_path(&self) -> Result<std::path::PathBuf, MediaSourceUriError> {
         match self {
             Self::FileUri { uri } => uri.to_file_path(),
-            Self::AndroidSafDocumentUri { .. } => Err(MediaSourceUriError::NotLocalFile),
+            Self::AndroidSafDocumentUri { .. } | Self::Scene3d { .. } => {
+                Err(MediaSourceUriError::NotLocalFile)
+            }
         }
     }
 
@@ -266,7 +289,7 @@ impl MediaSourceRef {
                 // A `file:` URI this platform cannot parse as a path is still a
                 // file this host cannot see, and saying so is the honest answer.
                 .unwrap_or(false),
-            Self::AndroidSafDocumentUri { .. } => true,
+            Self::AndroidSafDocumentUri { .. } | Self::Scene3d { .. } => true,
         }
     }
 }
@@ -277,6 +300,7 @@ pub enum MediaSourceUriError {
     InvalidSafDocumentUri,
     TooLong,
     NotLocalFile,
+    InvalidScene,
 }
 
 /// What to do with one source that cannot be seen, given files to choose from.
@@ -448,7 +472,8 @@ impl fmt::Display for MediaSourceUriError {
             Self::Invalid => "media source must be a valid local file URI",
             Self::InvalidSafDocumentUri => "media source must be a valid Android SAF document URI",
             Self::TooLong => "media source URI exceeds the configured byte limit",
-            Self::NotLocalFile => "Android SAF media sources do not have filesystem paths",
+            Self::NotLocalFile => "This media source is not a local file",
+            Self::InvalidScene => "the 3D scene document is invalid or exceeds its size limit",
         })
     }
 }
@@ -486,6 +511,40 @@ impl MediaItem {
         Ok(Self {
             id,
             source,
+            metadata,
+            asset_id: None,
+        })
+    }
+
+    /// Build a live 3D scene media item from a validated scene document.
+    pub fn scene3d(id: MediaId, scene: String) -> Result<Self, crate::Scene3dError> {
+        let document = crate::Scene3dDocument::parse(&scene)?;
+        let duration = RationalTime::new(document.duration_ms as i64, 1000)
+            .map_err(|_| crate::Scene3dError::InvalidField)?;
+        let rate = RationalRate::new(document.fps, 1)
+            .map_err(|_| crate::Scene3dError::InvalidField)?;
+        let width = NonZeroU32::new(document.width).ok_or(crate::Scene3dError::InvalidField)?;
+        let height = NonZeroU32::new(document.height).ok_or(crate::Scene3dError::InvalidField)?;
+        let metadata = MediaMetadata {
+            format_names: vec!["or-scene3d".to_owned()],
+            duration: Some(duration),
+            file_size_bytes: scene.len() as u64,
+            streams: vec![MediaStreamMetadata::Video(VideoStreamMetadata {
+                index: 0,
+                codec_name: Some("scene3d".to_owned()),
+                width,
+                height,
+                pixel_format: Some("rgba".to_owned()),
+                average_frame_rate: Some(rate),
+                duration: Some(duration),
+            })],
+        };
+        metadata
+            .validate()
+            .map_err(|_| crate::Scene3dError::InvalidField)?;
+        Ok(Self {
+            id,
+            source: MediaSourceRef::Scene3d { scene },
             metadata,
             asset_id: None,
         })
@@ -544,6 +603,11 @@ impl MediaItem {
     /// nobody can look up is a line a person cannot check.
     pub fn validate(&self) -> Result<(), MediaMetadataValidationError> {
         self.metadata.validate()?;
+        if let MediaSourceRef::Scene3d { scene } = &self.source
+            && crate::Scene3dDocument::parse(scene).is_err()
+        {
+            return Err(MediaMetadataValidationError::Invalid);
+        }
         if let Some(asset_id) = self.asset_id.as_deref() {
             if asset_id.is_empty()
                 || asset_id.len() > MAX_MEDIA_ASSET_ID_BYTES

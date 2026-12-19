@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-19
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-19
+
+| Receipt | Read it when | File |
+|---|---|---|
+| Native 3D scenes, model matting and beat detection | you are changing `or.scene3d/1` scene clips, the wgpu 3D renderer/GLB loading, per-clip background-removal matting/models, Beat This!/BananaV detection and markers, or judging the local Cinematic Showcase and its remaining Assistant/UI/temporal limits | `docs/evidence/2026-12-19/creative-workflow-native-3d-matting-beats.md` |
 
 ## 2026-12-18
 

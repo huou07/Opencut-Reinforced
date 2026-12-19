@@ -808,6 +808,24 @@ fn apply_visual_settings(
         };
         visual.chroma_key = (settings.chroma_key_present && !key.removes_nothing()).then_some(key);
     }
+    if settings.update_background_removal {
+        if settings.background_removal_present {
+            let removal = or_core::BackgroundRemoval {
+                model_id: settings.background_removal_model.trim().to_owned(),
+                edge_shift_basis_points: settings.background_removal_edge_shift_basis_points,
+                feather_basis_points: settings.background_removal_feather_basis_points,
+            };
+            if !removal.is_valid() {
+                return Err(ProjectBridgeError {
+                    code: "INVALID_BACKGROUND_REMOVAL".to_owned(),
+                    message: "background removal needs the u2netp or isnet-general model, edge shift within -5000..5000 and feather within 0..10000".to_owned(),
+                });
+            }
+            visual.background_removal = Some(removal);
+        } else {
+            visual.background_removal = None;
+        }
+    }
     if settings.update_corner_pin {
         // An identity pin is the user asking for none, which is what clearing it
         // means. It is stored as absent so the file does not carry eight numbers

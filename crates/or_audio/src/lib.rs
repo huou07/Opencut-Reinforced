@@ -1,3 +1,5 @@
+pub mod beats;
+
 use std::cell::{Cell, UnsafeCell};
 use std::error::Error;
 use std::fmt;

@@ -13,6 +13,11 @@ mod preview;
 /// a tool. The runtime's engine stays private — a caller receives the two traits.
 pub use preview::host_handlers;
 
+/// The host's managed model folder (shared with speech and matting models).
+pub fn model_store_directory() -> Option<std::path::PathBuf> {
+    transcription::model_store_root()
+}
+
 /// The asset catalogue's renderer, reachable without going through Dart.
 ///
 /// `or assets render` and `or assets verify` have to produce the same bytes the

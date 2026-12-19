@@ -4,19 +4,21 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'beats.dart';
 import 'effect_library.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'project_animation.dart';
 import 'project_tracking.dart';
+import 'scene3d.dart';
 import 'timeline.dart';
 import 'views.dart';
 import 'web_surface.dart';
 
-// These functions are ignored because they are not marked as `pub`: `action_error`, `action_operation_error`, `add_media_item`, `all_media_items`, `audio_settings_view`, `cache_artifact_kind`, `cache_unavailable_error`, `caption_time_error`, `clip_in_track`, `command`, `compositions_against`, `compositions_dependencies`, `compositions_fingerprint`, `compositions_refresh_told`, `compositions_refresh`, `copy_project_file`, `dispatch_command_host`, `dispatch_command`, `dispatch_composition_render`, `dispatch_named_command`, `duration_label`, `effect_entries_view`, `effect_from_view`, `effect_kind_code`, `effect_kind_modified`, `effects_from_view`, `ensure_decoders_available`, `ensure_visual_settings_snapshot`, `event_view`, `export_captions_at_revision`, `export_job_view`, `export_profile_for_extension`, `export_profile_for_wire`, `failed`, `find_timeline_clip_state_host`, `find_timeline_clip_state`, `find_visual_clip_host`, `format_automation_curve`, `format_curve`, `forward_events`, `forward_media_artifact_events`, `from_request`, `handle_composition_job_request`, `handle_export_application_request`, `hex_digit`, `host_error`, `invalid_arguments`, `invalid_timeline_id`, `media_artifact_event_view`, `media_display_name`, `media_fits`, `media_ids`, `media_item_host`, `media_item_view`, `media_names`, `media_provenance`, `media_with_audio`, `operation_bridge_error`, `operation_error_code`, `parse_curve_text`, `parse_export_identity`, `parse_session_identity`, `percent_decode`, `prepare_import_source`, `probe_import_source`, `project_session_error`, `project_view`, `query_host`, `query`, `rasterize_if_vector`, `rational_rate_view`, `rational_time_millis`, `rational_time_view`, `read_bounded_caption_file`, `recovery_action_error`, `recovery_conflict_name`, `request_identity`, `revision_conflict_error`, `sequence_names`, `source_dependencies`, `source_is_available`, `stack_from_view`, `start_host`, `start_project_host`, `text_clip_content`, `text_formatting_from_view`, `text_formatting_view`, `time_from_view`, `timeline_arguments_error`, `timeline_clip_page_view`, `timeline_clip_view`, `timeline_command`, `timeline_marker_page_view`, `timeline_marker_query_arguments_error`, `timeline_marker_view`, `timeline_query_arguments_error`, `timeline_snap_view`, `timeline_track_view`, `transcription_failure`, `transcription_job`, `transcription_service_failure`, `transition_easing_code`, `transition_from_view`, `transition_kind_code`, `unexpected_response_error`, `unsupported_audio_settings`, `unsupported_visual_settings`, `vector_cache_root`, `view_from_query`, `visual_settings_view`, `write_caption_file_atomically`
+// These functions are ignored because they are not marked as `pub`: `action_error`, `action_operation_error`, `add_media_item`, `all_media_items`, `audio_settings_view`, `cache_artifact_kind`, `cache_unavailable_error`, `caption_time_error`, `clip_in_track`, `command`, `compositions_against`, `compositions_dependencies`, `compositions_fingerprint`, `compositions_refresh_told`, `compositions_refresh`, `copy_project_file`, `dispatch_command_host`, `dispatch_command`, `dispatch_composition_render`, `dispatch_named_command`, `duration_label`, `effect_entries_view`, `effect_from_view`, `effect_kind_code`, `effect_kind_modified`, `effects_from_view`, `ensure_decoders_available`, `ensure_visual_settings_snapshot`, `event_view`, `export_captions_at_revision`, `export_job_view`, `export_profile_for_extension`, `export_profile_for_wire`, `failed`, `find_timeline_clip_state_host`, `find_timeline_clip_state`, `find_visual_clip_host`, `format_automation_curve`, `format_curve`, `forward_events`, `forward_media_artifact_events`, `from_request`, `handle_composition_job_request`, `handle_export_application_request`, `hex_digit`, `host_error`, `invalid_arguments`, `invalid_timeline_id`, `media_artifact_event_view`, `media_display_name`, `media_fits`, `media_ids`, `media_item_host`, `media_item_view`, `media_names`, `media_provenance`, `media_with_audio`, `operation_bridge_error`, `operation_error_code`, `parse_curve_text`, `parse_export_identity`, `parse_session_identity`, `percent_decode`, `prepare_import_source`, `probe_import_source`, `project_key`, `project_session_error`, `project_view`, `query_host`, `query`, `rasterize_if_vector`, `rational_rate_view`, `rational_time_millis`, `rational_time_view`, `read_bounded_caption_file`, `recovery_action_error`, `recovery_conflict_name`, `register_open_project`, `request_identity`, `revision_conflict_error`, `sequence_names`, `shared_project_handle`, `source_dependencies`, `source_is_available`, `stack_from_view`, `start_host`, `start_project_host`, `text_clip_content`, `text_formatting_from_view`, `text_formatting_view`, `time_from_view`, `timeline_arguments_error`, `timeline_clip_page_view`, `timeline_clip_view`, `timeline_command`, `timeline_marker_page_view`, `timeline_marker_query_arguments_error`, `timeline_marker_view`, `timeline_query_arguments_error`, `timeline_snap_view`, `timeline_track_view`, `transcription_failure`, `transcription_job`, `transcription_service_failure`, `transition_easing_code`, `transition_from_view`, `transition_kind_code`, `unexpected_response_error`, `unregister_open_project`, `unregister_shared_project`, `unsupported_audio_settings`, `unsupported_visual_settings`, `vector_cache_root`, `view_from_query`, `visual_settings_view`, `write_caption_file_atomically`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BridgeTranscriptionHandler`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `drop`, `handle_transcription_request`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `drop`, `handle_transcription_request`
 
 Future<ProjectHostHandle> createProject({
   required String path,
@@ -51,6 +53,14 @@ Future<ExportCapabilityView> exportCapabilities() =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>>
 abstract class ProjectHostHandle implements RustOpaqueInterface {
+  /// Add a live 3D scene media item to the open project.
+  Future<Scene3dMediaResult> addScene3DMedia({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sceneJson,
+  });
+
   /// Adds a marker to the SEQUENCE a drill-in is showing.
   ///
   /// The panel hides **Add marker at playhead** inside a sequence, and its own comment says
@@ -253,6 +263,19 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// distinguishes "the receipt could not be read" from "this project agrees with
   /// it", which are different sentences to show.
   Future<DeliveryReceiptView?> deliveryReceipt({required String destination});
+
+  Future<ProjectBeatDetectionResult> detectBeatsForMedia({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String mediaId,
+    required String detector,
+    required double sensitivity,
+    required double minConfidence,
+    required bool addMarkers,
+    required PlatformInt64 offsetNumerator,
+    required int offsetDenominator,
+  });
 
   Future<ProjectActionResult> duckTimelineClip({
     required String projectId,
@@ -679,6 +702,14 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// Forgets every track's held level, so a meter a person already acted on
   /// stops reporting the moment they fixed.
   Future<ProjectPreviewStateView> previewResetMeters();
+
+  /// Render a real native preview frame for this project's scene folder.
+  Future<Uint8List> previewScene3D({
+    required String sceneJson,
+    required BigInt timeMs,
+    required int width,
+    required int height,
+  });
 
   Future<ProjectPreviewStateView> previewSeek({
     required RationalTimeView position,
@@ -1324,6 +1355,15 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
+  });
+
+  /// Replace the live scene document behind an existing scene media item.
+  Future<ProjectActionResult> updateScene3DMedia({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String mediaId,
+    required String sceneJson,
   });
 
   /// Rewrites the WORDS of a text clip INSIDE a held sequence.

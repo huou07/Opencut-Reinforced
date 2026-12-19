@@ -2562,6 +2562,30 @@ mod desktop {
                 // twice and, for an RGB source, lose chroma precision on the way.
                 let wants_planes = layer_wants_planes(output, clip);
                 let nv12_size = fixed_size.filter(|_| wants_planes && clip_covers_output(clip));
+                if let MediaSourceRef::Scene3d { scene } = &clip.source {
+                    let scene_dims = or_core::Scene3dDocument::parse(scene)
+                        .map(|document| (document.width, document.height))
+                        .unwrap_or((1920, 1080));
+                    let (scene_w, scene_h) = clip.source_dimensions.unwrap_or(scene_dims);
+                    let (frame_w, frame_h) = fixed_size.unwrap_or((scene_w, scene_h));
+                    let seconds = source_time.numerator() as f64
+                        / f64::from(source_time.denominator().max(1));
+                    let base_dir = scene3d_base_dir(program.key.project_id);
+                    let pixels = renderer()?
+                        .render_scene3d(scene, seconds, frame_w, frame_h, base_dir.as_deref())
+                        .map_err(|error| {
+                            PreviewError::new("SCENE3D_RENDER_FAILED", error.to_string())
+                        })?;
+                    frames.push((
+                        DecodedVideoFrame::Drawn(DrawnFrame {
+                            width: frame_w,
+                            height: frame_h,
+                            pixels,
+                        }),
+                        clip,
+                    ));
+                    continue;
+                }
                 let decoded = if let Some(size) = nv12_size {
                     self.decode_video_frame_nv12(
                         program.key,
@@ -2651,11 +2675,30 @@ mod desktop {
                     // grade would be a layer that cannot be styled.
                     DecodedVideoFrame::Rgba(_) | DecodedVideoFrame::Drawn(_) => {
                         let (frame_width, frame_height) = frame.size();
-                        let frame_pixels = frame
+                        let original_pixels = frame
                             .rgba_pixels()
                             .expect("a packed or drawn frame carries RGBA");
-                        if !rgba_frame_needs_processing(clip, &transitions) {
+                        let matte_pixels = if let Some(removal) = &clip.background_removal {
+                            let offset =
+                                time.checked_sub(clip.timeline_start).map_err(|error| {
+                                    PreviewError::new("INVALID_TIMELINE_TIME", error.to_string())
+                                })?;
+                            let source_time = clip_source_time(clip, offset)?;
+                            Some(matte_cutout(
+                                clip,
+                                removal,
+                                original_pixels,
+                                frame_width,
+                                frame_height,
+                                source_time,
+                            )?)
+                        } else {
                             None
+                        };
+                        let frame_pixels: &[u8] =
+                            matte_pixels.as_deref().unwrap_or(original_pixels);
+                        if !rgba_frame_needs_processing(clip, &transitions) {
+                            matte_pixels
                         } else {
                             // A decoded frame is not necessarily the render canvas:
                             // a source larger than the canvas stays at its own size
@@ -3560,7 +3603,7 @@ mod desktop {
         // which it must, so a sequence of compounds is measurable — the size test stopped
         // excluding it, and the accident became a defect. A predicate that is right for the
         // wrong reason fails the day the reason goes away.
-        if clip.nested.is_some() {
+        if clip.nested.is_some() || matches!(clip.source, MediaSourceRef::Scene3d { .. }) {
             return None;
         }
         if clip.source_dimensions != Some(output_size) {
@@ -3656,6 +3699,96 @@ mod desktop {
     /// existed first. A curve added without this predicate silently exported the
     /// ungraded frame while the panel showed the curve: measured as a flat `0x28`
     /// frame sitting unchanged under a curve that maps 40 to 67.
+    fn matte_cutout(
+        clip: &VideoClip,
+        removal: &or_core::BackgroundRemoval,
+        pixels: &[u8],
+        width: u32,
+        height: u32,
+        source_time: RationalTime,
+    ) -> Result<Vec<u8>, PreviewError> {
+        use std::sync::{Mutex, OnceLock};
+        static CACHE: OnceLock<Mutex<std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>>> =
+            OnceLock::new();
+        static VERIFIED: OnceLock<Mutex<std::collections::HashSet<std::path::PathBuf>>> =
+            OnceLock::new();
+        let manifest = or_ai::matting_model(&removal.model_id).ok_or_else(|| {
+            PreviewError::new(
+                "MATTING_MODEL_UNKNOWN",
+                format!("unknown matting model {}", removal.model_id),
+            )
+        })?;
+        let root = crate::transcription::model_store_root().ok_or_else(|| {
+            PreviewError::new(
+                "MATTING_MODEL_MISSING",
+                "the host has no model folder to hold the matting model",
+            )
+        })?;
+        let model_path = or_ai::model_artifact_path(&root, &manifest).ok_or_else(|| {
+            PreviewError::new(
+                "MATTING_MODEL_MISSING",
+                format!(
+                    "download and install the {} matting model in this host's model store before using background removal",
+                    removal.model_id
+                ),
+            )
+        })?;
+        let verified = VERIFIED
+            .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+            .lock()
+            .ok()
+            .is_some_and(|set| set.contains(&model_path));
+        if !verified {
+            or_ai::verify_installed_model(&root, &manifest)
+                .map_err(|error| PreviewError::new("MATTING_MODEL_INVALID", error.to_string()))?;
+            if let Ok(mut set) = VERIFIED
+                .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+                .lock()
+            {
+                set.insert(model_path.clone());
+            }
+        }
+        let seconds = source_time.numerator() as f64 / f64::from(source_time.denominator().max(1));
+        let key = format!(
+            "{}|{}|{}x{}|{}|{}|{}",
+            clip.source.uri(),
+            (seconds * 1000.0).round() as i64,
+            width,
+            height,
+            removal.model_id,
+            removal.edge_shift_basis_points,
+            removal.feather_basis_points,
+        );
+        let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+        if let Some(hit) = cache.lock().ok().and_then(|map| map.get(&key).cloned()) {
+            return Ok((*hit).clone());
+        }
+        let cutout = or_media::matting::apply_background_removal(
+            &model_path,
+            &removal.model_id,
+            pixels,
+            width,
+            height,
+            or_media::matting::MatteSettings {
+                edge_shift_basis_points: removal.edge_shift_basis_points,
+                feather_basis_points: removal.feather_basis_points,
+            },
+        )
+        .map_err(|error| match error {
+            or_media::matting::MatteError::ModelUnavailable(detail) => {
+                PreviewError::new("MATTING_MODEL_MISSING", detail)
+            }
+            other => PreviewError::new("MATTING_INFERENCE_FAILED", other.to_string()),
+        })?;
+        if let Ok(mut map) = cache.lock() {
+            if map.len() >= 256 {
+                map.clear();
+            }
+            map.insert(key, std::sync::Arc::new(cutout.clone()));
+        }
+        Ok(cutout)
+    }
+
     fn rgba_frame_needs_processing(clip: &VideoClip, transitions: &[VisualTransition]) -> bool {
         !clip.effects.is_empty()
             // A track grade is a per-layer decision too. Ninth time this shortcut
@@ -3673,6 +3806,7 @@ mod desktop {
                 .as_ref()
                 .is_some_and(|wheels| !wheels.is_neutral())
             || clip.shader.is_some()
+            || clip.background_removal.is_some()
     }
 
     /// How many of a clip's track effects are switched on.
@@ -3720,7 +3854,8 @@ mod desktop {
     fn clip_covers_output(clip: &VideoClip) -> bool {
         // The same rule as `direct_video_clip_at`, for the NV12 fallback: a compound clip
         // has no source to hand a decoder, so it can never take a decode shortcut.
-        clip.nested.is_none()
+        !matches!(clip.source, MediaSourceRef::Scene3d { .. })
+            && clip.nested.is_none()
             && clip.transform == Transform::IDENTITY
             && clip.crop == Crop::NONE
             && clip.opacity == Opacity::OPAQUE
@@ -3741,6 +3876,7 @@ mod desktop {
             && clip.mask.is_none_or(|mask| mask.is_identity())
             // A chroma key removes pixels by colour, which a copy cannot do.
             && clip.chroma_key.is_none_or(|key| key.removes_nothing())
+            && clip.background_removal.is_none()
             // A pinned layer is not a rectangle, and the direct path hands back
             // the source frame as it was decoded. The identity pin is spelled
             // out as a value rather than left to `is_some`, because a pin the
@@ -4405,6 +4541,8 @@ mod desktop {
         mask: Option<Mask>,
         /// A colour in this layer that becomes transparent.
         chroma_key: Option<ChromaKey>,
+        /// Model-assisted alpha matting for this layer.
+        background_removal: Option<or_core::BackgroundRemoval>,
         /// Where this layer's four corners go, or `None` for the frame as shot.
         corner_pin: Option<CornerPin>,
         /// Tone curves shaped for this layer, applied after the effect stack and
@@ -5249,6 +5387,7 @@ mod desktop {
             project_instance_id: session.project_instance_id(),
             revision: session.project_revision(),
         };
+        remember_scene3d_base_dir(key.project_id, project_path);
         let libraries = VisualLibraries {
             luts: load_lut_tables(project_path),
             shaders: HashMap::new(),
@@ -6006,6 +6145,7 @@ mod desktop {
                     blend: settings.blend,
                     mask: settings.mask,
                     chroma_key: settings.chroma_key,
+                    background_removal: settings.background_removal.clone(),
                     corner_pin: settings.corner_pin,
                     curves: settings.curves,
                     wheels: settings.wheels,
@@ -6200,6 +6340,7 @@ mod desktop {
                         blend: settings.blend,
                         mask: settings.mask,
                         chroma_key: settings.chroma_key,
+                        background_removal: settings.background_removal.clone(),
                         corner_pin: settings.corner_pin,
                         curves: settings.curves,
                         wheels: settings.wheels,
@@ -6270,6 +6411,32 @@ mod desktop {
         renderer()
             .map(|device| device.adapter_info().clone())
             .map_err(|error| error.to_string())
+    }
+
+    fn scene3d_base_dirs()
+    -> &'static std::sync::Mutex<HashMap<or_core::ProjectId, std::path::PathBuf>> {
+        static DIRS: std::sync::OnceLock<
+            std::sync::Mutex<HashMap<or_core::ProjectId, std::path::PathBuf>>,
+        > = std::sync::OnceLock::new();
+        DIRS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+    }
+
+    fn scene3d_base_dir(project_id: or_core::ProjectId) -> Option<std::path::PathBuf> {
+        scene3d_base_dirs()
+            .lock()
+            .ok()
+            .and_then(|dirs| dirs.get(&project_id).cloned())
+    }
+
+    fn remember_scene3d_base_dir(
+        project_id: or_core::ProjectId,
+        project_path: Option<&std::path::Path>,
+    ) {
+        let Some(path) = project_path else { return };
+        let Some(parent) = path.parent() else { return };
+        if let Ok(mut dirs) = scene3d_base_dirs().lock() {
+            dirs.insert(project_id, parent.to_path_buf());
+        }
     }
 
     fn renderer() -> Result<&'static RenderDevice, PreviewError> {

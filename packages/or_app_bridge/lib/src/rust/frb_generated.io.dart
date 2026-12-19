@@ -5,6 +5,7 @@
 
 import 'api.dart';
 import 'api/asset_library.dart';
+import 'api/beats.dart';
 import 'api/effect_library.dart';
 import 'api/external_tools.dart';
 import 'api/motion.dart';
@@ -13,6 +14,7 @@ import 'api/performance.dart';
 import 'api/project.dart';
 import 'api/project_animation.dart';
 import 'api/project_tracking.dart';
+import 'api/scene3d.dart';
 import 'api/timeline.dart';
 import 'api/user_asset.dart';
 import 'api/views.dart';
@@ -104,6 +106,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  CatalogueMatchView dco_decode_box_autoadd_catalogue_match_view(dynamic raw);
 
   @protected
   DeliveryReceiptView dco_decode_box_autoadd_delivery_receipt_view(dynamic raw);
@@ -214,6 +219,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CaptionFileFormatView dco_decode_caption_file_format_view(dynamic raw);
+
+  @protected
+  CatalogueMatchView dco_decode_catalogue_match_view(dynamic raw);
 
   @protected
   CompanionRunView dco_decode_companion_run_view(dynamic raw);
@@ -542,6 +550,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
+  CatalogueMatchView? dco_decode_opt_box_autoadd_catalogue_match_view(
+    dynamic raw,
+  );
+
+  @protected
   DeliveryReceiptView? dco_decode_opt_box_autoadd_delivery_receipt_view(
     dynamic raw,
   );
@@ -655,6 +668,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectAudioBusView dco_decode_project_audio_bus_view(dynamic raw);
+
+  @protected
+  ProjectBeatDetectionResult dco_decode_project_beat_detection_result(
+    dynamic raw,
+  );
 
   @protected
   ProjectBridgeError dco_decode_project_bridge_error(dynamic raw);
@@ -870,6 +888,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RememberedTab dco_decode_remembered_tab(dynamic raw);
 
   @protected
+  Scene3dMediaResult dco_decode_scene_3_d_media_result(dynamic raw);
+
+  @protected
   SequenceCanvasView dco_decode_sequence_canvas_view(dynamic raw);
 
   @protected
@@ -1035,6 +1056,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CatalogueMatchView sse_decode_box_autoadd_catalogue_match_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DeliveryReceiptView sse_decode_box_autoadd_delivery_receipt_view(
     SseDeserializer deserializer,
   );
@@ -1173,6 +1199,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CaptionFileFormatView sse_decode_caption_file_format_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CatalogueMatchView sse_decode_catalogue_match_view(
     SseDeserializer deserializer,
   );
 
@@ -1591,6 +1622,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CatalogueMatchView? sse_decode_opt_box_autoadd_catalogue_match_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DeliveryReceiptView? sse_decode_opt_box_autoadd_delivery_receipt_view(
     SseDeserializer deserializer,
   );
@@ -1734,6 +1770,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectAudioBusView sse_decode_project_audio_bus_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectBeatDetectionResult sse_decode_project_beat_detection_result(
     SseDeserializer deserializer,
   );
 
@@ -2011,6 +2052,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RememberedTab sse_decode_remembered_tab(SseDeserializer deserializer);
 
   @protected
+  Scene3dMediaResult sse_decode_scene_3_d_media_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SequenceCanvasView sse_decode_sequence_canvas_view(
     SseDeserializer deserializer,
   );
@@ -2218,6 +2264,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_catalogue_match_view(
+    CatalogueMatchView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_delivery_receipt_view(
     DeliveryReceiptView self,
     SseSerializer serializer,
@@ -2376,6 +2428,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_caption_file_format_view(
     CaptionFileFormatView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_catalogue_match_view(
+    CatalogueMatchView self,
     SseSerializer serializer,
   );
 
@@ -2911,6 +2969,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_catalogue_match_view(
+    CatalogueMatchView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_delivery_receipt_view(
     DeliveryReceiptView? self,
     SseSerializer serializer,
@@ -3078,6 +3142,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_audio_bus_view(
     ProjectAudioBusView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_beat_detection_result(
+    ProjectBeatDetectionResult self,
     SseSerializer serializer,
   );
 
@@ -3422,6 +3492,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_remembered_tab(RememberedTab self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_scene_3_d_media_result(
+    Scene3dMediaResult self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_sequence_canvas_view(

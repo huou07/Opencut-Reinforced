@@ -2783,7 +2783,7 @@ impl ProjectHostHandle {
     ///
     /// An import asks "is this reference already in the library" for each clip, and
     /// the answer must be about the whole library rather than about one page.
-    fn all_media_items(&self) -> Result<Vec<or_core::MediaItem>, ProjectBridgeError> {
+    pub(crate) fn all_media_items(&self) -> Result<Vec<or_core::MediaItem>, ProjectBridgeError> {
         let mut items = Vec::new();
         let mut offset = 0usize;
         loop {
@@ -2843,7 +2843,7 @@ impl ProjectHostHandle {
     }
 
     /// Runs one catalogued command at the revision the host reports now.
-    fn dispatch_named_command(
+    pub(crate) fn dispatch_named_command(
         &self,
         command_id: &str,
         arguments: serde_json::Value,
@@ -3007,6 +3007,9 @@ fn ensure_decoders_available(item: &MediaItem) -> Result<(), or_core::MediaImpor
     let Some(codec) = first_video_codec else {
         return Ok(());
     };
+    if codec == "scene3d" {
+        return Ok(());
+    }
     // Carrying a decoder is not the same as being able to decode: the pinned
     // AV1 decoder routes through VideoToolbox and fails on a Mac without AV1
     // hardware support. Prove it once here instead of admitting a clip that
@@ -3960,6 +3963,20 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             .chroma_key
             .map_or(5_000, |key| key.spill_basis_points),
         update_chroma_key: false,
+        background_removal_present: settings.background_removal.is_some(),
+        background_removal_model: settings
+            .background_removal
+            .as_ref()
+            .map_or_else(String::new, |removal| removal.model_id.clone()),
+        background_removal_edge_shift_basis_points: settings
+            .background_removal
+            .as_ref()
+            .map_or(0, |removal| removal.edge_shift_basis_points),
+        background_removal_feather_basis_points: settings
+            .background_removal
+            .as_ref()
+            .map_or(0, |removal| removal.feather_basis_points),
+        update_background_removal: false,
         corner_pin_present: settings.corner_pin.is_some(),
         corner_pin_top_left_x_basis_points: pin.map_or(0, |pin| pin.top_left.x_basis_points),
         corner_pin_top_left_y_basis_points: pin.map_or(0, |pin| pin.top_left.y_basis_points),

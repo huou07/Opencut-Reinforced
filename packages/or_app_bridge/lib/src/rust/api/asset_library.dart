@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `entry_view`, `parse_kind`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// Every entry matching [query], in catalogue order.
 ///
@@ -49,6 +49,13 @@ Future<String?> catalogueEntryForDigest({
   sha256: sha256,
   bytes: bytes,
 );
+
+/// Answers which catalogue entry a file's bytes are, using the host's own file
+/// access and the catalogue's recorded length and digest. `None` when the file
+/// cannot be read, no entry records its length, or its bytes are no catalogue
+/// asset.
+Future<CatalogueMatchView?> catalogueMatchForFile({required String path}) =>
+    RustLib.instance.api.crateApiAssetLibraryCatalogueMatchForFile(path: path);
 
 /// The licence question a shipping decision asks, in one sentence.
 ///
@@ -253,4 +260,28 @@ class AssetQuery {
           text == other.text &&
           kind == other.kind &&
           commercialOnly == other.commercialOnly;
+}
+
+/// A catalogue entry whose recorded bytes a file on this machine actually is.
+///
+/// This mirrors the desktop's `catalogueEntryForFile`: only a file whose length
+/// matches an entry with a recorded digest is read, and the digest then names
+/// the entry. A Web relink can therefore state the same credit the desktop
+/// would, without the browser needing a core or filesystem of its own.
+class CatalogueMatchView {
+  final String id;
+  final String label;
+
+  const CatalogueMatchView({required this.id, required this.label});
+
+  @override
+  int get hashCode => id.hashCode ^ label.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CatalogueMatchView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          label == other.label;
 }

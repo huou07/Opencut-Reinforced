@@ -1081,6 +1081,27 @@ impl ChromaKey {
     }
 }
 
+/// Model-assisted background removal. The model proposes a trimap; edge pixels
+/// are solved with alpha matting from the picture rather than a colour key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundRemoval {
+    /// Installed matting model identity ("u2netp" or "isnet-general").
+    pub model_id: String,
+    #[serde(default)]
+    pub edge_shift_basis_points: i16,
+    #[serde(default)]
+    pub feather_basis_points: u16,
+}
+
+impl BackgroundRemoval {
+    pub fn is_valid(&self) -> bool {
+        matches!(self.model_id.as_str(), "u2netp" | "isnet-general")
+            && (-5_000..=5_000).contains(&self.edge_shift_basis_points)
+            && self.feather_basis_points <= 10_000
+    }
+}
+
 /// The shape a mask cuts out of its layer.
 ///
 /// A closed set, like the effects and the transitions: a mask is a value the
@@ -3081,6 +3102,9 @@ pub struct VisualSettings {
     /// when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chroma_key: Option<ChromaKey>,
+    /// Model-assisted alpha matting for this layer. Omitted when unused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_removal: Option<BackgroundRemoval>,
     /// Where the picture's four corners go, so a flat source can sit on a
     /// surface that is not parallel to the camera. Omitted from the file when
     /// the pin is the identity, so a project that never pinned anything
@@ -3250,6 +3274,10 @@ impl VisualSettings {
             && self.audio.is_valid_for_duration(duration)
             && self.mask.is_none_or(|mask| mask.is_valid())
             && self.chroma_key.is_none_or(|key| key.is_valid())
+            && self
+                .background_removal
+                .as_ref()
+                .is_none_or(BackgroundRemoval::is_valid)
             // A pin whose corners do not make a quad has no transform to solve,
             // so a file that stores one is refused when it is loaded rather than
             // when the compositor reaches frame 400 and cannot draw it.
@@ -3268,6 +3296,7 @@ impl Default for VisualSettings {
             blend: BlendMode::Normal,
             mask: None,
             chroma_key: None,
+            background_removal: None,
             corner_pin: None,
             curves: None,
             wheels: None,

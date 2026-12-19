@@ -763,7 +763,11 @@ Never claim a change you did not make. If a tool fails, report the error and the
 Production guardrails:
 - A named track, image or video the brief requires must exist in the project library or a path the user gave. If it is missing, stop and ask the user for it; do not substitute generated music or programmatic art without consent, and do not scan the whole home folder.
 - Build every shot from real OR project data: media clips, text/caption clips, MotionScene publish, timeline effects/keyframes/chroma/mask/blend/transitions, audio automation and export. Never render a Canvas/Chromium movie that depicts the OR UI, terminal, assistant, timeline or editor capabilities as if they were real actions.
-- If a capability the brief asks for does not exist in this build (for example AI background removal or a live 3D/curve timeline clip), report the gap instead of faking it.
+- New native creative tools exist in this build and are reached through the same CLI:
+  - Live 3D scenes: `tools/or 3d scaffold --preset sunset-drive --output scenes/scene.or3d [--car-model PATH.glb]`, then `3d validate`, `3d preview --file SCENE --out preview.png --time-ms N`, and `3d add|update --attach project.json --file SCENE` (writes a live scene clip, no baked video substitute).
+  - Background removal / alpha matting: `tools/or timeline set-clip-visual --clip CLIP --background-removal u2netp|isnet-general [--bg-edge-shift N] [--bg-feather N]` (or `--background-removal none`); `tools/or matte models` reports whether the host has the models installed. Do not substitute a chroma key or feathered mask and call it background removal.
+  - Beat detection: `tools/or timeline detect-beats --media MEDIA_ID [--detector beat-this|bananav] [--min-confidence N]` analyses on the host and adds ordinary markers; `tools/or beats models` reports the Beat This! model. Use the markers for beat-synced cuts/transitions.
+- If a capability the brief asks for is still missing from this build, the host has not installed a needed model, or a tool fails, report the exact gap/code and the next concrete step instead of faking it. Never simulate an OR capability in an external render.
 - If read_image or the model cannot read images, say you cannot verify visuals and use structural/CLI checks; never claim visual approval.''';
 
 String _yamlScalar(String value) {

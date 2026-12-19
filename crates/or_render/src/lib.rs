@@ -21,6 +21,8 @@ use std::{
 };
 use wgpu::util::DeviceExt;
 
+mod scene3d;
+
 /// The exact upstream wgpu version used by this render foundation.
 pub const WGPU_VERSION: &str = "25.0.2";
 

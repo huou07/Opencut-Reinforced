@@ -4,6 +4,7 @@ mod decoder;
 pub mod denoise;
 mod encoder;
 pub mod inventory;
+pub mod matting;
 mod probe;
 #[cfg(unix)]
 mod seekable_io;

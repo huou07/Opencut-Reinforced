@@ -68,6 +68,7 @@ mod tests {
 }
 
 pub mod asset_library;
+pub mod beats;
 pub mod effect_library;
 pub mod external_tools;
 mod media_artifact_config;
@@ -82,6 +83,7 @@ mod project_media;
 pub mod project_preview;
 pub mod project_tracking;
 mod project_transcription;
+pub mod scene3d;
 pub mod timeline;
 pub mod user_asset;
 pub mod views;
@@ -94,5 +96,6 @@ pub use effect_library::*;
 pub use motion::*;
 pub use motion_library::*;
 pub use project::*;
+pub use scene3d::*;
 pub use workspace::*;
 pub use workspace_session::*;

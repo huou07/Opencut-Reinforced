@@ -53,6 +53,7 @@ ALLOWED = {
     "WTFPL",
     "0BSD",
     "Unicode-3.0",
+    "CDLA-Permissive-2.0",
 }
 
 #: A `license-file` is identified by what is written in it, not by its name.

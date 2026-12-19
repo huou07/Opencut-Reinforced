@@ -1,6 +1,6 @@
 # Feature — Assistant Panel
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-19
 
 Scope: the in-editor AI panel, its connection to a local DeepSeek Harness over
 ACP, the `or` CLI surface and MCP fallback that edit the open project, and the
@@ -136,6 +136,18 @@ verb that needs one of those fails without it.
 Times accept exact `NUM/DEN` seconds or decimal seconds. Neither surface can
 write project files directly, read arbitrary paths through IPC, or run shell
 commands through the IPC boundary.
+
+## 3D scenes, matting and beats from chat (2026-12-19)
+
+The Assistant reaches the same host capabilities as the app: `or 3d` scaffolds,
+validates, previews and adds/updates live `or.scene3d/1` media and clips; model
+`or 3d`/timeline edits stay ordinary project state; `or timeline set-clip-visual
+--background-removal u2netp|isnet-general` applies genuine alpha matting (not a
+chroma key) with host-installed verified models, and `or timeline detect-beats`
+runs Beat This! (or the BananaV comparison) on real audio and writes timeline
+markers. Workspace guides describe these verbs and the quality bar; CLI and
+bridge remain one validated command path, so an Assistant edit is previewable,
+editable and exportable in both desktop and served web UI.
 
 ## MotionScene from chat
 
@@ -295,8 +307,10 @@ them. Android has no assistant: the desktop process boundary is explicit.
   stops and asks for the acknowledgement rather than re-cloning, and a
   re-enrolment records the new voice id and clip without writing consent itself.
   The offline `tools/voiceover.mjs` path still uses the system voice.
-- The music bed has no tempo/beat sync to the edit and no per-scene ducking; the
-  user adjusts clip gain by hand.
+- Beat markers can now be detected on the host and added through
+  `timeline detect-beats` (Beat This! default, BananaV comparison), but automatic
+  beat-synced trims/transitions and per-scene ducking are still manual; the user
+  adjusts clip gain and transitions by hand.
 - `--apply` reports a placed track and caption count but has no per-step undo
   group; review before saving.
 

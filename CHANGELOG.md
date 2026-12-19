@@ -7,6 +7,32 @@ packages (`dev-<sha>`) are debug builds produced from `main`, expire after a
 short window, and are not production installers. Nothing below is a stability
 or compatibility promise.
 
+## 2026-12-19 — Native 3D scenes, alpha matting and beat markers
+
+### Added
+
+- **Live 3D scene clips.** `or.scene3d/1` scene documents are project media
+  sources (schema 18) rendered natively by OR's wgpu renderer: PBR shading,
+  sunset sky/fog, shadow map, camera/object keyframes, road/scenery presets and
+  relative glTF/GLB models. `or 3d scaffold|validate|preview|add|update`, the 3D
+  panel, and desktop/web hosts share the same source; timeline clips re-render
+  live when the scene changes.
+- **Model-assisted background removal.** A per-clip `background_removal` setting
+  (schema 19) runs verified host models (`u2netp`, `isnet-general`) through the
+  shared ONNX Runtime and an edge-aware alpha-matte pass with colour
+  decontamination and frame cache. Existing chroma key stays separate; preview
+  and export share the same matte path.
+- **Beat detection and markers.** `or_audio::beats` adds Beat This! small0 (MIT,
+  model store installed) as the default detector and an attributed BananaV
+  low-flux comparison; `or timeline detect-beats` adds editable markers via CLI,
+  desktop and web.
+
+### Fixed
+
+- Text/caption background boxes now use the shaped line box for their vertical
+  extent, so the backing box wraps the glyphs instead of starting under the
+  baseline (regression test added).
+
 ## 2026-12-18 — Assistant workspace refresh and video-workflow fixes
 
 ### Fixed

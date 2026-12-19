@@ -763,6 +763,15 @@ class RustProjectGateway
                 spillBasisPoints: settings.keySpillBasisPoints,
               )
             : null,
+        backgroundRemoval: settings.backgroundRemovalPresent
+            ? ProjectTimelineBackgroundRemoval(
+                modelId: settings.backgroundRemovalModel,
+                edgeShiftBasisPoints:
+                    settings.backgroundRemovalEdgeShiftBasisPoints,
+                featherBasisPoints:
+                    settings.backgroundRemovalFeatherBasisPoints,
+              )
+            : null,
         curveMaster: settings.curveMaster,
         curveRed: settings.curveRed,
         curveGreen: settings.curveGreen,
@@ -917,6 +926,13 @@ class RustProjectGateway
             settings.chromaKey?.smoothnessBasisPoints ?? 1000,
         keySpillBasisPoints: settings.chromaKey?.spillBasisPoints ?? 5000,
         updateChromaKey: settings.updateChromaKey,
+        backgroundRemovalPresent: settings.backgroundRemoval != null,
+        backgroundRemovalModel: settings.backgroundRemoval?.modelId ?? '',
+        backgroundRemovalEdgeShiftBasisPoints:
+            settings.backgroundRemoval?.edgeShiftBasisPoints ?? 0,
+        backgroundRemovalFeatherBasisPoints:
+            settings.backgroundRemoval?.featherBasisPoints ?? 0,
+        updateBackgroundRemoval: settings.updateBackgroundRemoval,
         curveMaster: settings.curveMaster,
         curveRed: settings.curveRed,
         curveGreen: settings.curveGreen,
@@ -2702,6 +2718,32 @@ class RustProjectGateway
   );
 
   @override
+  Future<ProjectActionResult> detectMediaBeats(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required ProjectRationalTime timelineOffset,
+    String detector = 'beat-this',
+    double sensitivity = 50,
+    double minConfidence = 0.5,
+    bool addMarkers = true,
+  }) async {
+    final detected = await _host(session).detectBeatsForMedia(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      mediaId: mediaId,
+      detector: detector,
+      sensitivity: sensitivity,
+      minConfidence: minConfidence,
+      addMarkers: addMarkers,
+      offsetNumerator: timelineOffset.numerator.toInt(),
+      offsetDenominator: timelineOffset.denominator,
+    );
+    return _action(detected.result);
+  }
+
+  @override
   Future<ProjectActionResult> moveSequenceMarker(
     ProjectSessionHandle session,
     ProjectReadModel current, {
@@ -2887,6 +2929,60 @@ class RustProjectGateway
       projectInstanceId: current.projectInstanceId,
       expectedRevision: current.revision,
       path: source,
+    ),
+  );
+
+  @override
+  Future<Uint8List> previewScene3d(
+    ProjectSessionHandle session,
+    String sceneJson, {
+    required int timeMs,
+    int width = 640,
+    int height = 360,
+  }) => _converted(
+    () => _host(session).previewScene3D(
+      sceneJson: sceneJson,
+      timeMs: BigInt.from(timeMs),
+      width: width,
+      height: height,
+    ),
+  );
+
+  @override
+  Future<ProjectScene3dAddResult> addScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String sceneJson,
+  ) async {
+    final answer = await _converted(
+      () => _host(session).addScene3DMedia(
+        projectId: current.projectId,
+        projectInstanceId: current.projectInstanceId,
+        expectedRevision: current.revision,
+        sceneJson: sceneJson,
+      ),
+    );
+    return ProjectScene3dAddResult(
+      result: _action(answer.result),
+      mediaId: answer.mediaId,
+    );
+  }
+
+  @override
+  Future<ProjectActionResult> updateScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String sceneJson,
+  ) async => _action(
+    await _converted(
+      () => _host(session).updateScene3DMedia(
+        projectId: current.projectId,
+        projectInstanceId: current.projectInstanceId,
+        expectedRevision: current.revision,
+        mediaId: mediaId,
+        sceneJson: sceneJson,
+      ),
     ),
   );
 

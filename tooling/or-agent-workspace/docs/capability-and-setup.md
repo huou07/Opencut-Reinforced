@@ -1,10 +1,12 @@
 # Capability and setup
 
-If a requested capability is not in this build — for example AI background
-removal/matting, a live typed 3D or curve timeline clip, or flip/mirror — say so
-plainly and leave it out. Never simulate an OR feature in a separately rendered
-Canvas/Chromium film; the output must come from real OR project data, timeline
-clips, effects and export.
+This build carries live typed 3D scene clips, model-assisted background
+removal/alpha matting (U2-Netp and IS-Net general-use) and Beat This! beat
+detection. If a requested capability is genuinely not in this build or needs a
+model the host has not installed, say so plainly with the exact code and next
+step; Never simulate an OR feature in a separately rendered Canvas/Chromium
+film, and never pass a colour key off as background removal or an externally
+baked clip off as a live 3D scene.
 
 Scope: answering "can this machine do this?" before promising a codec, an
 encoder, a voice or a 3D scene, and telling the user where to fix a missing
@@ -79,6 +81,43 @@ credential.
 
 For the packaging state (which runtimes are bundled) see
 [workspace.md](workspace.md) and [troubleshooting.md](troubleshooting.md).
+
+## Native 3D, matting and beat tools
+
+The host owns model installation and inference; the desktop window and the
+served web page are clients of the same host. Run model queries/installs as
+host CLI actions, never by fetching files yourself.
+
+- **Live 3D scenes**: `tools/or 3d scaffold --preset sunset-drive --output
+  scenes/SCENE.or3d [--car-model PATH.glb]`; edit the JSON scene source (camera
+  keyframes, lights, environment, car/objects, `.glb` model references relative
+  to the scene); `tools/or 3d validate --file SCENE.or3d`; render a real preview
+  frame with `tools/or 3d preview --file SCENE.or3d --out preview.png --time-ms N
+  [--model-dir DIR]`; add a live scene clip with `tools/or 3d add --attach
+  project.json --file SCENE.or3d` or update an existing linked scene with
+  `tools/or 3d update --attach project.json --id MEDIA_ID --file SCENE.or3d`.
+  The scene stays editable in the project; preview and export use the same
+  native wgpu renderer. Do not pre-render a video outside OR and add it in place
+  of the live scene.
+- **Background removal / alpha matting**: `tools/or matte models` lists the
+  model store and installed state; a model is installed into the host store
+  with `tools/or matte install --model u2netp|isnet-general --file PATH.onnx`
+  and verified by SHA-256; ask the user for a missing model rather than fetching
+  it yourself. Apply it to a
+  video/image clip with `tools/or timeline set-clip-visual --clip CLIP
+  --background-removal u2netp|isnet-general [--bg-edge-shift N] [--bg-feather N]`
+  (`--background-removal none` clears it). This is genuine alpha matting:
+  do not substitute a chroma key or feathered mask and call it background
+  removal.
+- **Beat detection**: `tools/or beats models` reports the Beat This! small0
+  model; install with `tools/or beats install --file PATH.onnx`. Analyse the
+  real track with `tools/or beats analyze --source PATH [--detector
+  beat-this|bananav] [--sensitivity N]` and write ordinary timeline markers
+  with `tools/or timeline detect-beats --attach project.json --media MEDIA_ID
+  [--detector beat-this|bananav] [--min-confidence N] [--offset NUM/DEN]
+  [--markers true|false]`. Beat This! is the default (model beats/downbeats);
+  BananaV flux is an honestly labelled comparison algorithm. Use the markers
+  for beat-synced cuts/transitions.
 
 ## Reporting limits honestly
 
