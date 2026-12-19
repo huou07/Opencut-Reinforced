@@ -885,7 +885,9 @@ class RemoteProjectGateway
     }
     return ProjectMediaItem(
       mediaId: _string(value, 'id'),
-      sourceUri: _string(sourceMap, 'uri'),
+      sourceUri: sourceMap['kind'] == 'scene3d' && sourceMap['uri'] is! String
+          ? 'or-scene3d://'
+          : _string(sourceMap, 'uri'),
       formatNames: [
         if (formats is List<Object?>)
           for (final format in formats)

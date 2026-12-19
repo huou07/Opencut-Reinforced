@@ -127,6 +127,7 @@ class EditorMediaItemPreview extends StatelessWidget {
 }
 
 String mediaDisplayName(String sourceUri) {
+  if (sourceUri == 'or-scene3d://') return '3D scene';
   final uri = Uri.tryParse(sourceUri);
   if (uri != null && uri.pathSegments.isNotEmpty) {
     return uri.pathSegments.last;

@@ -4143,7 +4143,63 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _echoSection(),
     const SizedBox(height: OrSpacing.x3),
     ..._automationSections(),
+    ..._beatsSection(),
   ];
+
+  List<Widget> _beatsSection() {
+    if (widget.clip?.mediaId == null ||
+        !(widget.clip?.hasAudio ?? false) ||
+        widget.onDetectBeats == null) {
+      return const [];
+    }
+    return [
+      const SizedBox(height: OrSpacing.x3),
+      Text(
+        'BEATS',
+        style: TextStyle(
+          color: OrColors.textMuted,
+          fontSize: OrType.tinySize,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const SizedBox(height: OrSpacing.x1),
+      Row(
+        children: [
+          Expanded(
+            child: DropdownButton<String>(
+              key: const ValueKey('inspector-beat-detector'),
+              value: _beatDetector,
+              isDense: true,
+              isExpanded: true,
+              dropdownColor: OrColors.backgroundRaised,
+              style: TextStyle(color: OrColors.text, fontSize: OrType.tinySize),
+              items: const [
+                DropdownMenuItem(
+                  value: 'beat-this',
+                  child: Text('Beat This! (model)'),
+                ),
+                DropdownMenuItem(
+                  value: 'bananav',
+                  child: Text('BananaV flux (compare)'),
+                ),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => _beatDetector = value);
+                }
+              },
+            ),
+          ),
+          const SizedBox(width: OrSpacing.x1),
+          TextButton(
+            key: const ValueKey('inspector-detect-beats'),
+            onPressed: _beatBusy ? null : _detectBeats,
+            child: Text(_beatBusy ? 'Detecting…' : 'Detect'),
+          ),
+        ],
+      ),
+    ];
+  }
 
   /// Gain and pan drawn over the clip's own time.
   ///
@@ -5575,57 +5631,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                       signed: false,
                     ),
                   ],
-                  if (widget.clip?.mediaId != null &&
-                      (widget.clip?.hasAudio ?? false) &&
-                      widget.onDetectBeats != null) ...[
-                    const SizedBox(height: OrSpacing.x3),
-                    Text(
-                      'BEATS',
-                      style: TextStyle(
-                        color: OrColors.textMuted,
-                        fontSize: OrType.tinySize,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: OrSpacing.x1),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButton<String>(
-                            key: const ValueKey('inspector-beat-detector'),
-                            value: _beatDetector,
-                            isDense: true,
-                            dropdownColor: OrColors.backgroundRaised,
-                            style: TextStyle(
-                              color: OrColors.text,
-                              fontSize: OrType.tinySize,
-                            ),
-                            items: const [
-                              DropdownMenuItem(
-                                value: 'beat-this',
-                                child: Text('Beat This! (model)'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'bananav',
-                                child: Text('BananaV flux (compare)'),
-                              ),
-                            ],
-                            onChanged: (value) {
-                              if (value != null) {
-                                setState(() => _beatDetector = value);
-                              }
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: OrSpacing.x1),
-                        TextButton(
-                          key: const ValueKey('inspector-detect-beats'),
-                          onPressed: _beatBusy ? null : _detectBeats,
-                          child: Text(_beatBusy ? 'Detecting…' : 'Detect'),
-                        ),
-                      ],
-                    ),
-                  ],
+                  ..._beatsSection(),
                   const SizedBox(height: OrSpacing.x3),
                   Row(
                     children: [
