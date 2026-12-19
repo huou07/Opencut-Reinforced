@@ -4097,7 +4097,11 @@ class RemoteProjectGateway
             }
           }
           facts[_string(item, 'id')] = (
-            name: uri == null ? '' : mediaDisplayName(uri),
+            name: uri == null
+                ? (source is Map<String, Object?> && source['kind'] == 'scene3d'
+                      ? '3D scene'
+                      : '')
+                : mediaDisplayName(uri),
             hasAudio: hasAudio,
           );
         }
