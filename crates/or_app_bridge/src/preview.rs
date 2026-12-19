@@ -2320,7 +2320,9 @@ mod desktop {
                 // 2x consumes two units of source per unit of timeline, and a reversed
                 // clip walks that same span backwards.
                 let source_time = clip_source_time(clip, offset)?;
-                if matches!(output, RenderOutput::Nv12) {
+                if matches!(output, RenderOutput::Nv12)
+                    && !source_may_have_transparency(&clip.source)
+                {
                     let decoded = self.decode_video_frame_nv12(
                         program.key,
                         &clip.source,
@@ -4027,11 +4029,21 @@ mod desktop {
         }
     }
 
+    fn source_may_have_transparency(source: &MediaSourceRef) -> bool {
+        let uri = source.uri().to_ascii_lowercase();
+        let path = uri.split(['?', '#']).next().unwrap_or(&uri);
+        matches!(
+            path.rsplit('.').next(),
+            Some("png" | "apng" | "webp" | "gif" | "tif" | "tiff" | "bmp" | "svg")
+        )
+    }
+
     fn clip_covers_output(clip: &VideoClip) -> bool {
         // The same rule as `direct_video_clip_at`, for the NV12 fallback: a compound clip
         // has no source to hand a decoder, so it can never take a decode shortcut.
         !matches!(clip.source, MediaSourceRef::Scene3d { .. })
             && clip.nested.is_none()
+            && !source_may_have_transparency(&clip.source)
             && clip.transform == Transform::IDENTITY
             && clip.crop == Crop::NONE
             && clip.opacity == Opacity::OPAQUE
@@ -5547,6 +5559,7 @@ mod desktop {
         host: &LiveProjectHost,
         key: ProgramKey,
     ) -> Result<PreviewProgram, PreviewError> {
+        remember_scene3d_base_dir(key.project_id, host.project_path().as_deref());
         let libraries = VisualLibraries {
             luts: load_lut_tables(host.project_path().as_deref()),
             shaders: HashMap::new(),
