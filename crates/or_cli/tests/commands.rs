@@ -882,7 +882,14 @@ fn semantic_nouns(main: &str) -> Vec<String> {
 
 /// The verbs `noun` dispatches, from its `*_ACTIONS` constant.
 fn action_constant(commands: &str, noun: &str) -> Vec<String> {
-    let name = format!("const {}_ACTIONS", noun.to_uppercase().replace('-', "_"));
+    // `3d` is the one noun whose name starts with a digit, so Rust cannot spell
+    // `3D_ACTIONS`; its constant is SCENE3D_ACTIONS beside the dispatch.
+    let stem = if noun == "3d" {
+        "SCENE3D".to_owned()
+    } else {
+        noun.to_uppercase().replace('-', "_")
+    };
+    let name = format!("const {stem}_ACTIONS");
     let Some(start) = commands.find(&name) else {
         return Vec::new();
     };

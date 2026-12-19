@@ -361,10 +361,6 @@ impl Scene3dDocument {
         Ok(())
     }
 
-    pub fn duration_seconds(&self) -> f64 {
-        self.duration_ms as f64 / 1000.0
-    }
-
     /// The camera state at `time_ms`, interpolating between keyframes.
     pub fn camera_at(&self, time_ms: f64) -> CameraPose {
         let keys = &self.camera.keyframes;

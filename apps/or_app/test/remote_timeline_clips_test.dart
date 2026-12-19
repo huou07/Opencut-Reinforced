@@ -178,6 +178,7 @@ void main() {
 
 Map<String, Object?> _lastQuery(RemoteProjectGateway gateway) =>
     (gateway.transport as _Host).sent
-            .lastWhere((entry) => entry.$1 == '/api/query')
-            .$2['request']!
-        as Map<String, Object?>;
+        .where((entry) => entry.$1 == '/api/query')
+        .map((entry) => entry.$2['request'])
+        .whereType<Map<String, Object?>>()
+        .lastWhere((request) => request['query_id'] == 'timeline.clips');

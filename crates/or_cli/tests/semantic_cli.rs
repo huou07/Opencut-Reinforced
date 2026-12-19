@@ -694,9 +694,16 @@ fn headless_media_commands_import_page_remove_and_save() {
         &project_path,
         &["--limit", "0", "--json"],
     ));
-    assert_eq!(bad_limit.status.code(), Some(3));
+    assert_eq!(bad_limit.status.code(), Some(2));
     let bad_limit: Value = serde_json::from_slice(&bad_limit.stdout).unwrap();
     assert_eq!(bad_limit["error"]["code"], "INVALID_ARGUMENTS");
+    assert_eq!(bad_limit["error"]["category"], "usage");
+    assert!(
+        bad_limit["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--limit must be 1 to")
+    );
 
     let wrong_file_option = cli(words(&[
         "media",
@@ -2044,8 +2051,9 @@ fn timeline_cli_rational_parser_rejects_rounded_or_malformed_times() {
     );
     let revision_before = load_project_file(&project_path).unwrap().revision();
 
+    // Exact decimal seconds are accepted by the parser (1.5 is 3/2); the
+    // malformed forms below are what must be refused without touching the file.
     for value in [
-        "1.5",
         "1/0",
         "abc",
         "1/",

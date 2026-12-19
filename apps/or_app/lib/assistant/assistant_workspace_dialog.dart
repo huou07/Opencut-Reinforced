@@ -77,71 +77,73 @@ class _AssistantWorkspaceDialogState extends State<_AssistantWorkspaceDialog> {
       title: const Text('Assistant workspace'),
       content: SizedBox(
         width: OrDialogSizes.width(context, 420),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Currently: ${widget.controller.workspace}',
-              style: const TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.tinySize,
-              ),
-            ),
-            const SizedBox(height: OrSpacing.x2),
-            DropdownButtonFormField<AssistantWorkspaceMode>(
-              key: const ValueKey('assistant-workspace-mode'),
-              initialValue: _mode,
-              isExpanded: true,
-              dropdownColor: OrColors.surface,
-              decoration: const InputDecoration(
-                labelText: 'Workspace',
-                isDense: true,
-              ),
-              items: const [
-                DropdownMenuItem(
-                  value: AssistantWorkspaceMode.agent,
-                  child: Text('Agent workspace'),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Currently: ${widget.controller.workspace}',
+                style: const TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
                 ),
-                DropdownMenuItem(
-                  value: AssistantWorkspaceMode.project,
-                  child: Text('Project folder'),
+              ),
+              const SizedBox(height: OrSpacing.x2),
+              DropdownButtonFormField<AssistantWorkspaceMode>(
+                key: const ValueKey('assistant-workspace-mode'),
+                initialValue: _mode,
+                isExpanded: true,
+                dropdownColor: OrColors.surface,
+                decoration: const InputDecoration(
+                  labelText: 'Workspace',
+                  isDense: true,
                 ),
-                DropdownMenuItem(
-                  value: AssistantWorkspaceMode.custom,
-                  child: Text('Choose a folder'),
+                items: const [
+                  DropdownMenuItem(
+                    value: AssistantWorkspaceMode.agent,
+                    child: Text('Agent workspace'),
+                  ),
+                  DropdownMenuItem(
+                    value: AssistantWorkspaceMode.project,
+                    child: Text('Project folder'),
+                  ),
+                  DropdownMenuItem(
+                    value: AssistantWorkspaceMode.custom,
+                    child: Text('Choose a folder'),
+                  ),
+                ],
+                onChanged: (value) => setState(() {
+                  _mode = value ?? _mode;
+                  _error = null;
+                }),
+              ),
+              const SizedBox(height: OrSpacing.x2),
+              Text(
+                _description,
+                style: const TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  height: 1.35,
+                ),
+              ),
+              if (_mode == AssistantWorkspaceMode.custom) ...[
+                const SizedBox(height: OrSpacing.x2),
+                TextField(
+                  key: const ValueKey('assistant-workspace-path'),
+                  controller: _path,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: 'Folder path on the host',
+                    hintText: '/home/…/workspace',
+                    isDense: true,
+                    errorText: _error,
+                  ),
+                  onSubmitted: (_) => _save(),
                 ),
               ],
-              onChanged: (value) => setState(() {
-                _mode = value ?? _mode;
-                _error = null;
-              }),
-            ),
-            const SizedBox(height: OrSpacing.x2),
-            Text(
-              _description,
-              style: const TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.tinySize,
-                height: 1.35,
-              ),
-            ),
-            if (_mode == AssistantWorkspaceMode.custom) ...[
-              const SizedBox(height: OrSpacing.x2),
-              TextField(
-                key: const ValueKey('assistant-workspace-path'),
-                controller: _path,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'Folder path on the host',
-                  hintText: '/home/…/workspace',
-                  isDense: true,
-                  errorText: _error,
-                ),
-                onSubmitted: (_) => _save(),
-              ),
             ],
-          ],
+          ),
         ),
       ),
       actions: [

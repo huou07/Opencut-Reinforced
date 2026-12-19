@@ -658,6 +658,33 @@ String projectErrorMessage(
     'The web surface is not running any more. Turn it on again from this row.',
   'WEB_PREVIEW_NOT_READY' => 'The viewer has not drawn a frame at that position yet. Move the playhead and try again.',
   'WEB_INVALID_TIME' => 'The playhead is at a time this build cannot ask for. Move it and try again.',
+  'INVALID_BACKGROUND_REMOVAL' =>
+    'Background removal needs u2netp or isnet-general, an edge shift between -50% and 50%, '
+        'and a feather between 0% and 100%. Adjust the values and try again.',
+  'INVALID_SCENE3D' => 'That 3D scene could not be read. Check its model file and values, then try again.',
+  'INVALID_SCENE3D_SIZE' => 'A 3D preview must be between 1 and 4096 pixels on each side. Choose a smaller size.',
+  'THREE_D_MODEL_MISSING' => 'The 3D model file is not in the project folder. Put it beside the project and try again.',
+  'THREE_D_SCENE_WRITE_FAILED' =>
+    'The 3D scene file could not be written beside the project. Check the folder is writable '
+        'and has free space.',
+  'THREE_D_NO_JOB' =>
+    'That 3D render is no longer listed. Start the render again.',
+  'THREE_D_RENDER_FAILED' => 'The 3D scene could not be rendered. Check the model and scene settings, then try again.',
+  'SCENE3D_PNG_FAILED' => 'The 3D preview image could not be encoded. Try rendering again at a smaller size.',
+  'SCENE3D_RENDERER_UNAVAILABLE' =>
+    'The 3D renderer is not available in this build. Use a desktop or host build with '
+        'graphics support.',
+  'SCENE3D_RENDER_FAILED' =>
+    'The 3D scene could not be rendered. Check its model and scene settings.',
+  'WEB_INVALID_BODY' =>
+    'The page sent a 3D request OR could not read. Choose a generated scene or a model path '
+        'and try again.',
+  'MOTION_ROOT_REQUIRED' => 'The Motion library folder is missing. Choose or create a Motion library folder in Settings.',
+  'MOTION_LIBRARY_UNWRITABLE' => 'The Motion library folder cannot be written. Check free space and permissions, then try again.',
+  'MOTION_LIBRARY_ROOT_UNAVAILABLE' => 'This host has no app support folder for Motion assets. Check the data folder and try again.',
+  'MOTION_OPERATION_UNKNOWN' => 'That Motion editor action is not recognised by this build. Reopen the panel and try again.',
+  'MOTION_OUTPUT_UNWRITABLE' => 'The output folder could not be created. Check the destination is writable and has free space.',
+  'MOTION_RESPONSE_INVALID' => 'The Motion service returned an answer this build could not read. Try again or reopen the panel.',
   _ => error.message.isEmpty ? 'The project operation failed.' : error.message,
 };
 
@@ -742,6 +769,14 @@ String? previewErrorMessage(String? code, String? message) {
     'PREVIEW_CANCELLED' ||
     'PREVIEW_GENERATION_STALE' ||
     'STALE_PREVIEW_REQUEST' => null,
+    'AUDIO_MIX_FAILED' => 'The audio could not be mixed for this frame. Check the audio clips and try playing again.',
+    'MATTING_INFERENCE_FAILED' => 'Background removal could not finish on this frame. Try the other model or a smaller frame.',
+    'MATTING_MODEL_INVALID' => 'The installed background-removal model is not valid. Reinstall it from the model store.',
+    'MATTING_MODEL_MISSING' => 'The selected background-removal model is not installed. Install it in the model store or choose another model.',
+    'MATTING_MODEL_UNKNOWN' => 'That background-removal model is not one this build knows. Choose u2netp or isnet-general.',
+    'SCENE3D_RENDER_FAILED' =>
+      'The 3D scene could not be rendered. Check its model and scene settings.',
+    'WEB_INVALID_TIME' => 'The page asked for a preview at a time OR could not read. Move the playhead and try again.',
     _ => message,
   };
 }

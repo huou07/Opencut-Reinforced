@@ -1404,13 +1404,13 @@ fn motion_materialization_json(
 }
 
 fn ensure_motion_output_parent(path: &str) -> Result<(), FrameError> {
-    if let Some(parent) = std::path::Path::new(path).parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|error| FrameError {
-                code: "MOTION_OUTPUT_UNWRITABLE".to_owned(),
-                message: format!("the output folder cannot be created: {error}"),
-            })?;
-        }
+    if let Some(parent) = std::path::Path::new(path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| FrameError {
+            code: "MOTION_OUTPUT_UNWRITABLE".to_owned(),
+            message: format!("the output folder cannot be created: {error}"),
+        })?;
     }
     Ok(())
 }
@@ -2451,15 +2451,15 @@ impl WebProjectHosting for WebProjectWorkspace {
             drop(projects);
             return self.activate(&id);
         }
-        if let Some(parent) = path_buf.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).map_err(|error| {
-                    frame_error(
-                        "WEB_PROJECT_FOLDER_UNWRITABLE",
-                        format!("the project folder cannot be created: {error}"),
-                    )
-                })?;
-            }
+        if let Some(parent) = path_buf.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                frame_error(
+                    "WEB_PROJECT_FOLDER_UNWRITABLE",
+                    format!("the project folder cannot be created: {error}"),
+                )
+            })?;
         }
         let session = or_core::ProjectFileSession::create_new(&path_buf, name)
             .map_err(session_frame_error)?;

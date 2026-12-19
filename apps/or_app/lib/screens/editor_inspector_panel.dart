@@ -1999,10 +1999,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       );
       if (!mounted) return;
       if (updated != null && mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text('Beats detected; markers added to the timeline.'),
-          ),
+        OrSnackBar.show(
+          context,
+          'Beats detected; markers added to the timeline.',
         );
       }
     } finally {

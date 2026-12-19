@@ -45,19 +45,45 @@ or compatibility promise.
   sun height/intensity, ambient light, exposure, fog and start/end camera
   keyframe positions/FOV, with Preview real frame, Add scene, Update linked
   scene and Reset scene; a widget test pins the generated `or.scene3d/1` JSON.
+- **Matte model removal verb.** `or matte remove --model u2netp|isnet-general`
+  deletes the installed weights from the verified host store so model
+  installation/removal can be exercised and caches invalidate through the model
+  file stamp.
 
 ### Fixed
 
+- **Native 3D preview after reopen and transparent-still direct export.** Normal
+  preview program loading now registers the project folder before compiling
+  `scene3d` clips (previously only export/session loads did), so a reopened
+  project previews live 3D scenes; the NV12 full-canvas shortcut refuses
+  PNG/WebP/GIF/TIFF/BMP sources so transparent stills are composited instead of
+  flooding the frame with their RGB backdrop.
+- **Served web scene media and clip inspector facts.** A `scene3d` source
+  without a file URI now maps to `or-scene3d://` / “3D scene” instead of
+  throwing out of the web media page, `timeline.clips` pages use the richer clip
+  parser with media facts so `hasAudio`/playback/format/animation reach the
+  Inspector (making the BEATS card reachable on audio clips), and scene clips
+  keep readable labels.
+- **Audio-clip BEATS card reachable.** The detector card moved into a shared
+  Inspector section rendered by both the visual and audio editors; its detector
+  dropdown expands to fit the narrow inspector without overflowing.
 - **Linux viewer texture crash under rapid project mutations.** When no preview
   frame was ready, `or_viewer_texture` returned `FALSE` from `copy_pixels`
   without setting the `GError` the Flutter engine requires; the engine
   dereferenced the null error and crashed the raster thread during fast CLI
   edits. Every `FALSE` path now sets a `GError` and a later missing update
   re-serves the last retained frame instead of warning or crashing.
-- **Test and formatting regressions from the creative-workflow commit.** The
-  widget-test gateway fake now implements the new 3D/beat methods, the stale
-  group-of-one linking test expects the current schema-19 error, and the
-  workspace is rustfmt-clean.
+- **Regression repairs from the full verification gate.** The widget-test
+  gateway fake implements the new 3D/beat methods; stale Flutter expectations
+  were reconciled with the immediate recovery checkpoint, the compact project
+  menu, the tool-rail Media key, the 11 px type floor and the shared snackbar;
+  the `or 3d` CLI action table is recognized by the verb-documentation gate;
+  media-list limit and decimal-time CLI tests match the bounded-page/decimal
+  contract; `tools/ffmpeg-link-probe/Cargo.lock` was refreshed offline; missing
+  user-facing sentences were added for the new 3D/matting/web refusal codes;
+  dead public helpers, a collapsible-if/div_ceil/chunks-exact clippy sweep and
+  the capability-matrix tally (110 EXISTING_GOOD of 111) were brought into
+  sync.
 - Text/caption background boxes now use the shaped line box for their vertical
   extent, so the backing box wraps the glyphs instead of starting under the
   baseline (regression test added).

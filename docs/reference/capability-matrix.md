@@ -19,7 +19,7 @@ capability the row is named for; these name an edge the capability does not reac
 because I audited this list twice this session, found no real contradiction, and the audit
 itself would otherwise have to be repeated by the next reader.
 
-Current tally: **107 EXISTING_GOOD, 0 PARTIAL, 0 MISSING, 1 BLOCKED** of 108 rows. Each row names the piece it lacks, or the measurement that says the piece would not pay.
+Current tally: **110 EXISTING_GOOD, 0 PARTIAL, 0 MISSING, 1 BLOCKED** of 111 rows. Each row names the piece it lacks, or the measurement that says the piece would not pay.
 
 That is a different end from the one this file was written against. It began with eleven rows that
 each named a missing piece, and each was closed by building the piece and measuring it, with two

@@ -3281,7 +3281,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final short =
-            constraints.maxHeight < 360 &&
+            constraints.maxHeight < 420 &&
             MediaQuery.textScalerOf(context).scale(1) > 1.3;
         // A tall portrait touch screen has vertical room but no width: give
         // the timeline enough height to show several tracks instead of the old

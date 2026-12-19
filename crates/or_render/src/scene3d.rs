@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use or_core::scene3d::{CameraPose, Scene3dDocument, SceneObject, SceneObjectKind};
 use wgpu::util::DeviceExt;
 
-use crate::{RenderDevice, RenderError, RenderSize};
+use crate::{RenderDevice, RenderError};
 
 const SHADOW_SIZE: u32 = 2048;
 
@@ -912,8 +912,8 @@ fn load_gltf_meshes_cached(
     time_ms: f64,
     recolor: Option<[f32; 3]>,
 ) -> Result<Vec<CpuMesh>, String> {
-    static CACHE: OnceLock<Mutex<HashMap<(std::path::PathBuf, [u32; 3]), Vec<CpuMesh>>>> =
-        OnceLock::new();
+    type MeshCache = Mutex<HashMap<(std::path::PathBuf, [u32; 3]), Vec<CpuMesh>>>;
+    static CACHE: OnceLock<MeshCache> = OnceLock::new();
     let color_key = recolor.map_or([0, 0, 0], |c| {
         [c[0].to_bits(), c[1].to_bits(), c[2].to_bits()]
     });
@@ -1136,137 +1136,137 @@ fn visit_gltf_node(
         .unwrap_or([1.0; 3]);
     let local = mat4_from_trs(translation, rotation, scale);
     let world = mat4_mul(parent, local);
-    if let Some(mesh_index) = node.get("mesh").and_then(|v| v.as_u64()) {
-        if let Some(mesh) = meshes.get(mesh_index as usize) {
-            let prims = mesh
-                .get("primitives")
+    if let Some(mesh_index) = node.get("mesh").and_then(|v| v.as_u64())
+        && let Some(mesh) = meshes.get(mesh_index as usize)
+    {
+        let prims = mesh
+            .get("primitives")
+            .and_then(|v| v.as_array())
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        for primitive in prims {
+            let mat_index = primitive
+                .get("material")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            let material = mat_index.and_then(|i| materials.get(i));
+            let pbr = material.and_then(|m| m.get("pbrMetallicRoughness"));
+            let color = pbr
+                .and_then(|p| p.get("baseColorFactor"))
                 .and_then(|v| v.as_array())
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            for primitive in prims {
-                let mat_index = primitive
-                    .get("material")
-                    .and_then(|v| v.as_u64())
-                    .map(|v| v as usize);
-                let material = mat_index.and_then(|i| materials.get(i));
-                let pbr = material.and_then(|m| m.get("pbrMetallicRoughness"));
-                let color = pbr
-                    .and_then(|p| p.get("baseColorFactor"))
-                    .and_then(|v| v.as_array())
-                    .map(|a| {
-                        [
-                            a.first().and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
-                            a.get(1).and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
-                            a.get(2).and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
-                        ]
-                    })
-                    .unwrap_or([0.8, 0.8, 0.8]);
-                let metallic = pbr
-                    .and_then(|p| p.get("metallicFactor"))
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0) as f32;
-                let roughness = pbr
-                    .and_then(|p| p.get("roughnessFactor"))
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.6) as f32;
-                let emissive = material
-                    .and_then(|m| m.get("emissiveFactor"))
-                    .and_then(|v| v.as_array())
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|v| v.as_f64())
-                            .map(|v| v as f32)
-                            .fold(0.0, f32::max)
-                    })
-                    .unwrap_or(0.0);
-                let base_texture = pbr
-                    .and_then(|p| p.get("baseColorTexture"))
-                    .and_then(|t| t.get("index"))
-                    .and_then(|v| v.as_u64())
-                    .and_then(|idx| {
-                        load_gltf_texture(idx as usize, textures, images, views, buffers).ok()
-                    });
-                let orm_texture = pbr
-                    .and_then(|p| p.get("metallicRoughnessTexture"))
-                    .and_then(|t| t.get("index"))
-                    .and_then(|v| v.as_u64())
-                    .and_then(|idx| {
-                        load_gltf_texture(idx as usize, textures, images, views, buffers).ok()
-                    });
-                let attrs = primitive.get("attributes");
-                let Some(pos_accessor) = attrs
-                    .and_then(|a| a.get("POSITION"))
-                    .and_then(|v| v.as_u64())
-                    .map(|v| v as usize)
-                else {
+                .map(|a| {
+                    [
+                        a.first().and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+                        a.get(1).and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+                        a.get(2).and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+                    ]
+                })
+                .unwrap_or([0.8, 0.8, 0.8]);
+            let metallic = pbr
+                .and_then(|p| p.get("metallicFactor"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0) as f32;
+            let roughness = pbr
+                .and_then(|p| p.get("roughnessFactor"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.6) as f32;
+            let emissive = material
+                .and_then(|m| m.get("emissiveFactor"))
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_f64())
+                        .map(|v| v as f32)
+                        .fold(0.0, f32::max)
+                })
+                .unwrap_or(0.0);
+            let base_texture = pbr
+                .and_then(|p| p.get("baseColorTexture"))
+                .and_then(|t| t.get("index"))
+                .and_then(|v| v.as_u64())
+                .and_then(|idx| {
+                    load_gltf_texture(idx as usize, textures, images, views, buffers).ok()
+                });
+            let orm_texture = pbr
+                .and_then(|p| p.get("metallicRoughnessTexture"))
+                .and_then(|t| t.get("index"))
+                .and_then(|v| v.as_u64())
+                .and_then(|idx| {
+                    load_gltf_texture(idx as usize, textures, images, views, buffers).ok()
+                });
+            let attrs = primitive.get("attributes");
+            let Some(pos_accessor) = attrs
+                .and_then(|a| a.get("POSITION"))
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+            else {
+                continue;
+            };
+            let positions = read_accessor_vec3(pos_accessor, accessors, views, buffers)?;
+            let normals = attrs
+                .and_then(|a| a.get("NORMAL"))
+                .and_then(|v| v.as_u64())
+                .and_then(|v| read_accessor_vec3(v as usize, accessors, views, buffers).ok())
+                .unwrap_or_else(|| {
+                    // Flat per-face normals are computed below.
+                    vec![[0.0, 1.0, 0.0]; positions.len()]
+                });
+            let indices = primitive
+                .get("indices")
+                .and_then(|v| v.as_u64())
+                .and_then(|v| read_accessor_indices(v as usize, accessors, views, buffers).ok())
+                .unwrap_or_else(|| (0..positions.len() as u32).collect());
+            let has_normals = attrs.and_then(|a| a.get("NORMAL")).is_some();
+            let uv0 = attrs
+                .and_then(|a| a.get("TEXCOORD_0"))
+                .and_then(|v| v.as_u64())
+                .and_then(|v| read_accessor_vec2(v as usize, accessors, views, buffers).ok());
+            let mut mesh_out = CpuMesh::new(color, metallic, roughness, emissive);
+            mesh_out.base_texture = base_texture.map(std::sync::Arc::new);
+            mesh_out.orm_texture = orm_texture.map(std::sync::Arc::new);
+            for idx in indices.as_chunks::<3>().0 {
+                let (i0, i1, i2) = (idx[0] as usize, idx[1] as usize, idx[2] as usize);
+                if i0 >= positions.len() || i1 >= positions.len() || i2 >= positions.len() {
                     continue;
-                };
-                let positions = read_accessor_vec3(pos_accessor, accessors, views, buffers)?;
-                let normals = attrs
-                    .and_then(|a| a.get("NORMAL"))
-                    .and_then(|v| v.as_u64())
-                    .and_then(|v| read_accessor_vec3(v as usize, accessors, views, buffers).ok())
-                    .unwrap_or_else(|| {
-                        // Flat per-face normals are computed below.
-                        vec![[0.0, 1.0, 0.0]; positions.len()]
+                }
+                let p0 = transform_point(
+                    world,
+                    Vec3::new(positions[i0][0], positions[i0][1], positions[i0][2]),
+                );
+                let p1 = transform_point(
+                    world,
+                    Vec3::new(positions[i1][0], positions[i1][1], positions[i1][2]),
+                );
+                let p2 = transform_point(
+                    world,
+                    Vec3::new(positions[i2][0], positions[i2][1], positions[i2][2]),
+                );
+                let base = mesh_out.vertices.len() as u32;
+                let face_n = p1.sub(p0).cross(p2.sub(p0)).normalized();
+                for (p, i) in [(p0, i0), (p1, i1), (p2, i2)] {
+                    let n = if has_normals {
+                        transform_normal(
+                            world,
+                            Vec3::new(normals[i][0], normals[i][1], normals[i][2]),
+                        )
+                    } else {
+                        face_n
+                    };
+                    let uv = uv0
+                        .as_ref()
+                        .and_then(|u| u.get(i))
+                        .copied()
+                        .unwrap_or([0.0, 0.0]);
+                    mesh_out.vertices.push(Vertex {
+                        position: p.0,
+                        normal: n.0,
+                        uv,
                     });
-                let indices = primitive
-                    .get("indices")
-                    .and_then(|v| v.as_u64())
-                    .and_then(|v| read_accessor_indices(v as usize, accessors, views, buffers).ok())
-                    .unwrap_or_else(|| (0..positions.len() as u32).collect());
-                let has_normals = attrs.and_then(|a| a.get("NORMAL")).is_some();
-                let uv0 = attrs
-                    .and_then(|a| a.get("TEXCOORD_0"))
-                    .and_then(|v| v.as_u64())
-                    .and_then(|v| read_accessor_vec2(v as usize, accessors, views, buffers).ok());
-                let mut mesh_out = CpuMesh::new(color, metallic, roughness, emissive);
-                mesh_out.base_texture = base_texture.map(std::sync::Arc::new);
-                mesh_out.orm_texture = orm_texture.map(std::sync::Arc::new);
-                for idx in indices.chunks_exact(3) {
-                    let (i0, i1, i2) = (idx[0] as usize, idx[1] as usize, idx[2] as usize);
-                    if i0 >= positions.len() || i1 >= positions.len() || i2 >= positions.len() {
-                        continue;
-                    }
-                    let p0 = transform_point(
-                        world,
-                        Vec3::new(positions[i0][0], positions[i0][1], positions[i0][2]),
-                    );
-                    let p1 = transform_point(
-                        world,
-                        Vec3::new(positions[i1][0], positions[i1][1], positions[i1][2]),
-                    );
-                    let p2 = transform_point(
-                        world,
-                        Vec3::new(positions[i2][0], positions[i2][1], positions[i2][2]),
-                    );
-                    let base = mesh_out.vertices.len() as u32;
-                    let face_n = p1.sub(p0).cross(p2.sub(p0)).normalized();
-                    for (p, i) in [(p0, i0), (p1, i1), (p2, i2)] {
-                        let n = if has_normals {
-                            transform_normal(
-                                world,
-                                Vec3::new(normals[i][0], normals[i][1], normals[i][2]),
-                            )
-                        } else {
-                            face_n
-                        };
-                        let uv = uv0
-                            .as_ref()
-                            .and_then(|u| u.get(i))
-                            .copied()
-                            .unwrap_or([0.0, 0.0]);
-                        mesh_out.vertices.push(Vertex {
-                            position: p.0,
-                            normal: n.0,
-                            uv,
-                        });
-                    }
-                    mesh_out.indices.extend([base, base + 1, base + 2]);
                 }
-                if !mesh_out.vertices.is_empty() {
-                    out.push(mesh_out);
-                }
+                mesh_out.indices.extend([base, base + 1, base + 2]);
+            }
+            if !mesh_out.vertices.is_empty() {
+                out.push(mesh_out);
             }
         }
     }
@@ -1466,7 +1466,7 @@ fn recolor_texture_to_color(texture: &mut CpuTexture, target: [f32; 3]) {
     if target_sat < 0.25 {
         return;
     }
-    for px in texture.pixels.chunks_exact_mut(4) {
+    for px in texture.pixels.as_chunks_mut::<4>().0 {
         let r = px[0] as f32 / 255.0;
         let g = px[1] as f32 / 255.0;
         let b = px[2] as f32 / 255.0;
@@ -1766,7 +1766,8 @@ struct Scene3dResources {
 }
 
 fn resources(device: &wgpu::Device, sample_count: u32) -> Arc<Scene3dResources> {
-    static CACHE: OnceLock<Mutex<HashMap<(usize, u32), Arc<Scene3dResources>>>> = OnceLock::new();
+    type ResourceCache = Mutex<HashMap<(usize, u32), Arc<Scene3dResources>>>;
+    static CACHE: OnceLock<ResourceCache> = OnceLock::new();
     let key = (device as *const wgpu::Device as usize, sample_count);
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(found) = cache.lock().ok().and_then(|map| map.get(&key).cloned()) {
@@ -2648,23 +2649,6 @@ impl RenderDevice {
         base_dir: Option<&std::path::Path>,
     ) -> Result<Vec<u8>, RenderError> {
         render_scene_json(self, scene_json, time_seconds, width, height, base_dir)
-    }
-
-    pub fn render_scene3d_frame(
-        &self,
-        scene_json: &str,
-        time_seconds: f64,
-        size: RenderSize,
-        base_dir: Option<&std::path::Path>,
-    ) -> Result<Vec<u8>, RenderError> {
-        render_scene_json(
-            self,
-            scene_json,
-            time_seconds,
-            size.width(),
-            size.height(),
-            base_dir,
-        )
     }
 }
 

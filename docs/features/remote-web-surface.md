@@ -314,6 +314,25 @@ runs a model in the browser, and a missing model is an actionable refusal from
 the host. Both surfaces share the schema-18 scene store and schema-19 background
 removal fields, and preview/export remain host-rendered.
 
+The 2026-12-19 verification drove the served page in Chromium at 1600×1000 and
+again at a 390×844 touch viewport over the WireGuard address
+`http://10.8.0.1:8737/` (no horizontal overflow; touch taps opened the 3D and
+Assistant sheets, and Next frame advanced playback). Project creation through
+the command palette wrote a new host file and switched `/api/session`; opening
+the scratch project, selecting clips, deleting/undoing/redoing on the timeline,
+and reloading preserved revision state. The 3D panel loaded a GLB, changed
+object/camera values, rendered a preview PNG, and saved Add/Update scene
+results; the Inspector applied IS-Net background removal and saved it, and the
+audio Inspector's BEATS card detected the 228-beat Beat This! grid and saved the
+markers. The Assistant panel listed the vision model, created/renamed/deleted
+sessions, and an export advanced queued→running→succeeded (780/780 frames).
+Two web-only defects found in that pass were fixed: `scene3d` media sources now
+map to `or-scene3d://` / "3D scene" instead of failing the media page, and
+`timeline.clips` pages now hydrate clip facts (`hasAudio`, playback, format,
+animation) so audio BEATS is reachable. An exact-base save while another
+surface had moved the host file is refused with the normal 503 conflict, not
+silently overwritten.
+
 ## What it deliberately does not do
 
 - **No authentication.** A token or login was refused for this branch: the surface is

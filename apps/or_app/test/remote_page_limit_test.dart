@@ -55,6 +55,19 @@ class _CappedHost implements RemoteProjectTransport {
           'result': {'timeline_clip_page_v2': clips},
         };
       }
+      if (request['query_id'] == 'media.list') {
+        return const {
+          'result': {
+            'media_page': {
+              'items': <Object?>[],
+              'offset': 0,
+              'limit': 100,
+              'total_count': 0,
+              'next_offset': null,
+            },
+          },
+        };
+      }
     }
     if (path == '/api/command') {
       return const {

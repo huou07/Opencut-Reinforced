@@ -114,7 +114,9 @@ class AppTopBar extends StatelessWidget {
           // 1024 px: the bar showed a grey or amber dot with no readable state
           // at all, and a screen reader had nothing to announce.
           final showsSaveStateWord =
-              !compact && showSaveStateText && statusLabel == null;
+              !compact &&
+              showSaveStateText &&
+              (statusLabel == null || !statusIsError);
           // A project workspace names the project once, here. The developer
           // preview chip is product scaffolding, not editing information, so it
           // stays out of that mode.

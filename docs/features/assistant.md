@@ -153,6 +153,16 @@ native preview frames for visual review; when the model route does not, the
 assistant must say so and rely on CLI/layout checks instead of claiming visual
 approval.
 
+The 2026-12-19 Assistant-led rerun sent the verbatim Cinematic Showcase brief
+from the built desktop app's Assistant panel (vision-capable model, Agent
+workspace). Its first run was retained after crashing at 13:43:55 on rapid CLI
+mutations; the crash was traced to the Linux viewer texture plugin returning
+`FALSE` without a `GError` and fixed. The corrected rerun on a fresh project
+built 8 tracks / 98 clips / 32 media / 18 caption clips and exported a
+186.005 s 1920×1080 30 fps H.264/AAC showcase through OR; transcript, tool calls,
+screenshots, recordings, project snapshots and both final runs are preserved in
+`cinematic-showcase-2026-12-19/evidence/` (local-review-only assets).
+
 ## MotionScene from chat
 
 `motion publish` is the code-to-video path. The agent writes or chooses a

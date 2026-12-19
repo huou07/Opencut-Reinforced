@@ -1274,27 +1274,24 @@ fn project_recent(context: &Context) -> Response {
     }
     if let Some(root) = crate::app_support_root() {
         let file = root.join("recent-projects.v1.json");
-        if let Ok(text) = std::fs::read_to_string(file) {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-                if let Some(projects) = value.get("projects").and_then(serde_json::Value::as_array)
-                {
-                    for project in projects {
-                        let Some(path) = project.get("path").and_then(serde_json::Value::as_str)
-                        else {
-                            continue;
-                        };
-                        if path.trim().is_empty() || !seen.insert(path.to_owned()) {
-                            continue;
-                        }
-                        rows.push(serde_json::json!({
-                            "path": path,
-                            "name": project.get("name").and_then(serde_json::Value::as_str).unwrap_or("Project"),
-                            "open": false,
-                        }));
-                        if rows.len() >= 16 {
-                            break;
-                        }
-                    }
+        if let Ok(text) = std::fs::read_to_string(file)
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+            && let Some(projects) = value.get("projects").and_then(serde_json::Value::as_array)
+        {
+            for project in projects {
+                let Some(path) = project.get("path").and_then(serde_json::Value::as_str) else {
+                    continue;
+                };
+                if path.trim().is_empty() || !seen.insert(path.to_owned()) {
+                    continue;
+                }
+                rows.push(serde_json::json!({
+                    "path": path,
+                    "name": project.get("name").and_then(serde_json::Value::as_str).unwrap_or("Project"),
+                    "open": false,
+                }));
+                if rows.len() >= 16 {
+                    break;
                 }
             }
         }

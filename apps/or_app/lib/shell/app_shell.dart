@@ -4640,6 +4640,11 @@ class _AppShellState extends State<AppShell> {
       if (event.kind == 'project_saved') {
         setState(_autosave.clear);
       }
+      // An action in flight adopts its own returned view and refreshes once when
+      // it lands; refreshing again for the event it emitted doubled the viewer
+      // seek and recovery schedule. An external change during the action is
+      // picked up by that same refresh.
+      if (_busy && event.kind == 'project_changed') return;
       await _refreshProjectState(session);
     }
   }

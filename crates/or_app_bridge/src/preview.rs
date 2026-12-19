@@ -3709,13 +3709,13 @@ mod desktop {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         hash ^= u64::from(width) << 32 | u64::from(height);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        let mut chunks = pixels.chunks_exact(8);
-        for chunk in &mut chunks {
-            let word = u64::from_le_bytes(chunk.try_into().expect("eight bytes"));
+        let (chunks, remainder) = pixels.as_chunks::<8>();
+        for chunk in chunks {
+            let word = u64::from_le_bytes(*chunk);
             hash ^= word;
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
-        for &byte in chunks.remainder() {
+        for &byte in remainder {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
@@ -3765,14 +3765,14 @@ mod desktop {
         // cache invalidate when that happens.
         let stamp = std::fs::metadata(&model_path)
             .ok()
-            .and_then(|meta| {
+            .map(|meta| {
                 let modified = meta
                     .modified()
                     .ok()
                     .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                     .map(|duration| duration.as_nanos())
                     .unwrap_or(0);
-                Some(format!("{}:{}", meta.len(), modified))
+                format!("{}:{}", meta.len(), modified)
             })
             .unwrap_or_else(|| "missing".to_owned());
         let verification_key = format!("{}|{stamp}", model_path.display());
@@ -4245,6 +4245,7 @@ mod desktop {
 
         fn video_clip(blend: BlendMode) -> VideoClip {
             VideoClip {
+                background_removal: None,
                 shader: None,
                 playback_rate: RationalRate::ONE,
                 reversed: false,
@@ -4497,6 +4498,7 @@ mod desktop {
                 frame_rate: Some(RationalRate::new(24, 1).unwrap()),
                 content_end: Some(RationalTime::new(10, 1).unwrap()),
                 video_clips: vec![VideoClip {
+                    background_removal: None,
                     shader: None,
                     playback_rate: RationalRate::ONE,
                     reversed: false,
@@ -4575,6 +4577,7 @@ mod desktop {
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_some());
 
             program.video_clips.push(VideoClip {
+                background_removal: None,
                 shader: None,
                 playback_rate: RationalRate::ONE,
                 reversed: false,
@@ -12172,6 +12175,7 @@ mod desktop {
         #[test]
         fn a_bypassed_entry_is_not_a_live_effect() {
             let clip = |effects: Vec<EffectReference>, bypassed: u32| VideoClip {
+                background_removal: None,
                 shader: None,
                 source: MediaSourceRef::local_file("file:///tmp/or-bypass.wav").unwrap(),
                 source_dimensions: None,
@@ -14133,6 +14137,7 @@ mod desktop {
                 frame_rate: Some(rate),
                 content_end: Some(duration),
                 video_clips: vec![VideoClip {
+                    background_removal: None,
                     shader: None,
                     source,
                     source_dimensions: Some(dimensions),
@@ -16044,6 +16049,7 @@ mod desktop {
                 frame_rate: Some(rate),
                 content_end: Some(duration),
                 video_clips: vec![VideoClip {
+                    background_removal: None,
                     shader: None,
                     source: MediaSourceRef::from_file_path(&source).expect("source path"),
                     source_dimensions: Some((source_width, source_height)),
@@ -18189,6 +18195,7 @@ mod desktop {
                 canvas: Some(or_core::SequenceCanvas::new(WIDTH, HEIGHT).expect("canvas")),
                 shutter: or_core::ShutterInterval::CLOSED,
                 video_clips: vec![VideoClip {
+                    background_removal: None,
                     shader: None,
                     // Never opened: a compound clip has no source, and this lane
                     // would fail loudly if the renderer ever tried to decode one.
@@ -19288,6 +19295,7 @@ mod desktop {
         ) -> PreviewProgram {
             let mut outer = inner_program(key, duration);
             outer.video_clips = vec![VideoClip {
+                background_removal: None,
                 shader: None,
                 source: MediaSourceRef::from_file_path(if cfg!(windows) {
                     r"C:\fixture\nested-never-decoded.png"

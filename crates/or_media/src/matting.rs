@@ -364,7 +364,7 @@ pub fn apply_background_removal(
         }
     }
     // Guarantee at least some definite regions even for soft predictions.
-    if !trimap.iter().any(|&value| value == 1) || !trimap.iter().any(|&value| value == 0) {
+    if !trimap.contains(&1) || !trimap.contains(&0) {
         let mut sorted = saliency.clone();
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let fg_cut = sorted[(sorted.len() * 92 / 100).min(sorted.len() - 1)];
@@ -414,7 +414,9 @@ pub fn apply_background_removal(
     }
     let trimap = eroded;
     let guide: Vec<[f32; 3]> = rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             [
                 p[0] as f32 / 255.0,
@@ -517,37 +519,36 @@ pub fn apply_background_removal(
                         }
                     }
                     alpha[index] = best_alpha;
-                    if best_alpha > 0.02 {
-                        if let (Some(fg), Some(bg)) = (best_fg, best_bg) {
-                            // Straight-alpha edge colours must be FOREGROUND colours, not
-                            // the background-contaminated source pixel. Use the solved
-                            // foreground colour, with a stabilising blend toward the
-                            // nearest opaque foreground sample; this removes the green
-                            // (or any backdrop) fringe while the fractional alpha keeps
-                            // the true fur silhouette.
-                            let solved = [
-                                ((c[0] - (1.0 - best_alpha) * bg[0]) / best_alpha.max(0.04))
-                                    .clamp(0.0, 1.0),
-                                ((c[1] - (1.0 - best_alpha) * bg[1]) / best_alpha.max(0.04))
-                                    .clamp(0.0, 1.0),
-                                ((c[2] - (1.0 - best_alpha) * bg[2]) / best_alpha.max(0.04))
-                                    .clamp(0.0, 1.0),
-                            ];
-                            // If the solved colour leans toward the backdrop hue, trust
-                            // the sampled foreground instead.
-                            let spill = (solved[1] - solved[0].max(solved[2])).max(0.0)
-                                + (solved[0] - solved[1].max(solved[2])).max(0.0) * 0.0;
-                            let trust_fg = if spill > 0.04 {
-                                1.0
-                            } else {
-                                (1.0 - best_alpha).clamp(0.0, 1.0) * 0.7
-                            };
-                            let pixel = &mut output[index * 4..index * 4 + 4];
-                            for channel in 0..3 {
-                                let value =
-                                    solved[channel] * (1.0 - trust_fg) + fg[channel] * trust_fg;
-                                pixel[channel] = (value * 255.0).round().clamp(0.0, 255.0) as u8;
-                            }
+                    if best_alpha > 0.02
+                        && let (Some(fg), Some(bg)) = (best_fg, best_bg)
+                    {
+                        // Straight-alpha edge colours must be FOREGROUND colours, not
+                        // the background-contaminated source pixel. Use the solved
+                        // foreground colour, with a stabilising blend toward the
+                        // nearest opaque foreground sample; this removes the green
+                        // (or any backdrop) fringe while the fractional alpha keeps
+                        // the true fur silhouette.
+                        let solved = [
+                            ((c[0] - (1.0 - best_alpha) * bg[0]) / best_alpha.max(0.04))
+                                .clamp(0.0, 1.0),
+                            ((c[1] - (1.0 - best_alpha) * bg[1]) / best_alpha.max(0.04))
+                                .clamp(0.0, 1.0),
+                            ((c[2] - (1.0 - best_alpha) * bg[2]) / best_alpha.max(0.04))
+                                .clamp(0.0, 1.0),
+                        ];
+                        // If the solved colour leans toward the backdrop hue, trust
+                        // the sampled foreground instead.
+                        let spill = (solved[1] - solved[0].max(solved[2])).max(0.0)
+                            + (solved[0] - solved[1].max(solved[2])).max(0.0) * 0.0;
+                        let trust_fg = if spill > 0.04 {
+                            1.0
+                        } else {
+                            (1.0 - best_alpha).clamp(0.0, 1.0) * 0.7
+                        };
+                        let pixel = &mut output[index * 4..index * 4 + 4];
+                        for channel in 0..3 {
+                            let value = solved[channel] * (1.0 - trust_fg) + fg[channel] * trust_fg;
+                            pixel[channel] = (value * 255.0).round().clamp(0.0, 255.0) as u8;
                         }
                     }
                 }
@@ -579,8 +580,8 @@ struct MotionBlock {
 }
 
 fn luma_plane(rgba: &[u8], width: usize, height: usize, factor: usize) -> (Vec<f32>, usize, usize) {
-    let scaled_width = (width + factor - 1) / factor;
-    let scaled_height = (height + factor - 1) / factor;
+    let scaled_width = width.div_ceil(factor);
+    let scaled_height = height.div_ceil(factor);
     let mut out = vec![0.0f32; scaled_width * scaled_height];
     for sy in 0..scaled_height {
         let y0 = sy * factor;
@@ -614,8 +615,8 @@ fn estimate_motion(
 ) -> (usize, Vec<MotionBlock>) {
     let block = if width < 48 { 2 } else { 4 };
     let radius = if width < 48 { 2isize } else { 3isize };
-    let blocks_x = (width + block - 1) / block;
-    let blocks_y = (height + block - 1) / block;
+    let blocks_x = width.div_ceil(block);
+    let blocks_y = height.div_ceil(block);
     let mut blocks = Vec::with_capacity(blocks_x * blocks_y);
     for by in 0..blocks_y {
         let y0 = by * block;
@@ -779,7 +780,7 @@ pub fn refine_temporal(
         }
     }
     let longest = width.max(height);
-    let factor = ((longest + 199) / 200).max(1);
+    let factor = longest.div_ceil(200).max(1);
     let (current_luma, scaled_width, scaled_height) =
         luma_plane(current_source_rgba, width, height, factor);
     struct Prepared<'a> {
@@ -803,7 +804,7 @@ pub fn refine_temporal(
         }
         let (block, blocks) =
             estimate_motion(&neighbour_luma, &current_luma, scaled_width, scaled_height);
-        let blocks_x = (scaled_width + block - 1) / block;
+        let blocks_x = scaled_width.div_ceil(block);
         prepared.push(Prepared {
             cutout: frame.cutout_rgba,
             luma: neighbour_luma,
@@ -838,8 +839,7 @@ pub fn refine_temporal(
             let mut any_neighbour = false;
             for neighbour in &prepared {
                 let block_x = scaled_x / neighbour.block;
-                let block_index = (block_y
-                    .min((scaled_height + neighbour.block - 1) / neighbour.block - 1))
+                let block_index = (block_y.min(scaled_height.div_ceil(neighbour.block) - 1))
                     * neighbour.blocks_x
                     + block_x.min(neighbour.blocks_x - 1);
                 let block = &neighbour.blocks[block_index];
@@ -908,6 +908,65 @@ pub fn refine_temporal(
     Ok(output)
 }
 
+/// Convenience wrapper for still-image tests and CLI matting: decode a PNG,
+/// run genuine alpha matting, and encode RGBA PNG (with transparent background).
+pub fn apply_background_removal_png(
+    model_path: &Path,
+    model_id: &str,
+    input_png: &[u8],
+    settings: MatteSettings,
+) -> Result<Vec<u8>, MatteError> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(input_png));
+    let mut reader = decoder
+        .read_info()
+        .map_err(|error| MatteError::Inference(error.to_string()))?;
+    let mut buffer = vec![0; reader.output_buffer_size()];
+    let info = reader
+        .next_frame(&mut buffer)
+        .map_err(|error| MatteError::Inference(error.to_string()))?;
+    let bytes = &buffer[..info.buffer_size()];
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => bytes.to_vec(),
+        png::ColorType::Rgb => bytes
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255])
+            .collect(),
+        png::ColorType::Grayscale => bytes
+            .iter()
+            .flat_map(|value| [*value, *value, *value, 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|pixel| [pixel[0], pixel[0], pixel[0], pixel[1]])
+            .collect(),
+        _ => return Err(MatteError::InvalidInput),
+    };
+    let cutout = apply_background_removal(
+        model_path,
+        model_id,
+        &rgba,
+        info.width,
+        info.height,
+        settings,
+    )?;
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, info.width, info.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder
+        .write_header()
+        .map_err(|error| MatteError::Inference(error.to_string()))?;
+    writer
+        .write_image_data(&cutout)
+        .map_err(|error| MatteError::Inference(error.to_string()))?;
+    drop(writer);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -954,8 +1013,8 @@ mod tests {
                 let (r, g, b) = if alpha > 0.0 {
                     (
                         (backdrop * (1.0 - alpha) + texture * alpha) as u8,
-                        (backdrop * (1.0 - alpha) + (texture * 0.8) as f32 * alpha) as u8,
-                        (backdrop * (1.0 - alpha) + (texture * 0.6) as f32 * alpha) as u8,
+                        (backdrop * (1.0 - alpha) + (texture * 0.8) * alpha) as u8,
+                        (backdrop * (1.0 - alpha) + (texture * 0.6) * alpha) as u8,
                     )
                 } else {
                     (
@@ -1064,59 +1123,4 @@ mod tests {
             Err(MatteError::InvalidInput)
         ));
     }
-}
-
-/// Convenience wrapper for still-image tests and CLI matting: decode a PNG,
-/// run genuine alpha matting, and encode RGBA PNG (with transparent background).
-pub fn apply_background_removal_png(
-    model_path: &Path,
-    model_id: &str,
-    input_png: &[u8],
-    settings: MatteSettings,
-) -> Result<Vec<u8>, MatteError> {
-    let decoder = png::Decoder::new(std::io::Cursor::new(input_png));
-    let mut reader = decoder
-        .read_info()
-        .map_err(|error| MatteError::Inference(error.to_string()))?;
-    let mut buffer = vec![0; reader.output_buffer_size()];
-    let info = reader
-        .next_frame(&mut buffer)
-        .map_err(|error| MatteError::Inference(error.to_string()))?;
-    let bytes = &buffer[..info.buffer_size()];
-    let rgba = match info.color_type {
-        png::ColorType::Rgba => bytes.to_vec(),
-        png::ColorType::Rgb => bytes
-            .chunks_exact(3)
-            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255])
-            .collect(),
-        png::ColorType::Grayscale => bytes
-            .iter()
-            .flat_map(|value| [*value, *value, *value, 255])
-            .collect(),
-        png::ColorType::GrayscaleAlpha => bytes
-            .chunks_exact(2)
-            .flat_map(|pixel| [pixel[0], pixel[0], pixel[0], pixel[1]])
-            .collect(),
-        _ => return Err(MatteError::InvalidInput),
-    };
-    let cutout = apply_background_removal(
-        model_path,
-        model_id,
-        &rgba,
-        info.width,
-        info.height,
-        settings,
-    )?;
-    let mut out = Vec::new();
-    let mut encoder = png::Encoder::new(&mut out, info.width, info.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder
-        .write_header()
-        .map_err(|error| MatteError::Inference(error.to_string()))?;
-    writer
-        .write_image_data(&cutout)
-        .map_err(|error| MatteError::Inference(error.to_string()))?;
-    drop(writer);
-    Ok(out)
 }

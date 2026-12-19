@@ -1215,7 +1215,10 @@ class _CurveGraphPainter extends CustomPainter {
       final painter = TextPainter(
         text: TextSpan(
           text: text,
-          style: const TextStyle(color: OrColors.textMuted, fontSize: 9),
+          style: const TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();

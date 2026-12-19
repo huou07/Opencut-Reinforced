@@ -1534,30 +1534,6 @@ class AssistantController extends ChangeNotifier {
     _notify();
   }
 
-  /// Seeds named conversations for sheet tests that need no client.
-  @visibleForTesting
-  void debugSeedSessions(List<AssistantSessionSummary> summaries) {
-    _state = AssistantConnectionState.ready;
-    _conversations.clear();
-    for (final summary in summaries) {
-      final conversation = _Conversation(id: summary.id, name: summary.name)
-        ..messageCount = summary.messageCount
-        ..updatedAt = summary.updatedAt
-        ..model = summary.model
-        ..hostStatus = summary.status
-        ..hostBusy = summary.busy
-        ..createdAt = summary.createdAt;
-      _conversations.add(conversation);
-    }
-    _active = _conversations
-        .where((c) => c.id == summaries.where((s) => s.active).firstOrNull?.id)
-        .firstOrNull;
-    if (_active == null && _conversations.isNotEmpty) {
-      _active = _conversations.first;
-    }
-    _notify();
-  }
-
   Future<Directory> _assistantDirectory() async {
     final support = await _supportDirectory();
     final directory = Directory(

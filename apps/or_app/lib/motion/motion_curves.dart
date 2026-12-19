@@ -60,13 +60,6 @@ String motionPropertyLabel(String property) {
   return property;
 }
 
-String motionEasingLabel(String easing) {
-  for (final entry in motionEasings) {
-    if (entry.$1 == easing) return entry.$2;
-  }
-  return easing;
-}
-
 List<double>? _parseCurve(Object? raw) {
   if (raw is! List || raw.length != 4) return null;
   final values = <double>[];
@@ -561,29 +554,6 @@ String motionCurveReadout(double value) {
     return value.round().toString();
   }
   return value.toStringAsFixed(2);
-}
-
-/// The value of a cubic Bézier at a progress, for a small preview path.
-Offset motionCurvePreviewPoint(List<double> curve, double progress) {
-  final x = progress;
-  double bezier(double a, double b, double p) {
-    final inv = 1 - p;
-    return 3 * inv * inv * p * a + 3 * inv * p * p * b + p * p * p;
-  }
-
-  // Find t for the requested x so the preview plots the same curve the engine
-  // evaluates.
-  var low = 0.0;
-  var high = 1.0;
-  for (var i = 0; i < 40; i++) {
-    final mid = 0.5 * (low + high);
-    if (bezier(curve[0], curve[2], mid) < progress) {
-      low = mid;
-    } else {
-      high = mid;
-    }
-  }
-  return Offset(x, bezier(curve[1], curve[3], 0.5 * (low + high)));
 }
 
 /// Picks a stable graph range around the values.

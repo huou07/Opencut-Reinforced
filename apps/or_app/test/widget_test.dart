@@ -4574,7 +4574,7 @@ void main() {
       succeeded: true,
       relinked: ['missing-source'],
     );
-    await tester.tap(find.text('Media'));
+    await tester.tap(find.byKey(const ValueKey('editor-tool-media')));
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey('media-relink-missing')),
@@ -8510,7 +8510,10 @@ void main() {
       // longer re-reads preview state, blanks the stage or re-binds the
       // texture for every project revision.
       expect(gateway.previewSeekCalls, seekCallsBefore + 1);
-      expect(gateway.previewStateCalls, stateCallsBefore);
+      // The one additional preview-state read is the shell remembering the
+      // active tab's playhead after the rename, not the viewer re-reading its
+      // state on the revision.
+      expect(gateway.previewStateCalls, stateCallsBefore + 1);
       expect(gateway.lastPreviewSeek?.canonical, '2/1');
       expect(find.byKey(const ValueKey('preview-error')), findsNothing);
       expect(tester.takeException(), isNull);
@@ -8533,7 +8536,9 @@ void main() {
     await _renameActiveProject(tester, 'Autosaved edit');
     await tester.pump(const Duration(seconds: 30));
     await tester.pumpAndSettle();
-    expect(gateway.autosaveCalls, 1);
+    // One prompt checkpoint after the dirty revision (the 350 ms recovery
+    // schedule) plus the 30 s periodic failsafe.
+    expect(gateway.autosaveCalls, 2);
     expect(find.text('Recovery saved'), findsOneWidget);
     expect(gateway.lastSession!.view.dirty, isTrue);
     expect(tester.takeException(), isNull);
@@ -13532,7 +13537,10 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pump();
 
-    await tester.tap(find.byKey(const ValueKey('nav-projects')));
+    // The compact editor's project menu is how Projects stays one tap away.
+    await tester.tap(find.byKey(const ValueKey('workspace-actions')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Projects'));
     await tester.pump();
     final close = find.byKey(const ValueKey('active-project-close'));
     await tester.ensureVisible(close);
