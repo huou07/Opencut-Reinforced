@@ -612,8 +612,8 @@ fn estimate_motion(
     width: usize,
     height: usize,
 ) -> (usize, Vec<MotionBlock>) {
-    let block = if width < 48 { 4 } else { 8 };
-    let radius = if width < 48 { 2isize } else { 4isize };
+    let block = if width < 48 { 2 } else { 4 };
+    let radius = if width < 48 { 2isize } else { 3isize };
     let blocks_x = (width + block - 1) / block;
     let blocks_y = (height + block - 1) / block;
     let mut blocks = Vec::with_capacity(blocks_x * blocks_y);
@@ -649,7 +649,7 @@ fn estimate_motion(
                     let mean = if count == 0 { 0.0 } else { sad / count as f32 };
                     // A small motion penalty keeps a still block still when noise
                     // makes an offset tie with the zero vector.
-                    let cost = mean + 0.0004 * ((dx.abs() + dy.abs()) as f32);
+                    let cost = mean + 0.002 * ((dx.abs() + dy.abs()) as f32);
                     if cost < best_cost {
                         best_cost = cost;
                         best_mean = mean;
@@ -658,9 +658,15 @@ fn estimate_motion(
                 }
             }
             let confidence = ((0.11 - best_mean) / 0.08).clamp(0.0, 1.0);
+            let displacement = best.0.abs() + best.1.abs();
+            let (offset_x, offset_y) = if displacement >= 2 {
+                (best.0 as f32, best.1 as f32)
+            } else {
+                (0.0, 0.0)
+            };
             blocks.push(MotionBlock {
-                offset_x: best.0 as f32,
-                offset_y: best.1 as f32,
+                offset_x,
+                offset_y,
                 confidence,
             });
         }
@@ -773,7 +779,7 @@ pub fn refine_temporal(
         }
     }
     let longest = width.max(height);
-    let factor = ((longest + 159) / 160).max(1);
+    let factor = ((longest + 199) / 200).max(1);
     let (current_luma, scaled_width, scaled_height) =
         luma_plane(current_source_rgba, width, height, factor);
     struct Prepared<'a> {
@@ -786,6 +792,15 @@ pub fn refine_temporal(
     let mut prepared = Vec::with_capacity(neighbours.len());
     for frame in &neighbours {
         let (neighbour_luma, _, _) = luma_plane(frame.source_rgba, width, height, factor);
+        let mean_difference = current_luma
+            .iter()
+            .zip(neighbour_luma.iter())
+            .map(|(current, neighbour)| (current - neighbour).abs())
+            .sum::<f32>()
+            / current_luma.len().max(1) as f32;
+        if mean_difference < 0.001 {
+            return Ok(current_cutout_rgba.to_vec());
+        }
         let (block, blocks) =
             estimate_motion(&neighbour_luma, &current_luma, scaled_width, scaled_height);
         let blocks_x = (scaled_width + block - 1) / block;
@@ -796,6 +811,9 @@ pub fn refine_temporal(
             blocks_x,
             blocks,
         });
+    }
+    if prepared.is_empty() {
+        return Ok(current_cutout_rgba.to_vec());
     }
     let mut output = current_cutout_rgba.to_vec();
     for y in 0..height {
@@ -854,16 +872,14 @@ pub fn refine_temporal(
                     continue;
                 }
                 let alpha_difference = (current_alpha - neighbour_alpha).abs();
-                let agreement = if alpha_difference < 0.25 {
+                let agreement = if alpha_difference < 0.12 {
                     1.0
-                } else if alpha_difference < 0.55 {
-                    0.55
-                } else if alpha_difference < 0.85 {
-                    0.20
+                } else if alpha_difference < 0.30 {
+                    0.25
                 } else {
-                    0.05
+                    0.03
                 };
-                let weight = 0.42 * block.confidence * trust * agreement;
+                let weight = 0.9 * block.confidence * trust * agreement;
                 if weight <= 0.002 || neighbour_alpha <= 0.002 {
                     continue;
                 }

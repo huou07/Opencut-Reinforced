@@ -647,6 +647,23 @@ class RemoteProjectGateway
     }
     _takeRevision(result);
     final items = page['items'];
+    final rows = <Map<String, Object?>>[
+      if (items is List<Object?>)
+        for (final value in items)
+          if (value is Map<String, Object?>) value,
+    ];
+    final media = await _mediaFacts();
+    var hasCompounds = false;
+    for (final row in rows) {
+      final content = row['content'];
+      if (content is Map<String, Object?> && content['sequence'] is String) {
+        hasCompounds = true;
+        break;
+      }
+    }
+    final sequenceNames = hasCompounds
+        ? await _sequenceNames()
+        : const <String, String>{};
     return ProjectTimelineClipPage(
       projectId: _string(result, 'project_id', fallback: projectId),
       projectInstanceId: _string(
@@ -657,47 +674,13 @@ class RemoteProjectGateway
       projectRevision: BigInt.from(revision),
       trackId: _string(page, 'track_id', fallback: trackId),
       items: [
-        if (items is List<Object?>)
-          for (final value in items)
-            if (value is Map<String, Object?>) _clip(value),
+        for (final value in rows) _sequenceClip(value, media, sequenceNames),
       ],
       totalCount: _integer(page, 'total_count', fallback: 0),
       offset: _integer(page, 'offset', fallback: offset),
       limit: _integer(page, 'limit', fallback: limit),
       nextOffset: page['next_offset'] is int
           ? page['next_offset']! as int
-          : null,
-    );
-  }
-
-  ProjectTimelineClip _clip(Map<String, Object?> value) {
-    final content = value['content'];
-    final contentMap = content is Map<String, Object?>
-        ? content
-        : const <String, Object?>{};
-    final kind = contentMap['type'];
-    return ProjectTimelineClip(
-      clipId: _string(value, 'clip_id'),
-      contentKind: _contentKind(kind is String ? kind : 'media'),
-      timelineStart: _rational(value['timeline_start']),
-      timelineDuration: _rational(value['timeline_duration']),
-      sourceStart: _rationalOrNull(
-        contentMap['source_range'] is Map<String, Object?>
-            ? (contentMap['source_range']! as Map<String, Object?>)['start']
-            : null,
-      ),
-      mediaId: contentMap['media_id'] is String
-          ? contentMap['media_id']! as String
-          : null,
-      // A compound clip names the sequence it draws in `content.sequence`
-      // (measured 2026-12-14 against the host: the clip row said "Sequence" and
-      // the drill-in answered "does not name a sequence", because this parser
-      // dropped the only field the door needs).
-      sequenceId: contentMap['sequence'] is String
-          ? contentMap['sequence']! as String
-          : null,
-      sequenceName: contentMap['sequence_name'] is String
-          ? contentMap['sequence_name']! as String
           : null,
     );
   }
