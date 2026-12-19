@@ -11,6 +11,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | Receipt | Read it when | File |
 |---|---|---|
 | Native 3D scenes, model matting and beat detection | you are changing `or.scene3d/1` scene clips, the wgpu 3D renderer/GLB loading, per-clip background-removal matting/models, Beat This!/BananaV detection and markers, or judging the local Cinematic Showcase and its remaining Assistant/UI/temporal limits | `docs/evidence/2026-12-19/creative-workflow-native-3d-matting-beats.md` |
+| Complete creative workflow — Assistant showcase, 3D, matting, beats and verification | you are changing the Assistant-led showcase workflow, temporal matting/cache, scene preview/direct-path handling, web media/clip facts, compact timeline split, or checking the closed gaps, regression lanes and residual limits | `docs/evidence/2026-12-19/complete-creative-workflow-showcase.md` |
 
 ## 2026-12-18
 
