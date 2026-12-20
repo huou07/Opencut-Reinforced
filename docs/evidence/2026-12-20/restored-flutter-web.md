@@ -214,6 +214,16 @@ Evidence: [first visit](restored-flutter-web/first-visit.json),
   CanvasKit; custom bootstrap/service worker staged).
 - `flutter build linux --release --no-pub`: pass (desktop bundle rebuilt; FFmpeg
   runtime and Flutter Web bundle staged again afterwards).
+- `scripts/acceptance.sh` (Flutter and Chromium on PATH): **`PROJECT_ACCEPTANCE=PASS`
+  with 7 UNVERIFIED lanes** (`or_render`, `or_audio`, `or_ai`,
+  `or_whisper_provider`, `platform-verification`, `release-gate`, `packaging` —
+  hosted-CI/owner lanes). Selected lanes passed: repository hygiene (2,259 tracked
+  files), lock files, Rust fmt/clippy, `or_core`+`or_cli` tests, bridge/IPC/runtime
+  tests, media probe/artifact/media-crate lanes, performance budget, Dart format
+  (492 files, 0 changed), Dart analysis, Flutter widget tests, bounded Linux UI
+  preflight under Xvfb (built debug bundle, all passed), and pinned gitleaks 8.30.1
+  (3,189 commits scanned, no leaks found; evidence JSON cache-key strings were
+  redacted after the first scan flagged `key=<hex>` query parameters).
 - Live browser verification over `127.0.0.1:8737` and WireGuard `10.8.0.1:8737`
   (Chromium 1248 / Playwright): boot, editor, preview frames, audio playback/pause/
   seek/frame stepping, Files host/device, uploads (including cancel/retry and
