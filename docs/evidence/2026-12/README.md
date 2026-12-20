@@ -11,6 +11,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | Receipt | Read it when | File |
 |---|---|---|
 | Web UI dual showcase — native web client, shared workspace, host/client files, PWA and dual-project showcase | you are changing the handwritten native web client replacing Flutter Web, shared desktop/web workspace sync, host/device upload and download, PWA/low-data caching, branding icons, or judging the transfer measurements and the two Assistant-authored showcase projects | `docs/evidence/2026-12-20/web-ui-dual-showcase.md` |
+| Web UI parity — Flutter shell restored and canonical OR branding | you are changing the native web client's layout, compact dock/sheets, Home shell, timeline marker labels, touch sizes, upload queue, favicon/PWA/desktop icons, or comparing it with the old Flutter UI | `docs/evidence/2026-12-20/web-ui-parity.md` |
 
 ## 2026-12-19
 

@@ -1,12 +1,12 @@
 {
-    "name": "or_app",
-    "short_name": "or_app",
+    "name": "OR",
+    "short_name": "OR",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#090909",
+    "theme_color": "#090909",
+    "description": "Local-first video editor: one shared OR Core workspace for desktop and web.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

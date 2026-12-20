@@ -2660,3 +2660,110 @@ fn a_tracking_request_must_say_whether_it_stabilises() {
     assert_eq!(reply.status, 400, "{}", reply.body_as_str());
     assert_eq!(reply.json()["code"], "WEB_INVALID_TRACKING");
 }
+
+/// The served client keeps the shell the old Flutter window defined: a compact
+/// tool dock and bottom sheets below 980 px, no menu bar or tab strip below
+/// 760 px, and a single timeline toolbar.
+#[test]
+fn the_native_client_keeps_the_compact_shell() {
+    let page = include_str!("../assets/index.html");
+    assert!(page.contains("<title>OR</title>"), "{page}");
+    assert!(page.contains("/icons/favicon-32.png"), "{page}");
+
+    let css = include_str!("../assets/app.css");
+    assert!(
+        css.contains("@media (max-width: 979px)"),
+        "compact editor rule"
+    );
+    assert!(css.contains(".tool-dock"), "touch tool dock");
+    assert!(
+        css.contains("@media (max-width: 759px)"),
+        "compact shell rule"
+    );
+    assert!(
+        css.contains(".tabstrip.is-single"),
+        "single tab hides the strip"
+    );
+    assert!(css.contains("max-height: 560px"), "short landscape rule");
+    assert!(css.contains(".left-panel.is-open"), "panel sheet rule");
+
+    let js = include_str!("../assets/app.js");
+    assert!(js.contains("function renderToolDockHtml"), "dock renderer");
+    assert!(js.contains("mobileTabsOpen"), "compact project switcher");
+    assert!(js.contains("lastLabelEnd"), "marker label collision guard");
+    assert!(
+        !js.contains("class=\"rail\""),
+        "the desktop icon rail is gone"
+    );
+    assert!(
+        !js.contains("<div class=\"timeline-header\">"),
+        "one timeline toolbar"
+    );
+
+    let files = include_str!("../assets/js/files.js");
+    assert!(files.contains("uploadQueue: null"), "queue state per page");
+    assert!(
+        files.contains("moduleState.uploadQueue"),
+        "queue survives remount"
+    );
+    assert!(files.contains("_orUploadBound"), "input bound directly");
+    assert!(files.contains("liveList"), "queue draws into the live list");
+}
+
+/// Every embedded icon is generated from the canonical OR mark, not the earlier
+/// placeholder circle.
+#[test]
+fn every_embedded_icon_is_the_canonical_or_mark() {
+    fn png_size(bytes: &[u8]) -> (u32, u32) {
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "not a PNG");
+        (
+            u32::from_be_bytes(bytes[16..20].try_into().unwrap()),
+            u32::from_be_bytes(bytes[20..24].try_into().unwrap()),
+        )
+    }
+
+    let manifest = include_str!("../assets/manifest.webmanifest");
+    assert!(manifest.contains("\"name\": \"OR\""), "{manifest}");
+    let svg = include_str!("../assets/icons/or-logo.svg");
+    assert!(
+        svg.contains("data:image/png;base64,"),
+        "canonical mark in SVG"
+    );
+    assert!(
+        !svg.contains("stroke=\"#f5f5f5\""),
+        "placeholder mark removed"
+    );
+
+    for (bytes, size) in [
+        (
+            include_bytes!("../assets/icons/icon-192.png").as_slice(),
+            192,
+        ),
+        (
+            include_bytes!("../assets/icons/icon-512.png").as_slice(),
+            512,
+        ),
+        (
+            include_bytes!("../assets/icons/icon-maskable-192.png").as_slice(),
+            192,
+        ),
+        (
+            include_bytes!("../assets/icons/icon-maskable-512.png").as_slice(),
+            512,
+        ),
+        (
+            include_bytes!("../assets/icons/apple-touch-icon.png").as_slice(),
+            180,
+        ),
+        (
+            include_bytes!("../assets/icons/favicon-16.png").as_slice(),
+            16,
+        ),
+        (
+            include_bytes!("../assets/icons/favicon-32.png").as_slice(),
+            32,
+        ),
+    ] {
+        assert_eq!(png_size(bytes), (size, size));
+    }
+}

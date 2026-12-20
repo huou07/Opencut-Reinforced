@@ -6,19 +6,19 @@
  */
 'use strict';
 
-const VERSION = 'or-shell-20261220-4';
+const VERSION = 'or-shell-20261220-5';
 const SHELL_CACHE = `${VERSION}-shell`;
 const MAX_SHELL_ENTRIES = 48;
 const SHELL = [
   '/',
   '/index.html',
-  '/app.css?v=20261220.2',
-  '/app.js?v=20261220.2',
-  '/js/files.js?v=20261220.2',
-  '/js/assistant.js?v=20261220.2',
-  '/js/export.js?v=20261220.2',
-  '/js/scene3d.js?v=20261220.2',
-  '/js/motion.js?v=20261220.2',
+  '/app.css?v=20261220.3',
+  '/app.js?v=20261220.3',
+  '/js/files.js?v=20261220.3',
+  '/js/assistant.js?v=20261220.3',
+  '/js/export.js?v=20261220.3',
+  '/js/scene3d.js?v=20261220.3',
+  '/js/motion.js?v=20261220.3',
   '/manifest.webmanifest',
   '/offline.html',
   '/icons/or-logo.svg',

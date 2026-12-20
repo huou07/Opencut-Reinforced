@@ -7,6 +7,29 @@ packages (`dev-<sha>`) are debug builds produced from `main`, expire after a
 short window, and are not production installers. Nothing below is a stability
 or compatibility promise.
 
+## 2026-12-20 — Web UI parity and canonical OR branding
+
+### Changed
+
+- **The native web client draws the Flutter shell.** The desktop editor uses a
+  tool-tab strip in the 264/320 px tool panel instead of a second icon rail, a
+  single timeline toolbar, and the Flutter side-panel widths. Below 980 px it
+  uses a 52 px vertical tool dock and 82%-height bottom sheets; below 760 px the
+  menu bar and tab strip fold into the top bar and a project-switcher sheet, and
+  non-editor pages carry a 60 px bottom navigation. Home is a dashboard again.
+- **Canonical OR branding.** Every web, PWA, Apple touch, Linux, macOS, Windows,
+  Android and Flatpak icon is generated from `assets/branding/OR-logo.png` by
+  `scripts/generate_brand_icons.py`; the web title, manifest, boot screen and
+  About dialog say OR.
+
+### Fixed
+
+- **Timeline labels no longer collide.** Marker labels are drawn only where
+  their measured width fits; marker and trim hit areas follow the touch minimum.
+- **Files upload survives a page re-render.** The upload queue is kept in page
+  state and draws into the live queue, so a finished media import no longer
+  leaves “No uploads yet” beside a file the host already received.
+
 ## 2026-12-19 — Native 3D scenes, alpha matting and beat markers
 
 ### Added

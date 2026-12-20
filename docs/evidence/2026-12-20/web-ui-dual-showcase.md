@@ -75,10 +75,11 @@ still being served by the installed app at that point).
   on the real project). Low-data mode uses 640 px frames, low-data thumbnails and
   skips preview-audio prefetch.
 - **Branding**: web favicon/Apple/PWA icons, desktop Linux/Android/macOS/Windows
-  and Flatpak icons were generated from the canonical OR mark
-  `scripts/ui_scenarios/companion-or-logo.svg` (SHA-256 of generated icon viewed
-  and compared; `crates/or_web/assets/icons/icon-512.png` shows the OR circle/mark,
-  not Flutter's default).
+  and Flatpak icons were generated from the mark then in
+  `scripts/ui_scenarios/companion-or-logo.svg`. That SVG was in fact the earlier
+  placeholder circle, not the owner's OR mark; [the parity
+  receipt](web-ui-parity.md) replaces every icon from
+  `assets/branding/OR-logo.png` and records the canonical SHA-256.
 
 ## Data-transfer comparison (same fixtures, CDP encodedDataLength)
 

@@ -194,7 +194,20 @@ window remains the unchanged Flutter Linux application.
   skips preview-audio prefetch and communicates offline/reconnect states explicitly.
 - **Branding** — every web, PWA, desktop, Android, macOS, Windows, Flatpak and Linux
   packaging icon is generated from the canonical OR mark
-  (`scripts/ui_scenarios/companion-or-logo.svg`), not Flutter defaults.
+  (`assets/branding/OR-logo.png`) by `scripts/generate_brand_icons.py`, not Flutter
+  defaults and not the earlier placeholder circle mark.
+- **Layout parity** — the native editor follows the Flutter shell: a tool-tab
+  strip in the desktop tool panel (no second rail), a 52 px vertical dock and
+  82%-height bottom sheets below 980 px, no menu bar or tab strip below 760 px,
+  a compact project-switcher sheet, one timeline toolbar, and a 5:6
+  viewer/timeline split on a tall portrait screen. Marker labels are drawn only
+  where their measured width cannot collide, and trim/marker hit areas follow
+  the touch minimum. The Home/Projects/Files/Settings pages carry the Flutter
+  top bar, desktop navigation and 60 px compact bottom navigation.
+- **Upload queue** — a finished media import re-renders the Files page; the
+  upload queue now lives in the page module state and draws into the live
+  `#upload-queue`, and the file input is bound directly, so a workspace event
+  while the chooser is open cannot discard the selected file.
 - **Verification** — see
   [the 2026-12-20 dual-showcase receipt](../evidence/2026-12-20/web-ui-dual-showcase.md)
   for the measured data-transfer comparison against the Flutter Web baseline, the

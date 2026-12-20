@@ -1,6 +1,6 @@
 # Evidence — routing
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-20
 
 Scope: dated receipts, measurements, verification claims and investigation history.
 Everything here is a record of what was observed at a revision, on a host, at a

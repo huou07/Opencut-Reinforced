@@ -1,0 +1,143 @@
+{
+  "requests": 14,
+  "total_bytes": 4224,
+  "by_type": {
+    "Stylesheet": 0,
+    "Image": 0,
+    "Script": 0,
+    "Document": 777,
+    "Fetch": 3447
+  },
+  "cache_hits": {
+    "disk": 0,
+    "service_worker": 0
+  },
+  "items": [
+    {
+      "url": "http://127.0.0.1:8740/",
+      "type": "Document",
+      "status": 200,
+      "mime": "text/html",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 777
+    },
+    {
+      "url": "http://127.0.0.1:8740/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 578
+    },
+    {
+      "url": "http://127.0.0.1:8740/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 501
+    },
+    {
+      "url": "http://127.0.0.1:8740/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 485
+    },
+    {
+      "url": "http://127.0.0.1:8740/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 450
+    },
+    {
+      "url": "http://127.0.0.1:8740/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 449
+    },
+    {
+      "url": "http://127.0.0.1:8740/api/app-info",
+      "type": "Fetch",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 246
+    },
+    {
+      "url": "http://127.0.0.1:8740/api/projects",
+      "type": "Fetch",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 246
+    },
+    {
+      "url": "http://127.0.0.1:8740/api/session",
+      "type": "Fetch",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 246
+    },
+    {
+      "url": "http://127.0.0.1:8740/api/projects/recent",
+      "type": "Fetch",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 246
+    },
+    {
+      "url": "http://127.0.0.1:8740/app.css?v=20261220.3",
+      "type": "Stylesheet",
+      "status": 200,
+      "mime": "text/css",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 0
+    },
+    {
+      "url": "http://127.0.0.1:8740/icons/favicon-32.png",
+      "type": "Image",
+      "status": 200,
+      "mime": "image/png",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 0
+    },
+    {
+      "url": "http://127.0.0.1:8740/app.js?v=20261220.3",
+      "type": "Script",
+      "status": 200,
+      "mime": "text/javascript",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 0
+    },
+    {
+      "url": "blob:http://127.0.0.1:8740/7cb114b1-6bb2-41a0-a326-50fad5b063b8",
+      "type": "Image",
+      "status": 200,
+      "mime": "image/png",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 0
+    }
+  ]
+}

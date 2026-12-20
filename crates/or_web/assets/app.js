@@ -1,4 +1,4 @@
-/* Opencut Reinforced — native web client.
+/* OR — native web client.
  *
  * No framework and no build step. This page is a client of the same OR Core
  * host the desktop window drives: every edit is an application command and
@@ -7,7 +7,7 @@
  */
 'use strict';
 
-const VERSION = '20261220.2';
+const VERSION = '20261220.3';
 const PAGE_SIZE = 100;
 const root = document.getElementById('root');
 const toastRoot = document.getElementById('toast-root');
@@ -16,14 +16,19 @@ overlayRoot.id = 'overlay-root';
 document.body.appendChild(overlayRoot);
 
 const TOOLS = [
-  { id: 'media', label: 'Media library', icon: 'media' },
-  { id: 'text', label: 'Titles and captions', icon: 'text' },
-  { id: 'audio', label: 'Audio tools', icon: 'audio' },
-  { id: 'scene3d', label: '3D scene', icon: 'scene3d' },
-  { id: 'motion', label: 'Illustration video', icon: 'motion' },
-  { id: 'scopes', label: 'Scopes', icon: 'scopes' },
-  { id: 'levels', label: 'Levels', icon: 'levels' },
+  { id: 'media', label: 'Media library', short: 'Media', icon: 'media' },
+  { id: 'text', label: 'Titles and captions', short: 'Text', icon: 'text' },
+  { id: 'audio', label: 'Audio tools', short: 'Audio', icon: 'audio' },
+  { id: 'motion', label: 'Illustration video', short: 'Motion', icon: 'motion' },
+  { id: 'scene3d', label: '3D scene', short: '3D', icon: 'scene3d' },
+  { id: 'scopes', label: 'Scopes', short: 'Scopes', icon: 'scopes' },
+  { id: 'levels', label: 'Levels', short: 'Levels', icon: 'levels' },
 ];
+
+const compactShellQuery = window.matchMedia('(max-width: 759px)');
+const compactEditorQuery = window.matchMedia('(max-width: 979px)');
+const isCompactEditor = () => compactEditorQuery.matches;
+const isCompactShell = () => compactShellQuery.matches;
 
 const ICONS = {
   back: 'M15 18l-6-6 6-6',
@@ -73,6 +78,7 @@ const ICONS = {
   host: 'M4 4h16v14H4zM8 7h.01M8 11h.01M8 15h.01M11 10h6M11 14h6',
   sparkle: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z',
   panel: 'M4 5h16v14H4zM15 5v14',
+  tab: 'M3 5h18v14H3zM3 9h18M9 9v10',
 };
 
 function icon(name) {
@@ -175,6 +181,7 @@ const state = {
   rightTab: 'inspector',
   mobileLeftOpen: false,
   mobileRightOpen: false,
+  mobileTabsOpen: false,
   openMenu: null,
   modal: null,
   palette: { open: false, query: '', index: 0 },
@@ -688,6 +695,7 @@ async function refreshMediaOnly(view) {
 async function activateTab(key) {
   const view = getView(key);
   if (!view) return;
+  state.mobileTabsOpen = false;
   if (state.activeKey === key) {
     state.page = 'editor';
     renderRoot();
@@ -698,6 +706,7 @@ async function activateTab(key) {
     state.page = 'editor';
     state.mobileLeftOpen = false;
     state.mobileRightOpen = false;
+    state.mobileTabsOpen = false;
     await refreshWorkspace({ reloadActive: true });
     subscribeEvents();
     if (state.modules.assistant?.onViewActivated && activeView()) {
@@ -1365,31 +1374,70 @@ function scheduleRender() {
 
 function renderRoot() {
   if (!state.info && !state.session) {
-    root.innerHTML = `<div class="boot-screen"><div class="boot-brand">OR</div><div class="spinner" aria-hidden="true"></div><div class="boot-state">Connecting to OR Core…</div></div>`;
+    root.innerHTML = `<div class="boot-screen"><div class="boot-brand"><img src="/icons/favicon-32.png" width="40" height="40" alt="OR" /></div><div class="spinner" aria-hidden="true"></div><div class="boot-state">Connecting to OR Core…</div></div>`;
     return;
   }
   const menubar = renderMenubarHtml();
   const banner = `<div class="offline-banner" id="offline-banner" role="status">${icon('wifiOff')}<span class="banner-text"></span><button class="button small ghost" data-action="reconnect">Reconnect</button></div>`;
-  let screen = '';
-  if (state.page === 'editor' && activeView()) {
-    screen = renderEditorHtml(activeView());
-  } else if (state.page === 'files') {
-    screen = '<div id="page-host"></div>';
-  } else if (state.page === 'settings') {
-    screen = renderSettingsHtml();
-  } else if (state.page === 'projects') {
-    screen = renderProjectsHtml();
+  const editor = state.page === 'editor' && activeView();
+  if (editor) {
+    root.innerHTML = `<div class="app">${menubar}${banner}${renderEditorHtml(activeView())}</div>`;
   } else {
-    screen = renderHomeHtml();
+    const titles = { files: 'Files & devices', settings: 'Settings', projects: 'Projects', home: 'Home' };
+    const title = titles[state.page] || 'Home';
+    let screen = '';
+    if (state.page === 'files') screen = '<div id="page-host"></div>';
+    else if (state.page === 'settings') screen = renderSettingsHtml();
+    else if (state.page === 'projects') screen = renderProjectsHtml();
+    else screen = renderHomeHtml();
+    const tabStrip = (state.tabs || []).length > 1 ? renderTabStripHtml(state.tabs) : '';
+    root.innerHTML = `<div class="app">${menubar}${banner}${tabStrip}${renderShellTopBarHtml(title)}<div class="workspace-body">${renderWorkspaceNavHtml()}${screen}</div>${renderCompactNavHtml()}</div>`;
   }
-  root.innerHTML = `<div class="app">${menubar}${banner}${screen}</div>`;
   updateConnectionPill();
   renderOverlay();
-  if (state.page === 'editor' && activeView()) {
-    hydrateEditor(activeView());
-  } else if (state.page === 'files') {
-    mountFilesPage();
-  }
+  if (editor) hydrateEditor(activeView());
+  else if (state.page === 'files') mountFilesPage();
+}
+
+function renderShellTopBarHtml(title) {
+  return `<header class="app-topbar">
+    <div class="identity">
+      <button class="brand-logo" type="button" data-action="open-home" title="OR home" aria-label="OR home"><img src="/icons/favicon-32.png" alt="" /></button>
+      <span class="brand-name desktop-only">OR</span>
+      <div class="top-divider desktop-only"></div>
+      <div class="project-title-wrap"><span class="project-title">${esc(title)}</span></div>
+    </div>
+    <div class="top-actions">
+      <button class="icon-button compact-only" type="button" data-menu="workspace" title="Workspace" aria-label="Workspace menu" aria-haspopup="true">${icon('more')}</button>
+      <button class="icon-button" type="button" data-action="palette" title="Search commands (Ctrl+K)" aria-label="Search commands">${icon('search')}</button>
+      <button class="icon-button desktop-only" type="button" data-action="open-files" title="Files &amp; devices" aria-label="Files and devices">${icon('device')}</button>
+      <button class="icon-button desktop-only" type="button" data-action="open-settings" title="Settings" aria-label="Settings">${icon('settings')}</button>
+    </div>
+  </header>`;
+}
+
+function renderWorkspaceNavHtml() {
+  const item = (id, label, iconName, action) =>
+    `<button type="button" class="nav-item ${state.page === id ? 'is-active' : ''}" data-action="${action}" aria-current="${state.page === id ? 'page' : 'false'}">${icon(iconName)}<span>${esc(label)}</span></button>`;
+  return `<nav class="workspace-nav" aria-label="Workspace">
+    <div class="nav-heading">Workspace</div>
+    ${item('home', 'Home', 'home', 'open-home')}
+    ${item('projects', 'Projects', 'folder', 'open-projects')}
+    ${item('files', 'Files & devices', 'device', 'open-files')}
+    <div class="nav-heading">Application</div>
+    ${item('settings', 'Settings', 'settings', 'open-settings')}
+  </nav>`;
+}
+
+function renderCompactNavHtml() {
+  const item = (id, label, iconName, action) =>
+    `<button type="button" class="${state.page === id ? 'is-active' : ''}" data-action="${action}" aria-label="${escAttr(label)}" aria-current="${state.page === id ? 'page' : 'false'}">${icon(iconName)}<span>${esc(label)}</span></button>`;
+  return `<nav class="compact-nav" aria-label="Workspace">
+    ${item('home', 'Home', 'home', 'open-home')}
+    ${item('projects', 'Projects', 'folder', 'open-projects')}
+    ${item('files', 'Files', 'device', 'open-files')}
+    ${item('settings', 'Settings', 'settings', 'open-settings')}
+  </nav>`;
 }
 
 function renderMenubarHtml() {
@@ -1412,7 +1460,7 @@ function renderHomeHtml() {
   const openSet = new Map((state.tabs || []).map((tab) => [tab.path, tab]));
   const recent = state.recent || [];
   const rows = recent.length
-    ? recent.slice(0, 12).map((row) => {
+    ? recent.slice(0, 5).map((row) => {
       const openTab = openSet.get(row.path);
       return `<div class="list-row">
         <div class="row-main">
@@ -1426,26 +1474,23 @@ function renderHomeHtml() {
     : `<div class="empty-card">No recent projects yet. Create one on the host.</div>`;
   const info = state.info || {};
   return `<div class="page-screen"><div class="page-wrap">
-    <div class="page-kicker">Opencut Reinforced ${esc(info.version || '')}</div>
-    <h1 class="page-title">One workspace, desktop and web</h1>
-    <p class="page-lede">Projects, media, Assistant sessions and exports live on the host running OR Core. This page is a second view of that workspace, not a copy of it.</p>
+    <h1 class="page-title">Home</h1>
+    <p class="page-lede">Projects and recent work</p>
     <div class="home-actions">
-      <button class="button primary" data-action="new-project">+ New project</button>
-      <button class="button" data-action="open-project">${icon('folder')} Open host project…</button>
-      <button class="button" data-action="open-files">${icon('host')} Host storage &amp; files</button>
+      <button class="button primary" data-action="new-project">${icon('plus')} New Project</button>
+      <button class="button" data-action="open-project">${icon('folder')} Open Project</button>
+      <button class="button" data-action="open-files">${icon('host')} Files &amp; devices</button>
       <button class="button" data-action="open-settings">${icon('settings')} Settings</button>
     </div>
     <div class="home-grid">
       <section class="card-section">
-        <div class="card-section-head"><h2>Recent projects</h2><button class="button small ghost" data-action="open-files" data-scope="projects">Browse host projects</button></div>
+        <div class="card-section-head"><h2>Recent Projects</h2><button class="button small ghost" data-action="open-files" data-scope="projects">View all</button></div>
         <div class="card-section-body">${rows}</div>
       </section>
       <div style="display:flex;flex-direction:column;gap:18px">
         <section class="card-section">
           <div class="card-section-head"><h2>Quick actions</h2></div>
           <div class="quick-grid">
-            <button class="quick-tile" data-action="new-project"><span>New project</span><span class="sub">Create in host storage</span></button>
-            <button class="quick-tile" data-action="open-project"><span>Open project</span><span class="sub">Select a host .orproj file</span></button>
             <button class="quick-tile" data-action="open-files"><span>Upload to host</span><span class="sub">Media or .orproj from this device</span></button>
             <button class="quick-tile" data-action="open-files" data-scope="exports"><span>Download to device</span><span class="sub">Export or host media</span></button>
             <button class="quick-tile" data-action="open-settings"><span>Low-data mode</span><span class="sub">${state.lowData ? 'On' : 'Off'} · optimise mobile VPN data</span></button>
@@ -1459,7 +1504,6 @@ function renderHomeHtml() {
             <div class="kv-row"><span class="kv-key">Version</span><span class="kv-val">${esc(info.version || '—')}</span></div>
             <div class="kv-row"><span class="kv-key">Core API</span><span class="kv-val">${esc(String(info.core_api_version ?? '—'))}</span></div>
             <div class="kv-row"><span class="kv-key">Licence</span><span class="kv-val">${esc(info.license || '—')}</span></div>
-            <p class="inspector-note">Storage is the host's. Files selected on this device stay on this device until you upload them.</p>
           </div>
         </section>
       </div>
@@ -1512,7 +1556,7 @@ function renderSettingsHtml() {
       </section>
       <section class="card-section">
         <div class="card-section-head"><h2>Application</h2></div>
-        <div class="settings-row"><div><div class="label">Name</div><div class="hint">${esc(info.name || 'Opencut Reinforced')}</div></div></div>
+        <div class="settings-row"><div><div class="label">Name</div><div class="hint">${esc(info.name || 'OR')}</div></div></div>
         <div class="settings-row"><div><div class="label">Version</div><div class="hint">${esc(info.version || '—')}</div></div></div>
         <div class="settings-row"><div><div class="label">Core API</div><div class="hint">${esc(String(info.core_api_version ?? '—'))}</div></div></div>
         <div class="settings-row"><div><div class="label">Licence</div><div class="hint">${esc(info.license || '—')}</div></div></div>
@@ -1528,8 +1572,7 @@ function renderSettingsHtml() {
   </div></div>`;
 }
 
-function renderEditorHtml(view) {
-  const tabs = state.tabs || [];
+function renderTabStripHtml(tabs) {
   const tabHtml = tabs.map((tab) => {
     const viewForKey = getView(tab.project_instance_id);
     const active = tab.project_instance_id === state.activeKey;
@@ -1540,39 +1583,99 @@ function renderEditorHtml(view) {
       ${tabs.length > 1 ? `<span class="tab-close" role="button" aria-label="Close ${escAttr(name)}" data-action="close-tab" data-instance="${escAttr(tab.project_instance_id)}">×</span>` : ''}
     </button>`;
   }).join('');
-  const toolButtons = TOOLS.map((tool) =>
-    `<button type="button" class="${state.tool === tool.id ? 'is-selected' : ''}" data-action="tool" data-tool="${tool.id}" title="${escAttr(tool.label)}" aria-label="${escAttr(tool.label)}" aria-pressed="${state.tool === tool.id}">${icon(tool.icon)}</button>`,
-  ).join('');
+  return `<div class="tabstrip ${tabs.length <= 1 ? 'is-single' : ''}" role="tablist">${tabHtml}<button class="tab-add" type="button" data-action="new-project" title="New project" aria-label="New project">${icon('plus')}</button></div>`;
+}
+
+function renderToolTabsHtml() {
+  return `<div class="tool-tabs" role="tablist" aria-label="Editing tools">${TOOLS.map((tool) =>
+    `<button type="button" class="${state.tool === tool.id ? 'is-selected' : ''}" data-action="tool" data-tool="${tool.id}" title="${escAttr(tool.label)}" aria-label="${escAttr(tool.label)}" aria-selected="${state.tool === tool.id}">${icon(tool.icon)}<span>${esc(tool.short)}</span></button>`,
+  ).join('')}</div>`;
+}
+
+function renderToolDockHtml() {
+  const toolButton = (tool) => {
+    const selected = state.mobileLeftOpen && state.tool === tool.id;
+    return `<button type="button" class="${selected ? 'is-selected' : ''}" data-action="tool" data-tool="${tool.id}" title="${escAttr(tool.label)}" aria-label="${escAttr(tool.label)}" aria-pressed="${selected}">${icon(tool.icon)}</button>`;
+  };
+  const rightButton = (id, label, iconName) => {
+    const selected = state.mobileRightOpen && state.rightTab === id;
+    return `<button type="button" class="${selected ? 'is-selected' : ''}" data-action="right-tab" data-tab="${id}" title="${escAttr(label)}" aria-label="${escAttr(label)}" aria-pressed="${selected}">${icon(iconName)}</button>`;
+  };
+  return `<nav class="tool-dock" aria-label="Editing tools">
+    ${toolButton(TOOLS[0])}
+    ${rightButton('inspector', 'Inspector', 'panel')}
+    ${rightButton('assistant', 'Assistant', 'sparkle')}
+    <span class="dock-sep" aria-hidden="true"></span>
+    ${TOOLS.slice(1).map(toolButton).join('')}
+  </nav>`;
+}
+
+function renderEditorSheetsHtml(tabs) {
+  const sheet = state.mobileLeftOpen || state.mobileRightOpen || state.mobileTabsOpen;
+  if (!sheet) return '';
+  const backdrop = '<div class="sheet-backdrop" data-action="close-sheets" aria-hidden="true"></div>';
+  if (state.mobileTabsOpen) {
+    const rows = tabs.map((tab) => {
+      const viewForKey = getView(tab.project_instance_id);
+      const active = tab.project_instance_id === state.activeKey;
+      const dirty = Boolean(viewForKey?.dirty);
+      return `<div class="list-row ${active ? 'is-active' : ''}">
+        <span class="tab-dirty ${dirty ? 'is-dirty' : ''}"></span>
+        <button class="row-main" type="button" data-action="select-tab" data-instance="${escAttr(tab.project_instance_id)}" style="text-align:left">
+          <span class="row-title">${esc(viewForKey?.name || tab.name || 'Untitled')}</span>
+          <span class="row-sub">${esc(viewForKey?.path || tab.path || '')}</span>
+        </button>
+        ${active ? '<span class="chip">Open</span>' : `<button class="button small" type="button" data-action="select-tab" data-instance="${escAttr(tab.project_instance_id)}">Switch</button>`}
+      </div>`;
+    }).join('');
+    return `${backdrop}<section class="bottom-sheet tab-sheet" role="dialog" aria-label="Open projects">
+      <div class="panel-mobile-bar"><span class="grow">Open projects</span><button class="icon-button" type="button" data-action="close-sheets" aria-label="Close open projects">${icon('close')}</button></div>
+      <div class="tab-sheet-list">${rows || '<div class="empty-state">No open projects.</div>'}</div>
+      <div class="tab-sheet-foot"><button class="button" type="button" data-action="new-project">${icon('plus')} New project</button></div>
+    </section>`;
+  }
+  return backdrop;
+}
+
+function renderEditorHtml(view) {
+  const tabs = state.tabs || [];
   const canvas = canvasOf(view);
   const fps = fpsOf(view);
+  const tool = TOOLS.find((entry) => entry.id === state.tool) || TOOLS[0];
+  const tabStrip = tabs.length > 1 ? renderTabStripHtml(tabs) : '';
   return `<div class="app-shell">
-    <div class="tabstrip" role="tablist">${tabHtml}<button class="tab-add" type="button" data-action="new-project" title="New project" aria-label="New project">${icon('plus')}</button></div>
+    ${tabStrip}
     <div class="app-topbar">
       <button class="brand-return" type="button" data-action="open-home" title="Home" aria-label="Home">${icon('back')}</button>
       <div class="identity">
-        <div class="brand-box" aria-label="OR">OR</div>
-        <span class="brand-name">Opencut Reinforced</span>
-        <div class="top-divider"></div>
+        <button class="brand-logo" type="button" data-action="open-home" title="OR home" aria-label="OR home"><img src="/icons/favicon-32.png" alt="" /></button>
+        <span class="brand-name desktop-only">OR</span>
+        <div class="top-divider desktop-only"></div>
         <div class="project-title-wrap ${view.dirty ? 'is-dirty' : ''}">
           <span class="project-title" title="${escAttr(view.path)}">${esc(view.name || 'Project')}</span>
           <span class="save-state"><span class="dot"></span><span class="label">${view.dirty ? 'Unsaved' : 'Saved'}</span></span>
         </div>
       </div>
       <div class="top-actions">
-        <button class="icon-button" type="button" data-action="import-media" title="Import Media (Ctrl+I)" aria-label="Import media">${icon('import')}</button>
-        <button class="icon-button" type="button" data-action="save" title="Save (Ctrl+S)" aria-label="Save project">${icon('save')}</button>
-        <button class="icon-button" type="button" data-action="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${icon('undo')}</button>
-        <button class="icon-button" type="button" data-action="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">${icon('redo')}</button>
-        <button class="icon-button" type="button" data-action="close-project" title="Close Project" aria-label="Close project">${icon('close')}</button>
-        <button class="icon-button panel-toggle" type="button" data-action="toggle-right-panel" title="Inspector &amp; Assistant" aria-label="Open Inspector and Assistant panel">${icon('panel')}</button>
-        <button class="button primary export-top" type="button" data-action="open-export" title="Export Video (Ctrl+E)">${icon('export')}<span class="label">Export</span></button>
+        ${tabs.length > 1 ? `<button class="icon-button compact-only" type="button" data-action="open-tabs-sheet" title="Open projects (${tabs.length})" aria-label="Open projects, ${tabs.length} open">${icon('tab')}</button>` : ''}
+        <button class="icon-button compact-only" type="button" data-menu="project" title="Project actions" aria-label="Project actions" aria-haspopup="true">${icon('more')}</button>
+        <button class="icon-button compact-only" type="button" data-action="palette" title="Search commands (Ctrl+K)" aria-label="Search commands">${icon('search')}</button>
+        <button class="icon-button desktop-only" type="button" data-action="import-media" title="Import Media (Ctrl+I)" aria-label="Import media">${icon('import')}</button>
+        <button class="icon-button desktop-only" type="button" data-action="save" title="Save (Ctrl+S)" aria-label="Save project">${icon('save')}</button>
+        <button class="icon-button desktop-only" type="button" data-action="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${icon('undo')}</button>
+        <button class="icon-button desktop-only" type="button" data-action="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">${icon('redo')}</button>
+        <button class="icon-button desktop-only" type="button" data-action="close-project" title="Close Project" aria-label="Close project">${icon('close')}</button>
+        <button class="button primary export-top" type="button" data-action="open-export" title="Export Video (Ctrl+E)" aria-label="Export video">${icon('export')}<span class="label">Export</span></button>
       </div>
     </div>
     <div class="editor-body">
+      ${renderEditorSheetsHtml(tabs)}
+      ${renderToolDockHtml()}
+      <div class="editor-main">
       <div class="upper">
-        <nav class="rail" aria-label="Tools">${toolButtons}</nav>
-        <section class="left-panel ${state.mobileLeftOpen ? 'is-open' : ''}" id="left-panel" aria-label="Tool panel">
-          <div class="panel-mobile-bar"><span class="grow">${esc(TOOLS.find((tool) => tool.id === state.tool)?.label || '')}</span><button class="icon-button" type="button" data-action="close-mobile-panel" data-side="left" aria-label="Close tool panel">${icon('close')}</button></div>
+        <section class="left-panel ${state.mobileLeftOpen ? 'is-open' : ''}" id="left-panel" aria-label="${escAttr(tool.label)}">
+          <div class="panel-mobile-bar"><span class="grow">${esc(tool.label)}</span><button class="icon-button" type="button" data-action="close-mobile-panel" data-side="left" aria-label="Close tool panel">${icon('close')}</button></div>
+          ${renderToolTabsHtml()}
           <div class="panel-content ${state.tool === 'media' ? 'is-media-panel' : ''}" id="left-panel-body"></div>
         </section>
         <section class="viewer-column" aria-label="Viewer">
@@ -1615,17 +1718,10 @@ function renderEditorHtml(view) {
         </section>
       </div>
       <section class="timeline-panel" id="timeline-panel" aria-label="Timeline">
-        <div class="timeline-header">
-          <span class="title">Timeline</span>
-          <div class="actions">
-            <button class="icon-button" type="button" data-action="split-at-playhead" title="Split at playhead (Ctrl+B)" aria-label="Split at playhead">${icon('scissors')}</button>
-            <button class="icon-button" type="button" data-action="delete-clip" title="Delete clip (Del)" aria-label="Delete clip">${icon('remove')}</button>
-            <button class="icon-button" type="button" data-action="add-marker" title="Add marker" aria-label="Add marker">${icon('plus')}</button>
-          </div>
-        </div>
         <div class="timeline-toolbar">
+          <span class="timeline-title">Timeline</span>
           <span class="tl-group">
-            <button class="icon-button" type="button" data-action="split-at-playhead" title="Split" aria-label="Split">${icon('scissors')}</button>
+            <button class="icon-button" type="button" data-action="split-at-playhead" title="Split at playhead (Ctrl+B)" aria-label="Split at playhead">${icon('scissors')}</button>
             <button class="icon-button" type="button" data-action="zoom-out" title="Zoom out" aria-label="Zoom out">${icon('zoomOut')}</button>
             <span class="zoom-label">${Math.round(view.zoom * 100)}%</span>
             <button class="icon-button" type="button" data-action="zoom-in" title="Zoom in" aria-label="Zoom in">${icon('zoomIn')}</button>
@@ -1636,12 +1732,15 @@ function renderEditorHtml(view) {
             <button class="button small ghost" type="button" data-action="add-track-menu" title="Add track" aria-label="Add track">${icon('plus')}</button>
             <button class="button small ghost" type="button" data-action="add-text" title="Add a title at the playhead">Add a title</button>
           </div>
+          <button class="icon-button" type="button" data-action="delete-clip" title="Delete clip (Del)" aria-label="Delete clip">${icon('remove')}</button>
+          <button class="icon-button" type="button" data-action="add-marker" title="Add marker" aria-label="Add marker">${icon('plus')}</button>
           <button class="tl-ai-chip" type="button" data-action="quick-title" title="Add a title at the playhead">${icon('sparkle')}<span>Give the video a title</span></button>
         </div>
         <div class="timeline-scroll" id="timeline-scroll">
           <div class="timeline-inner" id="timeline-inner"></div>
         </div>
       </section>
+      </div>
     </div>
   </div>`;
 }
@@ -2183,11 +2282,23 @@ function layoutTimeline(view) {
       </div>`;
     }).join('');
   }
-  const overlayMarkers = (view.markers || []).map((marker) => {
+  const markers = [...(view.markers || [])].sort((a, b) => rationalSeconds(a.timeline_time) - rationalSeconds(b.timeline_time));
+  let lastLabelEnd = -Infinity;
+  const overlayMarkers = markers.map((marker) => {
     const time = rationalSeconds(marker.timeline_time);
     const left = headWidth + (time / span) * laneW;
-    return `<span class="tl-marker-label" style="left:${left}px;top:34px">${esc(marker.label || '')}</span><span class="tl-marker" data-action="seek-marker" data-time="${time}" style="left:${left}px" title="${escAttr(marker.label || 'Marker')}"></span>`;
+    const label = marker.label || 'Marker';
+    // A beat-detected project can carry hundreds of markers; drawing every
+    // label paints a wall of text over the clips. Keep a label only where the
+    // whole word cannot touch the previous one, measured at the 9 px ruler size.
+    const labelWidth = Math.min(180, Math.max(28, label.length * 4.8));
+    const labelLeft = Math.min(Math.max(left, headWidth + labelWidth / 2), headWidth + laneW - labelWidth / 2);
+    const showLabel = labelLeft - labelWidth / 2 >= lastLabelEnd + 6;
+    if (showLabel) lastLabelEnd = labelLeft + labelWidth / 2;
+    const downbeat = /downbeat/i.test(label);
+    return `${showLabel ? `<span class="tl-marker-label" style="left:${labelLeft}px">${esc(label)}</span>` : ''}<span class="tl-marker ${downbeat ? 'is-downbeat' : ''}" data-action="seek-marker" data-time="${time}" style="left:${left}px" title="${escAttr(label)}"></span>`;
   }).join('');
+  document.getElementById('timeline-markers')?.remove();
   if (overlayMarkers) {
     const holder = document.createElement('div');
     holder.id = 'timeline-markers';
@@ -2307,8 +2418,40 @@ function menuItems(menu) {
       { label: 'Settings…', action: 'open-settings', icon: 'settings' },
     ];
   }
+  if (menu === 'workspace') {
+    return [
+      { label: 'Home', action: 'open-home', icon: 'home' },
+      { label: 'Projects', action: 'open-projects', icon: 'folder' },
+      { label: 'Files & devices…', action: 'open-files', icon: 'device' },
+      '-',
+      { label: 'Settings…', action: 'open-settings', icon: 'settings' },
+      '-',
+      { label: 'New project…', action: 'new-project', icon: 'plus' },
+      { label: 'Open project…', action: 'open-project', icon: 'folder' },
+    ];
+  }
+  if (menu === 'project') {
+    return [
+      { label: 'Rename project…', action: 'rename-project', icon: 'text' },
+      { label: 'Save now', shortcut: 'Ctrl+S', action: 'save', icon: 'save' },
+      { label: 'Save as…', shortcut: 'Ctrl+Shift+S', action: 'save-as' },
+      '-',
+      { label: 'Undo', shortcut: 'Ctrl+Z', action: 'undo', icon: 'undo' },
+      { label: 'Redo', shortcut: 'Ctrl+Shift+Z', action: 'redo', icon: 'redo' },
+      '-',
+      { label: 'New project…', shortcut: 'Ctrl+N', action: 'new-project', icon: 'plus' },
+      { label: 'Open project…', shortcut: 'Ctrl+O', action: 'open-project', icon: 'folder' },
+      '-',
+      { label: 'Close project', action: 'close-project', icon: 'close' },
+      '-',
+      { label: 'Home', action: 'open-home', icon: 'home' },
+      { label: 'Files & devices…', action: 'open-files', icon: 'device' },
+      { label: 'Settings…', action: 'open-settings', icon: 'settings' },
+      { label: 'About OR', action: 'about' },
+    ];
+  }
   return [
-    { label: 'About Opencut Reinforced', action: 'about' },
+    { label: 'About OR', action: 'about' },
     { label: 'Home', action: 'open-home', icon: 'home' },
     { label: 'Host Storage & Files…', action: 'open-files', icon: 'host' },
     { label: 'Settings…', action: 'open-settings', icon: 'settings' },
@@ -2848,7 +2991,7 @@ function openAudioCleanupDialog() {
 function openAboutDialog() {
   const info = state.info || {};
   showModal({
-    title: 'Opencut Reinforced',
+    title: 'OR',
     html: `<div class="note-box">
       <div class="kv-row"><span class="kv-key">Version</span><span class="kv-val">${esc(info.version || '—')}</span></div>
       <div class="kv-row"><span class="kv-key">Core API</span><span class="kv-val">${esc(String(info.core_api_version ?? '—'))}</span></div>
@@ -3668,6 +3811,7 @@ async function dispatchAction(action, el, event) {
     case 'import-captions': openImportCaptionsDialog(); return;
     case 'open-files': state.openMenu = null; renderOverlay(); goFiles(el.dataset.scope || state.panels.filesScope || 'projects'); return;
     case 'open-settings': state.openMenu = null; renderOverlay(); goPage('settings'); return;
+    case 'open-projects': state.openMenu = null; renderOverlay(); goPage('projects'); return;
     case 'open-home': state.openMenu = null; renderOverlay(); goPage('home'); return;
     case 'about': state.openMenu = null; renderOverlay(); openAboutDialog(); return;
     case 'toggle-low-data': state.openMenu = null; renderOverlay(); await toggleLowData(); return;
@@ -3698,16 +3842,26 @@ async function dispatchAction(action, el, event) {
     }
     case 'tool': {
       state.tool = el.dataset.tool;
-      state.mobileLeftOpen = true;
+      state.mobileLeftOpen = isCompactEditor();
       state.mobileRightOpen = false;
+      state.mobileTabsOpen = false;
       state.openMenu = null;
       renderRoot();
       return;
     }
     case 'right-tab': {
       state.rightTab = el.dataset.tab;
-      state.mobileRightOpen = true;
+      state.mobileRightOpen = isCompactEditor();
       state.mobileLeftOpen = false;
+      state.mobileTabsOpen = false;
+      state.openMenu = null;
+      renderRoot();
+      return;
+    }
+    case 'open-tabs-sheet': {
+      state.mobileTabsOpen = true;
+      state.mobileLeftOpen = false;
+      state.mobileRightOpen = false;
       state.openMenu = null;
       renderRoot();
       return;
@@ -3719,10 +3873,17 @@ async function dispatchAction(action, el, event) {
         renderRoot();
       } else {
         state.rightTab = state.rightTab || 'inspector';
-        state.mobileRightOpen = true;
+        state.mobileRightOpen = isCompactEditor();
         state.mobileLeftOpen = false;
         renderRoot();
       }
+      return;
+    }
+    case 'close-sheets': {
+      state.mobileLeftOpen = false;
+      state.mobileRightOpen = false;
+      state.mobileTabsOpen = false;
+      renderRoot();
       return;
     }
     case 'close-mobile-panel': {
@@ -4137,6 +4298,13 @@ function handleDocumentKeydown(event) {
     if (state.openMenu) {
       state.openMenu = null;
       renderOverlay();
+      return;
+    }
+    if (state.mobileLeftOpen || state.mobileRightOpen || state.mobileTabsOpen) {
+      state.mobileLeftOpen = false;
+      state.mobileRightOpen = false;
+      state.mobileTabsOpen = false;
+      renderRoot();
       return;
     }
     if (state.drag) {

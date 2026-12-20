@@ -117,7 +117,15 @@ function createUploadQueue(ctx, listEl, { onJobDone } = {}) {
   let activeCount = 0;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  // The Files page is re-rendered by workspace events, so the element captured
+  // when the queue was made can be detached while a file chooser is open. Draw
+  // into the current queue element instead of the one that has gone away.
+  function liveList() {
+    return document.getElementById('upload-queue') || listEl;
+  }
+
   function render() {
+    listEl = liveList();
     if (!listEl) return;
     if (!jobs.length) {
       listEl.innerHTML = '<div class="empty-state">No uploads yet. Choose files on this device to upload them to host storage.</div>';
@@ -551,6 +559,7 @@ function renderFilesPage(container, ctx) {
     next: null,
     roots: [],
     loading: false,
+    uploadQueue: null,
   });
   if (ctx.state.panels.filesScope) {
     moduleState.section = 'host';
@@ -561,7 +570,9 @@ function renderFilesPage(container, ctx) {
     ctx.state.panels.filesScope = '';
   }
 
-  let queue = null;
+  // Survives the page re-render a finished media import triggers; the queue is
+  // UI state for uploads that already began, not part of the page markup.
+  let queue = moduleState.uploadQueue;
 
   function shellHtml() {
     const isHost = moduleState.section === 'host';
@@ -670,7 +681,7 @@ function renderFilesPage(container, ctx) {
     const list = container.querySelector('#upload-queue');
     if (!list) return;
     if (!queue) {
-      queue = createUploadQueue(ctx, list, { onJobDone: async () => {
+      queue = moduleState.uploadQueue = createUploadQueue(ctx, list, { onJobDone: async () => {
         const view = ctx.activeView();
         if (view) {
           view.mediaDirty = true;
@@ -687,12 +698,17 @@ function renderFilesPage(container, ctx) {
         if (!button || !queue) return;
         queue.handleAction(button.dataset.uploadAction, button.dataset.job);
       });
-      holder.addEventListener('change', (event) => {
-        const target = event.target;
-        if (target instanceof HTMLElement && target.id === 'device-file-input' && queue) {
-          if (target.files?.length) queue.enqueue([...target.files]);
-          target.value = '';
-        }
+    }
+    // Bound directly to the input: a workspace event can replace the page (and
+    // the delegated parent) while the chooser is open, but this listener and
+    // the queue object stay alive, so the chosen file still uploads.
+    const input = container.querySelector('#device-file-input');
+    if (input && !input._orUploadBound) {
+      input._orUploadBound = true;
+      input.addEventListener('change', () => {
+        if (!queue) return;
+        if (input.files?.length) queue.enqueue([...input.files]);
+        input.value = '';
       });
     }
   }
