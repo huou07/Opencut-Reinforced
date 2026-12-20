@@ -125,9 +125,17 @@ workspace was restored to the two showcase tabs with B active.
   `every_embedded_icon_is_the_canonical_or_mark`.
 - `cargo clippy -p or_web --all-targets --locked -- -D warnings`: clean.
 - `cargo fmt --all -- --check`: clean.
-- `scripts/check-repo.sh` and `scripts/acceptance.sh` are run for the commit;
-  their result is recorded in the commit body / the gate report, not claimed
-  here in advance.
+- `bash scripts/check-repo.sh`: **PASS** (2,213 tracked files; whitespace, paths,
+  size, script modes, licence, key files, docs, claims and the dependency
+  boundary).
+- `bash scripts/acceptance.sh`: **PROJECT_ACCEPTANCE=PASS** with 9 UNVERIFIED
+  lanes — `or_render`, `or_audio`, `or_ai`, `or_whisper_provider`, Flutter
+  widget tests (Flutter is not installed), the bounded Linux UI preflight (its
+  clean-tree precondition was not met while this receipt was uncommitted),
+  `platform-verification`, `release-gate` and `packaging` (hosted-CI authority).
+  Every selected lane passed, including the repository gate, Rust fmt, clippy,
+  workspace tests, the performance budget, the Dart formatter and the pinned
+  secret scan.
 
 ### Transfer measurement (same small fixture project, CDP `encodedDataLength`)
 
