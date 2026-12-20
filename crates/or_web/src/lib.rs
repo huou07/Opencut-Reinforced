@@ -16,7 +16,7 @@ mod tts;
 pub use assistant::{AssistantService, app_support_root};
 pub use http::{
     MAX_BODY_BYTES, MAX_HEAD_BYTES, MAX_UPLOAD_BYTES, RangeError, Request, RequestError, Response,
-    content_type_for, parse_range, percent_decode, read_request, write_response,
+    content_type_for, parse_range, percent_decode, percent_encode, read_request, write_response,
 };
 pub use server::{
     AssistantTarget, FrameError, FrameRequest, LoudnessCorrectionSnapshot, MediaArtifact,
@@ -24,4 +24,5 @@ pub use server::{
     PreviewFrameHandler, PreviewStateSnapshot, PreviewTrackingHandler, PreviewTransitionHandler,
     TransportAction, WebProjectActions, WebProjectHosting, WebProjectSurface, WebServer,
     WebServerConfig, WebServerError, WebServerStatus, WebTranscriptionControl,
+    notify_workspace_changed, workspace_generation,
 };

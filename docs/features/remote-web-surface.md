@@ -1,6 +1,6 @@
 # Remote Web Surface
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
 Scope: how the host serves the same editor to a browser, which projects and host
 tools the page can use, and what it deliberately does not do. The trust question is
@@ -156,12 +156,52 @@ host window or the switch. Turning the switch off releases the port immediately.
   at the window appears in the page without a reload, and a changed revision reloads
   the timeline.
 
-The served page is the **desktop app's own Flutter build**, compiled to the web and
-staged beside the binary by `scripts/stage_web_bundle.sh`; `/` reads it from
-`<install>/data/web` (or `OR_WEB_BUNDLE`). That is why the page and the window cannot
-disagree about a control: there is one widget tree. A build with no staged bundle
-still answers `/`, `/app.css` and `/app.js` from the embedded hand-written page in
-`crates/or_web/assets/`, which is the fallback and no longer the surface people see.
+## 2026-12-20: native web client, shared workspace, host/client files and PWA
+
+The served page is now the **embedded handwritten web client** in
+`crates/or_web/assets/`: HTML, CSS, ES modules and inline SVG, with no framework,
+build step, Flutter Web runtime or CanvasKit. The server answers `/` from the embedded
+client first, even when an older staged Flutter web build is present beside the
+binary; the Flutter web bundle is no longer built or staged by packaging. The desktop
+window remains the unchanged Flutter Linux application.
+
+- **Shared workspace** — the browser and desktop share the canonical workspace
+  (`tabs.json`, recent-project ordering, the shared project/media library and live
+  project handles). The host announces workspace changes over `/api/events`
+  (`workspace_changed`) and `/api/workspace/events`, while the desktop shell watches
+  the canonical tab row and recent projects so a project opened, switched, saved or
+  closed in the browser appears in the desktop window without a restart (and the
+  reverse for active projects and edits). Project revisions stay the conflict guard:
+  a stale command is refused with `REVISION_CONFLICT` and the page reloads the latest
+  workspace revision rather than overwriting newer work.
+- **Host storage vs this device** — Files & Devices separates the host machine's
+  projects, media and exports (browsed only within the host's permitted project roots)
+  from files on this device. Device files upload through chunked, resumable
+  `/api/uploads/start` → `PUT /api/uploads/<id>/chunk?offset=…` →
+  `/api/uploads/<id>/finish`, with progress, cancel, retry, size and SHA-256
+  verification before the normal project validator or media importer sees a final
+  file; unique names prevent silent overwrites, and a copy of an already-open project
+  is refused by name instead of replacing its tab. Host exports and media download to
+  the device with streaming progress, cancel/retry and HTTP Range resume. Labels say
+  "Upload to host", "Download to this device", "Browse host projects/media/exports".
+- **PWA and low-data mode** — a manifest with the canonical OR icons, a bounded
+  service worker shell cache (`/`, CSS/JS, manifest, icons, offline page; API and
+  media are never cached), ETag/If-None-Match 304 on static and private workspace API
+  reads, Brotli with Gzip fallback for compressible assets, fingerprinted immutable
+  static caching, and a bounded IndexedDB blob cache for host preview frames and
+  WebP/AVIF thumbnails (evicted by count/bytes and cleared from Settings). Low-data
+  mode requests smaller preview frames (640 vs 1280 px), lower-resolution thumbnails,
+  skips preview-audio prefetch and communicates offline/reconnect states explicitly.
+- **Branding** — every web, PWA, desktop, Android, macOS, Windows, Flatpak and Linux
+  packaging icon is generated from the canonical OR mark
+  (`scripts/ui_scenarios/companion-or-logo.svg`), not Flutter defaults.
+- **Verification** — see
+  [the 2026-12-20 dual-showcase receipt](../evidence/2026-12-20/web-ui-dual-showcase.md)
+  for the measured data-transfer comparison against the Flutter Web baseline, the
+  native UI workflow checks and the two Assistant-authored showcase projects.
+
+The earlier dated sections below (2026-12-13…2026-12-19) record the Flutter Web
+client's measurements and remain historical evidence for that implementation.
 
 A sequence can be created from the page: the timeline's add menu offers
 "Add sequence clip…", the **New sequence** dialog's input is a real `<input>`, and

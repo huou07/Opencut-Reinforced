@@ -1,8 +1,17 @@
 # The browser should run the same UI, not a second one
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-20
 
-Status: implemented on Linux as of 2026-12-16. `crates/or_web` serves a staged
+Status: superseded in presentation on 2026-12-20. The served browser frontend is
+now the handwritten native HTML/CSS/JavaScript client in `crates/or_web/assets/`
+(no Flutter Web runtime or CanvasKit), while it still speaks the same application
+contract and shared workspace/project handles described here; the desktop Flutter
+Linux UI is unchanged. The dated sections below record how the Flutter Web client
+was built and measured; see
+[the remote web feature document](../features/remote-web-surface.md) for the current
+surface.
+
+Earlier status (2026-12-16): implemented on Linux as of 2026-12-16. `crates/or_web` serves a staged
 Flutter web build, so the page is the window's own widget tree, and the host now
 owns project lifecycle, the Assistant, host speech (system espeak voices, host-managed
 local engine controls and installed local engine voices), Whisper, caption and OTIO import,

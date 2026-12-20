@@ -14,6 +14,15 @@
 
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether the shared workspace reads/writes the canonical desktop tab file.
+///
+/// Production is always true: both surfaces share one workspace. The integration
+/// tests construct isolated hosts in the same process while the developer's real
+/// `tabs.json` exists, so the test reset turns this off to stop a test project
+/// being replaced by the person's open tabs.
+static CANONICAL_WORKSPACE_SYNC: AtomicBool = AtomicBool::new(true);
 
 use flutter_rust_bridge::frb;
 use or_core::{ApplicationRequest, ApplicationResponse, CommandEnvelope};
@@ -2129,11 +2138,16 @@ impl ProjectHostHandle {
                     .unwrap_or_else(|| "Project".to_owned())
             });
         // A server started at Home (without a project) is already listening when
-        // the window later opens one. Seeding only before the bind would leave
-        // that running workspace at Home while the desktop edits a project.
-        runtime
-            .workspace
-            .seed(self.web_project_surface(), self.project_path.clone(), name);
+        // the window later opens one. The shared workspace is read from the
+        // canonical tab list, so the desktop's active tab and its open tabs reach
+        // the browser without creating a second workspace.
+        runtime.workspace.sync_from_canonical();
+        if runtime.workspace.workspace_is_empty() {
+            runtime
+                .workspace
+                .seed(self.web_project_surface(), self.project_path.clone(), name);
+        }
+        or_web::notify_workspace_changed();
         if runtime.server.is_some() {
             return Ok(runtime.state());
         }
@@ -2180,6 +2194,7 @@ pub fn start_web_surface_detached(
 /// test hook only; no production path calls it.
 #[doc(hidden)]
 pub fn reset_web_surface_for_tests() -> Result<(), ProjectBridgeError> {
+    CANONICAL_WORKSPACE_SYNC.store(false, Ordering::SeqCst);
     let mut runtime = lock_web_surface()?;
     runtime.stop();
     let workspace = runtime.workspace.clone();
@@ -2224,6 +2239,94 @@ struct WebProjectEntry {
 /// as the desktop window does. The browser cannot hold a desktop
 /// `ProjectSessionHandle`, so the host keeps the real handles here, keyed by
 /// the project id the page already puts in every request envelope.
+fn workspace_session_file() -> Option<std::path::PathBuf> {
+    or_web::app_support_root().map(|root| root.join("tabs.json"))
+}
+
+/// Announces a desktop workspace write to every open browser event stream.
+pub(crate) fn notify_desktop_workspace_changed() {
+    or_web::notify_workspace_changed();
+}
+
+fn unix_seconds_iso(seconds: u64) -> String {
+    // Civil date from Unix days (Howard Hinnant's algorithm), used only for the
+    // recent-project index this surface shares with the desktop.
+    let days = (seconds / 86_400) as i64;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    let rem = seconds % 86_400;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+fn record_recent_project(path: &std::path::Path, name: &str) {
+    let Some(root) = or_web::app_support_root() else {
+        return;
+    };
+    let file = root.join("recent-projects.v1.json");
+    let existing = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let path_text = path.to_string_lossy().into_owned();
+    let name_text = name.trim();
+    let name_text = if name_text.is_empty() {
+        "Project"
+    } else {
+        name_text
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    rows.push(serde_json::json!({
+        "path": path_text,
+        "name": name_text,
+        "lastOpened": unix_seconds_iso(now),
+    }));
+    if let Some(projects) = existing
+        .as_ref()
+        .and_then(|value| value.get("projects"))
+        .and_then(serde_json::Value::as_array)
+    {
+        for row in projects {
+            let Some(existing_path) = row.get("path").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            if existing_path == path_text {
+                continue;
+            }
+            rows.push(row.clone());
+            if rows.len() >= 12 {
+                break;
+            }
+        }
+    }
+    let text = serde_json::json!({ "version": 1, "projects": rows }).to_string();
+    let _ = std::fs::create_dir_all(&root);
+    let temporary = root.join(format!(
+        "recent-projects.v1.json.tmp-{}",
+        std::process::id()
+    ));
+    if std::fs::write(&temporary, text).is_ok() {
+        let _ = std::fs::rename(&temporary, &file);
+    }
+}
+
 struct WebProjects {
     entries: Vec<WebProjectEntry>,
     active: usize,
@@ -2241,6 +2344,140 @@ impl WebProjectWorkspace {
                 active: 0,
             }),
         }
+    }
+
+    fn workspace_is_empty(&self) -> bool {
+        self.projects
+            .lock()
+            .map(|projects| projects.entries.is_empty())
+            .unwrap_or(true)
+    }
+
+    /// Aligns this browser workspace with the desktop's canonical tab file.
+    ///
+    /// Tabs the desktop has open resolve to the same live host through the shared
+    /// registry, so both UIs observe one revision and one source of truth. A
+    /// malformed or missing file leaves the in-memory workspace alone rather than
+    /// throwing away open work.
+    fn sync_from_canonical(&self) {
+        if !CANONICAL_WORKSPACE_SYNC.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(file) = workspace_session_file() else {
+            return;
+        };
+        if !file.is_file() {
+            return;
+        }
+        let Ok(session) = or_core::load_session(&file) else {
+            return;
+        };
+        let Ok(mut projects) = self.projects.lock() else {
+            return;
+        };
+        let previous_active = projects.active;
+        let mut desired: Vec<WebProjectEntry> = Vec::new();
+        for tab in &session.tabs {
+            let path_buf = std::path::PathBuf::from(&tab.path);
+            if let Some(index) = projects
+                .entries
+                .iter()
+                .position(|entry| entry.path == path_buf)
+            {
+                let entry = projects.entries.remove(index);
+                desired.push(entry);
+                continue;
+            }
+            if let Some(handle) = super::project::shared_project_handle(&path_buf) {
+                let name = path_buf
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Project".to_owned());
+                let surface = handle.web_project_surface();
+                let entry = web_project_entry(surface, path_buf, name, Some(handle), true);
+                desired.push(entry);
+            }
+        }
+        // Keep any browser-created project that has not yet been reflected in the
+        // canonical file only when the canonical file does not exist; a valid
+        // canonical file is authoritative.
+        let dropped: Vec<WebProjectEntry> = std::mem::take(&mut projects.entries);
+        let active_id = session.active.map(|id| id.to_string());
+        projects.entries = desired;
+        let len = projects.entries.len();
+        projects.active = active_id
+            .as_ref()
+            .and_then(|active| {
+                projects
+                    .entries
+                    .iter()
+                    .position(|entry| &entry.project_id == active)
+            })
+            .unwrap_or_else(|| previous_active.min(len.saturating_sub(1)));
+        drop(projects);
+        for entry in dropped {
+            if !entry.borrowed {
+                let _ = entry.surface.host.close_shared(true, false);
+            }
+        }
+    }
+
+    /// Writes the browser workspace back to the canonical tab file, preserving
+    /// groups and per-tab view state that the desktop recorded.
+    fn write_canonical(&self) {
+        if !CANONICAL_WORKSPACE_SYNC.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(file) = workspace_session_file() else {
+            return;
+        };
+        let existing =
+            or_core::load_session(&file).unwrap_or_else(|_| or_core::WorkspaceSession::new());
+        let groups = existing.groups.clone();
+        let existing_tabs = existing.tabs.clone();
+        let Ok(projects) = self.projects.lock() else {
+            return;
+        };
+        let mut session = or_core::WorkspaceSession::new();
+        for group in &groups {
+            let _ = session.restore_group(&group.id, &group.name, group.collapsed);
+        }
+        for entry in &projects.entries {
+            let Ok(project_id) = entry.project_id.parse::<or_core::ProjectId>() else {
+                continue;
+            };
+            if session.tabs.iter().any(|tab| tab.project == project_id) {
+                continue;
+            }
+            if session
+                .open(project_id, entry.path.to_string_lossy().into_owned())
+                .is_err()
+            {
+                continue;
+            }
+            if let Some(old) = existing_tabs
+                .iter()
+                .find(|tab| tab.project == project_id || tab.path == entry.path.to_string_lossy())
+            {
+                if !old.view.is_empty() {
+                    let _ = session.set_view(project_id, old.view.clone());
+                }
+                if let Some(group) = old.group.as_deref()
+                    && session.groups.iter().any(|candidate| candidate.id == group)
+                {
+                    let _ = session.assign_group(project_id, Some(group));
+                }
+            }
+        }
+        if let Some(active) = projects
+            .entries
+            .get(projects.active)
+            .and_then(|entry| entry.project_id.parse::<or_core::ProjectId>().ok())
+        {
+            session.activate(active);
+        }
+        drop(projects);
+        let _ = or_core::save_session(&file, &session);
     }
 
     fn seed(&self, surface: WebProjectSurface, path: std::path::PathBuf, name: String) {
@@ -2428,18 +2665,27 @@ fn bridge_frame_error(error: ProjectBridgeError) -> FrameError {
 
 impl WebProjectHosting for WebProjectWorkspace {
     fn surface(&self) -> Option<WebProjectSurface> {
-        self.surface_for("")
+        self.sync_from_canonical();
+        WebProjectWorkspace::surface_for(self, "")
     }
 
     fn surface_for(&self, project_id: &str) -> Option<WebProjectSurface> {
+        self.sync_from_canonical();
         WebProjectWorkspace::surface_for(self, project_id)
     }
 
     fn activate(&self, project_id: &str) -> Result<(), FrameError> {
-        WebProjectWorkspace::activate(self, project_id)
+        self.sync_from_canonical();
+        let result = WebProjectWorkspace::activate(self, project_id);
+        if result.is_ok() {
+            self.write_canonical();
+            or_web::notify_workspace_changed();
+        }
+        result
     }
 
     fn create_project(&self, path: &str, name: &str) -> Result<(), FrameError> {
+        self.sync_from_canonical();
         let path_buf = std::path::PathBuf::from(path);
         if let Ok(projects) = self.projects.lock()
             && let Some(index) = projects
@@ -2449,7 +2695,7 @@ impl WebProjectHosting for WebProjectWorkspace {
         {
             let id = projects.entries[index].project_id.clone();
             drop(projects);
-            return self.activate(&id);
+            return <Self as WebProjectHosting>::activate(self, &id);
         }
         if let Some(parent) = path_buf.parent()
             && !parent.as_os_str().is_empty()
@@ -2468,11 +2714,22 @@ impl WebProjectHosting for WebProjectWorkspace {
         // and not a second file-backed session that would race it.
         let handle = start_host(session, true).map_err(bridge_frame_error)?;
         let surface = handle.web_project_surface();
-        let entry = web_project_entry(surface, path_buf, name.to_owned(), Some(handle), false);
-        self.push_entry(entry)
+        let entry = web_project_entry(
+            surface,
+            path_buf.clone(),
+            name.to_owned(),
+            Some(handle),
+            false,
+        );
+        self.push_entry(entry)?;
+        self.write_canonical();
+        record_recent_project(&path_buf, name);
+        or_web::notify_workspace_changed();
+        Ok(())
     }
 
     fn open_project(&self, path: &str) -> Result<(), FrameError> {
+        self.sync_from_canonical();
         let path_buf = std::path::PathBuf::from(path);
         if let Ok(projects) = self.projects.lock()
             && let Some(index) = projects
@@ -2482,7 +2739,7 @@ impl WebProjectHosting for WebProjectWorkspace {
         {
             let id = projects.entries[index].project_id.clone();
             drop(projects);
-            return self.activate(&id);
+            return <Self as WebProjectHosting>::activate(self, &id);
         }
         let (handle, borrowed) = match super::project::shared_project_handle(&path_buf) {
             Some(handle) => (handle, true),
@@ -2500,11 +2757,43 @@ impl WebProjectHosting for WebProjectWorkspace {
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Project".to_owned());
         let surface = handle.web_project_surface();
-        let entry = web_project_entry(surface, path_buf, name, Some(handle), borrowed);
-        self.push_entry(entry)
+        let entry = web_project_entry(
+            surface,
+            path_buf.clone(),
+            name.clone(),
+            Some(handle),
+            borrowed,
+        );
+        let duplicate = self.projects.lock().ok().and_then(|projects| {
+            projects
+                .entries
+                .iter()
+                .find(|existing| {
+                    existing.project_id == entry.project_id && existing.path != entry.path
+                })
+                .map(|existing| existing.path.clone())
+        });
+        if let Some(existing) = duplicate {
+            if !borrowed {
+                let _ = entry.surface.host.close_shared(true, false);
+            }
+            return Err(frame_error(
+                "WEB_PROJECT_ALREADY_OPEN",
+                format!(
+                    "This project is already open from {}. Close it before opening this copy.",
+                    existing.display()
+                ),
+            ));
+        }
+        self.push_entry(entry)?;
+        self.write_canonical();
+        record_recent_project(&path_buf, &name);
+        or_web::notify_workspace_changed();
+        Ok(())
     }
 
     fn save_as(&self, destination: &str) -> Result<(), FrameError> {
+        self.sync_from_canonical();
         let destination = std::path::PathBuf::from(destination);
         let projects = self.projects.lock().map_err(|_| {
             frame_error(
@@ -2548,15 +2837,22 @@ impl WebProjectHosting for WebProjectWorkspace {
         discard_unsaved: bool,
         discard_recovery_checkpoint: bool,
     ) -> Result<(), FrameError> {
-        WebProjectWorkspace::close_project_id(
+        self.sync_from_canonical();
+        let result = WebProjectWorkspace::close_project_id(
             self,
             project_id,
             discard_unsaved,
             discard_recovery_checkpoint,
-        )
+        );
+        if result.is_ok() {
+            self.write_canonical();
+            or_web::notify_workspace_changed();
+        }
+        result
     }
 
     fn list_projects(&self) -> Vec<serde_json::Value> {
+        self.sync_from_canonical();
         let Ok(projects) = self.projects.lock() else {
             return Vec::new();
         };
@@ -2578,6 +2874,7 @@ impl WebProjectHosting for WebProjectWorkspace {
     }
 
     fn assistant_target(&self) -> Option<AssistantTarget> {
+        self.sync_from_canonical();
         let projects = self.projects.lock().ok()?;
         let entry = projects.entries.get(projects.active)?;
         Some(AssistantTarget {

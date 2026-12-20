@@ -1,13 +1,14 @@
 //! The listening socket, the route table and the connection loop.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use or_core::{
     ApplicationRequest, ApplicationResponse, MediaSourceRef, QueryEnvelope, QueryResult,
@@ -19,9 +20,27 @@ use std::str::FromStr;
 
 use crate::assistant::AssistantService;
 use crate::http::{
-    ByteRange, READ_TIMEOUT, RangeError, Request, RequestError, Response, WRITE_CHUNK,
-    content_type_for, copy_body_to, parse_range, read_body, read_head, write_response,
+    READ_TIMEOUT, RangeError, Request, RequestError, Response, content_type_for, copy_body_to,
+    parse_range, read_body, read_head, write_response,
 };
+
+/// A process-wide change stamp for the shared desktop/Web workspace.
+///
+/// Both UIs live in the same process: the desktop window writes the workspace
+/// through the Rust bridge and the server mutates the same canonical tabs and
+/// recent-project files. Incrementing this stamp lets open SSE streams announce
+/// `workspace_changed` without any browser polling.
+static WORKSPACE_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// Announces that tabs, the active project or recent projects changed.
+pub fn notify_workspace_changed() {
+    WORKSPACE_GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+
+/// The latest workspace change stamp.
+pub fn workspace_generation() -> u64 {
+    WORKSPACE_GENERATION.load(Ordering::SeqCst)
+}
 
 /// How the server is reached.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1067,6 +1086,7 @@ impl WebServer {
             stopping: Arc::clone(&stopping),
             bundle: config.bundle.clone(),
             exports: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            uploads: std::sync::Mutex::new(HashMap::new()),
             assistant: Arc::new(AssistantService::new()),
         });
         let worker_stopping = Arc::clone(&stopping);
@@ -1146,8 +1166,31 @@ struct Context {
     /// browser names a destination once, in the request that starts the write, and
     /// can read back only what it asked to be written.
     exports: std::sync::Mutex<std::collections::VecDeque<PathBuf>>,
+    /// Resumable upload sessions. Chunks land in a hidden partial file and only
+    /// `finish` verifies size and SHA-256 before the normal media/project import
+    /// path sees a final file.
+    uploads: std::sync::Mutex<HashMap<String, UploadSession>>,
     /// The host-owned ACP session the browser assistant panel talks to.
     assistant: Arc<AssistantService>,
+}
+
+#[derive(Clone)]
+struct UploadSession {
+    id: String,
+    name: String,
+    kind: String,
+    project_instance_id: String,
+    temp_path: PathBuf,
+    final_dir: PathBuf,
+    declared_size: Option<u64>,
+    expected_sha256: Option<String>,
+    received: u64,
+    chunk_size: u64,
+    state: String,
+    final_path: Option<PathBuf>,
+    error_code: Option<String>,
+    error_message: Option<String>,
+    verified_sha256: Option<String>,
 }
 
 /// What a route answers with.
@@ -1177,8 +1220,14 @@ fn serve_connection(stream: TcpStream, context: &Arc<Context>) {
             return;
         }
     };
-    // Uploads are the bodies whose size is a file rather than a message. They
-    // are received here rather than through the 8 MiB JSON body path.
+    // Resumable upload chunks are raw file bodies, streamed to the session's
+    // partial file rather than held in memory as JSON.
+    if head.method == "PUT" && upload_chunk_request(&head) {
+        let response = upload_chunk(&head, &mut reader, context);
+        let _ = write_response(&mut writer, response, true);
+        return;
+    }
+    // Other uploads are also bodies whose size is a file rather than a message.
     if head.method == "POST"
         && (head.path == "/api/media/upload" || head.path == "/api/tts/voices/enroll")
     {
@@ -1200,6 +1249,7 @@ fn serve_connection(stream: TcpStream, context: &Arc<Context>) {
     };
     match route(&request, context) {
         Route::Respond(response) => {
+            let response = finalize_api_response(&request, response);
             let _ = write_response(&mut writer, response, true);
         }
         Route::Events => {
@@ -1501,15 +1551,78 @@ fn recovery_action(request: &Request, _context: &Context, apply: bool) -> Respon
     Response::json(200, value.to_string().into_bytes())
 }
 
+/// Adds private revalidation and ETags to live JSON workspace reads.
+///
+/// Mutable workspace and project APIs are never stored publicly: a phone and a
+/// desktop share one truth. An `ETag` lets a reload ask `If-None-Match` and get a
+/// 304 carrying no workspace payload when nothing changed.
+fn finalize_api_response(request: &Request, response: Response) -> Response {
+    if request.method != "GET"
+        || !request.path.starts_with("/api/")
+        || request.path == "/api/health"
+        || request.path == "/api/events"
+        || request.path == "/api/workspace/events"
+    {
+        return response;
+    }
+    let (status, content_type, mut headers, body) = match response {
+        Response::Body {
+            status,
+            content_type,
+            body,
+        } => (status, content_type, Vec::new(), body),
+        Response::WithHeaders {
+            status,
+            content_type,
+            headers,
+            body,
+        } => (status, content_type, headers, body),
+        other => return other,
+    };
+    if status != 200 || !content_type.starts_with("application/json") {
+        return Response::WithHeaders {
+            status,
+            content_type,
+            headers,
+            body,
+        };
+    }
+    let etag = format!("\"{:016x}\"", fnv1a(&body));
+    let has_etag = headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("ETag"));
+    if !has_etag {
+        headers.push(("ETag", etag.clone()));
+    }
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("Cache-Control"))
+    {
+        headers.push((
+            "Cache-Control",
+            "private, max-age=0, must-revalidate".to_owned(),
+        ));
+    }
+    if etag_matches(request, &etag) {
+        return Response::WithHeaders {
+            status: 304,
+            content_type,
+            headers,
+            body: Vec::new(),
+        };
+    }
+    Response::WithHeaders {
+        status,
+        content_type,
+        headers,
+        body,
+    }
+}
+
 fn route(request: &Request, context: &Context) -> Route {
     let path = request.path.as_str();
     if request.method == "GET" {
         match path {
-            "/" | "/index.html" if context.bundle.is_none() => {
-                return Route::Respond(assets::html());
-            }
-            "/app.css" if context.bundle.is_none() => return Route::Respond(assets::css()),
-            "/app.js" if context.bundle.is_none() => return Route::Respond(assets::js()),
             "/api/health" => {
                 let body = serde_json::json!({ "status": "ok" });
                 return Route::Respond(Response::json(200, body.to_string().into_bytes()));
@@ -1633,7 +1746,15 @@ fn route(request: &Request, context: &Context) -> Route {
             }
             "/api/media" => return Route::Respond(media_page(request, context)),
             "/api/media/artifact" => return Route::Respond(read_media_artifact(request, context)),
+            "/api/host/browse" => return Route::Respond(host_browse(request, context)),
+            "/api/workspace/events" => return Route::Events,
             _ => {}
+        }
+        if let Some(upload_id) = path
+            .strip_prefix("/api/uploads/")
+            .filter(|rest| !rest.is_empty() && !rest.contains('/'))
+        {
+            return Route::Respond(upload_status(upload_id, context));
         }
         if let Some(media_id) = path
             .strip_prefix("/api/media/")
@@ -1665,8 +1786,13 @@ fn route(request: &Request, context: &Context) -> Route {
         if path == "/api/preview/loudness" {
             return Route::Respond(preview_loudness(request, context));
         }
+        if !path.starts_with("/api/")
+            && let Some(response) = embedded_asset(request)
+        {
+            return Route::Respond(response);
+        }
         if let Some(root) = &context.bundle
-            && let Some(response) = static_file(root, path)
+            && let Some(response) = static_file(root, request)
         {
             return Route::Respond(response);
         }
@@ -1708,6 +1834,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/projects/save-as" => Route::Respond(save_project_as(request, context)),
             "/api/projects/open" => Route::Respond(open_project(request, context)),
             "/api/projects/activate" => Route::Respond(activate_project(request, context)),
+            "/api/uploads/start" => Route::Respond(upload_start(request, context)),
             "/api/recovery/apply" => Route::Respond(recovery_action(request, context, true)),
             "/api/recovery/discard" => Route::Respond(recovery_action(request, context, false)),
             "/api/save" => Route::Respond(save(context)),
@@ -1795,12 +1922,23 @@ fn route(request: &Request, context: &Context) -> Route {
             | "/api/transcription/start"
             | "/api/transcription/status"
             | "/api/transcription/cancel" => Route::Respond(application(request, context)),
+            other if other.starts_with("/api/uploads/") => upload_control(other, request, context),
             _ => Route::Respond(Response::error(
                 404,
                 "WEB_NOT_FOUND",
                 "no route answers that path",
             )),
         };
+    }
+    if request.method == "DELETE" {
+        if request.path.starts_with("/api/uploads/") {
+            return upload_control(request.path.as_str(), request, context);
+        }
+        return Route::Respond(Response::error(
+            405,
+            "WEB_METHOD_NOT_ALLOWED",
+            "that route does not accept DELETE",
+        ));
     }
     Route::Respond(Response::error(
         405,
@@ -3455,9 +3593,9 @@ fn remember_export(context: &Context, destination: PathBuf) {
 
 /// Serves a finished export back to the browser that asked for it.
 ///
-/// Only a destination this surface started an export for is answerable, and the file
-/// must still exist: a path that was never exported, or one whose file has been
-/// moved since, is refused by name rather than by a generic 404.
+/// A destination this surface started an export for is answerable, as is a file
+/// under an open project's own folder (the permitted export root the Host browser
+/// lists). Paths elsewhere are refused; the route never serves the disk.
 fn export_download(request: &Request, context: &Context) -> Response {
     let Some(path) = request.param("path").filter(|path| !path.is_empty()) else {
         return Response::error(
@@ -3472,11 +3610,11 @@ fn export_download(request: &Request, context: &Context) -> Response {
         .lock()
         .map(|exports| exports.iter().any(|candidate| candidate == &path))
         .unwrap_or(false);
-    if !known {
+    if !known && !is_permitted_export_path(context, &path) {
         return Response::error(
             403,
             "WEB_EXPORT_NOT_STARTED",
-            "this surface did not export to that path; start an export and download it from its receipt",
+            "this surface did not export to that path, and it is not inside a permitted project export folder",
         );
     }
     if path.is_dir() {
@@ -3484,6 +3622,63 @@ fn export_download(request: &Request, context: &Context) -> Response {
     }
     let response = serve_file(&path, request);
     with_attachment(response, &path)
+}
+
+fn permitted_export_roots(context: &Context) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for project in context.projects.list_projects() {
+        let Some(path) = project.get("path").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let Some(parent) = std::path::Path::new(path).parent() else {
+            continue;
+        };
+        if let Ok(canonical) = std::fs::canonicalize(parent)
+            && !roots.contains(&canonical)
+        {
+            roots.push(canonical);
+        }
+    }
+    if let Some(surface) = context.projects.surface()
+        && let Some(project_path) = surface.host.project_path()
+        && let Some(parent) = project_path.parent()
+        && let Ok(canonical) = std::fs::canonicalize(parent)
+        && !roots.contains(&canonical)
+    {
+        roots.push(canonical);
+    }
+    roots
+}
+
+fn is_permitted_export_path(context: &Context, path: &std::path::Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if name.starts_with('.') || name.to_ascii_lowercase().ends_with(".orproj") {
+        return false;
+    }
+    let Ok(canonical) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    let metadata = std::fs::metadata(&canonical).ok();
+    let is_dir = metadata.as_ref().is_some_and(|meta| meta.is_dir());
+    let extension = canonical
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_export_dir = is_dir && (name.ends_with("-frames") || name.ends_with("_frames"));
+    let is_export_file = !is_dir
+        && matches!(
+            extension.as_str(),
+            "mp4" | "mkv" | "mov" | "webm" | "wav" | "m4a" | "zip"
+        );
+    if !is_export_dir && !is_export_file {
+        return false;
+    }
+    permitted_export_roots(context)
+        .iter()
+        .any(|root| canonical.starts_with(root))
 }
 
 fn export_directory_download(directory: &std::path::Path) -> Response {
@@ -3635,6 +3830,22 @@ fn with_attachment(response: Response, path: &std::path::Path) -> Response {
                 body,
             }
         }
+        Response::Reader {
+            status,
+            content_type,
+            mut headers,
+            length,
+            body,
+        } => {
+            headers.push(("Content-Disposition", disposition));
+            Response::Reader {
+                status,
+                content_type,
+                headers,
+                length,
+                body,
+            }
+        }
         other => other,
     }
 }
@@ -3664,7 +3875,10 @@ fn project_surface_for(context: &Context, project_id: &str) -> Result<WebProject
 /// Turns a lifecycle refusal into the same HTTP shape the rest of the surface uses.
 fn lifecycle_response(result: Result<(), FrameError>) -> Response {
     match result {
-        Ok(()) => Response::json(200, br#"{"ok":true}"#.to_vec()),
+        Ok(()) => {
+            crate::server::notify_workspace_changed();
+            Response::json(200, br#"{"ok":true}"#.to_vec())
+        }
         Err(error) => {
             let status = if error.code == "WEB_UNSAVED_CHANGES"
                 || error.code == "WEB_SESSION_CLOSING"
@@ -3973,13 +4187,42 @@ fn read_media_artifact(request: &Request, context: &Context) -> Response {
             "name a kind of thumbnail or waveform and its key",
         );
     };
+    let format = request.param("format").unwrap_or("auto");
+    let accept = request.header("accept").unwrap_or("");
+    let low_data =
+        request.param("low_data") == Some("1") || request.header("x-or-low-data") == Some("1");
     match artifacts.read(kind, cache_key) {
-        Ok(Some(artifact)) => Response::WithHeaders {
-            status: 200,
-            content_type: Box::leak(artifact.mime_type.into_boxed_str()),
-            headers: vec![("Cache-Control", "public, max-age=3600".to_owned())],
-            body: artifact.bytes,
-        },
+        Ok(Some(artifact)) => {
+            if kind == "thumbnail" {
+                let wanted = if format == "png" {
+                    None
+                } else if format == "avif" || format == "webp" {
+                    Some(format)
+                } else if accept.contains("image/avif") {
+                    Some("avif")
+                } else if accept.contains("image/webp") {
+                    Some("webp")
+                } else {
+                    None
+                };
+                if let Some(wanted) = wanted
+                    && let Ok(Some((bytes, mime))) =
+                        thumbnail_variant(&artifact.bytes, cache_key, wanted, low_data)
+                    && let Some(response) = binary_cache_response(request, bytes, mime)
+                {
+                    return response;
+                }
+            }
+            match binary_cache_response(request, artifact.bytes, artifact.mime_type) {
+                Some(response) => response,
+                None => Response::WithHeaders {
+                    status: 200,
+                    content_type: "application/octet-stream",
+                    headers: vec![("Cache-Control", "private, max-age=86400".to_owned())],
+                    body: Vec::new(),
+                },
+            }
+        }
         Ok(None) => Response::error(
             404,
             "WEB_ARTIFACT_NOT_FOUND",
@@ -3987,6 +4230,170 @@ fn read_media_artifact(request: &Request, context: &Context) -> Response {
         ),
         Err(error) => Response::error(503, "WEB_ARTIFACT_FAILED", &error.message),
     }
+}
+
+fn binary_cache_response(request: &Request, bytes: Vec<u8>, mime: String) -> Option<Response> {
+    let content_type: &'static str = match mime.as_str() {
+        "image/png" => "image/png",
+        "image/webp" => "image/webp",
+        "image/avif" => "image/avif",
+        "image/jpeg" => "image/jpeg",
+        "application/octet-stream" => "application/octet-stream",
+        _ => return None,
+    };
+    let etag = format!("\"{:016x}\"", fnv1a(&bytes));
+    let mut headers = vec![
+        ("ETag", etag.clone()),
+        (
+            "Cache-Control",
+            "private, max-age=86400, immutable".to_owned(),
+        ),
+        ("Vary", "Accept, X-OR-Low-Data".to_owned()),
+    ];
+    if etag_matches(request, &etag) {
+        return Some(Response::WithHeaders {
+            status: 304,
+            content_type,
+            headers,
+            body: Vec::new(),
+        });
+    }
+    if content_type == "image/avif" || content_type == "image/webp" {
+        // Thumbnails are already compressed; no second compression is added.
+        headers.push(("X-OR-Thumbnail-Format", mime));
+    }
+    Some(Response::WithHeaders {
+        status: 200,
+        content_type,
+        headers,
+        body: bytes,
+    })
+}
+
+/// Converts a PNG thumbnail to WebP or AVIF with the host's FFmpeg, bounded and
+/// cached by cache key + variant. Failure returns `None` so the caller serves the
+/// original PNG: an optimized thumbnail is never allowed to make a preview vanish.
+fn thumbnail_variant(
+    png: &[u8],
+    cache_key: &str,
+    format: &str,
+    low_data: bool,
+) -> Result<Option<(Vec<u8>, String)>, std::io::Error> {
+    let safe_key: String = cache_key
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(96)
+        .collect();
+    if safe_key.is_empty() || (format != "webp" && format != "avif") {
+        return Ok(None);
+    }
+    let Some(root) = crate::app_support_root() else {
+        return Ok(None);
+    };
+    let directory = root.join("web-thumbs");
+    std::fs::create_dir_all(&directory)?;
+    let variant = if low_data { "low" } else { "std" };
+    let output = directory.join(format!("{safe_key}-{variant}.{format}"));
+    if let Ok(bytes) = std::fs::read(&output)
+        && !bytes.is_empty()
+    {
+        return Ok(Some((
+            bytes,
+            if format == "avif" {
+                "image/avif".to_owned()
+            } else {
+                "image/webp".to_owned()
+            },
+        )));
+    }
+    let input = directory.join(format!("{safe_key}-{variant}.input.png"));
+    let temporary = directory.join(format!(
+        "{safe_key}-{variant}.{}-{}.tmp.{format}",
+        std::process::id(),
+        fnv1a(png)
+    ));
+    std::fs::write(&input, png)?;
+    let max_width = if low_data { 160 } else { 320 };
+    let scale = format!("scale='min({max_width},iw)':-2");
+    let mut last_error = None;
+    for binary in ffmpeg_candidates() {
+        let mut command = std::process::Command::new(&binary);
+        command.args(["-hide_banner", "-loglevel", "error", "-y", "-i"]);
+        command.arg(&input);
+        command.args(["-vf", &scale, "-frames:v", "1"]);
+        if format == "webp" {
+            command.args([
+                "-c:v",
+                "libwebp",
+                "-quality",
+                if low_data { "46" } else { "72" },
+                "-f",
+                "webp",
+            ]);
+        } else {
+            command.args([
+                "-c:v",
+                "libaom-av1",
+                "-still-picture",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+                "-crf",
+                if low_data { "40" } else { "32" },
+                "-b:v",
+                "0",
+                "-f",
+                "avif",
+            ]);
+        }
+        command.arg(&temporary);
+        match command.output() {
+            Ok(result) if result.status.success() && temporary.is_file() => {
+                if let Ok(bytes) = std::fs::read(&temporary)
+                    && !bytes.is_empty()
+                    && std::fs::rename(&temporary, &output).is_ok()
+                {
+                    let _ = std::fs::remove_file(&input);
+                    return Ok(Some((
+                        bytes,
+                        if format == "avif" {
+                            "image/avif".to_owned()
+                        } else {
+                            "image/webp".to_owned()
+                        },
+                    )));
+                }
+            }
+            Ok(result) => {
+                last_error = Some(format!(
+                    "{} failed: {}",
+                    binary.display(),
+                    String::from_utf8_lossy(&result.stderr)
+                ));
+            }
+            Err(error) => last_error = Some(format!("{}: {error}", binary.display())),
+        }
+        let _ = std::fs::remove_file(&temporary);
+    }
+    let _ = std::fs::remove_file(&input);
+    if let Some(error) = last_error {
+        eprintln!("or-web thumbnail conversion fell back to PNG: {error}");
+    }
+    Ok(None)
+}
+
+fn ffmpeg_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    for key in ["OR_FFMPEG_BIN", "FFMPEG_BIN"] {
+        if let Some(value) = std::env::var_os(key)
+            && !value.is_empty()
+        {
+            candidates.push(PathBuf::from(value));
+        }
+    }
+    candidates.push(PathBuf::from("/usr/bin/ffmpeg"));
+    candidates.push(PathBuf::from("ffmpeg"));
+    candidates
 }
 
 fn stream_media(media_id: &str, request: &Request, context: &Context) -> Response {
@@ -4057,34 +4464,68 @@ fn serve_file(path: &std::path::Path, request: &Request) -> Response {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let content_type = content_type_for(&name);
-    let range = request
-        .header("range")
-        .map(|header| parse_range(header, length));
+    let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let etag = format!("\"{length:x}-{modified_ms:x}\"");
+    let range_header = request.header("range");
+    let base_headers = |headers: &mut Vec<(&'static str, String)>| {
+        headers.push(("Accept-Ranges", "bytes".to_owned()));
+        headers.push(("ETag", etag.clone()));
+        headers.push((
+            "Cache-Control",
+            "private, max-age=0, must-revalidate".to_owned(),
+        ));
+        headers.push(("Vary", "Range".to_owned()));
+    };
+    if range_header.is_none() && etag_matches(request, &etag) {
+        let mut headers = Vec::new();
+        base_headers(&mut headers);
+        return Response::WithHeaders {
+            status: 304,
+            content_type,
+            headers,
+            body: Vec::new(),
+        };
+    }
+    let range = range_header.map(|header| parse_range(header, length));
     match range {
-        None => match read_all(&mut file) {
-            Ok(body) => Response::WithHeaders {
+        None => {
+            let mut headers = Vec::new();
+            base_headers(&mut headers);
+            Response::Reader {
                 status: 200,
                 content_type,
-                headers: vec![("Accept-Ranges", "bytes".to_owned())],
-                body,
-            },
-            Err(response) => response,
-        },
-        Some(Ok(range)) => match read_range(&mut file, range) {
-            Ok(body) => Response::WithHeaders {
+                headers,
+                length,
+                body: Box::new(file),
+            }
+        }
+        Some(Ok(range)) => {
+            if file.seek(SeekFrom::Start(range.start)).is_err() {
+                return Response::error(
+                    500,
+                    "WEB_MEDIA_UNREADABLE",
+                    "the file could not be seeked",
+                );
+            }
+            let mut headers = Vec::new();
+            base_headers(&mut headers);
+            headers.push((
+                "Content-Range",
+                format!("bytes {}-{}/{}", range.start, range.end, length),
+            ));
+            Response::Reader {
                 status: 206,
                 content_type,
-                headers: vec![
-                    ("Accept-Ranges", "bytes".to_owned()),
-                    (
-                        "Content-Range",
-                        format!("bytes {}-{}/{}", range.start, range.end, length),
-                    ),
-                ],
-                body,
-            },
-            Err(response) => response,
-        },
+                headers,
+                length: range.len(),
+                body: Box::new(file.take(range.len())),
+            }
+        }
         Some(Err(RangeError::Unsupported)) => Response::error(
             416,
             "WEB_RANGE_UNSUPPORTED",
@@ -4108,43 +4549,6 @@ fn serve_file(path: &std::path::Path, request: &Request) -> Response {
             }
         }
     }
-}
-
-fn read_all(file: &mut std::fs::File) -> Result<Vec<u8>, Response> {
-    let mut body = Vec::new();
-    file.read_to_end(&mut body)
-        .map_err(|error| Response::error(500, "WEB_MEDIA_UNREADABLE", &error.to_string()))?;
-    Ok(body)
-}
-
-fn read_range(file: &mut std::fs::File, range: ByteRange) -> Result<Vec<u8>, Response> {
-    file.seek(SeekFrom::Start(range.start))
-        .map_err(|error| Response::error(500, "WEB_MEDIA_UNREADABLE", &error.to_string()))?;
-    let length = usize::try_from(range.len()).map_err(|_| {
-        Response::error(
-            413,
-            "WEB_RANGE_TOO_LARGE",
-            "the requested range does not fit in memory",
-        )
-    })?;
-    let mut body = vec![0; length];
-    // A chunked read keeps the allocation honest: a range that promised more
-    // bytes than the file now holds would otherwise leave zeros on the wire.
-    let mut filled = 0;
-    let mut chunk = vec![0; WRITE_CHUNK];
-    while filled < length {
-        let wanted = (length - filled).min(WRITE_CHUNK);
-        let read = file
-            .read(&mut chunk[..wanted])
-            .map_err(|error| Response::error(500, "WEB_MEDIA_UNREADABLE", &error.to_string()))?;
-        if read == 0 {
-            break;
-        }
-        body[filled..filled + read].copy_from_slice(&chunk[..read]);
-        filled += read;
-    }
-    body.truncate(filled);
-    Ok(body)
 }
 
 /// What the preview runtime is showing, for the page's transport bar.
@@ -4754,73 +5158,91 @@ fn preview_frame(request: &Request, context: &Context) -> Response {
 }
 
 /// Writes the event stream until the client goes away.
+///
+/// The stream works at Home too: the shared workspace announces tab, active-project
+/// and recent-project changes even when no project is open, and project edits
+/// arrive from the active host's own subscription when one exists.
 fn write_events(
     _request: &Request,
     context: &Context,
     writer: &mut TcpStream,
 ) -> std::io::Result<()> {
-    let surface = match project_surface(context) {
-        Ok(surface) => surface,
-        Err(error) => return write_response(writer, error, true),
-    };
-    let receiver = match surface.host.subscribe_events() {
-        Ok(receiver) => receiver,
-        Err(error) => {
-            let response = host_error(error);
-            return write_response(writer, response, true);
-        }
-    };
+    let mut receiver = context
+        .projects
+        .surface()
+        .and_then(|surface| surface.host.subscribe_events().ok());
     writer.write_all(
-        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store, private\r\nConnection: close\r\n\r\n",
     )?;
     writer.flush()?;
     // A comment frame tells the browser the stream is open before the first
     // edit, so a reconnect is not mistaken for a silent failure.
     writer.write_all(b": connected\r\n\r\n")?;
     writer.flush()?;
+    let mut last_generation = workspace_generation();
     while !context.stopping.load(Ordering::SeqCst) {
-        match receiver.recv_timeout(Duration::from_millis(250)) {
-            Ok(event) => {
-                let kind = match event.kind {
-                    ProjectHostEventKind::ProjectChanged => "project_changed",
-                    ProjectHostEventKind::ProjectSaved => "project_saved",
-                    ProjectHostEventKind::SessionClosing => "session_closing",
-                };
-                let payload = serde_json::json!({
-                    "sequence": event.sequence,
-                    "kind": kind,
-                    "project_revision": event.project_revision,
-                    "dirty": event.dirty,
-                });
-                if write!(writer, "event: {kind}\r\ndata: {payload}\r\n\r\n").is_err() {
-                    return Ok(());
+        match receiver.as_ref() {
+            Some(active) => match active.recv_timeout(Duration::from_millis(250)) {
+                Ok(event) => {
+                    let kind = match event.kind {
+                        ProjectHostEventKind::ProjectChanged => "project_changed",
+                        ProjectHostEventKind::ProjectSaved => "project_saved",
+                        ProjectHostEventKind::SessionClosing => "session_closing",
+                    };
+                    let payload = serde_json::json!({
+                        "sequence": event.sequence,
+                        "kind": kind,
+                        "project_revision": event.project_revision,
+                        "dirty": event.dirty,
+                    });
+                    if write!(writer, "event: {kind}\r\ndata: {payload}\r\n\r\n").is_err() {
+                        return Ok(());
+                    }
+                    if writer.flush().is_err() {
+                        return Ok(());
+                    }
+                    if event.kind == ProjectHostEventKind::SessionClosing {
+                        receiver = None;
+                    }
                 }
-                if writer.flush().is_err() {
-                    return Ok(());
-                }
-                if event.kind == ProjectHostEventKind::SessionClosing {
-                    return Ok(());
-                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => receiver = None,
+            },
+            None => {
+                thread::sleep(Duration::from_millis(200));
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+        }
+        let generation = workspace_generation();
+        if generation != last_generation {
+            last_generation = generation;
+            let payload = serde_json::json!({
+                "sequence": generation,
+                "kind": "workspace_changed",
+            });
+            if write!(
+                writer,
+                "event: workspace_changed\r\ndata: {payload}\r\n\r\n"
+            )
+            .is_err()
+            {
+                return Ok(());
+            }
+            if writer.flush().is_err() {
+                return Ok(());
+            }
         }
     }
     Ok(())
 }
 
-/// Serves one file from a staged web build, or `None` when it is not a servable path.
-///
-/// A browser build is a directory of static files (`index.html`, `main.dart.js`,
-/// `canvaskit/…`), so the whole route is one lookup. The path is decoded and
-/// refused rather than normalised: `..` in a request means the browser asked for a
-/// file outside the build, and answering it with the nearest thing it could find
-/// would serve a person's home directory.
-fn static_file(root: &std::path::Path, path: &str) -> Option<Response> {
-    let relative = if path == "/" {
+/// Serves one file from a staged native web build, or `None` when it is not a
+/// servable path. The path is decoded and refused rather than normalised: `..`
+/// means the browser asked for a file outside the build.
+fn static_file(root: &std::path::Path, request: &Request) -> Option<Response> {
+    let relative = if request.path == "/" {
         "index.html".to_owned()
     } else {
-        path.trim_start_matches('/').to_owned()
+        request.path.trim_start_matches('/').to_owned()
     };
     let decoded = crate::http::percent_decode(&relative);
     let mut file = root.to_path_buf();
@@ -4836,58 +5258,1377 @@ fn static_file(root: &std::path::Path, path: &str) -> Option<Response> {
         file.push(segment);
     }
     let bytes = std::fs::read(&file).ok()?;
-    let cache = if file
+    let name = file
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            name.ends_with(".html") || name.ends_with(".js") || name.ends_with(".json")
-        }) {
-        // A new build must reach a reloaded page on the next request; the service
-        // worker and `main.dart.js` are the two that decide which build runs.
-        "no-cache"
+        .unwrap_or("index.html");
+    let versioned = request.param("v").is_some();
+    let cache = if versioned {
+        "public, max-age=31536000, immutable"
+    } else if cache_never_asset(name) {
+        "no-cache, must-revalidate"
     } else {
         "public, max-age=3600"
     };
-    Some(Response::WithHeaders {
-        status: 200,
-        content_type: content_type_for(&decoded),
-        headers: vec![("Cache-Control", cache.to_owned())],
-        body: bytes,
+    Some(serve_static_bytes(
+        request,
+        name,
+        bytes,
+        content_type_for(name),
+        cache,
+    ))
+}
+
+fn cache_never_asset(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".html")
+        || lower.ends_with(".js")
+        || lower.ends_with(".mjs")
+        || lower.ends_with(".css")
+        || lower.ends_with(".json")
+        || lower.ends_with(".webmanifest")
+        || lower == "sw.js"
+}
+
+fn compressible_asset(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".html")
+        || lower.ends_with(".css")
+        || lower.ends_with(".js")
+        || lower.ends_with(".mjs")
+        || lower.ends_with(".json")
+        || lower.ends_with(".webmanifest")
+        || lower.ends_with(".svg")
+        || lower.ends_with(".txt")
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn accepts_encoding(header: Option<&str>, wanted: &str) -> bool {
+    let Some(header) = header else { return false };
+    header.split(',').any(|part| {
+        let mut pieces = part.trim().split(';');
+        let name = pieces
+            .next()
+            .unwrap_or("")
+            .trim()
+            .eq_ignore_ascii_case(wanted);
+        if !name {
+            return false;
+        }
+        let q = pieces
+            .find_map(|piece| {
+                piece
+                    .trim()
+                    .strip_prefix("q=")
+                    .and_then(|q| q.parse::<f32>().ok())
+            })
+            .unwrap_or(1.0);
+        q > 0.0
     })
 }
 
-/// The three files the browser is served. They are embedded in the binary: a
-/// page that had to be found on disk would fail after packaging.
+fn compress_bytes(bytes: &[u8], encoding: &str) -> Option<Vec<u8>> {
+    match encoding {
+        "br" => {
+            let mut out = Vec::new();
+            {
+                let mut writer = brotli::CompressorWriter::new(&mut out, 4096, 5, 22);
+                writer.write_all(bytes).ok()?;
+            }
+            Some(out)
+        }
+        "gzip" => {
+            let mut encoder =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(bytes).ok()?;
+            encoder.finish().ok()
+        }
+        _ => None,
+    }
+}
+
+fn etag_matches(request: &Request, etag: &str) -> bool {
+    request.header("if-none-match").is_some_and(|header| {
+        header
+            .split(',')
+            .any(|candidate| candidate.trim() == "*" || candidate.trim() == etag)
+    })
+}
+
+fn serve_static_bytes(
+    request: &Request,
+    name: &str,
+    bytes: Vec<u8>,
+    content_type: &'static str,
+    cache_control: &'static str,
+) -> Response {
+    let etag = format!("\"{:016x}\"", fnv1a(&bytes));
+    let mut headers: Vec<(&'static str, String)> = vec![
+        ("ETag", etag.clone()),
+        ("Cache-Control", cache_control.to_owned()),
+        ("Vary", "Accept-Encoding".to_owned()),
+    ];
+    if etag_matches(request, &etag) {
+        return Response::WithHeaders {
+            status: 304,
+            content_type,
+            headers,
+            body: Vec::new(),
+        };
+    }
+    let mut body = bytes;
+    if compressible_asset(name) && body.len() >= 256 {
+        let accept = request.header("accept-encoding");
+        let encoding = if accepts_encoding(accept, "br") {
+            Some("br")
+        } else if accepts_encoding(accept, "gzip") {
+            Some("gzip")
+        } else {
+            None
+        };
+        if let Some(encoding) = encoding
+            && let Some(compressed) = compress_bytes(&body, encoding)
+        {
+            body = compressed;
+            headers.push(("Content-Encoding", encoding.to_owned()));
+        }
+    }
+    Response::WithHeaders {
+        status: 200,
+        content_type,
+        headers,
+        body,
+    }
+}
+
+/// The native web client embedded in the binary for an install with no staged tree.
+/// Every file the page loads is included so the embedded path is the same app.
 mod assets {
-    use crate::http::Response;
+    pub const INDEX: &str = include_str!("../assets/index.html");
+    pub const CSS: &str = include_str!("../assets/app.css");
+    pub const JS: &str = include_str!("../assets/app.js");
+    pub const FILES_JS: &str = include_str!("../assets/js/files.js");
+    pub const ASSISTANT_JS: &str = include_str!("../assets/js/assistant.js");
+    pub const EXPORT_JS: &str = include_str!("../assets/js/export.js");
+    pub const SCENE3D_JS: &str = include_str!("../assets/js/scene3d.js");
+    pub const MOTION_JS: &str = include_str!("../assets/js/motion.js");
+    pub const MANIFEST: &str = include_str!("../assets/manifest.webmanifest");
+    pub const SW: &str = include_str!("../assets/sw.js");
+    pub const OFFLINE: &str = include_str!("../assets/offline.html");
+    pub const SVG: &str = include_str!("../assets/icons/or-logo.svg");
+    pub const FAVICON_16: &[u8] = include_bytes!("../assets/icons/favicon-16.png");
+    pub const FAVICON_32: &[u8] = include_bytes!("../assets/icons/favicon-32.png");
+    pub const ICON_192: &[u8] = include_bytes!("../assets/icons/icon-192.png");
+    pub const ICON_512: &[u8] = include_bytes!("../assets/icons/icon-512.png");
+    pub const MASKABLE_192: &[u8] = include_bytes!("../assets/icons/icon-maskable-192.png");
+    pub const MASKABLE_512: &[u8] = include_bytes!("../assets/icons/icon-maskable-512.png");
+    pub const APPLE_TOUCH: &[u8] = include_bytes!("../assets/icons/apple-touch-icon.png");
+}
 
-    const INDEX: &str = include_str!("../assets/index.html");
-    const CSS: &str = include_str!("../assets/app.css");
-    const JS: &str = include_str!("../assets/app.js");
+fn embedded_asset(request: &Request) -> Option<Response> {
+    let path = if request.path == "/" {
+        "/index.html"
+    } else {
+        request.path.as_str()
+    };
+    let name = path.trim_start_matches('/');
+    let (bytes, content_type): (Vec<u8>, &'static str) = match name {
+        "index.html" => (
+            assets::INDEX.as_bytes().to_vec(),
+            "text/html; charset=utf-8",
+        ),
+        "app.css" => (assets::CSS.as_bytes().to_vec(), "text/css; charset=utf-8"),
+        "app.js" => (
+            assets::JS.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+        ),
+        "js/files.js" => (
+            assets::FILES_JS.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+        ),
+        "js/assistant.js" => (
+            assets::ASSISTANT_JS.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+        ),
+        "js/export.js" => (
+            assets::EXPORT_JS.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+        ),
+        "js/scene3d.js" => (
+            assets::SCENE3D_JS.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+        ),
+        "js/motion.js" => (
+            assets::MOTION_JS.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+        ),
+        "manifest.webmanifest" => (
+            assets::MANIFEST.as_bytes().to_vec(),
+            "application/manifest+json; charset=utf-8",
+        ),
+        "sw.js" => (
+            assets::SW.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+        ),
+        "offline.html" => (
+            assets::OFFLINE.as_bytes().to_vec(),
+            "text/html; charset=utf-8",
+        ),
+        "icons/or-logo.svg" => (assets::SVG.as_bytes().to_vec(), "image/svg+xml"),
+        "icons/favicon-16.png" => (assets::FAVICON_16.to_vec(), "image/png"),
+        "icons/favicon-32.png" | "favicon.ico" => (assets::FAVICON_32.to_vec(), "image/png"),
+        "icons/icon-192.png" => (assets::ICON_192.to_vec(), "image/png"),
+        "icons/icon-512.png" => (assets::ICON_512.to_vec(), "image/png"),
+        "icons/icon-maskable-192.png" => (assets::MASKABLE_192.to_vec(), "image/png"),
+        "icons/icon-maskable-512.png" => (assets::MASKABLE_512.to_vec(), "image/png"),
+        "icons/apple-touch-icon.png" => (assets::APPLE_TOUCH.to_vec(), "image/png"),
+        _ => return None,
+    };
+    let cache = if request.param("v").is_some() {
+        "public, max-age=31536000, immutable"
+    } else if cache_never_asset(name) {
+        "no-cache, must-revalidate"
+    } else {
+        "public, max-age=3600"
+    };
+    Some(serve_static_bytes(
+        request,
+        name,
+        bytes,
+        content_type,
+        cache,
+    ))
+}
 
-    pub fn html() -> Response {
-        Response::Body {
-            status: 200,
-            content_type: "text/html; charset=utf-8",
-            body: INDEX.as_bytes().to_vec(),
+fn project_file_id(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.get("project")?.get("id")?.as_str().map(str::to_owned)
+}
+
+fn sanitize_upload_name(raw: &str) -> String {
+    let base = raw
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("upload")
+        .trim()
+        .trim_start_matches('.')
+        .replace(['\0', ':', '*', '?', '"', '<', '>', '|'], "_");
+    if base.is_empty() || base == "." || base == ".." {
+        "upload".to_owned()
+    } else {
+        base
+    }
+}
+
+fn unique_child_path(directory: &std::path::Path, name: &str) -> PathBuf {
+    let candidate = directory.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, extension),
+        _ => (name, ""),
+    };
+    let mut counter = 1u32;
+    loop {
+        let numbered = if extension.is_empty() {
+            format!("{stem}-{counter}")
+        } else {
+            format!("{stem}-{counter}.{extension}")
+        };
+        let path = directory.join(numbered);
+        if !path.exists() {
+            return path;
+        }
+        counter += 1;
+    }
+}
+
+fn move_no_overwrite(temporary: &std::path::Path, preferred: PathBuf) -> Result<PathBuf, String> {
+    let mut candidate = preferred;
+    if candidate.exists() {
+        let parent = candidate
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let name = candidate
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "upload".to_owned());
+        candidate = unique_child_path(&parent, &name);
+    }
+    match std::fs::hard_link(temporary, &candidate) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(temporary);
+            Ok(candidate)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let parent = candidate
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let name = candidate
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "upload".to_owned());
+            let alternate = unique_child_path(&parent, &name);
+            std::fs::hard_link(temporary, &alternate)
+                .map_err(|error| format!("the upload could not be finalized: {error}"))?;
+            let _ = std::fs::remove_file(temporary);
+            Ok(alternate)
+        }
+        Err(error) => Err(format!("the upload could not be finalized: {error}")),
+    }
+}
+
+fn upload_chunk_request(head: &crate::http::Head) -> bool {
+    head.path.starts_with("/api/uploads/") && head.path.ends_with("/chunk")
+}
+
+fn upload_session_json(session: &UploadSession) -> serde_json::Value {
+    serde_json::json!({
+        "upload_id": session.id,
+        "name": session.name,
+        "kind": session.kind,
+        "received": session.received,
+        "size": session.declared_size,
+        "chunk_size": session.chunk_size,
+        "state": session.state,
+        "error_code": session.error_code,
+        "message": session.error_message,
+        "sha256": session.verified_sha256,
+        "final_path": session.final_path.as_ref().map(|path| path.to_string_lossy().into_owned()),
+    })
+}
+
+fn upload_start(request: &Request, context: &Context) -> Response {
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
+    };
+    let Some(name_raw) = body
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    else {
+        return Response::error(400, "WEB_UPLOAD_NAME_REQUIRED", "an upload needs a name");
+    };
+    let declared_size = match body.get("size") {
+        Some(value) if value.is_null() => None,
+        Some(value) => match value.as_u64() {
+            Some(size) => Some(size),
+            None => {
+                return Response::error(
+                    400,
+                    "WEB_UPLOAD_SIZE_INVALID",
+                    "the declared upload size must be a whole number of bytes",
+                );
+            }
+        },
+        None => None,
+    };
+    if declared_size.is_some_and(|size| size > crate::http::MAX_UPLOAD_BYTES) {
+        return Response::error(
+            400,
+            "WEB_UPLOAD_TOO_LARGE",
+            "the declared upload is larger than this surface accepts",
+        );
+    }
+    let expected_sha256 = body
+        .get("sha256")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_ascii_lowercase());
+    if expected_sha256
+        .as_deref()
+        .is_some_and(|value| value.len() != 64 || !value.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Response::error(
+            400,
+            "WEB_UPLOAD_SHA_INVALID",
+            "sha256 must be 64 hexadecimal characters",
+        );
+    }
+    let requested_kind = body
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let is_project = requested_kind.eq_ignore_ascii_case("project")
+        || name_raw.to_ascii_lowercase().ends_with(".orproj");
+    let upload_id = or_core::ProjectId::generate().to_string();
+    let active = context.projects.surface().and_then(|surface| {
+        let summary = surface.host.describe().ok()?.summary;
+        Some((
+            summary.project_instance_id.to_string(),
+            surface.host.project_path(),
+        ))
+    });
+    let (kind, project_instance_id, final_dir, final_name, final_path) = if is_project {
+        if !name_raw.to_ascii_lowercase().ends_with(".orproj") {
+            return Response::error(
+                400,
+                "WEB_PROJECT_UPLOAD_NOT_PROJECT",
+                "a project upload must be a .orproj file",
+            );
+        }
+        let directory = active
+            .as_ref()
+            .and_then(|(_, path)| path.as_ref())
+            .and_then(|path| path.parent())
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .map(|home| home.join("OR Projects"))
+            })
+            .unwrap_or_else(|| PathBuf::from("."));
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            return Response::error(500, "WEB_PROJECT_FOLDER_UNWRITABLE", &error.to_string());
+        }
+        let name = sanitize_upload_name(name_raw);
+        let final_path = unique_child_path(&directory, &name);
+        (
+            "project".to_owned(),
+            active
+                .as_ref()
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default(),
+            directory,
+            name,
+            Some(final_path),
+        )
+    } else {
+        let Some(surface) = context.projects.surface() else {
+            return Response::error(
+                409,
+                "WEB_IMPORT_NO_PROJECT",
+                "Open a project before uploading media to the host.",
+            );
+        };
+        let Some(importer) = surface.imports.as_deref() else {
+            return Response::error(
+                503,
+                "WEB_IMPORT_UNSUPPORTED",
+                "this surface has no media importer",
+            );
+        };
+        let destination = match importer.upload_destination(name_raw) {
+            Ok(path) => path,
+            Err(error) => return Response::error(503, &error.code, &error.message),
+        };
+        let directory = destination
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let name = destination
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| sanitize_upload_name(name_raw));
+        (
+            "media".to_owned(),
+            active
+                .as_ref()
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default(),
+            directory,
+            name,
+            Some(destination),
+        )
+    };
+    let temp_path = final_dir.join(format!(".or-upload-{upload_id}.part"));
+    if let Err(error) = std::fs::File::create(&temp_path) {
+        return Response::error(500, "WEB_UPLOAD_UNWRITABLE", &error.to_string());
+    }
+    let session = UploadSession {
+        id: upload_id.clone(),
+        name: final_name,
+        kind,
+        project_instance_id,
+        temp_path,
+        final_dir,
+        declared_size,
+        expected_sha256: expected_sha256.clone(),
+        received: 0,
+        chunk_size: 1024 * 1024,
+        state: "uploading".to_owned(),
+        final_path,
+        error_code: None,
+        error_message: None,
+        verified_sha256: None,
+    };
+    let answer = upload_session_json(&session);
+    if let Ok(mut uploads) = context.uploads.lock() {
+        uploads.insert(upload_id, session);
+    } else {
+        return Response::error(
+            500,
+            "WEB_STATE_UNAVAILABLE",
+            "the upload table is unavailable",
+        );
+    }
+    Response::json(200, answer.to_string().into_bytes())
+}
+
+fn upload_status(upload_id: &str, context: &Context) -> Response {
+    let Ok(uploads) = context.uploads.lock() else {
+        return Response::error(
+            500,
+            "WEB_STATE_UNAVAILABLE",
+            "the upload table is unavailable",
+        );
+    };
+    let Some(session) = uploads.get(upload_id) else {
+        return Response::error(404, "WEB_UPLOAD_NOT_FOUND", "no upload has that id");
+    };
+    Response::json(200, upload_session_json(session).to_string().into_bytes())
+}
+
+fn upload_chunk(
+    head: &crate::http::Head,
+    reader: &mut BufReader<TcpStream>,
+    context: &Context,
+) -> Response {
+    let Some(upload_id) = head
+        .path
+        .strip_prefix("/api/uploads/")
+        .and_then(|rest| rest.strip_suffix("/chunk"))
+        .filter(|id| !id.is_empty())
+    else {
+        return Response::error(
+            400,
+            "WEB_UPLOAD_PATH_INVALID",
+            "that is not an upload chunk path",
+        );
+    };
+    let session = {
+        let Ok(uploads) = context.uploads.lock() else {
+            return Response::error(
+                500,
+                "WEB_STATE_UNAVAILABLE",
+                "the upload table is unavailable",
+            );
+        };
+        let Some(session) = uploads.get(upload_id).cloned() else {
+            return Response::error(404, "WEB_UPLOAD_NOT_FOUND", "no upload has that id");
+        };
+        session
+    };
+    if session.state != "uploading" && session.state != "uploaded" {
+        return Response::error(
+            409,
+            "WEB_UPLOAD_NOT_ACTIVE",
+            "this upload is not accepting chunks; retry or start it again",
+        );
+    }
+    let offset = head
+        .param("offset")
+        .and_then(|value| value.parse::<u64>().ok())
+        .or_else(|| {
+            head.headers
+                .get("x-upload-offset")
+                .and_then(|value| value.parse::<u64>().ok())
+        });
+    let Some(offset) = offset else {
+        return Response::error(
+            400,
+            "WEB_UPLOAD_OFFSET_REQUIRED",
+            "a chunk needs its byte offset",
+        );
+    };
+    if offset != session.received {
+        return Response::json(
+            409,
+            serde_json::json!({
+                "code": "WEB_UPLOAD_OFFSET_MISMATCH",
+                "message": "the chunk does not start where the host stopped",
+                "received": session.received,
+                "expected_offset": session.received,
+            })
+            .to_string()
+            .into_bytes(),
+        );
+    }
+    let end = offset.saturating_add(head.content_length);
+    if let Some(size) = session.declared_size
+        && end > size
+    {
+        return Response::error(
+            400,
+            "WEB_UPLOAD_SIZE_MISMATCH",
+            "this chunk extends past the declared upload size",
+        );
+    }
+    if head.content_length > crate::http::MAX_UPLOAD_BYTES {
+        return Response::error(400, "WEB_UPLOAD_TOO_LARGE", "the chunk is too large");
+    }
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&session.temp_path)
+    else {
+        return Response::error(
+            500,
+            "WEB_UPLOAD_UNWRITABLE",
+            "the upload file cannot be opened",
+        );
+    };
+    if file.set_len(offset).is_err() || file.seek(SeekFrom::Start(offset)).is_err() {
+        return Response::error(
+            500,
+            "WEB_UPLOAD_UNWRITABLE",
+            "the upload file cannot be positioned",
+        );
+    }
+    let copied = copy_body_to(reader, head, &mut file);
+    let new_len = match copied {
+        Ok(copied) => offset + copied,
+        Err(error) => {
+            let _ = file.set_len(offset);
+            return Response::error(
+                400,
+                "WEB_UPLOAD_INTERRUPTED",
+                &format!("the chunk was interrupted at offset {offset}: {error}"),
+            );
+        }
+    };
+    drop(file);
+    let complete = session.declared_size == Some(new_len);
+    let answer = {
+        let Ok(mut uploads) = context.uploads.lock() else {
+            return Response::error(
+                500,
+                "WEB_STATE_UNAVAILABLE",
+                "the upload table is unavailable",
+            );
+        };
+        let Some(active) = uploads.get_mut(upload_id) else {
+            return Response::error(404, "WEB_UPLOAD_NOT_FOUND", "no upload has that id");
+        };
+        active.received = new_len;
+        if complete {
+            active.state = "uploaded".to_owned();
+        }
+        serde_json::json!({
+            "upload_id": upload_id,
+            "received": new_len,
+            "next_offset": new_len,
+            "complete": complete,
+            "state": active.state,
+        })
+    };
+    Response::json(200, answer.to_string().into_bytes())
+}
+
+fn upload_control(path: &str, request: &Request, context: &Context) -> Route {
+    let Some(rest) = path.strip_prefix("/api/uploads/") else {
+        return Route::Respond(Response::error(
+            404,
+            "WEB_NOT_FOUND",
+            "no route answers that path",
+        ));
+    };
+    let Some((upload_id, action)) = rest.split_once('/') else {
+        return Route::Respond(Response::error(
+            400,
+            "WEB_UPLOAD_ACTION_REQUIRED",
+            "an upload action is needed",
+        ));
+    };
+    let response = match action {
+        "finish" if request.method == "POST" => upload_finish(upload_id, request, context),
+        "cancel" if request.method == "POST" || request.method == "DELETE" => {
+            let removed = context
+                .uploads
+                .lock()
+                .ok()
+                .and_then(|mut uploads| uploads.remove(upload_id));
+            if let Some(session) = removed {
+                let _ = std::fs::remove_file(&session.temp_path);
+                Response::json(
+                    200,
+                    serde_json::json!({"ok": true, "cancelled": true, "upload_id": upload_id})
+                        .to_string()
+                        .into_bytes(),
+                )
+            } else {
+                Response::error(404, "WEB_UPLOAD_NOT_FOUND", "no upload has that id")
+            }
+        }
+        "retry" if request.method == "POST" => upload_retry(upload_id, context),
+        _ => Response::error(
+            405,
+            "WEB_UPLOAD_METHOD",
+            "that upload action is not available",
+        ),
+    };
+    Route::Respond(response)
+}
+
+fn upload_retry(upload_id: &str, context: &Context) -> Response {
+    let Ok(mut uploads) = context.uploads.lock() else {
+        return Response::error(
+            500,
+            "WEB_STATE_UNAVAILABLE",
+            "the upload table is unavailable",
+        );
+    };
+    let Some(session) = uploads.get_mut(upload_id) else {
+        return Response::error(404, "WEB_UPLOAD_NOT_FOUND", "no upload has that id");
+    };
+    if let Ok(file) = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&session.temp_path)
+    {
+        let _ = file.set_len(0);
+    }
+    session.received = 0;
+    session.state = "uploading".to_owned();
+    session.error_code = None;
+    session.error_message = None;
+    session.verified_sha256 = None;
+    Response::json(200, upload_session_json(session).to_string().into_bytes())
+}
+
+fn sha256_file(path: &std::path::Path) -> Result<String, std::io::Error> {
+    let mut file = std::fs::File::open(path)?;
+    let mut state = Sha256State::new();
+    let mut buffer = vec![0u8; crate::http::WRITE_CHUNK];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        state.update(&buffer[..read]);
+    }
+    Ok(state.hex())
+}
+
+/// SHA-256 (FIPS 180-4) for upload integrity verification, in-process so a host
+/// without network or extra crates can still verify every resumed upload.
+struct Sha256State {
+    h: [u32; 8],
+    buffer: [u8; 64],
+    buffered: usize,
+    length_bits: u64,
+}
+
+impl Sha256State {
+    fn new() -> Self {
+        Self {
+            h: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
+            ],
+            buffer: [0; 64],
+            buffered: 0,
+            length_bits: 0,
         }
     }
 
-    pub fn css() -> Response {
-        Response::Body {
-            status: 200,
-            content_type: "text/css; charset=utf-8",
-            body: CSS.as_bytes().to_vec(),
+    fn update(&mut self, mut data: &[u8]) {
+        self.length_bits = self.length_bits.wrapping_add((data.len() as u64) * 8);
+        if self.buffered > 0 {
+            let take = (64 - self.buffered).min(data.len());
+            self.buffer[self.buffered..self.buffered + take].copy_from_slice(&data[..take]);
+            self.buffered += take;
+            data = &data[take..];
+            if self.buffered == 64 {
+                let block = self.buffer;
+                self.compress(&block);
+                self.buffered = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let mut block = [0u8; 64];
+            block.copy_from_slice(&data[..64]);
+            self.compress(&block);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buffer[..data.len()].copy_from_slice(data);
+            self.buffered = data.len();
         }
     }
 
-    pub fn js() -> Response {
-        Response::Body {
-            status: 200,
-            content_type: "text/javascript; charset=utf-8",
-            body: JS.as_bytes().to_vec(),
+    fn finish(mut self) -> [u8; 32] {
+        let bit_len = self.length_bits;
+        self.buffer[self.buffered] = 0x80;
+        self.buffered += 1;
+        if self.buffered > 56 {
+            for byte in &mut self.buffer[self.buffered..] {
+                *byte = 0;
+            }
+            let block = self.buffer;
+            self.compress(&block);
+            self.buffered = 0;
         }
+        for byte in &mut self.buffer[self.buffered..56] {
+            *byte = 0;
+        }
+        self.buffer[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let block = self.buffer;
+        self.compress(&block);
+        let mut out = [0u8; 32];
+        for (index, word) in self.h.iter().enumerate() {
+            out[index * 4..index * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        out
     }
+
+    fn hex(self) -> String {
+        let bytes = self.finish();
+        let mut text = String::with_capacity(64);
+        for byte in bytes {
+            text.push_str(&format!("{byte:02x}"));
+        }
+        text
+    }
+
+    fn compress(&mut self, block: &[u8; 64]) {
+        const K: [u32; 64] = [
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+            0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+            0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+            0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+            0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+            0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+            0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+            0xc67178f2,
+        ];
+        let mut w = [0u32; 64];
+        for index in 0..16 {
+            w[index] = u32::from_be_bytes([
+                block[index * 4],
+                block[index * 4 + 1],
+                block[index * 4 + 2],
+                block[index * 4 + 3],
+            ]);
+        }
+        for index in 16..64 {
+            let s0 = w[index - 15].rotate_right(7)
+                ^ w[index - 15].rotate_right(18)
+                ^ (w[index - 15] >> 3);
+            let s1 = w[index - 2].rotate_right(17)
+                ^ w[index - 2].rotate_right(19)
+                ^ (w[index - 2] >> 10);
+            w[index] = w[index - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[index - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.h;
+        for index in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[index])
+                .wrapping_add(w[index]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        self.h[0] = self.h[0].wrapping_add(a);
+        self.h[1] = self.h[1].wrapping_add(b);
+        self.h[2] = self.h[2].wrapping_add(c);
+        self.h[3] = self.h[3].wrapping_add(d);
+        self.h[4] = self.h[4].wrapping_add(e);
+        self.h[5] = self.h[5].wrapping_add(f);
+        self.h[6] = self.h[6].wrapping_add(g);
+        self.h[7] = self.h[7].wrapping_add(h);
+    }
+}
+
+fn upload_finish(upload_id: &str, request: &Request, context: &Context) -> Response {
+    let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+    let body_size = body.get("size").and_then(serde_json::Value::as_u64);
+    let body_sha = body
+        .get("sha256")
+        .and_then(serde_json::Value::as_str)
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    if body_sha
+        .as_deref()
+        .is_some_and(|value| value.len() != 64 || !value.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Response::error(
+            400,
+            "WEB_UPLOAD_SHA_INVALID",
+            "sha256 must be 64 hexadecimal characters",
+        );
+    }
+    let session = {
+        let Ok(mut uploads) = context.uploads.lock() else {
+            return Response::error(
+                500,
+                "WEB_STATE_UNAVAILABLE",
+                "the upload table is unavailable",
+            );
+        };
+        let Some(session) = uploads.get_mut(upload_id) else {
+            return Response::error(404, "WEB_UPLOAD_NOT_FOUND", "no upload has that id");
+        };
+        if session.state == "finishing" {
+            return Response::error(
+                409,
+                "WEB_UPLOAD_BUSY",
+                "this upload is already being finalized",
+            );
+        }
+        session.state = "finishing".to_owned();
+        session.clone()
+    };
+    let mark_failed = |code: &str, message: &str| -> Response {
+        if let Ok(mut uploads) = context.uploads.lock()
+            && let Some(active) = uploads.get_mut(upload_id)
+        {
+            active.state = "failed".to_owned();
+            active.error_code = Some(code.to_owned());
+            active.error_message = Some(message.to_owned());
+            return Response::json(400, upload_session_json(active).to_string().into_bytes());
+        }
+        Response::error(400, code, message)
+    };
+    let declared_size = session.declared_size.or(body_size);
+    let expected_sha = session.expected_sha256.clone().or(body_sha);
+    let metadata = match std::fs::metadata(&session.temp_path) {
+        Ok(metadata) => metadata,
+        Err(error) => return mark_failed("WEB_UPLOAD_MISSING", &error.to_string()),
+    };
+    let actual_size = metadata.len();
+    if let Some(size) = declared_size
+        && size != actual_size
+    {
+        return mark_failed(
+            "WEB_UPLOAD_SIZE_MISMATCH",
+            &format!("the upload is {actual_size} bytes but {size} bytes were declared"),
+        );
+    }
+    let verified_sha = match sha256_file(&session.temp_path) {
+        Ok(sha) => sha,
+        Err(error) => return mark_failed("WEB_UPLOAD_UNREADABLE", &error.to_string()),
+    };
+    if let Some(expected) = expected_sha.as_deref()
+        && expected != verified_sha.as_str()
+    {
+        return mark_failed(
+            "WEB_UPLOAD_INTEGRITY_MISMATCH",
+            &format!("sha256 was {verified_sha}, not the declared {expected}"),
+        );
+    }
+    let preferred = session.final_path.clone().unwrap_or_else(|| {
+        unique_child_path(
+            &session.final_dir,
+            &format!("{}-{}", session.id, session.name),
+        )
+    });
+    let final_path = match move_no_overwrite(&session.temp_path, preferred) {
+        Ok(path) => path,
+        Err(message) => return mark_failed("WEB_UPLOAD_FINALIZE_FAILED", &message),
+    };
+    let final_str = final_path.to_string_lossy().into_owned();
+    if session.kind == "project" {
+        // A copy of an already-open project carries the same project id. The
+        // canonical workspace keys tabs by project id, so opening it would
+        // silently replace the tab's path or vanish on the next sync. Refuse
+        // it clearly and roll the upload back rather than losing the tab.
+        let duplicate = project_file_id(&final_path).and_then(|id| {
+            context
+                .projects
+                .list_projects()
+                .into_iter()
+                .find(|project| {
+                    project
+                        .get("project_id")
+                        .and_then(serde_json::Value::as_str)
+                        == Some(id.as_str())
+                        && project.get("path").and_then(serde_json::Value::as_str)
+                            != Some(final_str.as_str())
+                })
+        });
+        if let Some(existing) = duplicate {
+            let _ = std::fs::remove_file(&final_path);
+            if let Ok(mut uploads) = context.uploads.lock() {
+                uploads.remove(upload_id);
+            }
+            let body = serde_json::json!({
+                "succeeded": false,
+                "kind": "project",
+                "error_code": "WEB_PROJECT_ALREADY_OPEN",
+                "message": format!(
+                    "This project is already open from {}. Close it before importing this copy.",
+                    existing
+                        .get("path")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("another tab")
+                ),
+            });
+            return Response::json(409, body.to_string().into_bytes());
+        }
+        match context.projects.open_project(&final_str) {
+            Ok(()) => {
+                if let Ok(mut uploads) = context.uploads.lock() {
+                    uploads.remove(upload_id);
+                }
+                notify_workspace_changed();
+                Response::json(
+                    200,
+                    serde_json::json!({
+                        "succeeded": true,
+                        "kind": "project",
+                        "path": final_str,
+                        "sha256": verified_sha,
+                        "size": actual_size,
+                    })
+                    .to_string()
+                    .into_bytes(),
+                )
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&final_path);
+                if let Ok(mut uploads) = context.uploads.lock() {
+                    uploads.remove(upload_id);
+                }
+                Response::json(
+                    400,
+                    serde_json::json!({
+                        "succeeded": false,
+                        "kind": "project",
+                        "error_code": error.code,
+                        "message": error.message,
+                    })
+                    .to_string()
+                    .into_bytes(),
+                )
+            }
+        }
+    } else {
+        let surface = context.projects.surface_for(&session.project_instance_id);
+        let Some(importer) = surface.and_then(|surface| surface.imports.clone()) else {
+            let _ = std::fs::remove_file(&final_path);
+            return mark_failed(
+                "WEB_IMPORT_NO_PROJECT",
+                "the project this upload belongs to is no longer open",
+            );
+        };
+        let outcome = match importer.import(&final_str) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let _ = std::fs::remove_file(&final_path);
+                return mark_failed(&error.code, &error.message);
+            }
+        };
+        if !outcome.succeeded {
+            let _ = std::fs::remove_file(&final_path);
+        }
+        if let Ok(mut uploads) = context.uploads.lock() {
+            uploads.remove(upload_id);
+        }
+        Response::json(
+            200,
+            serde_json::json!({
+                "succeeded": outcome.succeeded,
+                "kind": "media",
+                "source": final_str,
+                "path": final_str,
+                "error_code": outcome.error_code,
+                "message": outcome.message,
+                "sha256": verified_sha,
+                "size": actual_size,
+            })
+            .to_string()
+            .into_bytes(),
+        )
+    }
+}
+
+fn host_browse(request: &Request, context: &Context) -> Response {
+    let scope = request.param("scope").unwrap_or("projects");
+    let limit = request
+        .param("limit")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 200);
+    let offset = request
+        .param("offset")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(100_000);
+    match scope {
+        "projects" => {
+            let mut items: Vec<serde_json::Value> = Vec::new();
+            if let Response::Body { body, .. } = project_recent(context)
+                && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body)
+            {
+                for row in value
+                    .get("projects")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let Some(path) = row.get("path").and_then(serde_json::Value::as_str) else {
+                        continue;
+                    };
+                    let metadata = std::fs::metadata(path).ok();
+                    items.push(serde_json::json!({
+                        "kind": "project",
+                        "name": row.get("name").and_then(serde_json::Value::as_str).unwrap_or("Project"),
+                        "path": path,
+                        "open": row.get("open").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                        "size": metadata.as_ref().map(|meta| meta.len()),
+                        "modified_ms": metadata.as_ref().and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|duration| duration.as_millis() as u64),
+                    }));
+                }
+            }
+            let total = items.len();
+            let items: Vec<_> = items.into_iter().skip(offset).take(limit).collect();
+            let roots: Vec<String> = permitted_export_roots(context)
+                .into_iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect();
+            Response::json(
+                200,
+                serde_json::json!({
+                    "scope": scope,
+                    "items": items,
+                    "total": total,
+                    "next_offset": if offset + limit < total { Some(offset + limit) } else { None },
+                    "roots": roots,
+                })
+                .to_string()
+                .into_bytes(),
+            )
+        }
+        "media" => {
+            let Some(surface) = context.projects.surface() else {
+                return Response::json(
+                    200,
+                    serde_json::json!({"scope": scope, "items": [], "total": 0, "next_offset": null, "roots": []}).to_string().into_bytes(),
+                );
+            };
+            let Ok((project_id, instance_id)) = describe_envelope(context) else {
+                return Response::error(
+                    503,
+                    "WEB_STATE_UNAVAILABLE",
+                    "the project is not readable",
+                );
+            };
+            let query = request.param("query");
+            let envelope = ApplicationRequest::Query(QueryEnvelope::media_list(
+                project_id,
+                instance_id,
+                offset,
+                limit.min(100),
+                query,
+            ));
+            let mut items = Vec::new();
+            let mut total = offset;
+            let mut next = None;
+            match surface.host.application(envelope) {
+                Ok(ApplicationResponse::Query(result)) => {
+                    let value = serde_json::to_value(&result).ok();
+                    let page = value.as_ref().and_then(|value| value.get("media_page"));
+                    if let Some(rows) = page
+                        .and_then(|page| page.get("items"))
+                        .and_then(serde_json::Value::as_array)
+                    {
+                        for row in rows {
+                            total += 1;
+                            let name = media_json_name(row);
+                            let path = media_json_path(row);
+                            let metadata =
+                                path.as_ref().and_then(|path| std::fs::metadata(path).ok());
+                            items.push(serde_json::json!({
+                                "kind": "media",
+                                "media_id": row.get("id").and_then(serde_json::Value::as_str),
+                                "name": name,
+                                "path": path.as_ref().map(|path| path.to_string_lossy().into_owned()),
+                                "size": metadata.as_ref().map(|meta| meta.len()),
+                                "modified_ms": metadata.as_ref().and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|duration| duration.as_millis() as u64),
+                            }));
+                        }
+                    }
+                    next = page
+                        .and_then(|page| page.get("next_offset"))
+                        .and_then(serde_json::Value::as_u64);
+                }
+                Ok(ApplicationResponse::Error(error)) => {
+                    return Response::json(
+                        409,
+                        serde_json::json!({"code": error.code, "message": error.to_string()})
+                            .to_string()
+                            .into_bytes(),
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => return host_error(error),
+            }
+            let roots: Vec<String> = permitted_export_roots(context)
+                .into_iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect();
+            Response::json(
+                200,
+                serde_json::json!({
+                    "scope": scope,
+                    "items": items,
+                    "total": total,
+                    "next_offset": next,
+                    "roots": roots,
+                })
+                .to_string()
+                .into_bytes(),
+            )
+        }
+        "exports" => {
+            let mut items = Vec::new();
+            let roots = permitted_export_roots(context);
+            let mut seen = std::collections::HashSet::new();
+            let mut collect = |path: PathBuf| {
+                let Ok(canonical) = std::fs::canonicalize(&path) else {
+                    return;
+                };
+                if !seen.insert(canonical.clone()) {
+                    return;
+                }
+                let Some(name) = canonical.file_name().and_then(|name| name.to_str()) else {
+                    return;
+                };
+                if name.starts_with('.') || name.to_ascii_lowercase().ends_with(".orproj") {
+                    return;
+                }
+                let metadata = std::fs::metadata(&canonical).ok();
+                let is_dir = metadata.as_ref().is_some_and(|meta| meta.is_dir());
+                let extension = canonical
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let is_export_dir =
+                    is_dir && (name.ends_with("-frames") || name.ends_with("_frames"));
+                let is_export_file = matches!(
+                    extension.as_str(),
+                    "mp4" | "mkv" | "mov" | "webm" | "wav" | "m4a" | "zip"
+                );
+                if !is_export_dir && !is_export_file {
+                    return;
+                }
+                let download = format!(
+                    "/api/export/download?path={}",
+                    crate::http::percent_encode(&canonical.to_string_lossy())
+                );
+                items.push(serde_json::json!({
+                    "kind": "export",
+                    "name": name,
+                    "path": canonical.to_string_lossy(),
+                    "size": metadata.as_ref().filter(|meta| !meta.is_dir()).map(|meta| meta.len()),
+                    "modified_ms": metadata.as_ref().and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|duration| duration.as_millis() as u64),
+                    "is_directory": is_dir,
+                    "download_url": download,
+                }));
+            };
+            for root in &roots {
+                if let Ok(entries) = std::fs::read_dir(root) {
+                    for entry in entries.flatten() {
+                        collect(entry.path());
+                    }
+                }
+            }
+            if let Ok(exports) = context.exports.lock() {
+                for path in exports.iter() {
+                    collect(path.clone());
+                }
+            }
+            items.sort_by(|left, right| {
+                right
+                    .get("modified_ms")
+                    .and_then(serde_json::Value::as_u64)
+                    .cmp(&left.get("modified_ms").and_then(serde_json::Value::as_u64))
+            });
+            let total = items.len();
+            let items: Vec<_> = items.into_iter().skip(offset).take(limit).collect();
+            let roots: Vec<String> = roots
+                .into_iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect();
+            Response::json(
+                200,
+                serde_json::json!({
+                    "scope": scope,
+                    "items": items,
+                    "total": total,
+                    "next_offset": if offset + limit < total { Some(offset + limit) } else { None },
+                    "roots": roots,
+                })
+                .to_string()
+                .into_bytes(),
+            )
+        }
+        _ => Response::error(
+            400,
+            "WEB_HOST_SCOPE_INVALID",
+            "scope must be projects, media or exports",
+        ),
+    }
+}
+
+fn media_json_name(item: &serde_json::Value) -> String {
+    let source = item.get("source").cloned().unwrap_or_default();
+    let raw = source
+        .get("uri")
+        .and_then(|uri| {
+            uri.as_str().map(str::to_owned).or_else(|| {
+                uri.get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+        })
+        .or_else(|| {
+            item.get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "media".to_owned());
+    let decoded = crate::http::percent_decode(&raw);
+    decoded
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("media")
+        .to_owned()
+}
+
+fn media_json_path(item: &serde_json::Value) -> Option<PathBuf> {
+    let source = item.get("source")?;
+    let uri = source.get("uri").and_then(|uri| {
+        uri.as_str()
+            .or_else(|| uri.get("path").and_then(serde_json::Value::as_str))
+    })?;
+    let decoded = crate::http::percent_decode(uri);
+    let path = decoded.strip_prefix("file://").unwrap_or(&decoded);
+    Some(PathBuf::from(path))
 }
 
 #[cfg(test)]

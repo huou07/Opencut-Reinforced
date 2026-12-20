@@ -233,6 +233,20 @@ fn split_target(target: &str) -> (String, HashMap<String, String>) {
     (percent_decode(path), params)
 }
 
+/// Encodes a URL component for query parameters and links.
+pub fn percent_encode(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        let keep = byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.' | b'~');
+        if keep {
+            encoded.push(*byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 /// Decodes the percent escapes and `+` of a URL component.
 pub fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();

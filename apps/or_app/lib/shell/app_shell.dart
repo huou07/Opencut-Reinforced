@@ -468,6 +468,15 @@ class _AppShellState extends State<AppShell> {
   /// is the whole guard, and a lane holds it down by holding the store's load open.
   bool _sessionRestored = false;
 
+  /// Set while a desktop write of the workspace tab row is in flight, so the
+  /// shared-workspace watcher never reads the pre-write canonical row and moves
+  /// the window backwards.
+  bool _sessionWriteInFlight = false;
+  DateTime? _lastSessionWriteAt;
+  Timer? _workspaceSyncTimer;
+  bool _workspaceSyncing = false;
+  String _recentProjectsSignature = '';
+
   /// Reopens the row the window had when it last closed.
   ///
   /// Restoring is automatic because the tab strip promised it: a row of tabs that
@@ -880,6 +889,7 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _rememberSession() async {
     if (!_sessionRestored) return;
+    _sessionWriteInFlight = true;
     try {
       // Every open tab's playhead is asked for HERE rather than kept warm by a
       // stream: the map this replaces was documented as "so closing and reopening
@@ -927,7 +937,101 @@ class _AppShellState extends State<AppShell> {
     } catch (_) {
       // A tab list that cannot be written costs the next launch its row, not this
       // one its work.
+    } finally {
+      _lastSessionWriteAt = DateTime.now();
+      _sessionWriteInFlight = false;
     }
+  }
+
+  /// Brings the desktop tab row and recent list into step with the canonical
+  /// workspace the browser also writes.
+  ///
+  /// Only a tab the shared row has and the window lacks, a clean background tab
+  /// the shared row dropped, and the shared row's active project are applied.
+  /// Unsaved tabs are never closed from here and the window's own in-flight write
+  /// is never read back as a change.
+  Future<void> _syncSharedWorkspace() async {
+    if (!mounted || kIsWeb || _workspaceSyncing || _busy || _sessionWriteInFlight || !_sessionRestored) {
+      return;
+    }
+    final lastWrite = _lastSessionWriteAt;
+    if (lastWrite != null && DateTime.now().difference(lastWrite) < const Duration(milliseconds: 600)) {
+      return;
+    }
+    _workspaceSyncing = true;
+    try {
+      await _syncSharedRecentProjects();
+      RememberedSession remembered;
+      try {
+        remembered = await _sessionStore.load();
+      } catch (_) {
+        return;
+      }
+      if (!mounted || !_sessionRestored || _sessionWriteInFlight) return;
+      final canonical = remembered.tabs;
+      final canonicalPaths = {for (final tab in canonical) tab.path};
+      var changed = false;
+      for (final tab in canonical) {
+        if (!mounted || _busy) break;
+        if (_tabs.tabForPath(tab.path) != null) continue;
+        try {
+          await _openProjectPath(tab.path);
+          changed = true;
+        } catch (_) {
+          continue;
+        }
+      }
+      for (final tab in List<ProjectTab>.from(_tabs.tabs)) {
+        if (!mounted || _busy) break;
+        if (canonicalPaths.contains(tab.path)) continue;
+        if (identical(tab.session, _activeSession)) continue;
+        var dirty = tab.dirty;
+        try {
+          dirty = (await widget.projectGateway.summary(tab.session)).dirty;
+        } catch (_) {}
+        if (dirty) continue;
+        _exports.remove(tab.session)?.dispose();
+        _timelineViews.remove(tab.path);
+        _rememberedPlayheads.remove(tab.path);
+        _selectedClipsByPath.remove(tab.path);
+        if (!mounted) return;
+        setState(() {
+          _tabs = _tabs.close(tab.id);
+          _projectIdsByPath.remove(tab.path);
+        });
+        changed = true;
+      }
+      final activeTab = canonical
+          .where((tab) => tab.projectId == remembered.activeProjectId)
+          .firstOrNull;
+      if (activeTab != null && mounted && !_busy) {
+        final existing = _tabs.tabForPath(activeTab.path);
+        if (existing != null && _activeProjectPath != activeTab.path) {
+          await _activateTab(existing.id);
+          changed = true;
+        }
+      }
+      if (changed) unawaited(_rememberSession());
+    } finally {
+      _workspaceSyncing = false;
+    }
+  }
+
+  Future<void> _syncSharedRecentProjects() async {
+    try {
+      final projects = await widget.recentProjectStore.load();
+      final signature = projects
+          .map((project) => '${project.identity}|${project.name}|${project.lastOpened.microsecondsSinceEpoch}')
+          .join('\n');
+      if (signature == _recentProjectsSignature) return;
+      _recentProjectsSignature = signature;
+      if (!mounted) return;
+      setState(() {
+        _recentProjects = projects;
+        _recentProjectsLoaded = true;
+        _recentProjectsUnavailable = false;
+      });
+    } catch (_) {}
   }
 
   String? _activeProjectPath;
@@ -1302,7 +1406,17 @@ class _AppShellState extends State<AppShell> {
       onExitRequested: _onExitRequested,
     );
     unawaited(_loadRecentProjects());
-    if (!kIsWeb) unawaited(_serveRemoteWebAtLaunch());
+    if (!kIsWeb) {
+      unawaited(_serveRemoteWebAtLaunch());
+      // The browser is a second view of this workspace and may open, switch or
+      // close projects. Reading the canonical tab row a few times a minute keeps
+      // the desktop strip and recent list in step with it without polling the
+      // host; only a changed row is acted on.
+      _workspaceSyncTimer = Timer.periodic(
+        const Duration(milliseconds: 1500),
+        (_) => unawaited(_syncSharedWorkspace()),
+      );
+    }
     if (widget.initialProjectPath != null) {
       unawaited(_openInitialProject());
     } else {
@@ -1360,6 +1474,8 @@ class _AppShellState extends State<AppShell> {
     _viewRemembered = null;
     _recoveryCheckpoint?.cancel();
     _recoveryCheckpoint = null;
+    _workspaceSyncTimer?.cancel();
+    _workspaceSyncTimer = null;
     _welcomeDeadline?.cancel();
     _motionInsertLog.dispose();
     _mediaPreviewUpdates.dispose();
@@ -4552,6 +4668,9 @@ class _AppShellState extends State<AppShell> {
     try {
       final projects = await widget.recentProjectStore.load();
       if (!mounted) return;
+      _recentProjectsSignature = projects
+          .map((project) => '${project.identity}|${project.name}|${project.lastOpened.microsecondsSinceEpoch}')
+          .join('\n');
       setState(() {
         _recentProjects = projects;
         _recentProjectsLoaded = true;

@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-20
+
+| Receipt | Read it when | File |
+|---|---|---|
+| Web UI dual showcase — native web client, shared workspace, host/client files, PWA and dual-project showcase | you are changing the handwritten native web client replacing Flutter Web, shared desktop/web workspace sync, host/device upload and download, PWA/low-data caching, branding icons, or judging the transfer measurements and the two Assistant-authored showcase projects | `docs/evidence/2026-12-20/web-ui-dual-showcase.md` |
 
 ## 2026-12-19
 

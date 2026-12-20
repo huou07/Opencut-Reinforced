@@ -142,7 +142,9 @@ pub fn save_workspace_session(
         // loses the whole session.
         session.activate(active);
     }
-    or_core::save_session(Path::new(&path), &session).map_err(session_error)
+    or_core::save_session(Path::new(&path), &session).map_err(session_error)?;
+    super::web_surface::notify_desktop_workspace_changed();
+    Ok(())
 }
 
 /// The view a remembered tab carries, or `None` when it carries nothing.

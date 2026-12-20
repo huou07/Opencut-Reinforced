@@ -824,16 +824,24 @@ fn a_media_item_answers_the_string_and_the_kind_the_page_reads() {
 fn every_command_id_the_page_sends_is_one_the_core_publishes() {
     let page = include_str!("../assets/app.js");
     let mut checked = 0;
-    // `await edit("timeline.clip.split", …)`, `await command("project.rename", …)`,
-    // and the two verbs written as arrows. The call may be the line's first word or
-    // follow `await` or `=>`, so the search is for the call itself, not the indent.
+    // `await edit("timeline.clip.split", …)`, `command('project.rename', …)` and
+    // `runEdit("...")`: the client spells the verb as a literal so this test can
+    // refuse an id the core does not publish.
     for line in page.lines() {
-        for prefix in ["edit(\"", "command(\""] {
+        for prefix in [
+            "edit(\"",
+            "edit('",
+            "command(\"",
+            "command('",
+            "runEdit(\"",
+            "runEdit('",
+        ] {
             let Some(at) = line.find(prefix) else {
                 continue;
             };
+            let quote = prefix.chars().last().unwrap_or('"');
             let rest = &line[at + prefix.len()..];
-            let Some(id) = rest.split('"').next() else {
+            let Some(id) = rest.split(quote).next() else {
                 continue;
             };
             assert!(
@@ -1934,7 +1942,12 @@ fn a_staged_build_is_served_with_its_own_types() {
         page.header("Content-Type"),
         Some("text/html; charset=utf-8")
     );
-    assert!(String::from_utf8_lossy(&page.body).contains("Opencut Reinforced"));
+    // The handwritten native page is the frontend even when an older Flutter
+    // web build sits beside the binary: the Flutter runtime is not the page.
+    let page_body = String::from_utf8_lossy(&page.body);
+    assert!(page_body.contains("/manifest.webmanifest"), "{page_body}");
+    assert!(page_body.contains("/app.js?v="), "{page_body}");
+    assert!(!page_body.contains("flutter_bootstrap.js"), "{page_body}");
 
     let script = request(
         address,
@@ -1946,8 +1959,10 @@ fn a_staged_build_is_served_with_its_own_types() {
         script.header("Content-Type"),
         Some("text/javascript; charset=utf-8")
     );
-    // A reloaded page must ask again: the service worker keys off this file.
-    assert_eq!(script.header("Cache-Control"), Some("no-cache"));
+    assert_eq!(
+        script.header("Cache-Control"),
+        Some("no-cache, must-revalidate")
+    );
 
     let wasm = request(
         address,
@@ -2026,7 +2041,8 @@ fn an_install_without_a_build_keeps_its_embedded_page() {
 #[test]
 fn the_download_route_serves_only_an_export_it_started() {
     let fixture = Fixture::new("web-export-download-guard");
-    let private = fixture.scratch.join("not-an-export.mp4");
+    // A file beside the project that is not an export-shaped deliverable.
+    let private = fixture.scratch.join("private-notes.txt");
     std::fs::write(&private, b"not really a video").unwrap();
     let server = WebServer::start(
         fixture.host.shared_handle(),
@@ -2057,6 +2073,24 @@ fn the_download_route_serves_only_an_export_it_started() {
     );
     // The body is a refusal, not the file.
     assert!(!body.contains("not really a video"));
+
+    // A path outside every permitted project/export root is also refused, even
+    // when it has an export extension.
+    let outside =
+        std::env::temp_dir().join(format!("or-web-outside-export-{}.mp4", std::process::id()));
+    std::fs::write(&outside, b"outside the permitted roots").unwrap();
+    let outside_path = outside.to_string_lossy().replace(' ', "%20");
+    let escaped = request(
+        address,
+        &format!("GET /api/export/download?path={outside_path} HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    let _ = std::fs::remove_file(&outside);
+    assert_eq!(escaped.status, 403);
+    assert!(
+        !String::from_utf8_lossy(&escaped.body).contains("outside the permitted roots"),
+        "the path outside the roots was served"
+    );
 }
 
 /// An importer that answers from a field, records what it was asked and writes
@@ -2463,7 +2497,14 @@ fn a_page_reads_the_picture_the_window_cached() {
     );
     assert_eq!(bytes.status, 200);
     assert_eq!(bytes.header("content-type"), Some("image/png"));
-    assert_eq!(bytes.header("cache-control"), Some("public, max-age=3600"));
+    assert_eq!(
+        bytes.header("cache-control"),
+        Some("private, max-age=86400, immutable")
+    );
+    assert!(
+        bytes.header("etag").is_some(),
+        "a cached artifact is revalidated by ETag"
+    );
     assert_eq!(
         bytes.body,
         vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
