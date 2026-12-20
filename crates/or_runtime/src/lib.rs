@@ -1153,7 +1153,13 @@ impl Error for BudgetAcquireError {}
 /// the machine is bounded without an idle project starving an active one.
 pub const MACHINE_RENDER_FRAMES: usize = 4;
 pub const MACHINE_RENDER_BYTES: u64 = 256 * 1024 * 1024;
-pub const MACHINE_DECODE_FRAMES: usize = 16;
+/// Decode's in-flight ceiling is shared across every runtime in the process.
+/// Each cached video session retains a preceding and a lookahead frame, and a
+/// desktop window plus several open web project tabs can each keep sessions for
+/// several sources; sixteen was sized for one project and starved the next
+/// project or an export as soon as a second project had decoded a few clips.
+/// The byte ceiling (256 MiB) still bounds the memory this count can represent.
+pub const MACHINE_DECODE_FRAMES: usize = 64;
 pub const MACHINE_DECODE_BYTES: u64 = 256 * 1024 * 1024;
 pub const MACHINE_AUDIO_BYTES: u64 = 32 * 1024 * 1024;
 pub const MACHINE_AUDIO_IN_FLIGHT: usize = 256;

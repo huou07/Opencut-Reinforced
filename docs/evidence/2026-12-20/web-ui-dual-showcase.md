@@ -94,7 +94,7 @@ Baseline (Flutter Web, `evidence/baseline/metrics/`) vs native
 | Edit and save | 12 / 77,579 | 4 / 32,227 | local rename update + project_saved SSE, no full refetch |
 | Upload media | 87 / 662,624 | 12 / 79,643 | media-only refresh, no workspace reload |
 | Download export | file 4,525,342 (transfer_bytes 0 recorded) | 2 requests / 4,525,622 for identical 4,525,342-byte Matroska FFV1 export | streaming + Range resume verified separately |
-| Reconnect | 2 / 1,051 | 1 / 3,890 | offline banner + automatic workspace refresh on online |
+| Reconnect | 2 / 1,051 | 10 / 3,890 | offline banner + automatic workspace refresh on online |
 | Low-data frame / thumbnail | Flutter baseline 64,019 B frames | 14,640 B low frame; 514 B low WebP thumb | measured on Measure Project |
 
 The first-visit total is ~49× smaller than the Flutter Web baseline (6,706,479 →
@@ -102,6 +102,80 @@ The first-visit total is ~49× smaller than the Flutter Web baseline (6,706,479 
 no longer downloads `main.dart.js` or CanvasKit). Request counts and transfer totals
 are from `Network.loadingFinished` totals recorded by the measurement scripts; raw
 JSON is in `evidence/web-transfer/metrics/`.
+
+## Dual showcase projects and final videos (Assistant-authored via the web UI)
+
+Both projects were created as new empty files through the new-project dialog and
+built/edited through the real OR Assistant panel in the browser (real ACP `dsh`
+harness, `tools/or ... --attach project.web.json`, separate sessions named
+"Showcase A — Main" `73622965-b21a-4ad3-b047-b4c2eb53fafd` and "Showcase B — Short"
+`5bd32cc7-a667-4519-b934-0764e6131cec`). Transcripts/events/monitor logs are in
+`evidence/assistant/A-*` and `B-*` (including the second prompt that replaced the
+four UI-slot clips with the fresh captures). Prompt text was sent through the
+Assistant composer in the UI; the project files stayed dirty `false` and were saved
+at revision 1299 (A) and 1092 (B).
+
+- **Project A — Main** (`projects/Web Dual Showcase A.orproj`): 1920×1080, 30 fps,
+  98 clips on 8 tracks, 233 markers (228 Beat This! beat markers incl. 57 downbeats +
+  5 slot labels), 25 English captions (≤3 words, single line), 16 real `u2netp`
+  background-removal clips, 5 live `scene3d` clips (red GLB sports car scenes +
+  brief primitive 3D rocket), new MotionScenes `ship-sail`, `rocket-launch`,
+  `curve-editor`, `car-2d`, `sunset-plate`, `waveform`, `fx-sweep` plus slot/ending
+  scenes, exact 3 Strikes audio bed 0–186 s (original 0–175.960816 s + own
+  extension), content end exactly **186.000 s = 5580 frames**, 0 overlaps.
+- **Project B — Short** (`projects/Web Dual Showcase B.orproj`): 1920×1080, 30 fps,
+  66 clips on 7 tracks, 84 markers (80 Beat This! beat markers incl. 20 downbeats +
+  4 slot labels), 17 English captions (≤3 words, single line), 6 `u2netp` matte
+  clips, 1 live `scene3d` red-GLB car scene, independent MotionScenes
+  `ship-short`, `rocket-short`, `curve-editor-short`, `car-2d-short`, `warm-plate`,
+  `fx-sweep`, `waveform-short` and independent ending, exact 3 Strikes 0–59 s,
+  content end exactly **59.000 s = 1770 frames**, 0 overlaps.
+- **Captures / UI segments**: recorded from the real native web UI at 1920×1080
+  30 fps H.264 in Chromium (`agent-workspace/work/web-dual/captures/`, copied to
+  `evidence/captures/`): opening/editor (8 s A / 4 s B), Assistant + two project tabs
+  (16 s / 5 s), multi-project switching (20 s / 4 s), and a 390×844 phone viewport
+  against the WireGuard address `http://10.8.0.1:8737/` performing a real chunked
+  upload to host, browsing host exports and streaming an export back to the device
+  (16 s / 7 s, placed in a phone frame with real screen pixels on a dark board);
+  plus `ui-curve-editor.mp4` and `ui-audio-beats.mp4` captured for review. The four
+  placeholder `UI_SLOT_*` clips in each project were replaced through the Assistant
+  with those captures at the same top-track ranges; no placeholder text remains in
+  the timeline footage.
+- **Exports**: both rendered by OR through the web UI Export dialog
+  (`mp4_h264_aac`/quality, encoder `h264_vaapi`), 1920×1080, 30 fps, H.264 + AAC
+  48 kHz stereo:
+  - `videos/Web Dual Showcase A.mp4` — 5580 frames / video 186.000 s, 172,624,277
+    bytes, SHA-256 `5ee522f0a21628ad638cd4a9e0121ce5a18ef976c136200a204db3ce9c372810`.
+  - `videos/Web Dual Showcase B.mp4` — 1770 frames / video 59.000 s, 59,292,605
+    bytes, SHA-256 `0af8dc733a81f72fa4b866a00db65ef5ac3245f122463213ae6a6a7519246f7a`.
+  - During export the host queued one job while the other ran (A queued, B running
+    72 s); while A was queued, the browser switched to B, added and undid a marker
+    and saved (rev 1089→1091, 66 clips, dirty false), then B's export was queued
+    while A ran. The final corrected run (job A
+    `dce88555-bb1a-4f4e-9fbe-78d79b13db3f`, job B
+    `f33a651f-3b62-43a3-a49b-917395a480de`) ran both and completed in 136 s
+    (`evidence/export-dual.log`, `evidence/export-dual-final-result.json`).
+- **Audio review**: first renders measured true peaks above 0 dBFS (A +2.5, B +0.4
+  dBFS); faders were lowered through OR's `timeline.track.set_state` (A −4 dB on both
+  audio tracks; B −2 dB), preserving automation shapes/timing/video, then re-exported.
+  Final ffmpeg `ebur128=peak=true`: A **−14.5 LUFS / −3.5 dBFS true peak**; B
+  **−12.5 LUFS / −1.4 dBFS true peak**; no clipping. Pre-headroom exports are kept
+  under `evidence/pre-headroom-exports/`.
+- **Visual review**: contact sheets `evidence/final-A-sheet.png` /
+  `evidence/final-B-sheet.png`; ffmpeg `blackdetect` reports only 0.13–0.17 s fades
+  at opening/slot boundaries and the planned end fade, no unintended gaps. Exact
+  assets verified by SHA-256 against the prepared provenance: OIIA cat
+  `8c40d07d…`, 3 Strikes `4ca0b627…`, car GLB `92a9cf47…`, OR logo `0085527a…`.
+  Full local provenance is `../PROVENANCE.md` in the artifact root. Project files
+  contain all timeline, scene, caption and audio data editably and reference the
+  local assets; local-review-only, not published or bundled.
+- **Preview/export resource fix**: testing B exposed that the shared decode budget
+  (`MACHINE_DECODE_FRAMES = 16`) was sized for one project — each cached video
+  session retains two frames and each open project runtime cached four sessions, so
+  multi-project preview/export hit `runtime in-flight budget exceeded (limit 16)`.
+  Raised the shared decode in-flight bound to 64 (byte ceiling remains 256 MiB) and
+  reduced the per-runtime session cache to 2; B then rendered every section and both
+  exports completed. Committed with the showcase evidence.
 
 ## Verification commands run
 
@@ -116,15 +190,27 @@ JSON is in `evidence/web-transfer/metrics/`.
 - Flutter: `flutter analyze --no-pub` clean; `flutter test --concurrency=8 --no-pub`
   **+1579 ~6: All tests passed!**; `flutter build linux --release --no-pub` built the
   desktop bundle (FFmpeg runtime re-staged beside the bridge afterwards).
-- `bash scripts/check-repo.sh` after this receipt: see final run in the session;
-  link/routing gates require this file and the month index entry.
+- `bash scripts/check-repo.sh`: PASS (2160 tracked files before this receipt; docs
+  links/routing, whitespace, scripts, licence/claims and dependency boundary).
+- `bash scripts/acceptance.sh`: **PROJECT_ACCEPTANCE=PASS** with 9 UNVERIFIED lanes:
+  `or_render` tests (not selected; GPU/offscreen hosted-CI), `or_audio` tests (device
+  tests not selected here), `or_ai` tests (provider credentials), `or_whisper_provider`
+  tests (model download), Flutter widget tests (flutter not on PATH; run separately
+  above), Bounded Linux UI preflight (blocked by the gate's clean-tree precondition
+  while this receipt and the budget fix were uncommitted; the live desktop app was
+  exercised directly), `platform-verification`, `release-gate` and `packaging`
+  (GitHub Actions authority). Rust formatting, workspace clippy `-D warnings`,
+  lock/binding checks, or_core/or_cli/bridge/ipc/runtime/media tests, performance
+  budget, secret scan and source gates all reported PASS; report at
+  `.hub/gate-report.json`. None of the unverified lanes is reported as PASS.
 
 ## Limits / unverified on this host
 
 - Android, macOS, Windows and packaged-release lanes remain hosted-CI authority and
   were not run here; phone behaviour was verified in Chromium with a 390x844 mobile
-  viewport against the WireGuard/LAN address, not on physical phone hardware.
+  viewport against the WireGuard address `10.8.0.1:8737`, not on physical phone
+  hardware.
 - Real device camera/audio and physical VPN interruption were simulated by host
   process stop and Chromium offline mode, not a physical VPN link.
 - The showcase videos are local-review-only; the OIIA cat and "3 Strikes" assets are
-  not redistributed.
+  not redistributed. No push, PR, tag or release was made (local only).
