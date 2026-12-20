@@ -1,0 +1,188 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:typed_data';
+
+import 'package:web/web.dart' as web;
+
+import 'web_low_data.dart';
+import 'web_media_cache_base.dart';
+
+const String _databaseName = 'or-web-cache-v1';
+const String _storeName = 'entries';
+const String _indexKey = 'or.web.cache.index.v1';
+
+class _BrowserWebMediaCache implements WebMediaCache {
+  Future<web.IDBDatabase>? _opening;
+
+  Future<web.IDBDatabase> _open() {
+    return _opening ??= _openDatabase().catchError((Object error) {
+      _opening = null;
+      throw error;
+    });
+  }
+
+  Future<web.IDBDatabase> _openDatabase() {
+    final completer = Completer<web.IDBDatabase>();
+    final request = web.window.indexedDB.open(_databaseName, 1);
+    request.onupgradeneeded = ((web.Event _) {
+      final database = request.result as web.IDBDatabase;
+      if (!database.objectStoreNames.contains(_storeName)) {
+        database.createObjectStore(_storeName);
+      }
+    }).toJS;
+    request.onsuccess = ((web.Event _) {
+      if (!completer.isCompleted) {
+        completer.complete(request.result as web.IDBDatabase);
+      }
+    }).toJS;
+    request.onerror = ((web.Event _) {
+      if (!completer.isCompleted) {
+        completer.completeError(StateError('IndexedDB could not be opened'));
+      }
+    }).toJS;
+    return completer.future;
+  }
+
+  List<({String key, int size})> _index() {
+    try {
+      final raw = web.window.localStorage.getItem(_indexKey);
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return [
+        for (final entry in decoded)
+          if (entry is Map && entry['key'] is String)
+            (
+              key: entry['key'] as String,
+              size: (entry['size'] is num) ? (entry['size'] as num).toInt() : 0,
+            ),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  void _saveIndex(List<({String key, int size})> entries) {
+    try {
+      web.window.localStorage.setItem(
+        _indexKey,
+        jsonEncode([
+          for (final entry in entries) {'key': entry.key, 'size': entry.size},
+        ]),
+      );
+    } catch (_) {
+      // A disabled localStorage only costs eviction bookkeeping.
+    }
+  }
+
+  Future<void> _trim(web.IDBDatabase database) async {
+    final lowData = webLowDataMode().enabled;
+    final maxEntries = lowData ? 64 : 256;
+    final maxBytes = lowData ? 8 * 1024 * 1024 : 24 * 1024 * 1024;
+    var entries = _index().toList();
+    if (entries.length <= maxEntries) {
+      final total = entries.fold<int>(0, (sum, entry) => sum + entry.size);
+      if (total <= maxBytes) return;
+    }
+    final kept = <({String key, int size})>[];
+    var total = 0;
+    for (final entry in entries.reversed) {
+      if (kept.length >= maxEntries) break;
+      if (total + entry.size > maxBytes && kept.isNotEmpty) break;
+      kept.add(entry);
+      total += entry.size;
+    }
+    final keptKeys = kept.map((entry) => entry.key).toSet();
+    final removed = entries
+        .where((entry) => !keptKeys.contains(entry.key))
+        .toList(growable: false);
+    entries = kept.reversed.toList(growable: false);
+    _saveIndex(entries);
+    if (removed.isEmpty) return;
+    final transaction = database.transaction(_storeName.toJS, 'readwrite');
+    final store = transaction.objectStore(_storeName);
+    for (final entry in removed) {
+      store.delete(entry.key.toJS);
+    }
+  }
+
+  @override
+  Future<Uint8List?> get(String key) async {
+    try {
+      final database = await _open();
+      final transaction = database.transaction(_storeName.toJS, 'readonly');
+      final store = transaction.objectStore(_storeName);
+      final request = store.get(key.toJS);
+      final completer = Completer<Uint8List?>();
+      request.onsuccess = ((web.Event _) {
+        if (completer.isCompleted) return;
+        final value = request.result?.dartify();
+        if (value is Uint8List) {
+          completer.complete(value);
+        } else {
+          completer.complete(null);
+        }
+      }).toJS;
+      request.onerror = ((web.Event _) {
+        if (!completer.isCompleted) completer.complete(null);
+      }).toJS;
+      return await completer.future;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> put(
+    String key,
+    Uint8List bytes, {
+    String mimeType = 'image/png',
+  }) async {
+    try {
+      final database = await _open();
+      final transaction = database.transaction(_storeName.toJS, 'readwrite');
+      final store = transaction.objectStore(_storeName);
+      final request = store.put(bytes.toJS, key.toJS);
+      final completer = Completer<void>();
+      request.onsuccess = ((web.Event _) {
+        if (!completer.isCompleted) completer.complete();
+      }).toJS;
+      request.onerror = ((web.Event _) {
+        if (!completer.isCompleted) completer.complete();
+      }).toJS;
+      await completer.future;
+      final entries = _index().where((entry) => entry.key != key).toList();
+      entries.add((key: key, size: bytes.length));
+      _saveIndex(entries);
+      await _trim(database);
+    } catch (_) {
+      // The cache is an optimisation; a browser with storage disabled still
+      // draws every frame and thumbnail from the host.
+    }
+  }
+
+  @override
+  Future<void> remove(String key) async {
+    try {
+      final database = await _open();
+      final transaction = database.transaction(_storeName.toJS, 'readwrite');
+      transaction.objectStore(_storeName).delete(key.toJS);
+      _saveIndex(_index().where((entry) => entry.key != key).toList());
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> clear() async {
+    try {
+      final database = await _open();
+      final transaction = database.transaction(_storeName.toJS, 'readwrite');
+      transaction.objectStore(_storeName).clear();
+      _saveIndex(const []);
+    } catch (_) {}
+  }
+}
+
+final WebMediaCache _cache = _BrowserWebMediaCache();
+
+WebMediaCache webMediaCache() => _cache;

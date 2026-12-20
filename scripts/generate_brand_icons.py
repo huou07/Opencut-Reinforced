@@ -27,7 +27,6 @@ DEFAULT_SOURCE = os.path.join(ROOT, "assets", "branding", "OR-logo.png")
 TRANSPARENT = "0x00000000"
 DARK = "0x090909ff"
 
-WEB_ICONS = os.path.join(ROOT, "crates", "or_web", "assets", "icons")
 APP_WEB_ICONS = os.path.join(ROOT, "apps", "or_app", "web", "icons")
 APP_WEB = os.path.join(ROOT, "apps", "or_app", "web")
 LINUX_ICONS = os.path.join(ROOT, "apps", "or_app", "linux", "packaging", "icons")
@@ -37,7 +36,6 @@ MAC_ICONS = os.path.join(
 ANDROID_RES = os.path.join(ROOT, "apps", "or_app", "android", "app", "src", "main", "res")
 WINDOWS_ICO = os.path.join(ROOT, "apps", "or_app", "windows", "runner", "resources", "app_icon.ico")
 FLATPAK_ICON = os.path.join(ROOT, "flatpak", "icon.png")
-WEB_SVG = os.path.join(WEB_ICONS, "or-logo.svg")
 SCENARIO_SVG = os.path.join(ROOT, "scripts", "ui_scenarios", "companion-or-logo.svg")
 
 
@@ -115,7 +113,6 @@ def main() -> int:
         print(f"error: canonical logo not found: {source}", file=sys.stderr)
         return 2
     for directory in (
-        WEB_ICONS,
         APP_WEB_ICONS,
         LINUX_ICONS,
         MAC_ICONS,
@@ -137,22 +134,15 @@ def main() -> int:
             square(source, path, size, fraction, background)
             written.append(path)
 
-        # Native web client and PWA.
-        emit(os.path.join(WEB_ICONS, "icon-192.png"), 192, 0.88, TRANSPARENT)
-        emit(os.path.join(WEB_ICONS, "icon-512.png"), 512, 0.88, TRANSPARENT)
-        emit(os.path.join(WEB_ICONS, "icon-maskable-192.png"), 192, 0.68, DARK)
-        emit(os.path.join(WEB_ICONS, "icon-maskable-512.png"), 512, 0.68, DARK)
-        emit(os.path.join(WEB_ICONS, "apple-touch-icon.png"), 180, 0.82, DARK)
-        emit(os.path.join(WEB_ICONS, "favicon-16.png"), 16, 0.92, TRANSPARENT)
-        emit(os.path.join(WEB_ICONS, "favicon-32.png"), 32, 0.92, TRANSPARENT)
-        emit(os.path.join(WEB_ICONS, "favicon.png"), 32, 0.92, TRANSPARENT)
-
-        # Flutter Web asset directory (kept in step for a Flutter Web build).
+        # Flutter Web and PWA icons.
         emit(os.path.join(APP_WEB_ICONS, "Icon-192.png"), 192, 0.88, TRANSPARENT)
         emit(os.path.join(APP_WEB_ICONS, "Icon-512.png"), 512, 0.88, TRANSPARENT)
         emit(os.path.join(APP_WEB_ICONS, "Icon-maskable-192.png"), 192, 0.68, DARK)
         emit(os.path.join(APP_WEB_ICONS, "Icon-maskable-512.png"), 512, 0.68, DARK)
         emit(os.path.join(APP_WEB_ICONS, "apple-touch-icon.png"), 180, 0.82, DARK)
+        emit(os.path.join(APP_WEB_ICONS, "favicon-16.png"), 16, 0.92, TRANSPARENT)
+        emit(os.path.join(APP_WEB_ICONS, "favicon-32.png"), 32, 0.92, TRANSPARENT)
+        emit(os.path.join(APP_WEB_ICONS, "favicon.png"), 32, 0.92, TRANSPARENT)
         emit(os.path.join(APP_WEB, "favicon.png"), 32, 0.92, TRANSPARENT)
 
         # Linux packaging.
@@ -196,8 +186,7 @@ def main() -> int:
         subprocess.run([optimizer, "-quiet", "-o2", *written], check=False)
 
     # SVG entries embed the same canonical square so every consumer reads one mark.
-    canonical_512 = os.path.join(WEB_ICONS, "icon-512.png")
-    svg_wrapper(canonical_512, WEB_SVG)
+    canonical_512 = os.path.join(APP_WEB_ICONS, "Icon-512.png")
     svg_wrapper(canonical_512, SCENARIO_SVG)
     print(f"generated {len(written)} OR icons from {os.path.relpath(source, ROOT)}")
     return 0

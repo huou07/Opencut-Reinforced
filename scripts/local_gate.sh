@@ -304,7 +304,7 @@ RESOLVED
     # browser lanes below are what caught it, after the gate had already gone red on two
     # hosts. 18 s on Debian 13, and it is the only lane that compiles the target the
     # product now ships.
-    run_lane flutter-web-build bash -c "cd apps/or_app && flutter build web --no-pub --no-tree-shake-icons --no-wasm-dry-run"
+    run_lane flutter-web-build bash -c "cd apps/or_app && flutter build web --no-pub --no-tree-shake-icons --no-wasm-dry-run --no-web-resources-cdn"
     # Booting that build in a browser: the compile lane cannot see a page that mounts
     # and then throws. It could not on 2026-12-09 — `stderr.writeln` inside a `catch` in
     # main() threw `Unsupported operation: StdIOUtils._getStdioOutputStream`, which

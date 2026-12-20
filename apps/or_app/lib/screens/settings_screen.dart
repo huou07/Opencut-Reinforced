@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../core_gateway.dart';
@@ -15,6 +16,7 @@ import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_settings_dialog.dart';
 import '../assistant/assistant_settings.dart';
 import '../project/project_gateway.dart';
+import '../support/web_low_data.dart';
 import '../updates/export_capability_panel.dart';
 import '../updates/performance_panel.dart';
 import '../updates/system_check_panel.dart';
@@ -637,6 +639,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: _setShowInspector,
             ),
           ),
+          if (kIsWeb)
+            ListenableBuilder(
+              listenable: webLowDataMode(),
+              builder: (context, _) => Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile(
+                  key: const ValueKey('settings-low-data'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Low-data mode'),
+                  subtitle: const Text(
+                    'Smaller preview frames, lighter thumbnails and less traffic '
+                    'when this page runs on a phone over VPN.',
+                  ),
+                  value: webLowDataMode().enabled,
+                  onChanged: (value) =>
+                      unawaited(webLowDataMode().setEnabled(value)),
+                ),
+              ),
+            ),
         ],
       ),
     );

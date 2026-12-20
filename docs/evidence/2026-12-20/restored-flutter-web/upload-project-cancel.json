@@ -1,0 +1,53 @@
+{
+  "sessionBefore": {
+    "name": "Flutter Web Verify",
+    "path": "/home/huou07/or-demo/flutter-web-verify.orproj"
+  },
+  "projectResponse": {
+    "activeName": "Uploaded Via Flutter Web",
+    "activePath": "/home/huou07/or-demo/uploaded-project.orproj",
+    "tabs": [
+      "Web Dual Showcase A — Main",
+      "Web Dual Showcase B — Short",
+      "Flutter Web Verify",
+      "Uploaded Via Flutter Web"
+    ]
+  },
+  "duplicate": {
+    "status": "WEB_PROJECT_ALREADY_OPEN: This project is already open from /home/huou07/or-demo/flutter-web-verify.orproj. Close it before importing this copy."
+  },
+  "cancelRetry": {
+    "uploadingText": "Uploading 0% · 0 bytes of 6.4 MB",
+    "cancelledText": "Cancelled",
+    "retriedText": "Uploaded and imported on host: /home/huou07/or-demo/imports/upload-cancel.wav",
+    "activeName": "Uploaded Via Flutter Web"
+  },
+  "uploadCalls": [
+    "POST /api/uploads/start",
+    "PUT /api/uploads/79ae0bf7-1b2a-41a9-a6de-65ec502932ae/chunk?offset=0",
+    "POST /api/uploads/79ae0bf7-1b2a-41a9-a6de-65ec502932ae/finish",
+    "POST /api/uploads/start",
+    "PUT /api/uploads/729c9803-1243-4021-b1e4-4dcbe93d261c/chunk?offset=0",
+    "POST /api/uploads/729c9803-1243-4021-b1e4-4dcbe93d261c/finish",
+    "POST /api/uploads/start",
+    "PUT /api/uploads/83906772-4c16-4d5c-a87f-b8560c5e83fd/chunk?offset=0",
+    "POST /api/uploads/83906772-4c16-4d5c-a87f-b8560c5e83fd/cancel",
+    "POST /api/uploads/83906772-4c16-4d5c-a87f-b8560c5e83fd/retry",
+    "POST /api/uploads/start",
+    "PUT /api/uploads/436fb320-0f76-4f8b-aeef-193e39e36f7b/chunk?offset=0",
+    "PUT /api/uploads/436fb320-0f76-4f8b-aeef-193e39e36f7b/chunk?offset=1048576",
+    "PUT /api/uploads/436fb320-0f76-4f8b-aeef-193e39e36f7b/chunk?offset=2097152",
+    "PUT /api/uploads/436fb320-0f76-4f8b-aeef-193e39e36f7b/chunk?offset=3145728",
+    "GET /api/uploads/436fb320-0f76-4f8b-aeef-193e39e36f7b",
+    "PUT /api/uploads/436fb320-0f76-4f8b-aeef-193e39e36f7b/chunk?offset=4194304",
+    "PUT /api/uploads/436fb320-0f76-4f8b-aeef-193e39e36f7b/chunk?offset=5242880",
+    "PUT /api/uploads/436fb320-0f76-4f8b-aeef-193e39e36f7b/chunk?offset=6291456",
+    "POST /api/uploads/436fb320-0f76-4f8b-aeef-193e39e36f7b/finish"
+  ],
+  "errors": [
+    "Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
+    "Failed to load resource: the server responded with a status of 409 (Conflict)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ]
+}

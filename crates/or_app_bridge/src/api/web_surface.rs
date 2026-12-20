@@ -1958,8 +1958,7 @@ fn unpremultiply(red: u8, green: u8, blue: u8, alpha: u8) -> (u8, u8, u8) {
 /// candidates are the layouts the three packages use — a Linux and a Windows
 /// bundle keep their resources in `data/` beside the executable, and a macOS app
 /// keeps them in `../Resources`. A directory without an `index.html` is not a
-/// build, so a half-staged folder falls back to the embedded page rather than
-/// serving a blank one.
+/// build, so a half-staged folder is refused rather than served as a blank page.
 fn web_bundle_root() -> Option<std::path::PathBuf> {
     if let Some(explicit) = std::env::var_os("OR_WEB_BUNDLE") {
         let path = std::path::PathBuf::from(explicit);

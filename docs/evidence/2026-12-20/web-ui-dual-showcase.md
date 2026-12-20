@@ -12,6 +12,15 @@ Baseline: commit `d22016c9`, version `0.1.32`; baseline acceptance log and trans
 metrics are preserved under `evidence/baseline/` (the old Flutter Web frontend was
 still being served by the installed app at that point).
 
+**Correction (2026-12-20, later same day):** the native presentation described here
+was retired and the original Flutter Web UI was restored and rebuilt, keeping the
+shared workspace, host/client upload/download backend, low-data/PWA infrastructure
+and the two showcase projects. See
+[the restored Flutter Web receipt](restored-flutter-web.md) for the restored build,
+before/after Flutter Web screenshots, browser preview/audio evidence, workspace sync,
+transfer measurements and remaining limits. The backend/API measurements and
+showcase artifacts in this receipt remain valid history.
+
 ## Native client replacing Flutter Web
 
 - `crates/or_web/assets/` now holds the whole client: `index.html`, `app.css`,

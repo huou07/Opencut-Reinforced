@@ -1,0 +1,148 @@
+{
+  "before": {
+    "denominator": 500000000,
+    "numerator": 9939461787
+  },
+  "playingBefore": false,
+  "steps": [],
+  "afterPlay": {
+    "position": {
+      "denominator": 500000000,
+      "numerator": 10391034747
+    },
+    "playing": true
+  },
+  "afterPlay2": {
+    "position": {
+      "denominator": 1000000000,
+      "numerator": 22603360857
+    },
+    "playing": true
+  },
+  "afterPause": {
+    "position": {
+      "denominator": 250000000,
+      "numerator": 5719787453
+    },
+    "playing": false
+  },
+  "afterNext": {
+    "denominator": 10,
+    "numerator": 229
+  },
+  "afterPrev": {
+    "denominator": 15,
+    "numerator": 343
+  },
+  "afterSeek": {
+    "position": {
+      "denominator": 1000,
+      "numerator": 17867
+    },
+    "playing": false
+  },
+  "afterResume": {
+    "position": {
+      "denominator": 500000000,
+      "numerator": 9684198777
+    },
+    "playing": true
+  },
+  "audioRequests": [
+    {
+      "t": 1797789217738,
+      "status": 206,
+      "method": "GET",
+      "path": "/api/preview/audio?start_numerator=954190&start_denominator=48000&duration_numerator=480000&duration_denominator=48000",
+      "type": "audio/wav"
+    },
+    {
+      "t": 1797789223616,
+      "status": 206,
+      "method": "GET",
+      "path": "/api/preview/audio?start_numerator=857618&start_denominator=48000&duration_numerator=480000&duration_denominator=48000",
+      "type": "audio/wav"
+    }
+  ],
+  "frameRequests": 59,
+  "stateRequests": 40,
+  "mediaDuring": {
+    "log": [
+      {
+        "kind": "play-called",
+        "detail": {
+          "src": "http://10.8.0.1:8737/api/preview/audio?start_numerator=954190&start_denominator=48000&duration_numerator=480000&duration_denominator=48000",
+          "currentTime": 0,
+          "readyState": 0
+        },
+        "at": 1797789216975
+      },
+      {
+        "kind": "playing",
+        "detail": {
+          "currentTime": 0,
+          "duration": 10,
+          "src": "http://10.8.0.1:8737/api/preview/audio?start_numerator=954190&start_denominator=48000&duration_numerator=480000&duration_denominator=48000"
+        },
+        "at": 1797789217789
+      },
+      {
+        "kind": "play-ok",
+        "detail": {
+          "src": "http://10.8.0.1:8737/api/preview/audio?start_numerator=954190&start_denominator=48000&duration_numerator=480000&duration_denominator=48000",
+          "currentTime": 0
+        },
+        "at": 1797789217789
+      },
+      {
+        "kind": "playing",
+        "detail": {
+          "currentTime": 0.981828,
+          "duration": 10,
+          "src": "http://10.8.0.1:8737/api/preview/audio?start_numerator=954190&start_denominator=48000&duration_numerator=480000&duration_denominator=48000"
+        },
+        "at": 1797789217789
+      }
+    ],
+    "audios": [
+      {
+        "src": "http://10.8.0.1:8737/api/preview/audio?start_numerator=954190&start_denominator=48000&duration_numerator=480000&duration_denominator=48000",
+        "paused": false,
+        "currentTime": 2.536199,
+        "duration": 10,
+        "readyState": 4,
+        "error": null
+      }
+    ]
+  },
+  "mediaAfterPause": [
+    {
+      "paused": true,
+      "currentTime": 0,
+      "src": ""
+    }
+  ],
+  "errors": [
+    "Failed to load resource: the server responded with a status of 409 (Conflict)"
+  ],
+  "finalState": {
+    "carries_sound": true,
+    "content_end": {
+      "denominator": 1,
+      "numerator": 186
+    },
+    "frame_rate": {
+      "denominator": 1,
+      "numerator": 30
+    },
+    "frame_sequence": 73,
+    "generation": 38,
+    "height": 1080,
+    "playing": false,
+    "position": {
+      "denominator": 1000000000,
+      "numerator": 19500382923
+    },
+    "width": 1920
+  }
+}

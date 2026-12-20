@@ -1,0 +1,118 @@
+{
+  "before": {
+    "y": 839,
+    "checked": "false"
+  },
+  "after": {
+    "y": 839,
+    "checked": "true"
+  },
+  "stored": "1",
+  "persisted": {
+    "y": 839,
+    "checked": "true"
+  },
+  "persistedStored": "1",
+  "requestsAfter": [
+    "/api/preview/frame?numerator=9939461787&denominator=500000000&max_width=1920",
+    "/api/media/artifact",
+    "/api/media/artifact?kind=waveform&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "/api/preview/frame?numerator=9939461787&denominator=500000000&max_width=640&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1"
+  ],
+  "artifactResponses": [
+    {
+      "url": "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+      "type": "image/webp"
+    },
+    {
+      "url": "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+      "type": "image/webp"
+    },
+    {
+      "url": "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+      "type": "image/webp"
+    },
+    {
+      "url": "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+      "type": "image/webp"
+    },
+    {
+      "url": "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+      "type": "image/webp"
+    },
+    {
+      "url": "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+      "type": "image/webp"
+    }
+  ],
+  "lowDataFrameRequests": [
+    "/api/preview/frame?numerator=9939461787&denominator=500000000&max_width=640&low_data=1"
+  ],
+  "lowDataArtifactRequests": [
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1",
+    "/api/media/artifact?kind=thumbnail&key=<redacted-cache-key>&format=webp&low_data=1"
+  ],
+  "indexedDb": {
+    "entries": 44,
+    "index": 44
+  },
+  "errors": []
+}

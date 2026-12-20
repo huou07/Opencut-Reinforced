@@ -1,6 +1,6 @@
 # Linux — platform notes
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-20
 
 Scope: what is specific to running and shipping Opencut Reinforced on Linux
 (Debian/Ubuntu amd64 as the release target) — toolchain, `.deb` and Flatpak
@@ -27,10 +27,11 @@ environment gaps. Commands are in [operations/local-lab.md](../operations/local-
   [evidence](../evidence/2026-11-14/linux-viewer-texture-lifetime.md).
 - **Remote web surface.** The embedded server (ADR 0027) serves the Flutter web
   build from `data/web` beside the executable when one is staged (see
-  `scripts/stage_web_bundle.sh`), and the purpose-built page when none is.
+  `scripts/stage_web_bundle.sh`); no fallback editor is served when none is staged.
   `flutter build linux` rewrites the whole bundle directory, so the web build must
-  be staged *after* it and before `scripts/package_linux_deb.sh`; `.deb` packaging
-  copies the staged tree unchanged. It listens on
+  be staged *after* it and before `scripts/package_linux_deb.sh`; the packaging lane
+  rebuilds `flutter build web --release --no-web-resources-cdn` and stages it, and
+  `.deb` packaging copies the staged tree unchanged. It listens on
   `0.0.0.0:8737` when enabled, so a machine on the same tailnet or VPN reaches it
   without a proxy. The address the Settings row prints is the host's outbound
   address, found by opening a UDP socket toward `192.0.2.1:9` and reading the local
@@ -39,7 +40,7 @@ environment gaps. Commands are in [operations/local-lab.md](../operations/local-
   that is the person's firewall change, not the app's.
 - **Getting an app change onto the page.** The page is the `data/web` tree, not
   the running Dart code, so a change to the Flutter app only reaches a browser
-  after `flutter build web --release` in `apps/or_app` and
+  after `flutter build web --release --no-web-resources-cdn` in `apps/or_app` and
   `scripts/stage_web_bundle.sh apps/or_app/build/linux/x64/release/bundle
   apps/or_app/build/web`, then a host restart. The script's first argument is the
   native bundle (a bare `build/linux/...` path is not found — the bundle lives

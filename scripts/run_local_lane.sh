@@ -369,8 +369,15 @@ packaged_build_deb() {
   (cd apps/or_app && flutter --no-version-check build linux \
     "--${OR_LANE_BUILD_MODE:-debug}" --no-pub) || exit 1
 
-  # The browser surface is the native embedded client in crates/or_web/assets;
-  # no Flutter Web runtime or CanvasKit is staged beside the desktop bundle.
+  # `flutter build linux` rewrites the bundle and deletes data/web. Rebuild the
+  # Flutter web editor and stage it again so the embedded surface serves the
+  # same UI as the window instead of answering 404 at the root.
+  (cd apps/or_app && flutter --no-version-check build web --release --no-pub --no-web-resources-cdn) || exit 1
+  bash "$root/scripts/stage_web_bundle.sh" "$bundle" "$root/apps/or_app/build/web" || exit 1
+  [[ -f "$bundle/data/web/index.html" && -f "$bundle/data/web/main.dart.js" ]] || {
+    echo "the Flutter web bundle was not staged into $bundle/data/web" >&2
+    exit 1
+  }
 
   local bridge
   bridge="$(find "$bundle" -name libor_app_bridge.so -print -quit)"

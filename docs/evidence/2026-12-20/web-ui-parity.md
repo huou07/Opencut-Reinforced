@@ -8,9 +8,15 @@ reference used, the shell and responsive changes, the branding replacement, the
 interactions exercised in Chromium against the live host, the transfer
 measurement, and what remains different.
 
-Status: **CONFIRMED** locally on the Debian host and Chromium 1248 / Playwright.
-The Flutter SDK is not installed, so the old Flutter Web bundle could not be run
-for a side-by-side capture (see Limits).
+Status: **SUPERSEDED for presentation (2026-12-20, later same day)** by
+[the restored Flutter Web receipt](restored-flutter-web.md). The native client
+described here was retired; the Flutter source at `d22016c9` was rebuilt with the
+installed SDK (`/home/huou07/or-build/flutter`, Flutter 3.47.5) and served again,
+with the useful host/client upload, download, low-data and PWA work integrated into
+the Flutter UI. This receipt's claim that Flutter was not installed was a PATH
+observation, not a missing SDK; its before/after captures are of the native client,
+not of the Flutter baseline. The measurements below remain a dated record of the
+retired native implementation.
 
 ## Why the correction was needed
 

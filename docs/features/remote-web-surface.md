@@ -156,62 +156,58 @@ host window or the switch. Turning the switch off releases the port immediately.
   at the window appears in the page without a reload, and a changed revision reloads
   the timeline.
 
-## 2026-12-20: native web client, shared workspace, host/client files and PWA
+## 2026-12-20: restored Flutter Web, shared workspace, host/client files and PWA
 
-The served page is now the **embedded handwritten web client** in
-`crates/or_web/assets/`: HTML, CSS, ES modules and inline SVG, with no framework,
-build step, Flutter Web runtime or CanvasKit. The server answers `/` from the embedded
-client first, even when an older staged Flutter web build is present beside the
-binary; the Flutter web bundle is no longer built or staged by packaging. The desktop
-window remains the unchanged Flutter Linux application.
+The served page is the **original Flutter Web application** in `apps/or_app`, built
+with `flutter build web --release --no-web-resources-cdn` and staged into `data/web`
+by `scripts/stage_web_bundle.sh`. The intermediate handwritten native client in
+`crates/or_web/assets/` has been removed: there is one authoritative editor UI, the
+same widget tree, navigation, panels, timeline, inspector, Viewer, Assistant,
+MotionScene, curves, 3D, dialogs and responsive layouts the desktop window runs. The
+server serves the staged build only and still owns every `/api/*` route, including
+the shared workspace/project handles and the upload/browse/download handlers added
+while the native client existed. The desktop window is visually and behaviorally
+unchanged.
 
-- **Shared workspace** — the browser and desktop share the canonical workspace
-  (`tabs.json`, recent-project ordering, the shared project/media library and live
-  project handles). The host announces workspace changes over `/api/events`
-  (`workspace_changed`) and `/api/workspace/events`, while the desktop shell watches
-  the canonical tab row and recent projects so a project opened, switched, saved or
-  closed in the browser appears in the desktop window without a restart (and the
-  reverse for active projects and edits). Project revisions stay the conflict guard:
-  a stale command is refused with `REVISION_CONFLICT` and the page reloads the latest
-  workspace revision rather than overwriting newer work.
-- **Host storage vs this device** — Files & Devices separates the host machine's
-  projects, media and exports (browsed only within the host's permitted project roots)
-  from files on this device. Device files upload through chunked, resumable
-  `/api/uploads/start` → `PUT /api/uploads/<id>/chunk?offset=…` →
-  `/api/uploads/<id>/finish`, with progress, cancel, retry, size and SHA-256
-  verification before the normal project validator or media importer sees a final
-  file; unique names prevent silent overwrites, and a copy of an already-open project
-  is refused by name instead of replacing its tab. Host exports and media download to
-  the device with streaming progress, cancel/retry and HTTP Range resume. Labels say
-  "Upload to host", "Download to this device", "Browse host projects/media/exports".
-- **PWA and low-data mode** — a manifest with the canonical OR icons, a bounded
-  service worker shell cache (`/`, CSS/JS, manifest, icons, offline page; API and
-  media are never cached), ETag/If-None-Match 304 on static and private workspace API
-  reads, Brotli with Gzip fallback for compressible assets, fingerprinted immutable
-  static caching, and a bounded IndexedDB blob cache for host preview frames and
-  WebP/AVIF thumbnails (evicted by count/bytes and cleared from Settings). Low-data
-  mode requests smaller preview frames (640 vs 1280 px), lower-resolution thumbnails,
-  skips preview-audio prefetch and communicates offline/reconnect states explicitly.
-- **Branding** — every web, PWA, desktop, Android, macOS, Windows, Flatpak and Linux
-  packaging icon is generated from the canonical OR mark
-  (`assets/branding/OR-logo.png`) by `scripts/generate_brand_icons.py`, not Flutter
-  defaults and not the earlier placeholder circle mark.
-- **Layout parity** — the native editor follows the Flutter shell: a tool-tab
-  strip in the desktop tool panel (no second rail), a 52 px vertical dock and
-  82%-height bottom sheets below 980 px, no menu bar or tab strip below 760 px,
-  a compact project-switcher sheet, one timeline toolbar, and a 5:6
-  viewer/timeline split on a tall portrait screen. Marker labels are drawn only
-  where their measured width cannot collide, and trim/marker hit areas follow
-  the touch minimum. The Home/Projects/Files/Settings pages carry the Flutter
-  top bar, desktop navigation and 60 px compact bottom navigation.
-- **Upload queue** — a finished media import re-renders the Files page; the
-  upload queue now lives in the page module state and draws into the live
-  `#upload-queue`, and the file input is bound directly, so a workspace event
-  while the chooser is open cannot discard the selected file.
+- **Shared workspace** — browser and desktop read/write one canonical workspace
+  (`tabs.json`, recent-project ordering, shared live project handles). `/api/events`
+  and `/api/workspace/events` announce `workspace_changed`; the page adopts the
+  host's tabs without moving its active pointer until the remembered active tab is
+  activated, and follows active-tab changes made in the desktop window. Project
+  revisions stay the conflict guard (`REVISION_CONFLICT`); opening the same project
+  copy is refused by name rather than replacing the tab.
+- **Host storage vs this device** — a Web-only Flutter `Host & device` destination
+  (using the existing OrPageLayout/OrPanel/dialog widgets) browses host projects,
+  media and exports within the permitted roots, opens host projects, and downloads
+  host media/exports with progress, cancel/retry and HTTP Range resume. Device files
+  upload through chunked resumable `/api/uploads/start` → `PUT .../chunk?offset=…` →
+  `.../finish` with progress, cancel, retry, size and SHA-256 verification before the
+  host's normal project validator or media importer sees a final file. `.orproj`
+  uploads open through the normal project path; duplicate/refused copies surface the
+  host code and sentence.
+- **PWA and low-data mode** — `apps/or_app/web/manifest.json`, `index.html`,
+  `flutter_bootstrap.js`, `sw.js` and `offline.html` provide the OR favicon/icons,
+  manifest, custom bootstrap (local CanvasKit) and a bounded application-shell
+  service worker (`or-flutter-shell-*` cache, API/media never cached). The server
+  adds Brotli with Gzip fallback (including `.wasm`), ETag/`If-None-Match` 304,
+  `no-cache, must-revalidate` for shell files and immutable `?v=` caching. The
+  Flutter Web client keeps a bounded IndexedDB cache (`or-web-cache-v1`, 256
+  entries / 24 MiB normally, 64 / 8 MiB in low-data) for preview frames and
+  WebP/AVIF thumbnails; low-data mode (Settings → Editor, persisted in
+  `localStorage`) requests 640 px preview frames, WebP low-data thumbnails and skips
+  audio prefetch. Offline reload serves the cached Flutter shell; reconnect reloads
+  and restores the host workspace.
+- **Branding** — every web/PWA, desktop, Android, macOS, Windows, Linux packaging,
+  Windows `.ico` and Flatpak icon is generated from `assets/branding/OR-logo.png`
+  (729×496 RGBA, SHA-256 `a2ee547d…8328`) by `scripts/generate_brand_icons.py`; the
+  supplied `OR-logo.png` is byte-identical. The earlier placeholder circle and
+  hand-drawn native assets are not used.
 - **Verification** — see
-  [the 2026-12-20 dual-showcase receipt](../evidence/2026-12-20/web-ui-dual-showcase.md)
-  for the measured data-transfer comparison against the Flutter Web baseline, the
-  native UI workflow checks and the two Assistant-authored showcase projects.
+  [the restoration receipt](../evidence/2026-12-20/restored-flutter-web.md) for the
+  before/after Flutter Web screenshots at all required viewports, real Chromium
+  preview/audio playback (including over WireGuard), host/device upload/download,
+  cancellation/retry, PWA offline/reconnect, low-data/IndexedDB, desktop↔web
+  workspace sync, transfer measurements, tests and honest limits.
 
 The earlier dated sections below (2026-12-13…2026-12-19) record the Flutter Web
 client's measurements and remain historical evidence for that implementation.
@@ -596,8 +592,11 @@ preview=true` in the host's log.
 
 | Piece | Path |
 |---|---|
-| Socket, routes, byte ranges, SSE, embedded assets | `crates/or_web/src/{http,server}.rs`, `crates/or_web/assets/` |
-| The page | `crates/or_web/assets/{index.html,app.css,app.js}` |
+| Socket, routes, byte ranges, SSE, compression, ETag and bundle serving | `crates/or_web/src/{http,server}.rs` |
+| The page | `apps/or_app/lib` Flutter app (web target), staged as `data/web` from `apps/or_app/build/web` by `scripts/stage_web_bundle.sh` |
+| Flutter Web PWA assets and bootstrap | `apps/or_app/web/{index.html,manifest.json,flutter_bootstrap.js,sw.js,offline.html,icons}` |
+| Web-only host/device Files screen, upload queue and download dialog | `apps/or_app/lib/screens/{web_files_screen,web_download_dialog}.dart` |
+| Resumable transfer, low-data and IndexedDB cache | `apps/or_app/lib/project/{web_files,web_upload}.dart`, `apps/or_app/lib/support/{web_low_data,web_media_cache,web_download}*.dart` |
 | Shared host handle | `crates/or_ipc/src/live_host.rs` (`SharedProjectHost`) |
 | Toggle, frame relay, address choice | `crates/or_app_bridge/src/api/web_surface.rs` |
 | Settings row | `apps/or_app/lib/screens/web_surface_panel.dart` |
@@ -715,6 +714,12 @@ menu now opens from a secondary click and the strip's Clip actions button.
 
 ## Gaps on the page (2026-12-16)
 
+Resolved since this list by the restored Flutter Web UI (2026-12-20): browser
+host/device file browsing, resumable uploads and range downloads are now a Web-only
+Flutter screen, and low-data mode, IndexedDB caching and the PWA shell are present.
+The notes below remain historical for their dated measurements; the restoration
+receipt records what was verified and what remains unverified.
+
 - **Cloud TTS on the page**: the Generate voiceover dialog can
   list, install, start and stop the host's local speech engine, refresh the custom start
   command, stream the engine log, speak through its installed voices and enrol a
@@ -744,14 +749,16 @@ menu now opens from a secondary click and the strip's Clip actions button.
 ## Verification
 
 - `cargo test -p or_web` — unit lanes (ranges, content types, request parsing) and
-  integration lanes over a real socket, including one that walks every command id
-  `app.js` names and asserts the core publishes it (query parity, a command reaching the live
-  project, `409` on a stale revision, 206/416/whole-file media, SSE `project_changed`,
-  save, 404/405, port release, frame relay `503`/`400`, media paging).
-- `cargo test -p or_app_bridge --test web_surface` — 9 lanes through the app's own
+  integration lanes over a real socket (65 tests at the 2026-12-20 restoration):
+  query parity, a command reaching the live project, `409` on a stale revision,
+  206/416/whole-file media, SSE `project_changed`, save, 404/405, port release,
+  frame relay `503`/`400`, media paging, staged Flutter asset types/compression/
+  ETag/immutable caching, canonical web/PWA icon sizes, upload/browse/download
+  routes, and a 404 for `/` with no staged bundle.
+- `cargo test -p or_app_bridge --test web_surface` — lanes through the app's own
   handle: start/stop, idempotent start, invalid address, a rename over HTTP reaching
-  `handle.summary()`, the page and both assets, save writing the file on disk, the
-  frame relay's three answers, and a malformed body.
+  `handle.summary()`, API health and no fallback page without a staged bundle, save
+  writing the file on disk, the frame relay's three answers, and a malformed body.
 - `flutter test test/settings_screen_test.dart` — the Settings row's lanes, including
   the 200 % text phone layout and the refusal when the port is taken.
 - `flutter test test/widget_test.dart` — the shell's own lane opens a recent project,

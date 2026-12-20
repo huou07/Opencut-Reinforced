@@ -1,0 +1,405 @@
+{
+  "info": {
+    "title": "Opencut Reinforced",
+    "bodyChildren": [
+      "SCRIPT",
+      "SCRIPT",
+      "P",
+      "FLT-ANNOUNCEMENT-HOST",
+      "FILE-SELECTOR",
+      "FLUTTER-VIEW"
+    ],
+    "semanticsCount": 395,
+    "semantics": [
+      {
+        "label": null,
+        "role": null,
+        "text": "FileEditViewORSwitch to Web Dual Showcase A — Main\nWeb Dual Showcase A — MainClo"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "FileEditViewORSwitch to Web Dual Showcase A — Main\nWeb Dual Showcase A — MainClo"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "FileEditViewORSwitch to Web Dual Showcase A — Main\nWeb Dual Showcase A — MainClo"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "FileEditViewORSwitch to Web Dual Showcase A — Main\nWeb Dual Showcase A — MainClo"
+      },
+      {
+        "label": "Exit Editor Shell Preview\nOpencut Reinforced\nWeb Dual Showcase B — Short\nSaved\n22 items\nViewer\n00:00.000\n00:59.000\n00:00:23:00\nTimeline",
+        "role": "group",
+        "text": "FileEditViewORSwitch to Web Dual Showcase A — Main\nWeb Dual Showcase A — MainClo"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "FileEditViewOR"
+      },
+      {
+        "label": null,
+        "role": "group",
+        "text": "FileEditViewOR"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "File"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "File"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "Edit"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Edit"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "View"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "View"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "OR"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "OR"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "Switch to Web Dual Showcase A — Main\nWeb Dual Showcase A — MainClose Web Dual Sh"
+      },
+      {
+        "label": null,
+        "role": "group",
+        "text": "Switch to Web Dual Showcase A — Main\nWeb Dual Showcase A — MainClose Web Dual Sh"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "Switch to Web Dual Showcase A — Main\nWeb Dual Showcase A — MainClose Web Dual Sh"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "Switch to Web Dual Showcase A — Main\nWeb Dual Showcase A — MainClose Web Dual Sh"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Switch to Web Dual Showcase A — Main\nWeb Dual Showcase A — Main"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Close Web Dual Showcase A — Main"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "Switch to Web Dual Showcase B — Short\nWeb Dual Showcase B — ShortClose Web Dual "
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "Switch to Web Dual Showcase B — Short\nWeb Dual Showcase B — ShortClose Web Dual "
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Switch to Web Dual Showcase B — Short\nWeb Dual Showcase B — Short"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Close Web Dual Showcase B — Short"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Group the open projects"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "OR"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Rename project"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Saved"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Undo (Ctrl+Z)"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Redo (Ctrl+Shift+Z)"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Close project"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Export"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Search commands\nCtrl+K"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Media library\nMedia library"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Titles and captions\nText"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Audio tools\nAudio"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Illustration video (MotionScene)\nMotion"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "3D scene\n3D"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Scopes\nScopes"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Levels\nLevels"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Show composition guides (G)"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Preview zoom"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Canvas: 1920 × 1080\n1920 × 1080"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Full screen preview"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Inspector panel\nInspector"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Assistant panel\nAssistant"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Import Media"
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Import Folder"
+      },
+      {
+        "label": null,
+        "role": null,
+        "text": "Add to TimelineAdd to TimelineAdd to TimelineAdd to TimelineAdd to TimelinePrevi"
+      },
+      {
+        "label": null,
+        "role": "group",
+        "text": "Add to TimelineAdd to TimelineAdd to TimelineAdd to TimelineAdd to TimelinePrevi"
+      },
+      {
+        "label": "3-strikes-tennor-jr.m4a\nfile:///home/huou07/.local/share/io.github.huou07.or_app/agent-workspace/assets/3-strikes-tennor-jr.m4a\n3-strikes-tennor-jr.m4a\nmov, mp4, m4a, 3gp, 3g2, mj2 · 10997551/62500 · Audio",
+        "role": "group",
+        "text": "Add to Timeline"
+      },
+      {
+        "label": "Waveform preview for 3-strikes-tennor-jr.m4a",
+        "role": "img",
+        "text": ""
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Add to Timeline"
+      },
+      {
+        "label": "oiia-cat-green.mp4\nfile:///home/huou07/.local/share/io.github.huou07.or_app/agent-workspace/assets/oiia-cat-green.mp4\noiia-cat-green.mp4\nmov, mp4, m4a, 3gp, 3g2, mj2 · 2266667/1000000 · Video",
+        "role": "group",
+        "text": "Add to Timeline"
+      },
+      {
+        "label": "Thumbnail preview for oiia-cat-green.mp4",
+        "role": "img",
+        "text": ""
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Add to Timeline"
+      },
+      {
+        "label": "oiia-cat-still.jpg\nfile:///home/huou07/.local/share/io.github.huou07.or_app/agent-workspace/assets/oiia-cat-still.jpg\noiia-cat-still.jpg\nimage2 · Video",
+        "role": "group",
+        "text": "Add to Timeline"
+      },
+      {
+        "label": "Thumbnail preview for oiia-cat-still.jpg",
+        "role": "img",
+        "text": ""
+      },
+      {
+        "label": null,
+        "role": "button",
+        "text": "Add to Timeline"
+      }
+    ],
+    "manifest": "http://127.0.0.1:8737/manifest.json",
+    "swController": false,
+    "viewport": [
+      1440,
+      900
+    ]
+  },
+  "errors": [],
+  "requests": [
+    "200 GET /api/events",
+    "200 GET /api/recovery?path=%2Fhome%2Fhuou07%2For-demo%2Fweb-ui-dual-showcase-2026-12-19%2Fprojects%2FWeb+Dual+Showcase+A.orproj",
+    "200 POST /api/projects/open",
+    "200 GET /api/session",
+    "200 GET /api/recovery?path=%2Fhome%2Fhuou07%2For-demo%2Fweb-ui-dual-showcase-2026-12-19%2Fprojects%2FWeb+Dual+Showcase+B.orproj",
+    "200 POST /api/projects/open",
+    "200 GET /api/session",
+    "200 GET /api/session",
+    "200 POST /api/query",
+    "200 POST /api/query",
+    "200 GET /api/preview/state",
+    "200 POST /api/query",
+    "200 POST /api/query",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/query",
+    "200 GET /api/session",
+    "200 POST /api/query",
+    "200 POST /api/media/artifact",
+    "200 POST /api/preview/transport",
+    "200 GET /api/projects/recent",
+    "200 POST /api/query",
+    "200 GET /api/media/artifact?kind=waveform&key=<redacted-cache-key>",
+    "200 POST /api/query",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/preview/frame?numerator=23&denominator=1&max_width=1920",
+    "200 POST /api/media/artifact",
+    "200 GET /api/preview/frame?numerator=23&denominator=1&max_width=1920",
+    "200 POST /api/query",
+    "200 GET /api/preview/frame?numerator=23&denominator=1&max_width=1920",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/query",
+    "200 POST /api/query",
+    "200 POST /api/query",
+    "200 POST /api/query",
+    "200 POST /api/query",
+    "200 POST /api/query",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 POST /api/query",
+    "200 POST /api/media/artifact",
+    "200 POST /api/query",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 POST /api/query",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 POST /api/media/artifact",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 POST /api/query",
+    "200 GET /api/events",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /api/media/artifact?kind=thumbnail&key=<redacted-cache-key>",
+    "200 GET /s/notosanssymbols2/v24/I_uyMoGduATTei9eI8daxVHDyfisHr71-vrgfE71.woff2",
+    "200 GET /api/session"
+  ]
+}

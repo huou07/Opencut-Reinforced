@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
@@ -5,12 +6,13 @@ import '../design/or_typography.dart';
 import '../design/or_spacing.dart';
 import '../widgets/or_widgets.dart';
 
-enum AppDestination { home, projects, library, settings, editorPreview }
+enum AppDestination { home, projects, files, library, settings, editorPreview }
 
 extension AppDestinationPresentation on AppDestination {
   String get label => switch (this) {
     AppDestination.home => 'Home',
     AppDestination.projects => 'Projects',
+    AppDestination.files => 'Host & device',
     AppDestination.library => 'Library',
     AppDestination.settings => 'Settings',
     AppDestination.editorPreview => 'Editor Shell Preview',
@@ -18,11 +20,15 @@ extension AppDestinationPresentation on AppDestination {
 
   /// The compact bottom bar gives each destination an equal share; the label
   /// is already short enough for 64 px.
-  String get shortLabel => label;
+  String get shortLabel => switch (this) {
+    AppDestination.files => 'Files',
+    _ => label,
+  };
 
   IconData get icon => switch (this) {
     AppDestination.home => Icons.home_outlined,
     AppDestination.projects => Icons.folder_outlined,
+    AppDestination.files => Icons.folder_copy_outlined,
     AppDestination.library => Icons.dashboard_customize_outlined,
     AppDestination.settings => Icons.settings_outlined,
     AppDestination.editorPreview => Icons.view_quilt_outlined,
@@ -30,17 +36,19 @@ extension AppDestinationPresentation on AppDestination {
 
   bool get isPrimary => this != AppDestination.editorPreview;
 
-  static const primary = [
+  static List<AppDestination> get primary => [
     AppDestination.home,
     AppDestination.projects,
+    if (kIsWeb) AppDestination.files,
     AppDestination.library,
     AppDestination.settings,
   ];
 
   /// Rail entries that belong to the workspace, in the order they are shown.
-  static const workspace = [
+  static List<AppDestination> get workspace => [
     AppDestination.home,
     AppDestination.projects,
+    if (kIsWeb) AppDestination.files,
     AppDestination.library,
   ];
 }

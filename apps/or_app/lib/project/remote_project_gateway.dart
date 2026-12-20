@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import '../screens/editor_media_preview.dart' show mediaDisplayName;
 import '../library/catalogue_bytes.dart';
 import '../support/uuid_v4.dart';
+import '../support/web_low_data.dart';
+import '../support/web_media_cache.dart';
 import '../support/web_surface_origin.dart';
 import 'project_error_message.dart';
 import 'local_tts_engine_gateway.dart';
@@ -62,6 +64,11 @@ abstract interface class RemoteBinaryTransport {
 abstract interface class RemoteUploadTransport {
   /// Sends one host path whose body is [bytes], and returns its JSON answer.
   Future<Map<String, Object?>> postBytes(String path, Uint8List bytes);
+}
+
+/// A transport that can send one resumable upload chunk with PUT.
+abstract interface class RemoteChunkUploadTransport {
+  Future<Map<String, Object?>> putBytes(String path, Uint8List bytes);
 }
 
 /// One change the host announced: which project revision it left behind, and whether
@@ -388,6 +395,30 @@ class RemoteProjectGateway
       if (path is String && path.isNotEmpty) return path;
     } catch (_) {}
     return name;
+  }
+
+  /// Adopts a tab the host already lists, without moving the host's active
+  /// pointer. Session restore adopts every remembered tab this way, then
+  /// activates only the tab that was in front.
+  ProjectSessionHandle adoptOpenProject({
+    required String projectId,
+    required String projectInstanceId,
+    required String path,
+    String name = '',
+  }) {
+    final id = _sessionKey(
+      projectId: projectId,
+      projectInstanceId: projectInstanceId,
+    );
+    _identities[id] = _RemoteIdentity(
+      projectId: projectId,
+      projectInstanceId: projectInstanceId,
+      path: path,
+      name: name,
+      revision: 0,
+      dirty: false,
+    );
+    return RemoteProjectSession(this, id: id);
   }
 
   @override
@@ -5413,6 +5444,17 @@ class RemoteProjectGateway
     await for (final frame in transport.events()) {
       final event = RemoteHostEvent.tryParse(frame);
       if (event == null) continue;
+      if (event.kind == 'workspace_changed') {
+        yield ProjectHostEvent(
+          sequence: BigInt.from(event.sequence),
+          kind: event.kind,
+          projectId: projectId,
+          projectInstanceId: projectInstanceId,
+          revision: BigInt.from(revision),
+          dirty: dirty,
+        );
+        continue;
+      }
       revision = event.projectRevision;
       dirty = event.dirty;
       yield ProjectHostEvent(
@@ -5499,10 +5541,22 @@ class RemoteProjectGateway
         'this transport cannot carry a picture',
       );
     }
-    return (binary as RemoteBinaryTransport).getBytes(
+    final lowData = webLowDataMode().enabled;
+    final width = lowData && maxWidth > 640 ? 640 : maxWidth;
+    final cacheKey =
+        'frame:${projectInstanceId.isEmpty ? projectId : projectInstanceId}'
+        ':$revision:${position.numerator}/${position.denominator}'
+        ':w$width${lowData ? ':low' : ''}';
+    final cache = webMediaCache();
+    final cached = await cache.get(cacheKey);
+    if (cached != null) return cached;
+    final bytes = await (binary as RemoteBinaryTransport).getBytes(
       '/api/preview/frame?numerator=${position.numerator}'
-      '&denominator=${position.denominator}&max_width=$maxWidth',
+      '&denominator=${position.denominator}&max_width=$width'
+      '${lowData ? '&low_data=1' : ''}',
     );
+    unawaited(cache.put(cacheKey, bytes));
+    return bytes;
   }
 
   /// One frame of a join, drawn over this clip's own footage, as a PNG.
@@ -6415,11 +6469,27 @@ class RemoteProjectGateway
         'this transport cannot carry a picture',
       );
     }
+    final lowData = webLowDataMode().enabled;
+    final kindName = kind == ProjectMediaArtifactKind.waveform
+        ? 'waveform'
+        : 'thumbnail';
     final path =
-        '/api/media/artifact?kind=${kind == ProjectMediaArtifactKind.waveform ? 'waveform' : 'thumbnail'}&key=$cacheKey';
+        '/api/media/artifact?kind=$kindName&key=$cacheKey'
+        '${lowData && kindName == 'thumbnail' ? '&format=webp&low_data=1' : ''}';
+    final mimeType = lowData && kindName == 'thumbnail'
+        ? 'image/webp'
+        : 'image/png';
+    final cache = webMediaCache();
+    final cacheKeyName =
+        'artifact:$kindName:$cacheKey:${lowData ? 'low' : 'std'}';
+    final cached = await cache.get(cacheKeyName);
+    if (cached != null) {
+      return ProjectMediaArtifact(bytes: cached, mimeType: mimeType);
+    }
     try {
       final bytes = await (binary as RemoteBinaryTransport).getBytes(path);
-      return ProjectMediaArtifact(bytes: bytes, mimeType: 'image/png');
+      unawaited(cache.put(cacheKeyName, bytes, mimeType: mimeType));
+      return ProjectMediaArtifact(bytes: bytes, mimeType: mimeType);
     } on ProjectGatewayException catch (error) {
       // A key the cache has since evicted is "not there yet", which the window
       // expresses as null rather than as a failure of the row.

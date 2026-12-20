@@ -10,8 +10,9 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | File |
 |---|---|---|
-| Web UI dual showcase — native web client, shared workspace, host/client files, PWA and dual-project showcase | you are changing the handwritten native web client replacing Flutter Web, shared desktop/web workspace sync, host/device upload and download, PWA/low-data caching, branding icons, or judging the transfer measurements and the two Assistant-authored showcase projects | `docs/evidence/2026-12-20/web-ui-dual-showcase.md` |
-| Web UI parity — Flutter shell restored and canonical OR branding | you are changing the native web client's layout, compact dock/sheets, Home shell, timeline marker labels, touch sizes, upload queue, favicon/PWA/desktop icons, or comparing it with the old Flutter UI | `docs/evidence/2026-12-20/web-ui-parity.md` |
+| Restored Flutter Web UI — original app rebuilt with host/device files, PWA, low-data and shared workspace | you are changing the served Web UI, the Web-only Flutter Files/upload/download/low-data surfaces, the staged `data/web` bundle, service worker/branding, or judging browser preview/audio, before/after Flutter screenshots, workspace sync, transfer sizes and remaining limits | `docs/evidence/2026-12-20/restored-flutter-web.md` |
+| Web UI dual showcase — retired native web client, shared workspace, host/client files, PWA and dual-project showcase | you are reading the historical native-client API/backend measurements, the two Assistant showcase projects or upload/download backend history (presentation was superseded later on 2026-12-20 by the restored Flutter Web receipt) | `docs/evidence/2026-12-20/web-ui-dual-showcase.md` |
+| Web UI parity — retired native shell and canonical OR branding | you are reading the historical native-client layout/transfer record or the later correction that the Flutter SDK was installed and the native presentation was retired (see the restored Flutter Web receipt for current truth) | `docs/evidence/2026-12-20/web-ui-parity.md` |
 
 ## 2026-12-19
 

@@ -190,24 +190,21 @@ fn an_edit_over_http_changes_the_project_the_handle_reads() {
 }
 
 #[test]
-fn the_page_and_its_two_assets_are_served_from_the_binary() {
+fn the_web_surface_answers_without_a_staged_flutter_bundle() {
     let _web = web_surface_test_guard();
     let fixture = Fixture::new("assets");
     let port = fixture.start();
-    for (path, content_type) in [
-        ("/", "text/html; charset=utf-8"),
-        ("/app.css", "text/css; charset=utf-8"),
-        ("/app.js", "text/javascript; charset=utf-8"),
-    ] {
-        let reply = request(
-            port,
-            &format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n"),
-            b"",
-        );
-        assert_eq!(reply.status, 200, "{path}");
-        assert_eq!(reply.header("Content-Type"), Some(content_type), "{path}");
-        assert!(!reply.body.is_empty(), "{path}");
-    }
+    let health = request(port, "GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n", b"");
+    assert_eq!(health.status, 200);
+    assert_eq!(
+        health.header("Content-Type"),
+        Some("application/json; charset=utf-8")
+    );
+    let page = request(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n", b"");
+    assert_eq!(
+        page.status, 404,
+        "no second HTML editor is served when no Flutter bundle is staged"
+    );
 }
 
 #[test]

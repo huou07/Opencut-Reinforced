@@ -1306,6 +1306,24 @@ fn project_list(context: &Context) -> Response {
 /// Projects a page can open without typing a host path: the ones already open
 /// and the host's recent-project list, in that order and without duplicates.
 fn project_recent(context: &Context) -> Response {
+    let mut recent_rows: Vec<serde_json::Value> = Vec::new();
+    if let Some(root) = crate::app_support_root() {
+        let file = root.join("recent-projects.v1.json");
+        if let Ok(text) = std::fs::read_to_string(file)
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+            && let Some(projects) = value.get("projects").and_then(serde_json::Value::as_array)
+        {
+            recent_rows = projects.clone();
+        }
+    }
+    let opened_at = |path: &str| -> Option<String> {
+        recent_rows.iter().find_map(|row| {
+            (row.get("path").and_then(serde_json::Value::as_str) == Some(path))
+                .then(|| row.get("lastOpened").and_then(serde_json::Value::as_str))
+                .flatten()
+                .map(str::to_owned)
+        })
+    };
     let open = context.projects.list_projects();
     let mut rows: Vec<serde_json::Value> = Vec::new();
     let mut seen = std::collections::HashSet::<String>::new();
@@ -1316,34 +1334,33 @@ fn project_recent(context: &Context) -> Response {
         if path.trim().is_empty() || !seen.insert(path.to_owned()) {
             continue;
         }
-        rows.push(serde_json::json!({
+        let mut row = serde_json::json!({
             "path": path,
             "name": project.get("name").and_then(serde_json::Value::as_str).unwrap_or("Project"),
             "open": true,
-        }));
-    }
-    if let Some(root) = crate::app_support_root() {
-        let file = root.join("recent-projects.v1.json");
-        if let Ok(text) = std::fs::read_to_string(file)
-            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
-            && let Some(projects) = value.get("projects").and_then(serde_json::Value::as_array)
+        });
+        if let Some(opened) = opened_at(path)
+            && let Some(object) = row.as_object_mut()
         {
-            for project in projects {
-                let Some(path) = project.get("path").and_then(serde_json::Value::as_str) else {
-                    continue;
-                };
-                if path.trim().is_empty() || !seen.insert(path.to_owned()) {
-                    continue;
-                }
-                rows.push(serde_json::json!({
-                    "path": path,
-                    "name": project.get("name").and_then(serde_json::Value::as_str).unwrap_or("Project"),
-                    "open": false,
-                }));
-                if rows.len() >= 16 {
-                    break;
-                }
-            }
+            object.insert("lastOpened".to_owned(), serde_json::Value::String(opened));
+        }
+        rows.push(row);
+    }
+    for project in &recent_rows {
+        let Some(path) = project.get("path").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if path.trim().is_empty() || !seen.insert(path.to_owned()) {
+            continue;
+        }
+        rows.push(serde_json::json!({
+            "path": path,
+            "name": project.get("name").and_then(serde_json::Value::as_str).unwrap_or("Project"),
+            "lastOpened": project.get("lastOpened").and_then(serde_json::Value::as_str),
+            "open": false,
+        }));
+        if rows.len() >= 16 {
+            break;
         }
     }
     Response::json(
@@ -1787,11 +1804,7 @@ fn route(request: &Request, context: &Context) -> Route {
             return Route::Respond(preview_loudness(request, context));
         }
         if !path.starts_with("/api/")
-            && let Some(response) = embedded_asset(request)
-        {
-            return Route::Respond(response);
-        }
-        if let Some(root) = &context.bundle
+            && let Some(root) = &context.bundle
             && let Some(response) = static_file(root, request)
         {
             return Route::Respond(response);
@@ -5235,7 +5248,7 @@ fn write_events(
     Ok(())
 }
 
-/// Serves one file from a staged native web build, or `None` when it is not a
+/// Serves one file from a staged Flutter web build, or `None` when it is not a
 /// servable path. The path is decoded and refused rather than normalised: `..`
 /// means the browser asked for a file outside the build.
 fn static_file(root: &std::path::Path, request: &Request) -> Option<Response> {
@@ -5288,6 +5301,7 @@ fn cache_never_asset(name: &str) -> bool {
         || lower.ends_with(".json")
         || lower.ends_with(".webmanifest")
         || lower == "sw.js"
+        || lower == "flutter_service_worker.js"
 }
 
 fn compressible_asset(name: &str) -> bool {
@@ -5300,6 +5314,7 @@ fn compressible_asset(name: &str) -> bool {
         || lower.ends_with(".webmanifest")
         || lower.ends_with(".svg")
         || lower.ends_with(".txt")
+        || lower.ends_with(".wasm")
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -5407,105 +5422,6 @@ fn serve_static_bytes(
         headers,
         body,
     }
-}
-
-/// The native web client embedded in the binary for an install with no staged tree.
-/// Every file the page loads is included so the embedded path is the same app.
-mod assets {
-    pub const INDEX: &str = include_str!("../assets/index.html");
-    pub const CSS: &str = include_str!("../assets/app.css");
-    pub const JS: &str = include_str!("../assets/app.js");
-    pub const FILES_JS: &str = include_str!("../assets/js/files.js");
-    pub const ASSISTANT_JS: &str = include_str!("../assets/js/assistant.js");
-    pub const EXPORT_JS: &str = include_str!("../assets/js/export.js");
-    pub const SCENE3D_JS: &str = include_str!("../assets/js/scene3d.js");
-    pub const MOTION_JS: &str = include_str!("../assets/js/motion.js");
-    pub const MANIFEST: &str = include_str!("../assets/manifest.webmanifest");
-    pub const SW: &str = include_str!("../assets/sw.js");
-    pub const OFFLINE: &str = include_str!("../assets/offline.html");
-    pub const SVG: &str = include_str!("../assets/icons/or-logo.svg");
-    pub const FAVICON_16: &[u8] = include_bytes!("../assets/icons/favicon-16.png");
-    pub const FAVICON_32: &[u8] = include_bytes!("../assets/icons/favicon-32.png");
-    pub const ICON_192: &[u8] = include_bytes!("../assets/icons/icon-192.png");
-    pub const ICON_512: &[u8] = include_bytes!("../assets/icons/icon-512.png");
-    pub const MASKABLE_192: &[u8] = include_bytes!("../assets/icons/icon-maskable-192.png");
-    pub const MASKABLE_512: &[u8] = include_bytes!("../assets/icons/icon-maskable-512.png");
-    pub const APPLE_TOUCH: &[u8] = include_bytes!("../assets/icons/apple-touch-icon.png");
-}
-
-fn embedded_asset(request: &Request) -> Option<Response> {
-    let path = if request.path == "/" {
-        "/index.html"
-    } else {
-        request.path.as_str()
-    };
-    let name = path.trim_start_matches('/');
-    let (bytes, content_type): (Vec<u8>, &'static str) = match name {
-        "index.html" => (
-            assets::INDEX.as_bytes().to_vec(),
-            "text/html; charset=utf-8",
-        ),
-        "app.css" => (assets::CSS.as_bytes().to_vec(), "text/css; charset=utf-8"),
-        "app.js" => (
-            assets::JS.as_bytes().to_vec(),
-            "text/javascript; charset=utf-8",
-        ),
-        "js/files.js" => (
-            assets::FILES_JS.as_bytes().to_vec(),
-            "text/javascript; charset=utf-8",
-        ),
-        "js/assistant.js" => (
-            assets::ASSISTANT_JS.as_bytes().to_vec(),
-            "text/javascript; charset=utf-8",
-        ),
-        "js/export.js" => (
-            assets::EXPORT_JS.as_bytes().to_vec(),
-            "text/javascript; charset=utf-8",
-        ),
-        "js/scene3d.js" => (
-            assets::SCENE3D_JS.as_bytes().to_vec(),
-            "text/javascript; charset=utf-8",
-        ),
-        "js/motion.js" => (
-            assets::MOTION_JS.as_bytes().to_vec(),
-            "text/javascript; charset=utf-8",
-        ),
-        "manifest.webmanifest" => (
-            assets::MANIFEST.as_bytes().to_vec(),
-            "application/manifest+json; charset=utf-8",
-        ),
-        "sw.js" => (
-            assets::SW.as_bytes().to_vec(),
-            "text/javascript; charset=utf-8",
-        ),
-        "offline.html" => (
-            assets::OFFLINE.as_bytes().to_vec(),
-            "text/html; charset=utf-8",
-        ),
-        "icons/or-logo.svg" => (assets::SVG.as_bytes().to_vec(), "image/svg+xml"),
-        "icons/favicon-16.png" => (assets::FAVICON_16.to_vec(), "image/png"),
-        "icons/favicon-32.png" | "favicon.ico" => (assets::FAVICON_32.to_vec(), "image/png"),
-        "icons/icon-192.png" => (assets::ICON_192.to_vec(), "image/png"),
-        "icons/icon-512.png" => (assets::ICON_512.to_vec(), "image/png"),
-        "icons/icon-maskable-192.png" => (assets::MASKABLE_192.to_vec(), "image/png"),
-        "icons/icon-maskable-512.png" => (assets::MASKABLE_512.to_vec(), "image/png"),
-        "icons/apple-touch-icon.png" => (assets::APPLE_TOUCH.to_vec(), "image/png"),
-        _ => return None,
-    };
-    let cache = if request.param("v").is_some() {
-        "public, max-age=31536000, immutable"
-    } else if cache_never_asset(name) {
-        "no-cache, must-revalidate"
-    } else {
-        "public, max-age=3600"
-    };
-    Some(serve_static_bytes(
-        request,
-        name,
-        bytes,
-        content_type,
-        cache,
-    ))
 }
 
 fn project_file_id(path: &std::path::Path) -> Option<String> {

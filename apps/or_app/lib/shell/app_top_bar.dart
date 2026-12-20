@@ -16,6 +16,7 @@ class AppTopBar extends StatelessWidget {
     required this.onHome,
     this.onOpenProjects,
     this.onOpenLibrary,
+    this.onOpenFiles,
     this.onOpenSettings,
     this.onExitEditorPreview,
     this.onExport,
@@ -45,6 +46,7 @@ class AppTopBar extends StatelessWidget {
   final VoidCallback onHome;
   final VoidCallback? onOpenProjects;
   final VoidCallback? onOpenLibrary;
+  final VoidCallback? onOpenFiles;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onExitEditorPreview;
   final VoidCallback? onExport;
@@ -338,6 +340,8 @@ class AppTopBar extends StatelessWidget {
                         onOpenProjects?.call();
                       case 'library':
                         onOpenLibrary?.call();
+                      case 'files':
+                        onOpenFiles?.call();
                       case 'settings':
                         onOpenSettings?.call();
                     }
@@ -384,6 +388,11 @@ class AppTopBar extends StatelessWidget {
                       enabled: onOpenLibrary != null,
                       child: const Text('Library'),
                     ),
+                    if (onOpenFiles != null)
+                      const PopupMenuItem(
+                        value: 'files',
+                        child: Text('Host & device files'),
+                      ),
                     PopupMenuItem(
                       value: 'settings',
                       enabled: onOpenSettings != null,
@@ -527,6 +536,16 @@ class AppTopBar extends StatelessWidget {
               if (showPreviewBadge) ...[
                 const _PreviewBadge(),
                 const SizedBox(width: OrSpacing.x3),
+              ],
+              if (onOpenFiles != null) ...[
+                IconButton(
+                  key: const ValueKey('open-files'),
+                  tooltip: 'Host & device files',
+                  onPressed: onOpenFiles,
+                  icon: const Icon(Icons.folder_copy_outlined, size: 18),
+                  color: OrColors.textSecondary,
+                ),
+                const SizedBox(width: OrSpacing.x1),
               ],
               if (showFullBrand)
                 OutlinedButton.icon(

@@ -1,42 +1,58 @@
-// What a browser offers in place of an index of files.
-//
-// Paths now name projects the host itself can open, so the web store keeps the
-// same list the native store does. localStorage gives that list back after a
-// reload; the host still validates every path when a row is opened.
+// What a browser offers in place of an index of files: the host's own recent list.
 @TestOn('browser')
 library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/recent_projects_factory_web.dart';
-import 'package:web/web.dart' as web;
+import 'package:or_app/project/remote_project_gateway.dart';
+
+class _Host implements RemoteProjectTransport {
+  @override
+  Future<Map<String, Object?>> get(String path) async => {
+    'projects': [
+      {
+        'path': '/home/somebody/demo.orproj',
+        'name': 'Demo',
+        'lastOpened': '2026-12-20T12:00:00Z',
+        'open': true,
+      },
+      {
+        'path': '/home/somebody/other.orproj',
+        'name': 'Other',
+        'lastOpened': '2026-12-19T12:00:00Z',
+        'open': false,
+      },
+    ],
+  };
+
+  @override
+  Future<Map<String, Object?>> post(
+    String path,
+    Map<String, Object?> body,
+  ) async => const {};
+
+  @override
+  Stream<Map<String, Object?>> events() =>
+      const Stream<Map<String, Object?>>.empty();
+}
 
 void main() {
-  setUp(() {
-    web.window.localStorage.removeItem('or.recent-projects.v1');
-  });
-
-  test('a browser remembers the projects it has opened', () async {
-    final store = defaultRecentProjectStore();
-    expect(await store.load(), isEmpty);
-
-    await store.record(path: '/home/somebody/demo.orproj', name: 'Demo');
+  test('the browser reads the host recent-project list', () async {
+    final store = HostRecentProjectStore(_Host());
     final rows = await store.load();
-
-    expect(rows, hasLength(1));
-    expect(rows.single.path, '/home/somebody/demo.orproj');
-    expect(rows.single.name, 'Demo');
+    expect(rows, hasLength(2));
+    expect(rows.first.path, '/home/somebody/demo.orproj');
+    expect(rows.first.name, 'Demo');
+    expect(rows[1].name, 'Other');
   });
 
-  test('recording a path updates the row rather than duplicating it', () async {
-    final store = defaultRecentProjectStore();
-    await store.record(path: '/home/somebody/demo.orproj', name: 'Demo');
+  test('no second browser-side write duplicates the host list', () async {
+    final store = HostRecentProjectStore(_Host());
     final after = await store.record(
       path: '/home/somebody/demo.orproj',
       name: 'Demo renamed',
     );
-
-    expect(after, hasLength(1));
-    expect(after.single.name, 'Demo renamed');
-    expect((await store.load()).single.name, 'Demo renamed');
+    expect(after, hasLength(2));
+    expect(after.first.name, 'Demo');
   });
 }

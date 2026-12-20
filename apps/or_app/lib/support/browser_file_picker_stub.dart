@@ -15,3 +15,21 @@ class BrowserPickedFile {
 /// than a user-facing failure.
 Future<List<BrowserPickedFile>> pickBrowserFiles({String? accept}) =>
     throw UnsupportedError('a browser file dialog on a native host');
+
+/// One file the browser keeps on this device for a resumable upload.
+class BrowserUploadFile {
+  const BrowserUploadFile({
+    required this.name,
+    required this.size,
+    required this.readRange,
+  });
+
+  final String name;
+  final int size;
+  final Future<Uint8List> Function(int start, int end) readRange;
+}
+
+Future<List<BrowserUploadFile>> pickBrowserUploadFiles({
+  String? accept,
+  bool multiple = true,
+}) => throw UnsupportedError('a browser file dialog on a native host');

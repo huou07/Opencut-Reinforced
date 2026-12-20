@@ -30,6 +30,7 @@ class PlatformMenus extends StatelessWidget {
     required this.onCloseProject,
     required this.onHome,
     required this.onProjects,
+    this.onFiles,
     required this.onSettings,
     required this.onCommandPalette,
     required this.onSplit,
@@ -67,6 +68,7 @@ class PlatformMenus extends StatelessWidget {
   final VoidCallback onCloseProject;
   final VoidCallback onHome;
   final VoidCallback onProjects;
+  final VoidCallback? onFiles;
   final VoidCallback onSettings;
   final VoidCallback onCommandPalette;
   final VoidCallback onSplit;
@@ -226,6 +228,8 @@ class PlatformMenus extends StatelessWidget {
     _OrMenu('View', [
       _OrMenuAction('Home', onSelected: onHome),
       _OrMenuAction('Projects', onSelected: onProjects),
+      if (onFiles != null)
+        _OrMenuAction('Files & devices…', onSelected: onFiles),
       _OrMenuAction(
         'Command Palette…',
         shortcut: const SingleActivator(LogicalKeyboardKey.keyK, meta: true),

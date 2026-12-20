@@ -121,6 +121,7 @@ class HostSessionStore implements SessionStore {
   RememberedTab _rememberedTab({
     required String project,
     required String path,
+    required String? projectInstanceId,
     required String? name,
     required String? groupId,
     required Map<String, Map<String, Object?>> views,
@@ -128,6 +129,7 @@ class HostSessionStore implements SessionStore {
     final view = views[project];
     return RememberedTab(
       projectId: project,
+      projectInstanceId: projectInstanceId,
       path: path,
       name: name,
       groupId: groupId,
@@ -166,9 +168,13 @@ class HostSessionStore implements SessionStore {
           final project = item['project_id'];
           if (project is! String || project.isEmpty) continue;
           final path = item['path'];
+          final instance = item['project_instance_id'];
           tabs.add(
             _rememberedTab(
               project: project,
+              projectInstanceId: instance is String && instance.isNotEmpty
+                  ? instance
+                  : null,
               path: path is String && path.isNotEmpty ? path : 'host://open',
               name:
                   item['name'] is String && (item['name'] as String).isNotEmpty
@@ -206,11 +212,15 @@ class HostSessionStore implements SessionStore {
       final project = session['project_id'];
       if (project is! String || project.isEmpty) return RememberedSession.empty;
       final path = session['path'];
+      final instance = session['project_instance_id'];
       final groupId = _groupFor(project, validIds);
       return RememberedSession(
         tabs: [
           _rememberedTab(
             project: project,
+            projectInstanceId: instance is String && instance.isNotEmpty
+                ? instance
+                : null,
             // A host that opened a project from bytes has no path, and a tab keyed
             // by the empty string would collide with "no project"; the scheme-shaped
             // name is unambiguous and never checked against the file system.

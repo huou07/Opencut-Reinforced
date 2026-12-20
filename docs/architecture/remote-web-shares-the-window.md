@@ -2,16 +2,20 @@
 
 Last reviewed: 2026-12-20
 
-Status: superseded in presentation on 2026-12-20. The served browser frontend is
-now the handwritten native HTML/CSS/JavaScript client in `crates/or_web/assets/`
-(no Flutter Web runtime or CanvasKit), while it still speaks the same application
-contract and shared workspace/project handles described here; the desktop Flutter
-Linux UI is unchanged. The dated sections below record how the Flutter Web client
-was built and measured; see
-[the remote web feature document](../features/remote-web-surface.md) for the current
-surface.
+Status: current (restored 2026-12-20). `crates/or_web` serves the staged Flutter web
+build from `data/web` beside the executable, so the page is the window's own widget
+tree; the intermediate handwritten native HTML/CSS/JavaScript presentation
+(`crates/or_web/assets/`) is retired and no second editor is served. The shared
+workspace/project handles described here are unchanged, and the Web-only host/client
+Files screen, resumable upload/download, low-data mode, IndexedDB cache and PWA shell
+live in the Flutter application and the embedded server. The desktop Flutter Linux
+UI is unchanged. The dated sections below record how the Flutter Web client was
+built and measured; see
+[the remote web feature document](../features/remote-web-surface.md) and
+[the 2026-12-20 restoration receipt](../evidence/2026-12-20/restored-flutter-web.md)
+for the current surface and verification.
 
-Earlier status (2026-12-16): implemented on Linux as of 2026-12-16. `crates/or_web` serves a staged
+Implemented on Linux as of 2026-12-16. `crates/or_web` serves a staged
 Flutter web build, so the page is the window's own widget tree, and the host now
 owns project lifecycle, the Assistant, host speech (system espeak voices, host-managed
 local engine controls and installed local engine voices), Whisper, caption and OTIO import,
@@ -22,8 +26,8 @@ save and the timeline verbs; export + download (byte-identical to the host's fil
 media import by upload (`POST /api/media/upload` → `<project dir>/imports/` → the
 window's probe and `media.add`); OTIO export and import; captions; Clean up Audio and
 Relink Source; host voiceover and Whisper captions; the Assistant and its MCP tools;
-and the media artefacts a timeline's library draws. The purpose-built page is still
-what `/` serves when no build is staged. The 2026-12-16 receipt
+and the media artefacts a timeline's library draws. With no staged build, `/` answers
+404; there is no fallback editor. The 2026-12-16 receipt
 (`docs/evidence/2026-12-16/the-browser-owns-the-project.md`) records the browser
 measurements, and the current capability list and gaps are in
 [the Web feature document](../features/remote-web-surface.md). The dated frontier
@@ -35,13 +39,13 @@ current list.
 > The web remote should use the whole interface and feature set of the main app —
 > not its own UI, and not a second editor.
 
-That is the right target, and the current surface is neither: it is a purpose-built
-page (2 539 lines: `crates/or_web/src/server.rs` 750, `http.rs` 516, `lib.rs` 21,
-`assets/app.js` 700, `assets/app.css` 471, `assets/index.html` 81) that re-draws a
-timeline, a viewer frame, a media list and an inspector, and offers a handful of
-editing verbs. Every desktop feature it lacks — import, export dialog, captions,
-effects, motion, transcripts, settings, the assistant — is missing because the page
-never had it, not because the core cannot do it.
+That is the right target, and at the time of this request the surface was neither:
+it was a purpose-built page that re-drew a timeline, a viewer frame, a media list and
+an inspector, and offered a handful of editing verbs. Every desktop feature it
+lacked — import, export dialog, captions, effects, motion, transcripts, settings, the
+assistant — was missing because the page never had it, not because the core could
+not do it. The 2026-12-20 restoration replaced that page with the Flutter Web build
+(its retired `crates/or_web/assets/` files are gone).
 
 ## What is already true, and makes this feasible
 
@@ -294,7 +298,10 @@ by nothing comparable, which is the honest reason it drifted.
 
 **S3 — remove the second UI.** Delete `assets/app.js`, `assets/app.css`,
 `assets/index.html` and the routes that existed only for them, *after* S2 covers the
-journeys, so nothing is dropped silently.
+journeys, so nothing is dropped silently. Completed 2026-12-20: the handwritten
+client is gone from `crates/or_web/assets` and the Flutter Web build is the only
+presentation served; the useful backend routes (uploads, host browsing, downloads)
+remain.
 
 ## The read path: what it costs, measured, and the one decision it forces
 
@@ -397,10 +404,13 @@ sees the change. `ApplicationRequest` is `#[serde(tag = "kind", content =
 ## What S1 looks like as built (2026-12-13)
 
 `crates/or_web` serves the Flutter web build from `data/web` beside the executable
-when one is staged (`OR_WEB_BUNDLE` overrides the path), and falls back to the
-purpose-built page at `/index.html`, `/app.css` and `/app.js` when none is. The
-fallback is deliberate: an install without a staged build keeps its embedded page
-rather than answering 404 at the root.
+when one is staged (`OR_WEB_BUNDLE` overrides the path). There is no fallback page:
+an install without a staged build answers 404 at the root rather than serving a
+second UI. The 2026-12-20 restoration removed the intermediate native presentation,
+kept the backend upload/browse/download routes, and added compression for
+HTML/CSS/JS/JSON/SVG/wasm, ETag/`If-None-Match`, immutable `?v=` caching, a bounded
+Flutter shell service worker (`apps/or_app/web/sw.js`), manifest/icons and the
+Web-only Flutter Files screen and resumable transfer clients.
 
 The page is the window's own Flutter app, so the gateway is `RemoteProjectGateway`
 over `POST /api/query`, `POST /api/command`, `POST /api/save`, `POST /api/checkpoint`,

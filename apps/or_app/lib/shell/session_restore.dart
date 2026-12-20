@@ -19,6 +19,7 @@ class RememberedTab {
   const RememberedTab({
     required this.projectId,
     required this.path,
+    this.projectInstanceId,
     this.name,
     this.playhead,
     this.selectedClipId,
@@ -29,6 +30,13 @@ class RememberedTab {
   });
 
   final String projectId;
+
+  /// The host's run identity for this tab, when the host supplied one.
+  ///
+  /// A browser restores the tabs the host already has open; keeping the run id
+  /// lets the gateway adopt each tab without moving the host's active pointer.
+  final String? projectInstanceId;
+
   final String path;
 
   /// The project's display name at the time it was remembered.

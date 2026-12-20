@@ -75,7 +75,7 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
   /// has to keep meaning the row a person is looking at.
   int _highlighted = 0;
 
-  static const _destinations = [
+  static List<AppDestination> get _destinations => [
     ...AppDestinationPresentation.primary,
     AppDestination.editorPreview,
   ];

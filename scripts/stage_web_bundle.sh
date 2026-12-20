@@ -4,9 +4,9 @@
 #
 # Placement is what `web_bundle_root` in `crates/or_app_bridge/src/api/web_surface.rs`
 # looks for: `data/web` beside the executable on Linux and Windows. A directory
-# without `index.html` is refused here rather than staged, because the server would
-# fall back to its embedded page and the mistake would look like "the web UI is
-# still the old one".
+# without `index.html` is refused here rather than staged, because the server
+# would answer 404 at the root and the mistake would look like the surface was
+# never built.
 set -euo pipefail
 
 if [[ "$#" -ne 2 ]]; then

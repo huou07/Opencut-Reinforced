@@ -34,14 +34,17 @@ class MediaPreviewReader {
     try {
       final artifact = await readArtifact(session, kind, cacheKey);
       if (!_stillWanted(session, mediaId, cacheKey)) return null;
-      final isPng = artifact?.mimeType == 'image/png';
+      final ready =
+          artifact != null &&
+          artifact.bytes.isNotEmpty &&
+          artifact.mimeType.startsWith('image/');
       return ProjectMediaPreview(
         kind: kind,
-        state: isPng
+        state: ready
             ? ProjectMediaArtifactRequestState.ready
             : ProjectMediaArtifactRequestState.failed,
         cacheKey: cacheKey,
-        bytes: isPng ? artifact?.bytes : null,
+        bytes: ready ? artifact.bytes : null,
         errorCode: artifact == null ? 'ARTIFACT_NOT_FOUND' : null,
       );
     } catch (_) {

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
+import '../support/web_low_data.dart';
 import 'project_gateway.dart';
 import 'remote_project_gateway.dart';
 
@@ -17,7 +18,8 @@ class WebSurfaceTransport
     implements
         RemoteProjectTransport,
         RemoteBinaryTransport,
-        RemoteUploadTransport {
+        RemoteUploadTransport,
+        RemoteChunkUploadTransport {
   WebSurfaceTransport({this.origin = ''});
 
   /// Empty means "whatever origin served this page".
@@ -86,7 +88,40 @@ class WebSurfaceTransport
       if (value is Map<String, Object?>) decoded = value;
     }
     if (!response.ok) {
-      final code = decoded['code'];
+      final code = decoded['code'] ?? decoded['error_code'];
+      final message = decoded['message'];
+      throw ProjectGatewayException(
+        code is String ? code : 'WEB_HTTP_${response.status}',
+        message is String ? message : 'the host refused $path',
+      );
+    }
+    return decoded;
+  }
+
+  @override
+  Future<Map<String, Object?>> putBytes(String path, Uint8List bytes) async {
+    final headers = <String, String>{
+      'content-type': 'application/octet-stream',
+    };
+    if (webLowDataMode().enabled) headers['x-or-low-data'] = '1';
+    final response = await web.window
+        .fetch(
+          '$origin$path'.toJS,
+          web.RequestInit(
+            method: 'PUT',
+            headers: headers.jsify() as web.HeadersInit,
+            body: bytes.toJS,
+          ),
+        )
+        .toDart;
+    final text = (await response.text().toDart).toDart;
+    Map<String, Object?> decoded = const {};
+    if (text.isNotEmpty) {
+      final value = jsonDecode(text);
+      if (value is Map<String, Object?>) decoded = value;
+    }
+    if (!response.ok) {
+      final code = decoded['code'] ?? decoded['error_code'];
       final message = decoded['message'];
       throw ProjectGatewayException(
         code is String ? code : 'WEB_HTTP_${response.status}',
@@ -119,7 +154,7 @@ class WebSurfaceTransport
       decoded = value;
     }
     if (!response.ok) {
-      final code = decoded['code'];
+      final code = decoded['code'] ?? decoded['error_code'];
       final message = decoded['message'];
       throw ProjectGatewayException(
         code is String ? code : 'WEB_HTTP_${response.status}',
@@ -143,12 +178,26 @@ extension WebSurfaceEvents on WebSurfaceTransport {
       'project_changed',
       'project_saved',
       'session_closing',
+      'workspace_changed',
     ]) {
       source.addEventListener(
         kind,
         (web.Event event) {
           final message = event as web.MessageEvent;
           final data = message.data.dartify();
+          if (kind == 'workspace_changed') {
+            final decoded = data is String ? jsonDecode(data) : data;
+            final sequence = decoded is Map && decoded['sequence'] is num
+                ? (decoded['sequence'] as num).toInt()
+                : 0;
+            controller.add({
+              'sequence': sequence,
+              'kind': 'workspace_changed',
+              'project_revision': -1,
+              'dirty': false,
+            });
+            return;
+          }
           final parsed = RemoteHostEvent.tryParse(data);
           if (parsed == null) return;
           controller.add({

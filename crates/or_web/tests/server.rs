@@ -194,7 +194,7 @@ fn post(address: std::net::SocketAddr, path: &str, body: &[u8]) -> Reply {
 }
 
 #[test]
-fn the_server_answers_health_and_the_embedded_page() {
+fn the_server_answers_health_and_the_app_facts() {
     let fixture = Fixture::new("web-health");
     let server = start(&fixture);
     let address = server.address();
@@ -247,14 +247,6 @@ fn the_server_answers_health_and_the_embedded_page() {
             capability.id
         );
     }
-
-    let page = request(address, "GET / HTTP/1.1\r\nHost: x\r\n\r\n", b"");
-    assert_eq!(page.status, 200);
-    assert_eq!(
-        page.header("Content-Type"),
-        Some("text/html; charset=utf-8")
-    );
-    assert!(page.header("Content-Length").is_some());
 }
 
 #[test]
@@ -811,51 +803,6 @@ fn a_media_item_answers_the_string_and_the_kind_the_page_reads() {
             .as_array()
             .is_some_and(|names| !names.is_empty()),
         "the library's first fact is the format names: {item}"
-    );
-}
-
-/// Every editing verb the page offers is one the core answers.
-///
-/// The page's buttons are the application's own commands, and a command id it spells
-/// wrong would fail only in a browser — a route that answers `UNKNOWN_COMMAND` still
-/// answers `409` and still looks like a refusal. This walks the ids the page sends as
-/// literals and asserts the core knows each one, so a rename in `mod.rs` fails here.
-#[test]
-fn every_command_id_the_page_sends_is_one_the_core_publishes() {
-    let page = include_str!("../assets/app.js");
-    let mut checked = 0;
-    // `await edit("timeline.clip.split", …)`, `command('project.rename', …)` and
-    // `runEdit("...")`: the client spells the verb as a literal so this test can
-    // refuse an id the core does not publish.
-    for line in page.lines() {
-        for prefix in [
-            "edit(\"",
-            "edit('",
-            "command(\"",
-            "command('",
-            "runEdit(\"",
-            "runEdit('",
-        ] {
-            let Some(at) = line.find(prefix) else {
-                continue;
-            };
-            let quote = prefix.chars().last().unwrap_or('"');
-            let rest = &line[at + prefix.len()..];
-            let Some(id) = rest.split(quote).next() else {
-                continue;
-            };
-            assert!(
-                or_core::command_catalog()
-                    .iter()
-                    .any(|descriptor| descriptor.id == id),
-                "the page sends `{id}`, which the core does not publish"
-            );
-            checked += 1;
-        }
-    }
-    assert!(
-        checked >= 4,
-        "the page's editing verbs were not found in app.js (found {checked})"
     );
 }
 
@@ -1919,7 +1866,7 @@ fn a_staged_build_is_served_with_its_own_types() {
     std::fs::create_dir_all(bundle.join("canvaskit")).unwrap();
     std::fs::write(
         bundle.join("index.html"),
-        "<!doctype html><title>Opencut Reinforced</title>",
+        "<!doctype html><title>OR</title><script src=\"flutter_bootstrap.js\"></script><link rel=\"manifest\" href=\"manifest.json\">",
     )
     .unwrap();
     std::fs::write(bundle.join("main.dart.js"), "console.log('or');").unwrap();
@@ -1942,12 +1889,12 @@ fn a_staged_build_is_served_with_its_own_types() {
         page.header("Content-Type"),
         Some("text/html; charset=utf-8")
     );
-    // The handwritten native page is the frontend even when an older Flutter
-    // web build sits beside the binary: the Flutter runtime is not the page.
+    // The staged Flutter web build is the page: the same widget tree the desktop
+    // window runs, compiled for the browser.
     let page_body = String::from_utf8_lossy(&page.body);
-    assert!(page_body.contains("/manifest.webmanifest"), "{page_body}");
-    assert!(page_body.contains("/app.js?v="), "{page_body}");
-    assert!(!page_body.contains("flutter_bootstrap.js"), "{page_body}");
+    assert!(page_body.contains("flutter_bootstrap.js"), "{page_body}");
+    assert!(page_body.contains("manifest.json"), "{page_body}");
+    assert!(!page_body.contains("/app.js"), "{page_body}");
 
     let script = request(
         address,
@@ -2016,20 +1963,22 @@ fn a_path_that_leaves_the_bundle_is_not_a_file() {
     }
 }
 
-/// Without a staged build the surface still answers the page it embeds.
+/// Without a staged Flutter web build there is no second editor drawn to fake one.
 ///
-/// This is the install that predates a web build; it must keep a working surface
-/// rather than turning the feature into a 404 after an upgrade.
+/// The API still answers; the page itself is the one packaged build and a missing
+/// bundle is a 404 rather than a handwritten HTML imitation.
 #[test]
-fn an_install_without_a_build_keeps_its_embedded_page() {
+fn an_install_without_a_build_has_no_second_editor_page() {
     let fixture = Fixture::new("web-no-build");
     let server = start(&fixture);
     let page = request(server.address(), "GET / HTTP/1.1\r\nHost: x\r\n\r\n", b"");
-    assert_eq!(page.status, 200);
-    assert_eq!(
-        page.header("Content-Type"),
-        Some("text/html; charset=utf-8")
+    assert_eq!(page.status, 404);
+    let health = request(
+        server.address(),
+        "GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
     );
+    assert_eq!(health.status, 200);
 }
 
 /// The download route answers only a destination this surface started an export for.
@@ -2661,59 +2610,68 @@ fn a_tracking_request_must_say_whether_it_stabilises() {
     assert_eq!(reply.json()["code"], "WEB_INVALID_TRACKING");
 }
 
-/// The served client keeps the shell the old Flutter window defined: a compact
-/// tool dock and bottom sheets below 980 px, no menu bar or tab strip below
-/// 760 px, and a single timeline toolbar.
+/// A staged Flutter build is compressed, ETagged and revalidated rather than
+/// downloaded again on every visit.
 #[test]
-fn the_native_client_keeps_the_compact_shell() {
-    let page = include_str!("../assets/index.html");
-    assert!(page.contains("<title>OR</title>"), "{page}");
-    assert!(page.contains("/icons/favicon-32.png"), "{page}");
+fn staged_flutter_assets_are_compressed_cached_and_revalidated() {
+    let fixture = Fixture::new("web-staged-cache");
+    let bundle = fixture.scratch.join("web");
+    std::fs::create_dir_all(&bundle).unwrap();
+    let script = "console.log('or');\n".repeat(80);
+    std::fs::write(
+        bundle.join("index.html"),
+        "<!doctype html><title>OR</title>",
+    )
+    .unwrap();
+    std::fs::write(bundle.join("main.dart.js"), &script).unwrap();
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: Some(bundle),
+        },
+        None,
+    )
+    .unwrap();
+    let address = server.address();
 
-    let css = include_str!("../assets/app.css");
-    assert!(
-        css.contains("@media (max-width: 979px)"),
-        "compact editor rule"
+    let first = request(
+        address,
+        "GET /main.dart.js HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n\r\n",
+        b"",
     );
-    assert!(css.contains(".tool-dock"), "touch tool dock");
-    assert!(
-        css.contains("@media (max-width: 759px)"),
-        "compact shell rule"
+    assert_eq!(first.status, 200);
+    assert_eq!(first.header("Content-Encoding"), Some("gzip"));
+    assert_eq!(
+        first.header("Cache-Control"),
+        Some("no-cache, must-revalidate")
     );
-    assert!(
-        css.contains(".tabstrip.is-single"),
-        "single tab hides the strip"
+    let etag = first.header("ETag").expect("an ETag").to_owned();
+    let second = request(
+        address,
+        &format!("GET /main.dart.js HTTP/1.1\r\nHost: x\r\nIf-None-Match: {etag}\r\n\r\n"),
+        b"",
     );
-    assert!(css.contains("max-height: 560px"), "short landscape rule");
-    assert!(css.contains(".left-panel.is-open"), "panel sheet rule");
+    assert_eq!(second.status, 304);
+    assert!(second.body.is_empty());
 
-    let js = include_str!("../assets/app.js");
-    assert!(js.contains("function renderToolDockHtml"), "dock renderer");
-    assert!(js.contains("mobileTabsOpen"), "compact project switcher");
-    assert!(js.contains("lastLabelEnd"), "marker label collision guard");
-    assert!(
-        !js.contains("class=\"rail\""),
-        "the desktop icon rail is gone"
+    let immutable = request(
+        address,
+        "GET /main.dart.js?v=1 HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
     );
-    assert!(
-        !js.contains("<div class=\"timeline-header\">"),
-        "one timeline toolbar"
+    assert_eq!(immutable.status, 200);
+    assert_eq!(
+        immutable.header("Cache-Control"),
+        Some("public, max-age=31536000, immutable")
     );
-
-    let files = include_str!("../assets/js/files.js");
-    assert!(files.contains("uploadQueue: null"), "queue state per page");
-    assert!(
-        files.contains("moduleState.uploadQueue"),
-        "queue survives remount"
-    );
-    assert!(files.contains("_orUploadBound"), "input bound directly");
-    assert!(files.contains("liveList"), "queue draws into the live list");
 }
 
-/// Every embedded icon is generated from the canonical OR mark, not the earlier
+/// Every web/PWA icon is generated from the canonical OR mark, not the earlier
 /// placeholder circle.
 #[test]
-fn every_embedded_icon_is_the_canonical_or_mark() {
+fn every_web_icon_is_the_canonical_or_mark() {
     fn png_size(bytes: &[u8]) -> (u32, u32) {
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "not a PNG");
         (
@@ -2722,45 +2680,39 @@ fn every_embedded_icon_is_the_canonical_or_mark() {
         )
     }
 
-    let manifest = include_str!("../assets/manifest.webmanifest");
+    let source = include_bytes!("../../../assets/branding/OR-logo.png").as_slice();
+    assert_eq!(png_size(source), (729, 496), "the supplied OR logo");
+
+    let manifest = include_str!("../../../apps/or_app/web/manifest.json");
     assert!(manifest.contains("\"name\": \"OR\""), "{manifest}");
-    let svg = include_str!("../assets/icons/or-logo.svg");
-    assert!(
-        svg.contains("data:image/png;base64,"),
-        "canonical mark in SVG"
-    );
-    assert!(
-        !svg.contains("stroke=\"#f5f5f5\""),
-        "placeholder mark removed"
-    );
+    assert!(manifest.contains("icons/Icon-192.png"), "{manifest}");
+    let index = include_str!("../../../apps/or_app/web/index.html");
+    assert!(index.contains("<title>OR</title>"), "{index}");
+    assert!(index.contains("flutter_bootstrap.js"), "{index}");
 
     for (bytes, size) in [
         (
-            include_bytes!("../assets/icons/icon-192.png").as_slice(),
+            include_bytes!("../../../apps/or_app/web/icons/Icon-192.png").as_slice(),
             192,
         ),
         (
-            include_bytes!("../assets/icons/icon-512.png").as_slice(),
+            include_bytes!("../../../apps/or_app/web/icons/Icon-512.png").as_slice(),
             512,
         ),
         (
-            include_bytes!("../assets/icons/icon-maskable-192.png").as_slice(),
+            include_bytes!("../../../apps/or_app/web/icons/Icon-maskable-192.png").as_slice(),
             192,
         ),
         (
-            include_bytes!("../assets/icons/icon-maskable-512.png").as_slice(),
+            include_bytes!("../../../apps/or_app/web/icons/Icon-maskable-512.png").as_slice(),
             512,
         ),
         (
-            include_bytes!("../assets/icons/apple-touch-icon.png").as_slice(),
+            include_bytes!("../../../apps/or_app/web/icons/apple-touch-icon.png").as_slice(),
             180,
         ),
         (
-            include_bytes!("../assets/icons/favicon-16.png").as_slice(),
-            16,
-        ),
-        (
-            include_bytes!("../assets/icons/favicon-32.png").as_slice(),
+            include_bytes!("../../../apps/or_app/web/favicon.png").as_slice(),
             32,
         ),
     ] {

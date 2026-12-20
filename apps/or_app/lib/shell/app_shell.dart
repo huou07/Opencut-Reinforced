@@ -47,7 +47,9 @@ import '../project/project_gateway.dart';
 import '../project/remote_project_gateway.dart';
 import 'host_project_dialog.dart';
 import 'host_project_path_dialog.dart';
+import '../project/web_files.dart';
 import '../project/web_media_import.dart';
+import '../project/web_upload.dart';
 import '../project/source_path.dart';
 import '../project/timeline_clip_clipboard.dart';
 import '../screens/sequence_contents_panel.dart';
@@ -73,6 +75,8 @@ import '../screens/home_screen.dart';
 import '../screens/projects_screen.dart';
 import '../screens/workspace_panel.dart';
 import '../screens/settings_screen.dart';
+import '../screens/web_download_dialog.dart';
+import '../screens/web_files_screen.dart';
 import '../assistant/assistant_controller.dart';
 import '../widgets/or_widgets.dart';
 import 'app_navigation.dart';
@@ -476,6 +480,11 @@ class _AppShellState extends State<AppShell> {
   Timer? _workspaceSyncTimer;
   bool _workspaceSyncing = false;
   String _recentProjectsSignature = '';
+  HostFilesClient? _webFilesClient;
+  WebUploadController? _webUploads;
+  StreamSubscription<Map<String, Object?>>? _webWorkspaceSubscription;
+  Timer? _webWorkspaceDebounce;
+  bool _webWorkspaceSyncing = false;
 
   /// Reopens the row the window had when it last closed.
   ///
@@ -661,9 +670,19 @@ class _AppShellState extends State<AppShell> {
         }
         // A host project opened from bytes has no file path on disk; attaching
         // with the empty path asks the host for whatever project it has open.
-        final session = await widget.projectGateway.openProject(
-          hostProject ? '' : tab.path,
-        );
+        final gateway = widget.projectGateway;
+        final session =
+            kIsWeb &&
+                gateway is RemoteProjectGateway &&
+                tab.projectInstanceId != null &&
+                tab.projectInstanceId!.isNotEmpty
+            ? gateway.adoptOpenProject(
+                projectId: tab.projectId,
+                projectInstanceId: tab.projectInstanceId!,
+                path: tab.path,
+                name: tab.name ?? '',
+              )
+            : await gateway.openProject(hostProject ? '' : tab.path);
         if (!mounted) return;
         _projectIdsByPath[tab.path] = tab.projectId;
         if (tab.selectedClipId != null && tab.selectedClipId!.isNotEmpty) {
@@ -951,11 +970,18 @@ class _AppShellState extends State<AppShell> {
   /// Unsaved tabs are never closed from here and the window's own in-flight write
   /// is never read back as a change.
   Future<void> _syncSharedWorkspace() async {
-    if (!mounted || kIsWeb || _workspaceSyncing || _busy || _sessionWriteInFlight || !_sessionRestored) {
+    if (!mounted ||
+        kIsWeb ||
+        _workspaceSyncing ||
+        _busy ||
+        _sessionWriteInFlight ||
+        !_sessionRestored) {
       return;
     }
     final lastWrite = _lastSessionWriteAt;
-    if (lastWrite != null && DateTime.now().difference(lastWrite) < const Duration(milliseconds: 600)) {
+    if (lastWrite != null &&
+        DateTime.now().difference(lastWrite) <
+            const Duration(milliseconds: 600)) {
       return;
     }
     _workspaceSyncing = true;
@@ -1017,11 +1043,141 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  void _onWebWorkspaceChanged() {
+    if (!_sessionRestored) return;
+    _webWorkspaceDebounce?.cancel();
+    _webWorkspaceDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (mounted) unawaited(_reloadWebWorkspace());
+    });
+  }
+
+  Future<void> _handleWebUploadCompleted(WebUploadJob job) async {
+    if (!mounted) return;
+    if (job.kind == WebUploadKind.project) {
+      _showUnavailable('Project uploaded to host storage and opened.');
+      await _reloadWebWorkspace();
+      final active = _activeSession;
+      if (mounted && active != null) {
+        setState(() => _destination = AppDestination.editorPreview);
+      }
+    } else {
+      final session = _activeSession;
+      if (session != null) {
+        await _refreshProjectState(session);
+      }
+      if (mounted) {
+        _showUnavailable('Uploaded ${job.name} to host media.');
+      }
+    }
+  }
+
+  Future<void> _reloadWebWorkspace() async {
+    if (!kIsWeb || _webWorkspaceSyncing || !mounted || !_sessionRestored) {
+      return;
+    }
+    _webWorkspaceSyncing = true;
+    try {
+      RememberedSession remembered;
+      try {
+        remembered = await _sessionStore.load();
+      } catch (_) {
+        return;
+      }
+      if (!mounted || remembered.isEmpty) return;
+      for (final tab in remembered.tabs) {
+        if (!mounted) return;
+        if (_tabs.tabForPath(tab.path) != null) continue;
+        try {
+          final gateway = widget.projectGateway;
+          final session =
+              gateway is RemoteProjectGateway &&
+                  tab.projectInstanceId != null &&
+                  tab.projectInstanceId!.isNotEmpty
+              ? gateway.adoptOpenProject(
+                  projectId: tab.projectId,
+                  projectInstanceId: tab.projectInstanceId!,
+                  path: tab.path,
+                  name: tab.name ?? '',
+                )
+              : await gateway.openProject(
+                  tab.path.startsWith('host://') ? '' : tab.path,
+                );
+          if (!mounted) return;
+          _projectIdsByPath[tab.path] = tab.projectId;
+          setState(() {
+            _tabs = _tabs.open(
+              ProjectTab(
+                id: tab.path,
+                path: tab.path,
+                name: tab.name,
+                session: session,
+                groupId: tab.groupId,
+              ),
+            );
+          });
+        } catch (_) {
+          continue;
+        }
+      }
+      final canonicalPaths = {for (final tab in remembered.tabs) tab.path};
+      for (final tab in List<ProjectTab>.from(_tabs.tabs)) {
+        if (!mounted) return;
+        if (canonicalPaths.contains(tab.path)) continue;
+        if (identical(tab.session, _activeSession)) continue;
+        var dirty = tab.dirty;
+        try {
+          dirty = (await widget.projectGateway.summary(tab.session)).dirty;
+        } catch (_) {}
+        if (dirty) continue;
+        _exports.remove(tab.session)?.dispose();
+        _timelineViews.remove(tab.path);
+        _rememberedPlayheads.remove(tab.path);
+        _selectedClipsByPath.remove(tab.path);
+        if (!mounted) return;
+        setState(() {
+          _tabs = _tabs.close(tab.id);
+          _projectIdsByPath.remove(tab.path);
+        });
+      }
+      final active = remembered.tabs
+          .where((tab) => tab.projectId == remembered.activeProjectId)
+          .firstOrNull;
+      if (active != null && mounted) {
+        final existing = _tabs.tabForPath(active.path);
+        if (existing != null) {
+          if (!identical(existing.session, _activeSession)) {
+            await _activateTab(existing.id);
+          }
+        } else if (_activeSession == null) {
+          await _openProjectPath(active.path);
+        }
+      } else if (mounted &&
+          _activeSession == null &&
+          remembered.tabs.isNotEmpty) {
+        final first = _tabs.tabForPath(remembered.tabs.first.path);
+        if (first != null) await _activateTab(first.id);
+      }
+      unawaited(_loadRecentProjects());
+    } finally {
+      _webWorkspaceSyncing = false;
+    }
+  }
+
+  Future<void> _openHostProjectFromFiles(String path) async {
+    await _openProjectPath(path);
+    if (mounted) {
+      setState(() => _destination = AppDestination.editorPreview);
+    }
+  }
+
   Future<void> _syncSharedRecentProjects() async {
     try {
       final projects = await widget.recentProjectStore.load();
       final signature = projects
-          .map((project) => '${project.identity}|${project.name}|${project.lastOpened.microsecondsSinceEpoch}')
+          .map(
+            (project) =>
+                '${project.identity}|${project.name}|${project.lastOpened.microsecondsSinceEpoch}',
+          )
           .join('\n');
       if (signature == _recentProjectsSignature) return;
       _recentProjectsSignature = signature;
@@ -1406,6 +1562,20 @@ class _AppShellState extends State<AppShell> {
       onExitRequested: _onExitRequested,
     );
     unawaited(_loadRecentProjects());
+    if (kIsWeb && widget.projectGateway is RemoteProjectGateway) {
+      final transport =
+          (widget.projectGateway as RemoteProjectGateway).transport;
+      _webFilesClient = HostFilesClient(transport);
+      _webUploads = WebUploadController(
+        transport: transport,
+        onJobDone: _handleWebUploadCompleted,
+      );
+      _webWorkspaceSubscription = transport.events().listen((frame) {
+        if (frame['kind'] == 'workspace_changed') {
+          _onWebWorkspaceChanged();
+        }
+      }, onError: (Object _) {});
+    }
     if (!kIsWeb) {
       unawaited(_serveRemoteWebAtLaunch());
       // The browser is a second view of this workspace and may open, switch or
@@ -1476,6 +1646,12 @@ class _AppShellState extends State<AppShell> {
     _recoveryCheckpoint = null;
     _workspaceSyncTimer?.cancel();
     _workspaceSyncTimer = null;
+    _webWorkspaceDebounce?.cancel();
+    _webWorkspaceDebounce = null;
+    unawaited(_webWorkspaceSubscription?.cancel());
+    _webWorkspaceSubscription = null;
+    _webUploads?.dispose();
+    _webUploads = null;
     _welcomeDeadline?.cancel();
     _motionInsertLog.dispose();
     _mediaPreviewUpdates.dispose();
@@ -1829,6 +2005,7 @@ class _AppShellState extends State<AppShell> {
                 onCloseProject: () => unawaited(_closeProject()),
                 onHome: () => _select(AppDestination.home),
                 onProjects: () => _select(AppDestination.projects),
+                onFiles: kIsWeb ? () => _select(AppDestination.files) : null,
                 onSettings: () => _select(AppDestination.settings),
                 onCommandPalette: _openCommandPalette,
                 onSplit: () => _editorKey.currentState?.splitSelectedClip(),
@@ -1945,6 +2122,9 @@ class _AppShellState extends State<AppShell> {
                           onOpenProjects: () =>
                               _select(AppDestination.projects),
                           onOpenLibrary: () => _select(AppDestination.library),
+                          onOpenFiles: kIsWeb
+                              ? () => _select(AppDestination.files)
+                              : null,
                           onOpenSettings: () =>
                               _select(AppDestination.settings),
                           onOpenCommandPalette: _openCommandPalette,
@@ -2087,6 +2267,7 @@ class _AppShellState extends State<AppShell> {
       onOpenProject: _openProject,
       onOpenRecentProject: _openRecentProject,
       onOpenProjects: () => _select(AppDestination.projects),
+      onOpenFiles: kIsWeb ? () => _select(AppDestination.files) : null,
       onOpenResources: _openResources,
       onOpenLibrary: _openLibrary,
       onOpenGuide: _openGuide,
@@ -2142,6 +2323,14 @@ class _AppShellState extends State<AppShell> {
       removeUserAsset: _removeUserAsset,
       userAssetCredits: _userAssetCredits,
     ),
+    AppDestination.files =>
+      _webFilesClient != null && _webUploads != null
+          ? WebFilesScreen(
+              client: _webFilesClient!,
+              uploads: _webUploads!,
+              onOpenProject: _openHostProjectFromFiles,
+            )
+          : const SizedBox.shrink(),
     AppDestination.settings => SettingsScreen(
       gateway: widget.gateway,
       project: _activeProject,
@@ -4669,7 +4858,10 @@ class _AppShellState extends State<AppShell> {
       final projects = await widget.recentProjectStore.load();
       if (!mounted) return;
       _recentProjectsSignature = projects
-          .map((project) => '${project.identity}|${project.name}|${project.lastOpened.microsecondsSinceEpoch}')
+          .map(
+            (project) =>
+                '${project.identity}|${project.name}|${project.lastOpened.microsecondsSinceEpoch}',
+          )
           .join('\n');
       setState(() {
         _recentProjects = projects;
@@ -4733,6 +4925,7 @@ class _AppShellState extends State<AppShell> {
     ProjectHostEvent event,
   ) async {
     if (!mounted || !identical(session, _activeSession)) return;
+    if (event.kind == 'workspace_changed') return;
     if (event.sequence <= _lastEventSequence) return;
     _lastEventSequence = event.sequence;
 
@@ -5404,12 +5597,17 @@ class _AppShellState extends State<AppShell> {
           ? (archive ? 'Download ZIP' : 'Download')
           : host.revealLabel,
       onAction: kIsWeb
-          ? () => downloadFromBrowser(
-              Uri.base
-                  .resolve(
-                    '/api/export/download?path=${Uri.encodeQueryComponent(destination)}',
-                  )
-                  .toString(),
+          ? () => unawaited(
+              showWebDownloadDialog(
+                context,
+                url: Uri.base
+                    .resolve(
+                      '/api/export/download?path=${Uri.encodeQueryComponent(destination)}',
+                    )
+                    .toString(),
+                name: name,
+                size: 0,
+              ),
             )
           : () => unawaited(_revealExport(destination)),
     );
@@ -10527,7 +10725,10 @@ class _AppShellState extends State<AppShell> {
         cacheKey: event.cacheKey,
       );
       if (!mounted || !identical(session, _activeSession)) return;
-      final hasPng = artifact?.mimeType == 'image/png';
+      final ready =
+          artifact != null &&
+          artifact.bytes.isNotEmpty &&
+          artifact.mimeType.startsWith('image/');
       for (final mediaId in targetIds) {
         final current = _mediaPreviews[mediaId];
         if (current == null ||
@@ -10540,13 +10741,13 @@ class _AppShellState extends State<AppShell> {
           mediaId,
           ProjectMediaPreview(
             kind: current.kind,
-            state: hasPng
+            state: ready
                 ? ProjectMediaArtifactRequestState.ready
                 : ProjectMediaArtifactRequestState.failed,
             cacheKey: current.cacheKey,
             jobId: current.jobId,
-            bytes: hasPng ? artifact?.bytes : null,
-            errorCode: hasPng ? null : 'ARTIFACT_READ_FAILED',
+            bytes: ready ? artifact.bytes : null,
+            errorCode: ready ? null : 'ARTIFACT_READ_FAILED',
           ),
         );
       }

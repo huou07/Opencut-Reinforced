@@ -1,6 +1,8 @@
 # A remote browser is a second view, not a second editor
 
-**Status:** Accepted (2026-12-08)
+**Status:** Accepted (2026-12-08); amended 2026-12-20 (the intermediate hand-written
+presentation was retired and the original Flutter application compiled for Web is
+served again, with the Web-only Files/upload/download/low-data work inside Flutter).
 
 ## Context
 
@@ -56,11 +58,13 @@ envelopes, and both relay rather than implement:
   server sees a trait object (`PreviewFrameHandler`) and nothing else, so `or_web`
   never links the renderer or a GPU library.
 
-The page is hand-written: one `index.html`, one `app.css`, one `app.js`, embedded
-with `include_str!` and served from the binary. No framework, no bundler, no CDN.
-Its layout is the desktop editor's — topbar, tool rail, media panel, viewer with a
-transport and a scrub bar, inspector, timeline — because a second view that looked
-like a different product would be a second product.
+The page is the original Flutter application compiled for Web
+(`apps/or_app`, built with local CanvasKit and staged into `data/web`), not a second
+UI implementation: its layout, widget hierarchy, navigation, panels, viewer,
+timeline, inspector, menus and touch/desktop layouts are the window's own. The
+earlier hand-written intermediate `index.html`/`app.css`/`app.js` client was retired
+on 2026-12-20 once the Flutter Web surface was restored and the Web-only host/device
+file, low-data, PWA and shared-workspace work was integrated into Flutter.
 
 The surface is off until a person turns it on, in Settings → General → Remote (web).
 Host and port are configurable; the default binds `0.0.0.0:8737`, so a peer on the
