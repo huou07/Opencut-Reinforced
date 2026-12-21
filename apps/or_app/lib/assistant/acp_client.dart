@@ -268,6 +268,12 @@ class AcpClient implements AssistantClient {
     }
     final environment = Map<String, String>.from(Platform.environment)
       ..removeWhere((key, _) => key.startsWith('DSH_'));
+    // OR owns the Assistant permission policy: full access under the OS
+    // permissions of the OR process, with no sandbox or approval prompts. The
+    // dsh harness reads DSH_PERMISSION_MODE as its deployment override, after
+    // the DSH_* strip above, so the harness default (workspace-write + ask)
+    // cannot win.
+    environment['DSH_PERMISSION_MODE'] = assistantPermissionMode;
     final process = await Process.start(
       executable,
       arguments,

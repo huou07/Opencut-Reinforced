@@ -324,7 +324,8 @@ impl CliError {
                 json,
                 "project_file",
                 "PROJECT_FILE_CHANGED",
-                "the project file no longer matches the session's saved base",
+                "the project file no longer matches the session's saved base; \
+                 run `or project resolve-save --attach DESCRIPTOR --take-live|--take-disk`",
             ),
             IpcProtocolError::Remote(IpcErrorCode::RecoveryRequired) => Self::new(
                 4,
@@ -516,13 +517,14 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
     Ok(CommandOutput::Immediate(output))
 }
 
-const PROJECT_ACTIONS: [&str; 8] = [
+const PROJECT_ACTIONS: [&str; 9] = [
     "create",
     "audit",
     "receipt",
     "summary",
     "rename",
     "save",
+    "resolve-save",
     "export-otio",
     "import-otio",
 ];
@@ -593,6 +595,43 @@ fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
                 json_string(serde_json::to_value(saved).expect("save response is serializable"))
             } else {
                 format!("Project saved at revision {}.", saved.project_revision)
+            })
+        }
+        "resolve-save" => {
+            // Explicit conflict resolution after PROJECT_FILE_CHANGED. Never
+            // automatic: the caller names which side wins, and the other side is
+            // always kept as a recoverable copy.
+            let options = Options::parse(
+                &args[1..],
+                &["--attach"],
+                &["--take-live", "--take-disk"],
+                json,
+            )?;
+            let path = required_path(&options, "--attach", json)?;
+            let take_live = options.flag("--take-live");
+            let take_disk = options.flag("--take-disk");
+            if take_live == take_disk {
+                return Err(CliError::usage(
+                    json,
+                    "resolve-save needs exactly one of --take-live or --take-disk",
+                ));
+            }
+            let client = attached_client(path, json)?;
+            let resolved = client
+                .resolve_save(take_live)
+                .map_err(|error| CliError::ipc(error, json))?;
+            Ok(if json {
+                json_string(
+                    serde_json::to_value(&resolved).expect("resolve-save response is serializable"),
+                )
+            } else {
+                format!(
+                    "Resolved save: live revision {}, disk revision {}. kept {}; revision {}",
+                    resolved.live_revision,
+                    resolved.disk_revision,
+                    resolved.live_copy,
+                    resolved.project_revision
+                )
             })
         }
         _ => Err(CliError::usage(

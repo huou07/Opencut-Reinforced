@@ -90,13 +90,39 @@ fn project_key(path: &Path) -> PathBuf {
 /// session. The browser and the desktop tab are two views of one document, not
 /// two holders of one file: two sessions would each validate against their own
 /// stale base and the second save would silently overwrite the first.
-fn register_open_project(handle: &ProjectHostHandle) {
-    let cloned = handle.clone();
-    if let Ok(mut open) = OPEN_PROJECTS
+///
+/// Returns false and leaves the existing owner in place when another live host
+/// already owns the path — a second owner is never registered over the first.
+fn register_open_project(handle: &ProjectHostHandle) -> bool {
+    let key = project_key(&handle.project_path);
+    let Ok(mut open) = OPEN_PROJECTS
         .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
         .lock()
+    else {
+        return false;
+    };
+    if let Some(existing) = open.get(&key)
+        && existing.host.describe().is_ok()
     {
-        open.insert(project_key(&handle.project_path), cloned);
+        return false;
+    }
+    open.insert(key, handle.clone());
+    true
+}
+
+/// Refuses a second owner for a canonical project path inside this process.
+///
+/// The 2026-12-21 incident: two hosts (desktop + web surface) held the same
+/// path, each with its own saved base; once one saved, the other's save and
+/// autosave were refused with `PROJECT_FILE_CHANGED` for the rest of the run.
+fn owner_already_open_error(path: &Path) -> ProjectBridgeError {
+    ProjectBridgeError {
+        code: "PROJECT_ALREADY_OPEN".to_owned(),
+        message: format!(
+            "Another OR window already owns this project ({}). Close it there first, \
+             or use that window.",
+            path.display()
+        ),
     }
 }
 
@@ -411,6 +437,9 @@ fn source_dependencies(
 }
 
 pub fn create_project(path: String, name: String) -> Result<ProjectHostHandle, ProjectBridgeError> {
+    if shared_project_handle(Path::new(&path)).is_some() {
+        return Err(owner_already_open_error(Path::new(&path)));
+    }
     let session =
         ProjectFileSession::create_new(Path::new(&path), name).map_err(project_session_error)?;
     start_project_host(session)
@@ -451,6 +480,12 @@ pub(crate) fn start_host(
     // Read before the session is consumed by the host: after that the path is gone,
     // and every artefact beside the project needs it.
     let project_path = session.project_path().to_path_buf();
+    // One authoritative owner per canonical project path: never build a second
+    // live host for a path this process already owns (two saved bases race and
+    // the loser is refused its save forever).
+    if shared_project_handle(&project_path).is_some() {
+        return Err(owner_already_open_error(&project_path));
+    }
     let export_handler: Arc<dyn ExportRequestHandler> = preview_runtime.clone();
     let transcription_service = TranscriptionService::new().map(Arc::new);
     let transcription_handler: Option<Arc<dyn TranscriptionRequestHandler>> =
@@ -501,7 +536,9 @@ pub(crate) fn start_host(
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         web_surface: std::sync::Mutex::new(super::web_surface::WebSurfaceSlot::stopped()),
     };
-    register_open_project(&handle);
+    if !register_open_project(&handle) {
+        return Err(owner_already_open_error(&handle.project_path));
+    }
     Ok(handle)
 }
 

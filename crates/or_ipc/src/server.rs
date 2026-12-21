@@ -3,8 +3,8 @@ use crate::protocol::{
     ApplicationSuccess, CheckpointResponse, DescribeResponse, EndpointDescriptor,
     IpcCommandDescriptor, IpcErrorCode, IpcProtocolError, IpcQueryDescriptor, IpcRequest,
     IpcResponse, IpcResponseResult, IpcSuccess, IpcTransport, MAX_DESCRIPTOR_BYTES,
-    OR_LOCAL_IPC_PROTOCOL_VERSION, SalvageResponse, SaveResponse, is_uuid_v4, read_frame,
-    write_frame,
+    OR_LOCAL_IPC_PROTOCOL_VERSION, ResolvedSaveResponse, SalvageResponse, SaveResponse, is_uuid_v4,
+    read_frame, write_frame,
 };
 use or_core::{
     ApplicationRequest, ApplicationResponse, MotionMaterializeResponse, ProjectFileSession,
@@ -815,6 +815,39 @@ fn dispatch(session: &mut ProjectFileSession, request: IpcRequest) -> (IpcRespon
                         };
                         (IpcResponseResult::Error(code), false)
                     }
+                }
+            }
+        }
+        IpcRequest::ResolveSave { take_live } => {
+            let outcome = if take_live {
+                session.resolve_save_take_live()
+            } else {
+                session.resolve_save_take_disk()
+            };
+            match outcome {
+                Ok(resolved) => (
+                    IpcResponseResult::Success(Box::new(IpcSuccess::ResolveSave(
+                        ResolvedSaveResponse {
+                            project_revision: session.session().project_revision(),
+                            live_revision: resolved.live_revision,
+                            disk_revision: resolved.disk_revision,
+                            live_copy: resolved.live_copy.to_string_lossy().into_owned(),
+                            disk_copy: resolved
+                                .disk_copy
+                                .map(|path| path.to_string_lossy().into_owned()),
+                            dirty: session.is_dirty(),
+                        },
+                    ))),
+                    false,
+                ),
+                Err(error) => {
+                    let detail = error.to_string();
+                    let code = if detail.contains("already exists") || detail.contains("Exists") {
+                        IpcErrorCode::DestinationExists
+                    } else {
+                        map_file_error(error.code())
+                    };
+                    (IpcResponseResult::Error(code), false)
                 }
             }
         }

@@ -167,7 +167,7 @@ pub use project_document::{
 };
 pub use project_file_session::{
     ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
-    ProjectFileSessionError, ProjectFileSessionErrorCode,
+    ProjectFileSessionError, ProjectFileSessionErrorCode, ResolvedSave,
 };
 pub use project_recovery::{
     CURRENT_RECOVERY_SCHEMA_VERSION, MAX_RECOVERY_FILE_BYTES, ProjectRecoveryError,

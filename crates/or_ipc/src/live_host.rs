@@ -286,6 +286,21 @@ impl LiveProjectHost {
         Ok(revision)
     }
 
+    /// Explicitly resolves a `PROJECT_FILE_CHANGED` conflict (never automatic).
+    pub fn resolve_save(
+        &self,
+        take_live: bool,
+    ) -> Result<or_core::ResolvedSave, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        let resolved = if take_live {
+            state.session.resolve_save_take_live()?
+        } else {
+            state.session.resolve_save_take_disk()?
+        };
+        state.publish(ProjectHostEventKind::ProjectSaved);
+        Ok(resolved)
+    }
+
     /// Periodically checkpoints dirty state to the recovery sidecar.
     pub fn autosave_checkpoint(&self) -> Result<bool, LiveProjectHostError> {
         self.lock_open()?
@@ -628,6 +643,21 @@ impl SharedProjectHost {
         let revision = state.session.session().project_revision();
         state.publish(ProjectHostEventKind::ProjectSaved);
         Ok(revision)
+    }
+
+    /// Explicitly resolves a `PROJECT_FILE_CHANGED` conflict (never automatic).
+    pub fn resolve_save(
+        &self,
+        take_live: bool,
+    ) -> Result<or_core::ResolvedSave, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        let resolved = if take_live {
+            state.session.resolve_save_take_live()?
+        } else {
+            state.session.resolve_save_take_disk()?
+        };
+        state.publish(ProjectHostEventKind::ProjectSaved);
+        Ok(resolved)
     }
 
     /// Writes a recovery checkpoint when the document is dirty.

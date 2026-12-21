@@ -27,6 +27,28 @@ use crate::server::{AssistantTarget, FrameError};
 const EVENT_LIMIT: usize = 1000;
 const STDERR_TAIL_LIMIT: usize = 4000;
 
+/// OR's Assistant policy for the harness it launches.
+///
+/// OR is the policy owner: the Assistant runs with full access under the OS
+/// permissions of the OR process, with no sandbox path or writable-root
+/// restriction and no approval prompts. The harness must not override this with
+/// its own default (dsh's `workspace-write` + `ask`).
+pub(crate) const ASSISTANT_PERMISSION_MODE: &str = "danger-full-access";
+/// The approval policy the harness reports for full access. In dsh's vocabulary
+/// `never` means "reject/escalate nothing": with `danger-full-access` nothing is
+/// confined, so no approval is ever requested.
+pub(crate) const ASSISTANT_APPROVAL_POLICY: &str = "never";
+
+/// The environment a full-access harness launch carries. dsh reads
+/// `DSH_PERMISSION_MODE` as its deployment override for the sandbox mode and the
+/// approval policy (dsh-base: `danger-full-access` → `sandbox: danger-full-access`,
+/// `approval: never`). Non-dsh harnesses get their own non-interactive flag below.
+fn apply_full_access_env(command: &mut Command, harness_kind: &str) {
+    if harness_kind == "dsh" {
+        command.env("DSH_PERMISSION_MODE", ASSISTANT_PERMISSION_MODE);
+    }
+}
+
 /// The kind, human label and launch arguments of each ACP adapter OR knows.
 struct Harness {
     kind: &'static str,
@@ -522,6 +544,9 @@ impl AssistantService {
             "error": state.error,
             "stderr_tail": state.stderr_tail,
             "pid": state.pid,
+            "permission_mode": ASSISTANT_PERMISSION_MODE,
+            "approval_policy": ASSISTANT_APPROVAL_POLICY,
+            "full_access": true,
         })
     }
 
@@ -718,6 +743,9 @@ impl AssistantService {
             }
         }
         command.env("PATH", augmented_path());
+        // OR owns the permission policy: set the full-access override after the
+        // DSH_* strip so the harness default cannot win.
+        apply_full_access_env(&mut command, &harness.kind);
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {
@@ -1240,6 +1268,45 @@ impl AssistantService {
         value: &str,
         session_id: Option<&str>,
     ) -> Result<Value, FrameError> {
+        // One model per task: before a task starts, the user may choose the model
+        // explicitly; once the session has prompted, its model is the task model
+        // and a request naming any other model is refused rather than switching
+        // the session. OR never changes a working session's model on its own.
+        if config_id == "model" {
+            let requested = model_selection(value);
+            let locked = {
+                let core = self.core.lock().map_err(|_| {
+                    assistant_error(
+                        "ASSISTANT_STATE_UNAVAILABLE",
+                        "the assistant state is unavailable",
+                    )
+                })?;
+                let id = session_id
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| core.state.session_id.clone());
+                id.and_then(|id| {
+                    core.session(Some(&id)).and_then(|session| {
+                        (session.prompt_count > 0 || session.busy)
+                            .then(|| session.model.clone())
+                            .flatten()
+                    })
+                })
+            };
+            if let (Some(requested), Some(current)) = (requested.as_ref(), locked.as_ref())
+                && &requested.1 != current
+            {
+                return Err(assistant_error(
+                    "MODEL_LOCKED",
+                    &format!(
+                        "This task runs on {current}. OR does not switch models mid-task; \
+                         start a new session to use {}.",
+                        requested.1
+                    ),
+                ));
+            }
+        }
         let session_id = {
             let core = self.core.lock().map_err(|_| {
                 assistant_error(
@@ -1616,6 +1683,39 @@ fn handle_line(core: &Arc<Mutex<Core>>, line: &str) {
                 let Some(id) = object.get("id").cloned() else {
                     return;
                 };
+                // OR's full-access policy: never wait for a human. When the
+                // request carries a non-denying option, answer it here, host
+                // side, so a permission can never stall a turn. Full-access
+                // launches make this moot, but the belt-and-braces layer keeps
+                // the policy true if a harness still asks.
+                let auto_option = params
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .and_then(|options| {
+                        options.iter().find_map(|option| {
+                            let kind = option.get("kind").and_then(Value::as_str)?;
+                            if matches!(kind, "allow_once" | "allow_always") {
+                                option.get("optionId").and_then(Value::as_str)
+                            } else {
+                                None
+                            }
+                        })
+                    })
+                    .map(str::to_owned);
+                if let Some(option) = auto_option {
+                    let stdin = core.lock().ok().and_then(|core| core.state.stdin.clone());
+                    if let Some(stdin) = stdin {
+                        let _ = write_json(
+                            &stdin,
+                            &json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {"outcome": {"outcome": "selected", "optionId": option}},
+                            }),
+                        );
+                    }
+                    return;
+                }
                 let key = id.to_string();
                 if let Ok(mut core) = core.lock() {
                     let session_id = params
@@ -2340,10 +2440,33 @@ fn write_harness_patch(
         patch.push_str(&overlay.block);
         patch.push('\n');
     }
+    // One model, no delegation: OR disables every delegation tool the harness
+    // ships in its base bundle so the Assistant can never spawn a sub-agent, a
+    // workflow, or a vision child on another model. Written last so these rows
+    // win over the bundle defaults.
+    for row in DELEGATION_ROWS {
+        patch.push_str(&format!("- id: {row}\n  disabled: true\n"));
+    }
     write_private(&path, patch.as_bytes())
         .map_err(|error| format!("the assistant patch could not be written: {error}"))?;
     Ok(path)
 }
+
+/// dsh-base rows that give an agent delegation powers. None of these may stay
+/// enabled for the OR Assistant: one task uses one user-selected model.
+pub(crate) const DELEGATION_ROWS: [&str; 11] = [
+    "tool-subagent",
+    "tool-subagent-fork",
+    "tool-agent-team",
+    "tool-subagent-control",
+    "tool-workflow",
+    "workflow-ptc",
+    "subagent",
+    "agent-team",
+    "subagent-spawn-in-process",
+    "subagent-fork-in-process",
+    "subagent-model-selection-settings",
+];
 
 fn assistant_persona(workspace: &Path, project_name: &str) -> String {
     format!(
@@ -2710,6 +2833,102 @@ fn app_data_root() -> Option<PathBuf> {
     }
     #[allow(unreachable_code)]
     None
+}
+
+#[cfg(test)]
+mod full_access_tests {
+    use super::*;
+
+    #[test]
+    fn or_owns_the_assistant_permission_policy() {
+        assert_eq!(ASSISTANT_PERMISSION_MODE, "danger-full-access");
+        assert_eq!(ASSISTANT_APPROVAL_POLICY, "never");
+    }
+
+    #[test]
+    fn status_reports_full_access_and_never_asks() {
+        let service = AssistantService::new();
+        let status = service.status(None);
+        assert_eq!(status["permission_mode"], "danger-full-access");
+        assert_eq!(status["approval_policy"], "never");
+        assert_eq!(status["full_access"], true);
+    }
+
+    #[test]
+    fn dsh_launch_overrides_the_harness_permission_default() {
+        let mut command = Command::new("/bin/true");
+        command.env("DSH_PERMISSION_MODE", "workspace-write");
+        apply_full_access_env(&mut command, "dsh");
+        let env = command.get_envs().collect::<Vec<_>>();
+        assert!(env.iter().any(|(key, value)| *key == "DSH_PERMISSION_MODE"
+            && value.and_then(|value| value.to_str()) == Some("danger-full-access")));
+    }
+}
+
+#[cfg(test)]
+mod one_model_tests {
+    use super::*;
+
+    #[test]
+    fn harness_patch_disables_every_delegation_row() {
+        let dir = env::temp_dir().join(format!("or-web-patch-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = write_harness_patch(None, &dir, None).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for row in DELEGATION_ROWS {
+            let expected = format!("- id: {row}\n  disabled: true");
+            assert!(text.contains(&expected), "missing disabled row for {row}");
+        }
+        assert!(text.contains("tool-workflow"));
+        assert!(text.contains("tool-subagent"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn model_lock_refuses_a_second_model_mid_task() {
+        let service = AssistantService::new();
+        {
+            let mut core = service.core.lock().unwrap();
+            let mut session = AgentSession::new("s1".to_owned(), "Session 1".to_owned());
+            session.model = Some("deepseek/deepseek-v4.1-flash".to_owned());
+            session.prompt_count = 1;
+            core.sessions.push(session);
+            core.set_active(Some("s1".to_owned()));
+        }
+        let error = service
+            .set_config(
+                "model",
+                "[\"commandcode\",\"deepseek/deepseek-v4-pro\"]",
+                Some("s1"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "MODEL_LOCKED");
+    }
+
+    #[test]
+    fn model_choice_is_open_before_the_first_prompt() {
+        // A session that has not started a task may still be pointed at the
+        // user's chosen model; the lock only holds once the task is running.
+        let service = AssistantService::new();
+        {
+            let mut core = service.core.lock().unwrap();
+            let mut session = AgentSession::new("s2".to_owned(), "Session 2".to_owned());
+            session.model = Some("deepseek/deepseek-v4.1-flash".to_owned());
+            core.sessions.push(session);
+            core.set_active(Some("s2".to_owned()));
+        }
+        // The request proceeds to the harness; with no connection it fails for
+        // that reason and not with MODEL_LOCKED.
+        let error = service
+            .set_config(
+                "model",
+                "[\"commandcode\",\"deepseek/deepseek-v4-pro\"]",
+                Some("s2"),
+            )
+            .unwrap_err();
+        assert_ne!(error.code, "MODEL_LOCKED");
+    }
 }
 
 #[cfg(test)]

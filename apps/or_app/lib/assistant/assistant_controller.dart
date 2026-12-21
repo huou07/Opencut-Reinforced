@@ -588,8 +588,10 @@ class AssistantController extends ChangeNotifier {
     if (kIsWeb) {
       // The host owns the harness and the workspace; a browser cannot read the
       // app support directory. Keeping the panel's model and reasoning choices
-      // in memory for this page is the whole preference surface it needs.
-      _settings = const AssistantSettings();
+      // in memory for this page is the whole preference surface it needs. The
+      // host enforces OR's full-access Assistant policy; autoApprove mirrors it
+      // here so the page never blocks a turn on a permission prompt.
+      _settings = const AssistantSettings(autoApprove: true);
       _notify();
       return;
     }

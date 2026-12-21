@@ -10,6 +10,11 @@ import '../support/atomic_file.dart';
 import '../support/host_platform.dart';
 import '../support/file_name.dart';
 
+/// OR's Assistant permission policy, shared by the desktop launch and the web
+/// host: full access under the OS permissions of the OR process, with no
+/// sandbox path restriction and no approval prompts.
+const String assistantPermissionMode = 'danger-full-access';
+
 /// Which ACP harness the assistant starts. `auto` prefers DSH and falls back
 /// to any other installed ACP-capable command; the others are explicit.
 enum AssistantHarnessKind {

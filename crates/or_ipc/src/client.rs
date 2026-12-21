@@ -146,6 +146,17 @@ impl LocalIpcClient {
         }
     }
 
+    /// Explicitly resolves a `PROJECT_FILE_CHANGED` conflict.
+    pub fn resolve_save(
+        &self,
+        take_live: bool,
+    ) -> Result<crate::protocol::ResolvedSaveResponse, IpcClientError> {
+        match self.request(IpcRequest::ResolveSave { take_live })? {
+            IpcSuccess::ResolveSave(response) => Ok(response),
+            _ => Err(IpcProtocolError::InvalidRequest),
+        }
+    }
+
     pub fn shutdown(&self, discard_unsaved: bool) -> Result<(), IpcClientError> {
         match self.request(IpcRequest::Shutdown { discard_unsaved })? {
             IpcSuccess::Shutdown => Ok(()),

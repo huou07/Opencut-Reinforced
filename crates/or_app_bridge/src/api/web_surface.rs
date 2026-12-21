@@ -2735,6 +2735,15 @@ impl WebProjectHosting for WebProjectWorkspace {
                 )
             })?;
         }
+        // One authoritative owner per path: never create a second host over a
+        // path this process already owns.
+        if super::project::shared_project_handle(&path_buf).is_some() {
+            return Err(frame_error(
+                "PROJECT_ALREADY_OPEN",
+                "Another OR window already owns this project. Close it there first, or use that window."
+                    .to_owned(),
+            ));
+        }
         let session = or_core::ProjectFileSession::create_new(&path_buf, name)
             .map_err(session_frame_error)?;
         // A browser-created project also opens its local IPC endpoint. The
