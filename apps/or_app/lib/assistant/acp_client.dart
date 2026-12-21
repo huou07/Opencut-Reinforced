@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'acp_json.dart';
 import 'assistant_models.dart';
+import 'assistant_settings.dart' show assistantPermissionMode;
 
 /// One Agent Client Protocol (ACP) session over a child process' stdio.
 ///
