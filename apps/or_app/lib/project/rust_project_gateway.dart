@@ -454,6 +454,7 @@ class RustProjectGateway
     ProjectSessionHandle session,
     ProjectRationalTime position, {
     int maxWidth = 1280,
+    bool cache = true,
   }) async => throw UnsupportedError(
     'the desktop draws its preview through a texture; a still as bytes is the '
     'browser\'s path (docs/architecture/remote-web-shares-the-window.md)',

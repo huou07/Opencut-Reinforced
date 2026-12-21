@@ -1745,6 +1745,15 @@ fn the_preview_state_route_answers_the_shape_the_page_reads() {
         decoded, expected,
         "the page's fixture and the route disagree"
     );
+
+    let tick = request(
+        server.address(),
+        "POST /api/preview/tick HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n",
+        b"",
+    );
+    assert_eq!(tick.status, 200, "{}", String::from_utf8_lossy(&tick.body));
+    let ticked: serde_json::Value = serde_json::from_slice(&tick.body).unwrap();
+    assert_eq!(ticked, expected, "tick answers the same state shape");
 }
 
 /// A frame the runtime draws, in the shape the page's own bytes decoder expects.

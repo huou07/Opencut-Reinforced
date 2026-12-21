@@ -191,6 +191,9 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   /// ask the host for the same picture twice.
   Uint8List? _still;
   String? _stillFor;
+  bool _stillLoading = false;
+  int _stillRun = 0;
+  double? _viewerWidth;
 
   /// The one pending retry of a still the host was not ready to draw.
   ///
@@ -324,6 +327,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
 
   @override
   void dispose() {
+    _stillRun++;
     _stillRetry?.cancel();
     _previewAudio.dispose();
     _previewNotifier.dispose();
@@ -340,12 +344,17 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     final epoch = ++_epoch;
     _timer?.cancel();
     _timer = null;
+    _stillRetry?.cancel();
+    _stillRun++;
+    _stillLoading = false;
     _tickInFlight = false;
     if (!mounted) return;
     setState(() {
       _preview = null;
       _scrubPosition = null;
       _textureId = null;
+      _still = null;
+      _stillFor = null;
       _error = null;
       _canvas = null;
       _canvasNotifier.value = null;
@@ -409,6 +418,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     if (!_isCurrent(epoch)) return;
     if (acceptRewind ? _isStaleGeneration(state) : _isOlder(state)) return;
     final previous = _preview;
+    if (previous != null && _samePreviewState(previous, state)) return;
     setState(() {
       _preview = state;
       _scrubPosition = null;
@@ -442,53 +452,109 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   /// in. Reporting a second sentence here would put an error over a project whose
   /// picture is merely unavailable.
   Future<void> _refreshStill(int epoch) async {
-    final gateway = widget.gateway;
-    final session = widget.session;
-    final preview = _preview;
-    if (gateway == null || session == null || preview == null) return;
-    if (_textureId != null) return;
-    final key =
-        '${preview.position.numerator}/${preview.position.denominator}'
-        '@${preview.frameSequence}';
-    if (key == _stillFor) return;
-    final maxWidth = preview.width > 0 ? preview.width : 1280;
+    if (!_isCurrent(epoch) || _textureId != null || _stillLoading) return;
+    final run = ++_stillRun;
+    _stillLoading = true;
+    var failed = false;
     try {
-      final bytes = await gateway.previewFramePng(
-        session,
-        preview.position,
-        maxWidth: maxWidth,
-      );
-      if (!_isCurrent(epoch)) return;
-      setState(() {
-        _still = bytes;
-        _stillFor = key;
-      });
-    } catch (_) {
-      // A host can answer "not ready" for the first frame of a freshly opened
-      // project, because the runtime publishes its first picture a moment after it
-      // starts. One retry covers that window; a second failure stays silent, since
-      // the placeholder below already names the state the viewer is in and a message
-      // over a picture that is merely late would be loud about nothing.
-      if (_stillFor == key) return;
-      _stillRetry?.cancel();
-      _stillRetry = Timer(const Duration(milliseconds: 250), () async {
-        if (!_isCurrent(epoch) || _stillFor == key) return;
+      while (_isCurrent(epoch) && run == _stillRun && _textureId == null) {
+        final gateway = widget.gateway;
+        final session = widget.session;
+        final preview = _preview;
+        if (gateway == null || session == null || preview == null) break;
+        final key =
+            '${preview.position.numerator}/${preview.position.denominator}'
+            '@${preview.frameSequence}';
+        if (key == _stillFor) break;
+        final Uint8List bytes;
         try {
-          final bytes = await gateway.previewFramePng(
+          bytes = await gateway.previewFramePng(
             session,
             preview.position,
-            maxWidth: maxWidth,
+            maxWidth: _stillMaxWidth(preview),
+            cache: !preview.playing,
           );
-          if (!_isCurrent(epoch)) return;
-          setState(() {
-            _still = bytes;
-            _stillFor = key;
-          });
         } catch (_) {
-          // Still nothing: see above.
+          failed = true;
+          if (_isCurrent(epoch) && _textureId == null && _stillFor != key) {
+            _scheduleStillRetry(epoch);
+          }
+          break;
         }
-      });
+        if (!_isCurrent(epoch) || run != _stillRun || _textureId != null) {
+          return;
+        }
+        _stillRetry?.cancel();
+        setState(() {
+          _still = bytes;
+          _stillFor = key;
+        });
+        final latest = _preview;
+        if (latest == null) break;
+        final latestKey =
+            '${latest.position.numerator}/${latest.position.denominator}'
+            '@${latest.frameSequence}';
+        if (latestKey == key) break;
+      }
+    } finally {
+      if (run == _stillRun) {
+        _stillLoading = false;
+        if (!failed && _isCurrent(epoch) && _textureId == null) {
+          final latest = _preview;
+          if (latest != null) {
+            final latestKey =
+                '${latest.position.numerator}/${latest.position.denominator}'
+                '@${latest.frameSequence}';
+            if (latestKey != _stillFor) unawaited(_refreshStill(epoch));
+          }
+        }
+      }
     }
+  }
+
+  void _scheduleStillRetry(int epoch) {
+    _stillRetry?.cancel();
+    _stillRetry = Timer(const Duration(milliseconds: 250), () {
+      if (!_isCurrent(epoch) || _textureId != null) return;
+      unawaited(_refreshStill(epoch));
+    });
+  }
+
+  int _stillMaxWidth(ProjectPreviewState preview) {
+    final sourceWidth = preview.width > 0 ? preview.width : 1280;
+    final viewport = _viewerWidth;
+    if (viewport == null || viewport <= 0) {
+      return sourceWidth.clamp(320, 1280);
+    }
+    final ratio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
+    final physical = (viewport * ratio).ceil();
+    return physical.clamp(320, math.min(sourceWidth, 1280));
+  }
+
+  bool _samePreviewState(ProjectPreviewState a, ProjectPreviewState b) =>
+      a.generation == b.generation &&
+      a.frameSequence == b.frameSequence &&
+      a.playing == b.playing &&
+      a.position.compareTo(b.position) == 0 &&
+      a.width == b.width &&
+      a.height == b.height &&
+      a.carriesSound == b.carriesSound &&
+      a.errorCode == b.errorCode &&
+      a.errorMessage == b.errorMessage &&
+      _sameTime(a.contentEnd, b.contentEnd) &&
+      a.sequenceFrameRate?.numerator == b.sequenceFrameRate?.numerator &&
+      a.sequenceFrameRate?.denominator == b.sequenceFrameRate?.denominator &&
+      identical(a.scopes, b.scopes) &&
+      identical(a.trackLevels, b.trackLevels) &&
+      identical(a.busLevels, b.busLevels) &&
+      identical(a.masterLevels, b.masterLevels) &&
+      a.loudness == b.loudness &&
+      identical(a.spectrumDb, b.spectrumDb) &&
+      identical(a.spectrumEdgesHz, b.spectrumEdgesHz);
+
+  bool _sameTime(ProjectRationalTime? a, ProjectRationalTime? b) {
+    if (a == null || b == null) return a == b;
+    return a.compareTo(b) == 0;
   }
 
   bool _isOlder(ProjectPreviewState incoming) {
@@ -1106,6 +1172,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
             fittedHeight = math.min(availableHeight, limitHeight);
             fittedWidth = fittedHeight * aspectRatio;
           }
+          _viewerWidth = fittedWidth;
           final zoomScale = viewerZoomScale(
             _zoom,
             width.toDouble(),

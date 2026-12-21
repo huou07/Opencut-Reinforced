@@ -865,6 +865,18 @@ pub trait PreviewFrameHandler: Send + Sync {
         None
     }
 
+    /// Advances playback and renders the next due preview frame.
+    ///
+    /// The page reads [`Self::state`] to follow the host clock and posts here while
+    /// playing, so a slow render does not block the state read. Defaulted to the
+    /// current state for harnesses that only answer frames.
+    fn tick(&self) -> Result<PreviewStateSnapshot, FrameError> {
+        self.state().ok_or_else(|| FrameError {
+            code: "WEB_PREVIEW_NOT_READY".to_owned(),
+            message: "the runtime has not published a frame yet".to_owned(),
+        })
+    }
+
     /// Drives the transport, and answers where it now stands.
     ///
     /// Defaulted like [`Self::state`]: a harness that only answers frames has nothing to
@@ -1842,6 +1854,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/query" => Route::Respond(application(request, context)),
             "/api/command" => Route::Respond(application(request, context)),
             "/api/preview/transport" => Route::Respond(preview_transport(request, context)),
+            "/api/preview/tick" => Route::Respond(preview_tick(context)),
             "/api/preview/meters" => Route::Respond(preview_meters(context)),
             "/api/projects/create" => Route::Respond(create_project(request, context)),
             "/api/projects/save-as" => Route::Respond(save_project_as(request, context)),
@@ -4585,6 +4598,28 @@ fn preview_state(context: &Context) -> Response {
         );
     };
     Response::json(200, state_json(state).to_string().into_bytes())
+}
+
+/// Advances the shared preview runtime and answers where it now stands.
+///
+/// The page posts here while playing so the render runs on its own connection instead
+/// of blocking `/api/preview/state` or the frame fetch. The state route stays a read.
+fn preview_tick(context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(frames) = surface.frames.as_ref() else {
+        return Response::error(
+            503,
+            "WEB_PREVIEW_ABSENT",
+            "this host has no preview runtime to drive",
+        );
+    };
+    match frames.tick() {
+        Ok(state) => Response::json(200, state_json(state).to_string().into_bytes()),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
 }
 
 /// The transport's numbers as the page reads them.

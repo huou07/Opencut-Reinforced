@@ -1969,7 +1969,7 @@ mod desktop {
         video_sessions: Mutex<VecDeque<VideoSessionEntry>>,
     }
 
-    const VIDEO_SESSION_CACHE_CAPACITY: usize = 2;
+    const VIDEO_SESSION_CACHE_CAPACITY: usize = 4;
 
     #[derive(Eq, PartialEq)]
     struct VideoSessionKey {

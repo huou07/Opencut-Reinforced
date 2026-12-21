@@ -1,9 +1,9 @@
 // How often a browser reads the host's transport, measured rather than hoped.
 //
-// `editor_viewer_panel.dart:441` ticks `previewTick` on a 16 ms timer. Over the surface
-// each tick would be an HTTP request, so the gateway holds two floors: one read in flight
-// at a time, and at most one read per 32 ms. The clock is injected here so the rate can
-// be counted instead of timed.
+// `editor_viewer_panel.dart` ticks `previewTick` on a 16 ms timer. Over the surface
+// `/api/preview/state` is a cheap read now that rendering moved to `/api/preview/tick`,
+// so the gateway holds one read in flight at a time and a 12 ms floor. The clock is
+// injected here so the rate can be counted instead of timed.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -16,6 +16,7 @@ class _Host implements RemoteProjectTransport {
 
   final Map<String, Object?> state;
   int stateReads = 0;
+  int tickPosts = 0;
 
   @override
   Future<Map<String, Object?>> get(String path) async {
@@ -36,7 +37,10 @@ class _Host implements RemoteProjectTransport {
   Future<Map<String, Object?>> post(
     String path,
     Map<String, Object?> body,
-  ) async => const {};
+  ) async {
+    if (path == '/api/preview/tick') tickPosts += 1;
+    return const {};
+  }
 
   @override
   Stream<Map<String, Object?>> events() => const Stream.empty();
@@ -64,13 +68,13 @@ void main() {
 
     expect(
       host.stateReads,
-      lessThanOrEqualTo(31),
-      reason: '33 ms is the floor',
+      lessThanOrEqualTo(60),
+      reason: 'one read per 16 ms tick is the ceiling',
     );
     expect(
       host.stateReads,
-      greaterThanOrEqualTo(28),
-      reason: 'and it is a floor, not a stop',
+      greaterThanOrEqualTo(56),
+      reason: 'the 12 ms floor does not skip a 16 ms tick',
     );
   });
 
@@ -90,6 +94,57 @@ void main() {
     expect(states, hasLength(6));
     expect(states.first.position.numerator, BigInt.from(3));
   });
+
+  test('a playing state drives one host tick without waiting for it', () async {
+    final host = _TickHost(_state());
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    host.stateReads = 0;
+
+    await gateway.previewTick(session);
+    expect(host.tickPosts, 1);
+    await gateway.previewTick(session);
+    expect(host.tickPosts, 1, reason: 'the render is still in flight');
+
+    host.release();
+    await Future<void>.delayed(Duration.zero);
+    await gateway.previewTick(session);
+    expect(host.tickPosts, 2, reason: 'a finished tick may start the next');
+  });
+
+  test('a paused state does not drive the host tick', () async {
+    final state = Map<String, Object?>.of(_state())..['playing'] = false;
+    final host = _Host(state);
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    host.stateReads = 0;
+    host.tickPosts = 0;
+
+    await gateway.previewTick(session);
+    expect(host.stateReads, 1);
+    expect(host.tickPosts, 0);
+  });
+}
+
+class _TickHost extends _Host {
+  _TickHost(super.state);
+
+  final _gate = Completer<void>();
+
+  void release() => _gate.complete();
+
+  @override
+  Future<Map<String, Object?>> post(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    if (path == '/api/preview/tick') {
+      tickPosts += 1;
+      await _gate.future;
+      return const {};
+    }
+    return super.post(path, body);
+  }
 }
 
 class _SlowHost extends _Host {

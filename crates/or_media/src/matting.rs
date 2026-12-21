@@ -58,11 +58,14 @@ fn load_session(path: &Path) -> Result<Arc<Mutex<Session>>, MatteError> {
             path.display()
         )));
     }
+    let intra_threads = std::thread::available_parallelism()
+        .map(|count| count.get().clamp(2, 8))
+        .unwrap_or(2);
     let session = Session::builder()
         .map_err(|error| MatteError::Inference(error.to_string()))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .unwrap_or_else(|error| error.recover())
-        .with_intra_threads(2)
+        .with_intra_threads(intra_threads)
         .map_err(|error| MatteError::Inference(error.to_string()))?
         .commit_from_file(path)
         .map_err(|error| MatteError::Inference(error.to_string()))?;

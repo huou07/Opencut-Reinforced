@@ -419,12 +419,20 @@ over `POST /api/query`, `POST /api/command`, `POST /api/save`, `POST /api/checkp
 open instead of opening a second copy of the file.
 
 One route pair changed shape because a browser has no render texture. A window
-receives frames as a texture; a page polls `/api/preview/state` and asks
-`/api/preview/frame` for a PNG. That made the state route the clock that drives
-playback (`HostFrameRelay::state` ticks the runtime) and made the frame route stop
-seeking while the transport runs — before that, every still request sought the
-runtime, and a seek stops it, so play went `playing: true` and froze. The
-measurements are in [evidence](../evidence/2026-12-13/the-browser-serves-the-window.md).
+receives frames as a texture; a page reads `GET /api/preview/state` (a pure read for
+the transport bar), posts `POST /api/preview/tick` while playing so the shared
+runtime renders on its own request without blocking the state read, and asks
+`GET /api/preview/frame` for a PNG. The frame route stops seeking while the transport
+runs — before that, every still request sought the runtime, and a seek stops it, so
+play went `playing: true` and froze. The page keeps at most one still request in
+flight (latest frame wins), asks for the viewer's display width (clamped 320–1280,
+640 in low-data mode) instead of full canvas width, skips IndexedDB frame caching
+during playback, ignores repeated state objects so the timeline/viewer do not rebuild
+at 60 fps, and isolates the playhead as a small repainted/transformed overlay rather
+than rebuilding tracks and clips. Measured on Showcase A at 20 s on 2026-12-20:
+~25–28 fps with ~17 ms host ticks, ~80 KB PNG frames and a 60 fps UI (heavy neural
+matting segments remain host-inference bound). The original measurements are in
+[evidence](../evidence/2026-12-13/the-browser-serves-the-window.md).
 
 Export runs on the host through the application contract's `Export` request, and a
 page asks `/api/export/download` for a destination it started. The route answers only

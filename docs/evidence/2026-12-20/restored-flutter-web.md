@@ -230,6 +230,39 @@ Evidence: [first visit](restored-flutter-web/first-visit.json),
   project import), range download + SHA-256, low-data/IndexedDB, PWA offline/
   reconnect, workspace sync with the real desktop window, desktop unchanged capture.
 
+## Preview smoothness follow-up (same day)
+
+After the restoration receipt, playback was still choppy on the served page. The
+follow-up fixed the causes end to end:
+
+- `PreviewRuntime.tick` moved off `GET /api/preview/state` onto a separate
+  `POST /api/preview/tick`; the state route is now a ~1.6 ms read (`HostFrameRelay::state`
+  no longer renders), while the page drives one background tick and coalesces one
+  still request at a time (latest wins).
+- Stills are requested at the viewer's laid-out width (clamped 320–1280, 640 in
+  low-data mode) instead of 1920 px: PNG payloads dropped from ~267 KB to ~33–80 KB;
+  the IndexedDB frame cache is skipped during playback and keyed without the transient
+  frame sequence when paused.
+- Repeated cached state objects no longer call `setState`/notify every 16 ms; state
+  reads use a 12 ms floor so cheap polls are not skipped.
+- Timeline playhead updates are isolated: one transformed `RepaintBoundary` overlay
+  across lanes, static lane clip/grid layers behind `RepaintBoundary`, a static ruler
+  painter and small transformed ruler/handle layers; clips/tracks/markers no longer
+  rebuild or repaint each frame.
+- `or_media` matting uses up to 8 ONNX intra threads (u2netp inference measured
+  207 ms → ~103 ms); `u2netp` segments at 95 s remain ~0.7 s/frame (3 neural
+  inferences + full-res matting), so AI-matting playback is still host-inference bound.
+
+Measured with Chromium WebGL (SwiftShader) at fixed 20 s: ~25–28 fps render
+sequence advance (target 30 fps), tick average ~17 ms, state ~1.6 ms, rAF 60 fps,
+0–2 long tasks/5 s; default headless CanvasKit CPU fallback also improved from ~13
+to ~23 fps because the full-surface `createImageBitmap` fallback is no longer
+triggered every frame. Preview/audio interaction re-verified after the change:
+play/pause/seek/frame step and 206 WAV audio playback still pass. Tests updated:
+Flutter 1,584 passed / 6 skipped; browser lanes 10 passed; `or_web` 65 passed;
+`or_app_bridge --test web_surface` 9 passed; `or_media` matting 4 passed; fmt, clippy
+and repository hygiene passed.
+
 ## Limits / not verified
 
 - No physical Android phone was available; phone-sized browser tests were Chromium

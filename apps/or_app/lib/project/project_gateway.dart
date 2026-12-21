@@ -4451,6 +4451,7 @@ abstract interface class ProjectGateway {
     ProjectSessionHandle session,
     ProjectRationalTime position, {
     int maxWidth = 1280,
+    bool cache = true,
   });
   Future<ProjectActionResult> setTimelineSequenceFrameRate(
     ProjectSessionHandle session,

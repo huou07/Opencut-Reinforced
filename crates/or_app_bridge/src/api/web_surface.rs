@@ -1707,31 +1707,19 @@ impl PreviewFrameHandler for HostFrameRelay {
 
     fn state(&self) -> Option<or_web::PreviewStateSnapshot> {
         let borrowed = self.session.borrowed_host();
-        // A page polls this route instead of holding the window's render texture, so
-        // the poll is also the clock that drives playback. Without it, `play` moved the
-        // transport's flag and nothing rendered: measured 2026-12-13, the playhead sat
-        // on the seek position while the page kept asking where it was. The tick is a
-        // no-op when the transport is stopped.
-        let _ = self.runtime.tick(&borrowed);
         let snapshot = self.runtime.status(&borrowed).ok()?;
-        let playback = snapshot.playback;
-        Some(or_web::PreviewStateSnapshot {
-            position_numerator: playback.position.numerator(),
-            position_denominator: playback.position.denominator(),
-            playing: playback.playing,
-            width: snapshot.width,
-            height: snapshot.height,
-            generation: playback.generation,
-            frame_sequence: playback.frame_sequence,
-            carries_sound: snapshot.carries_sound,
-            // The page needs the end of the programme and its rate to know whether
-            // there is a picture at the playhead at all; the window reads the same two
-            // numbers from the snapshot.
-            content_end_numerator: playback.content_end.map(or_core::RationalTime::numerator),
-            content_end_denominator: playback.content_end.map(|end| end.denominator()),
-            frame_rate_numerator: playback.frame_rate.map(|rate| i64::from(rate.numerator())),
-            frame_rate_denominator: playback.frame_rate.map(|rate| rate.denominator()),
-        })
+        Some(preview_state_snapshot(snapshot))
+    }
+
+    fn tick(&self) -> Result<or_web::PreviewStateSnapshot, or_web::FrameError> {
+        let borrowed = self.session.borrowed_host();
+        self.runtime
+            .tick(&borrowed)
+            .map(preview_state_snapshot)
+            .map_err(|error| or_web::FrameError {
+                code: error.code,
+                message: error.message,
+            })
     }
 
     /// A window of the programme mix as a 16-bit PCM WAV.
@@ -1897,6 +1885,29 @@ impl PreviewFrameHandler for HostFrameRelay {
     }
 }
 
+fn preview_state_snapshot(
+    snapshot: crate::preview::PreviewSnapshot,
+) -> or_web::PreviewStateSnapshot {
+    let playback = snapshot.playback;
+    or_web::PreviewStateSnapshot {
+        position_numerator: playback.position.numerator(),
+        position_denominator: playback.position.denominator(),
+        playing: playback.playing,
+        width: snapshot.width,
+        height: snapshot.height,
+        generation: playback.generation,
+        frame_sequence: playback.frame_sequence,
+        carries_sound: snapshot.carries_sound,
+        // The page needs the end of the programme and its rate to know whether
+        // there is a picture at the playhead at all; the window reads the same two
+        // numbers from the snapshot.
+        content_end_numerator: playback.content_end.map(or_core::RationalTime::numerator),
+        content_end_denominator: playback.content_end.map(|end| end.denominator()),
+        frame_rate_numerator: playback.frame_rate.map(|rate| i64::from(rate.numerator())),
+        frame_rate_denominator: playback.frame_rate.map(|rate| rate.denominator()),
+    }
+}
+
 struct ScaledFrame {
     width: u32,
     height: u32,
@@ -1910,17 +1921,35 @@ struct ScaledFrame {
 /// encoder that only knows about straight colour.
 fn scale_rgba(pixels: &[u8], width: u32, height: u32, max_width: u32) -> ScaledFrame {
     let target_width = width.min(max_width).max(1);
+    if target_width == width && width > 0 && height > 0 {
+        let mut out = Vec::with_capacity(pixels.len());
+        for chunk in pixels.as_chunks::<4>().0 {
+            let (red, green, blue) = unpremultiply(chunk[2], chunk[1], chunk[0], chunk[3]);
+            out.extend_from_slice(&[red, green, blue, chunk[3]]);
+        }
+        return ScaledFrame {
+            width,
+            height,
+            pixels: out,
+        };
+    }
     let target_height = if target_width == width {
         height
     } else {
         ((u64::from(height) * u64::from(target_width)) / u64::from(width.max(1))).max(1) as u32
     };
+    let source_xs: Vec<usize> = (0..target_width)
+        .map(|x| {
+            (((u64::from(x) * u64::from(width)) / u64::from(target_width.max(1))) as usize) * 4
+        })
+        .collect();
     let mut out = Vec::with_capacity(target_width as usize * target_height as usize * 4);
     for y in 0..target_height {
-        let source_y = (u64::from(y) * u64::from(height)) / u64::from(target_height);
-        for x in 0..target_width {
-            let source_x = (u64::from(x) * u64::from(width)) / u64::from(target_width);
-            let index = ((source_y * u64::from(width) + source_x) * 4) as usize;
+        let row = (((u64::from(y) * u64::from(height)) / u64::from(target_height.max(1))) as usize)
+            * width as usize
+            * 4;
+        for &column in &source_xs {
+            let index = row + column;
             let (blue, green, red, alpha) = (
                 pixels[index],
                 pixels[index + 1],

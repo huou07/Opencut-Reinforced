@@ -18263,6 +18263,7 @@ class _FakeProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     ProjectRationalTime position, {
     int maxWidth = 1280,
+    bool cache = true,
   }) async {
     frameRequests += 1;
     throw UnsupportedError('the desktop draws through a texture');

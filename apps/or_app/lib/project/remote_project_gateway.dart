@@ -965,9 +965,12 @@ class RemoteProjectGateway
     await ensureAttached();
     // `_wire` for the same reason every command uses it: a `ProjectRationalTime` carries a
     // `BigInt`, and `dart:convert` refuses one. A seek is the verb that would have thrown.
-    return _previewStateFrom(
+    final state = _previewStateFrom(
       await transport.post('/api/preview/transport', _wire(body)),
     );
+    _lastPreviewState = state;
+    _lastPreviewAt = now();
+    return state;
   }
 
   @override
@@ -5476,13 +5479,20 @@ class RemoteProjectGateway
   /// second one — two clocks on one project is how a browser and a window come to
   /// disagree about where the edit is.
   ///
-  /// Two floors keep that from becoming a poll: one read in flight at a time, and at
-  /// most one read per [_previewStateInterval]. Measured on Debian 13 before them —
-  /// 16 ms ticks, uncompressed — **122 reads in 2 s** of pumped frames, each an HTTP
-  /// request the host answers on one thread, for a playhead the window's runtime only
-  /// advances when it renders.
+  /// The state route is a read now: rendering happens on `/api/preview/tick`, which is
+  /// started in the background while the transport is playing. One read in flight at a
+  /// time and a short [_previewStateInterval] floor keep ticks from multiplying HTTP
+  /// requests without starving the viewer of new frame sequences.
   @override
   Future<ProjectPreviewState> previewTick(ProjectSessionHandle session) async {
+    final state = await _readPreviewState(session);
+    if (state.playing) _drivePreviewTick();
+    return state;
+  }
+
+  Future<ProjectPreviewState> _readPreviewState(
+    ProjectSessionHandle session,
+  ) async {
     final inFlight = _previewInFlight;
     if (inFlight != null) return inFlight;
     final cached = _lastPreviewState;
@@ -5505,15 +5515,28 @@ class RemoteProjectGateway
     }
   }
 
+  void _drivePreviewTick() {
+    if (_previewTickInFlight != null) return;
+    late final Future<void> tick;
+    tick = transport
+        .post('/api/preview/tick', const <String, Object?>{})
+        .then<void>((_) {}, onError: (Object _) {})
+        .whenComplete(() {
+          if (identical(_previewTickInFlight, tick)) {
+            _previewTickInFlight = null;
+          }
+        });
+    _previewTickInFlight = tick;
+  }
+
   /// The shortest gap between two reads of the host's transport.
   ///
-  /// 32 ms is exactly two ticks of the window's 16 ms clock: a floor of 33 ms measured
-  /// here turned into 48 ms in practice, because a tick that lands one microsecond early
-  /// is served from the cache and the next one is the third tick — 20 reads a second
-  /// rather than 30 (measured in `test/remote_preview_tick_test.dart`).
-  static const Duration _previewStateInterval = Duration(milliseconds: 32);
+  /// Shorter than the viewer's 16 ms tick so a cheap state read is not accidentally
+  /// skipped by timer jitter; the single in-flight read is the real ceiling.
+  static const Duration _previewStateInterval = Duration(milliseconds: 12);
 
   Future<ProjectPreviewState>? _previewInFlight;
+  Future<void>? _previewTickInFlight;
   ProjectPreviewState? _lastPreviewState;
   DateTime? _lastPreviewAt;
 
@@ -5532,6 +5555,7 @@ class RemoteProjectGateway
     ProjectSessionHandle session,
     ProjectRationalTime position, {
     int maxWidth = 1280,
+    bool cache = true,
   }) async {
     await ensureAttached();
     final binary = transport;
@@ -5543,19 +5567,21 @@ class RemoteProjectGateway
     }
     final lowData = webLowDataMode().enabled;
     final width = lowData && maxWidth > 640 ? 640 : maxWidth;
+    final frameCache = webMediaCache();
     final cacheKey =
         'frame:${projectInstanceId.isEmpty ? projectId : projectInstanceId}'
         ':$revision:${position.numerator}/${position.denominator}'
         ':w$width${lowData ? ':low' : ''}';
-    final cache = webMediaCache();
-    final cached = await cache.get(cacheKey);
-    if (cached != null) return cached;
+    if (cache) {
+      final cached = await frameCache.get(cacheKey);
+      if (cached != null) return cached;
+    }
     final bytes = await (binary as RemoteBinaryTransport).getBytes(
       '/api/preview/frame?numerator=${position.numerator}'
       '&denominator=${position.denominator}&max_width=$width'
       '${lowData ? '&low_data=1' : ''}',
     );
-    unawaited(cache.put(cacheKey, bytes));
+    if (cache) unawaited(frameCache.put(cacheKey, bytes));
     return bytes;
   }
 

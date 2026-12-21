@@ -53,6 +53,7 @@ class _Host implements RemoteProjectTransport, RemoteBinaryTransport {
     String path,
     Map<String, Object?> body,
   ) async {
+    if (path == '/api/preview/tick') return const {};
     if (path == '/api/preview/transport') {
       transportActions.add(body['action']! as String);
       // The state the runtime answers after the action, in the shape both preview

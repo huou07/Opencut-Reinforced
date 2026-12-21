@@ -410,17 +410,22 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   /// once that position has caught up (see [_onPreviewStateChanged]).
   ProjectRationalTime? _scrubPosition;
   bool _scrubbing = false;
+  final ValueNotifier<ProjectRationalTime?> _playhead = ValueNotifier(null);
 
   @override
   void initState() {
     super.initState();
+    _playhead.value = widget.previewState.value?.position;
     widget.previewState.addListener(_onPreviewStateChanged);
     _horizontalController.addListener(_reportTimelineView);
   }
 
   void _onPreviewStateChanged() {
     final scrub = _scrubPosition;
-    if (scrub == null || _scrubbing) return;
+    if (scrub == null || _scrubbing) {
+      _syncPlayhead();
+      return;
+    }
     final state = widget.previewState.value;
     final position = state?.position;
     // Playback moving on is a newer intent than the finished scrub, so the
@@ -429,6 +434,19 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         (position != null && compareProjectRational(position, scrub) == 0)) {
       if (mounted) setState(() => _scrubPosition = null);
     }
+    _syncPlayhead();
+  }
+
+  void _syncPlayhead() {
+    final next = _scrubPosition ?? widget.previewState.value?.position;
+    final current = _playhead.value;
+    if (current == null && next == null) return;
+    if (current != null &&
+        next != null &&
+        compareProjectRational(current, next) == 0) {
+      return;
+    }
+    _playhead.value = next;
   }
 
   @override
@@ -437,6 +455,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     if (oldWidget.previewState != widget.previewState) {
       oldWidget.previewState.removeListener(_onPreviewStateChanged);
       widget.previewState.addListener(_onPreviewStateChanged);
+      _syncPlayhead();
     }
     if (oldWidget.onViewChanged != widget.onViewChanged) {
       _reportedZoom = null;
@@ -454,6 +473,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       _cancelGesture();
       _scrubPosition = null;
       _scrubbing = false;
+      _syncPlayhead();
     }
     if (projectIdentityChanged) {
       // Clip ids are project-scoped, so a different project must not inherit
@@ -469,6 +489,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   @override
   void dispose() {
     widget.previewState.removeListener(_onPreviewStateChanged);
+    _playhead.dispose();
     _gestureToken++;
     _timelineFocusNode.dispose();
     _horizontalController.dispose();
@@ -483,10 +504,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       return true;
     }());
 
-    final timeline = ValueListenableBuilder<ProjectPreviewState?>(
-      valueListenable: widget.previewState,
-      builder: (context, preview, _) => _buildTimeline(context, preview),
-    );
+    final timeline = _buildTimeline(context);
     final drop = widget.onMotionAssetDropped;
     if (drop == null) return timeline;
     return DragTarget<MotionAssetDragData>(
@@ -533,7 +551,8 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     );
   }
 
-  Widget _buildTimeline(BuildContext context, ProjectPreviewState? preview) {
+  Widget _buildTimeline(BuildContext context) {
+    final preview = widget.previewState.value;
     return Container(
       key: const ValueKey('editor-timeline-region'),
       width: double.infinity,
@@ -655,6 +674,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       _scrubPosition = target;
       _snapGuide = snapGuide;
     });
+    _syncPlayhead();
     onScrubTo(target);
   }
 
@@ -666,6 +686,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         _snapGuide = null;
       }
     });
+    _syncPlayhead();
   }
 
   Widget _buildProjectTimeline(
@@ -845,9 +866,6 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
             displayDuration,
             canvasWidth,
           );
-          // A scrub owns the playhead until the preview reaches that time; the
-          // committed position is the fallback for every other frame.
-          final playhead = _scrubPosition ?? preview?.position;
           final trackRows = <Widget>[];
           // Where each lane starts, measured from the top of the scrolling
           // canvas. The lane column is a plain stack of fixed heights, so a
@@ -964,7 +982,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                                             markers:
                                                 widget.markerPage?.items ??
                                                 const [],
-                                            playhead: playhead,
+                                            playhead: _playhead,
                                             contentEnd: preview?.contentEnd,
                                             pixelsPerSecond: scale,
                                             tickSeconds: tickSeconds,
@@ -1021,7 +1039,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                                             width: canvasWidth,
                                             pixelsPerSecond: scale,
                                             tickSeconds: tickSeconds,
-                                            playhead: playhead,
+                                            playhead: _playhead,
                                             gesture: _gesture,
                                             snapGuide: _snapGuide,
                                             selectedClipId: _selectedClipId,
@@ -1147,6 +1165,45 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                                             ),
                                         ],
                                       ],
+                                    ),
+                                    Positioned(
+                                      key: const ValueKey(
+                                        'timeline-playhead-overlay',
+                                      ),
+                                      left: 0,
+                                      top: _timelineRulerHeight,
+                                      bottom: 0,
+                                      width: 2,
+                                      child: IgnorePointer(
+                                        child:
+                                            ValueListenableBuilder<
+                                              ProjectRationalTime?
+                                            >(
+                                              valueListenable: _playhead,
+                                              builder: (context, playhead, _) {
+                                                final seconds =
+                                                    playhead?.secondsForDisplay;
+                                                if (seconds == null ||
+                                                    !seconds.isFinite ||
+                                                    seconds < 0 ||
+                                                    seconds * scale >
+                                                        canvasWidth) {
+                                                  return const SizedBox.shrink();
+                                                }
+                                                return Transform.translate(
+                                                  offset: Offset(
+                                                    seconds * scale,
+                                                    0,
+                                                  ),
+                                                  child: const RepaintBoundary(
+                                                    child: ColoredBox(
+                                                      color: OrColors.selection,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                      ),
                                     ),
                                     ..._linkedGroupJoins(
                                       snapshot.items,
@@ -3214,7 +3271,7 @@ class _TimelineMarkerRuler extends StatefulWidget {
   });
 
   final List<ProjectTimelineMarker> markers;
-  final ProjectRationalTime? playhead;
+  final ValueListenable<ProjectRationalTime?> playhead;
 
   /// The last scrubbable time. The ruler stops there, like the viewer slider.
   final ProjectRationalTime? contentEnd;
@@ -3252,7 +3309,6 @@ class _TimelineMarkerRulerState extends State<_TimelineMarkerRuler> {
           painter: TimelineRulerPainter(
             pixelsPerSecond: widget.pixelsPerSecond,
             tickSeconds: widget.tickSeconds,
-            playheadX: widget.playhead == null ? null : _xFor(widget.playhead!),
           ),
         ),
       ),
@@ -3283,22 +3339,6 @@ class _TimelineMarkerRulerState extends State<_TimelineMarkerRuler> {
             ),
           ),
         ),
-      if (widget.playhead != null)
-        Positioned(
-          key: const ValueKey('timeline-playhead-ruler'),
-          left: _xFor(widget.playhead!),
-          top: 0,
-          bottom: 0,
-          width: 2,
-          child: const IgnorePointer(
-            child: ColoredBox(color: OrColors.selection),
-          ),
-        ),
-      if (widget.playhead != null)
-        // The notch stays inside the canvas at either end and keeps its point
-        // on the playhead line, so time zero reads as a full cap instead of a
-        // half clipped one.
-        _playheadHandle(_xFor(widget.playhead!)),
       for (final marker in widget.markers) ..._markerWidgets(marker),
       if (widget.snapGuide?.targetKind == ProjectTimelineSnapTargetKind.marker)
         Positioned(
@@ -3360,7 +3400,70 @@ class _TimelineMarkerRulerState extends State<_TimelineMarkerRuler> {
         color: OrColors.surface,
         border: Border(bottom: BorderSide(color: OrColors.border)),
       ),
-      child: Stack(clipBehavior: Clip.hardEdge, children: markerWidgets),
+      child: Stack(
+        clipBehavior: Clip.hardEdge,
+        children: [
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: Stack(
+                clipBehavior: Clip.hardEdge,
+                children: markerWidgets,
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: 2,
+            child: IgnorePointer(
+              child: ValueListenableBuilder<ProjectRationalTime?>(
+                valueListenable: widget.playhead,
+                builder: (context, playhead, _) {
+                  if (playhead == null) return const SizedBox.shrink();
+                  return Transform.translate(
+                    offset: Offset(_xFor(playhead), 0),
+                    child: const RepaintBoundary(
+                      key: ValueKey('timeline-playhead-ruler'),
+                      child: ColoredBox(color: OrColors.selection),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            top: 1,
+            width: 12,
+            height: 9,
+            child: IgnorePointer(
+              child: ValueListenableBuilder<ProjectRationalTime?>(
+                valueListenable: widget.playhead,
+                builder: (context, playhead, _) {
+                  if (playhead == null) return const SizedBox.shrink();
+                  final x = _xFor(playhead);
+                  final left = (x - 6)
+                      .clamp(0.0, math.max(0.0, widget.width - 12))
+                      .toDouble();
+                  return Transform.translate(
+                    offset: Offset(left, 0),
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        key: const ValueKey('timeline-playhead-handle'),
+                        painter: TimelinePlayheadHandlePainter(
+                          color: OrColors.selection,
+                          apex: (x - left).clamp(0.0, 12.0).toDouble(),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -3474,33 +3577,6 @@ class _TimelineMarkerRulerState extends State<_TimelineMarkerRuler> {
       (time.secondsForDisplay * widget.pixelsPerSecond)
           .clamp(0.0, math.max(0.0, widget.width - 1))
           .toDouble();
-
-  /// The ruler's playhead cap.
-  ///
-  /// The cap is held inside the canvas and its point follows the playhead
-  /// line, so time zero and the far end show a whole cap instead of a clipped
-  /// half.
-  Widget _playheadHandle(double x) {
-    const capWidth = 12.0;
-    final left = (x - capWidth / 2)
-        .clamp(0.0, math.max(0.0, widget.width - capWidth))
-        .toDouble();
-    return Positioned(
-      key: const ValueKey('timeline-playhead-handle'),
-      left: left,
-      top: 1,
-      width: capWidth,
-      height: 9,
-      child: IgnorePointer(
-        child: CustomPaint(
-          painter: TimelinePlayheadHandlePainter(
-            color: OrColors.selection,
-            apex: (x - left).clamp(0.0, capWidth).toDouble(),
-          ),
-        ),
-      ),
-    );
-  }
 
   /// Turns a ruler-local pointer position into a playhead time.
   ///
@@ -4402,7 +4478,7 @@ class _TimelineTrackLane extends StatelessWidget {
   final double width;
   final double pixelsPerSecond;
   final double tickSeconds;
-  final ProjectRationalTime? playhead;
+  final ValueListenable<ProjectRationalTime?> playhead;
   final _TimelinePointerGesture? gesture;
   final _TimelineSnapGuide? snapGuide;
   final String? selectedClipId;
@@ -4443,18 +4519,6 @@ class _TimelineTrackLane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final playheadSeconds = playhead?.secondsForDisplay;
-    final playheadVisible =
-        playheadSeconds != null &&
-        playheadSeconds.isFinite &&
-        playheadSeconds >= 0 &&
-        playheadSeconds * pixelsPerSecond <= width;
-    final playheadX = playheadVisible ? playheadSeconds * pixelsPerSecond : 0.0;
-    // The grab band is held inside the canvas, so the line stays grabbable at
-    // either end of the sequence.
-    final grabLeft = (playheadX - _playheadGrabWidth / 2)
-        .clamp(0.0, math.max(0.0, width - _playheadGrabWidth))
-        .toDouble();
     final canScrub = onScrubTo != null && !bladeMode && !track.state.locked;
     final lane = Container(
       key: laneKey,
@@ -4496,120 +4560,155 @@ class _TimelineTrackLane extends StatelessWidget {
           clipBehavior: Clip.hardEdge,
           children: [
             Positioned.fill(
-              child: CustomPaint(
-                painter: TimelineGridPainter(
-                  pixelsPerSecond: pixelsPerSecond,
-                  tickSeconds: tickSeconds,
+              child: RepaintBoundary(
+                child: Stack(
+                  clipBehavior: Clip.hardEdge,
+                  children: [
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: TimelineGridPainter(
+                          pixelsPerSecond: pixelsPerSecond,
+                          tickSeconds: tickSeconds,
+                        ),
+                      ),
+                    ),
+                    if (snapGuide?.trackId == track.trackId)
+                      Positioned(
+                        key: ValueKey('timeline-snap-guide-${track.trackId}'),
+                        left:
+                            snapGuide!.time.secondsForDisplay * pixelsPerSecond,
+                        top: 0,
+                        bottom: 0,
+                        width: 2,
+                        child: Container(color: OrColors.selection),
+                      ),
+                    if (onMarqueeStart != null)
+                      Positioned.fill(
+                        // A gesture detector, not a raw listener: the band has to win
+                        // the horizontal-drag arena, otherwise the timeline scroller
+                        // takes the pointer and leaves its content un-hit-testable
+                        // (IgnorePointer) for the rest of the gesture.
+                        child: GestureDetector(
+                          key: ValueKey('timeline-marquee-${track.trackId}'),
+                          behavior: HitTestBehavior.translucent,
+                          onHorizontalDragStart: (details) {
+                            if (bladeMode || track.state.locked) return;
+                            final local = details.localPosition;
+                            final seconds = local.dx / pixelsPerSecond;
+                            final overClip = clips.any(
+                              (clip) =>
+                                  seconds >=
+                                      clip.timelineStart.secondsForDisplay &&
+                                  seconds < clip.timelineEnd.secondsForDisplay,
+                            );
+                            if (overClip) return;
+                            onMarqueeStart!(local);
+                          },
+                          onHorizontalDragUpdate: (details) =>
+                              onMarqueeUpdate?.call(details.localPosition),
+                          onHorizontalDragEnd: (_) => onMarqueeEnd?.call(),
+                          onHorizontalDragCancel: () => onMarqueeEnd?.call(),
+                          // A plain click on empty lane space moves the playhead. Clip
+                          // presses still land on the clip above this layer, so
+                          // selecting a clip never moves the playhead.
+                          onTapUp:
+                              onScrubTo == null ||
+                                  bladeMode ||
+                                  track.state.locked
+                              ? null
+                              : (details) {
+                                  onScrubTo!(
+                                    rationalTimeFromSeconds(
+                                      details.localPosition.dx /
+                                          pixelsPerSecond,
+                                    ),
+                                  );
+                                  onScrubEnd?.call();
+                                },
+                          onTapCancel: onScrubTo == null ? null : onScrubEnd,
+                        ),
+                      ),
+                    if (marqueeRect != null)
+                      Positioned.fromRect(
+                        rect: marqueeRect!,
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            key: const ValueKey('timeline-marquee-band'),
+                            decoration: BoxDecoration(
+                              color: OrColors.selection.withValues(alpha: 0.12),
+                              border: Border.all(
+                                color: OrColors.selection,
+                                width: 1,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
-            if (snapGuide?.trackId == track.trackId)
-              Positioned(
-                key: ValueKey('timeline-snap-guide-${track.trackId}'),
-                left: snapGuide!.time.secondsForDisplay * pixelsPerSecond,
-                top: 0,
-                bottom: 0,
-                width: 2,
-                child: Container(color: OrColors.selection),
-              ),
-            if (onMarqueeStart != null)
-              Positioned.fill(
-                // A gesture detector, not a raw listener: the band has to win
-                // the horizontal-drag arena, otherwise the timeline scroller
-                // takes the pointer and leaves its content un-hit-testable
-                // (IgnorePointer) for the rest of the gesture.
-                child: GestureDetector(
-                  key: ValueKey('timeline-marquee-${track.trackId}'),
-                  behavior: HitTestBehavior.translucent,
-                  onHorizontalDragStart: (details) {
-                    if (bladeMode || track.state.locked) return;
-                    final local = details.localPosition;
-                    final seconds = local.dx / pixelsPerSecond;
-                    final overClip = clips.any(
-                      (clip) =>
-                          seconds >= clip.timelineStart.secondsForDisplay &&
-                          seconds < clip.timelineEnd.secondsForDisplay,
-                    );
-                    if (overClip) return;
-                    onMarqueeStart!(local);
-                  },
-                  onHorizontalDragUpdate: (details) =>
-                      onMarqueeUpdate?.call(details.localPosition),
-                  onHorizontalDragEnd: (_) => onMarqueeEnd?.call(),
-                  onHorizontalDragCancel: () => onMarqueeEnd?.call(),
-                  // A plain click on empty lane space moves the playhead. Clip
-                  // presses still land on the clip above this layer, so
-                  // selecting a clip never moves the playhead.
-                  onTapUp: onScrubTo == null || bladeMode || track.state.locked
-                      ? null
-                      : (details) {
-                          onScrubTo!(
-                            rationalTimeFromSeconds(
-                              details.localPosition.dx / pixelsPerSecond,
-                            ),
-                          );
-                          onScrubEnd?.call();
-                        },
-                  onTapCancel: onScrubTo == null ? null : onScrubEnd,
-                ),
-              ),
-            if (marqueeRect != null)
-              Positioned.fromRect(
-                rect: marqueeRect!,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    key: const ValueKey('timeline-marquee-band'),
-                    decoration: BoxDecoration(
-                      color: OrColors.selection.withValues(alpha: 0.12),
-                      border: Border.all(color: OrColors.selection, width: 1),
-                    ),
-                  ),
-                ),
-              ),
             // The playhead line is grabbable in the lane, the CapCut gesture.
             // The band sits under the clips, so a press on a clip — however
             // narrow — still selects, moves or trims it, and the line is
             // grabbable everywhere else on the track.
-            if (canScrub && playheadVisible)
-              Positioned(
-                key: ValueKey('timeline-playhead-grab-${track.trackId}'),
-                left: grabLeft,
-                top: 0,
-                bottom: 0,
-                width: _playheadGrabWidth,
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.resizeLeftRight,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTapDown: (details) =>
-                        _scrubFromGrab(grabLeft, details.localPosition.dx),
-                    onTapUp: (_) => onScrubEnd?.call(),
-                    onTapCancel: onScrubEnd,
-                    onHorizontalDragStart: (details) =>
-                        _scrubFromGrab(grabLeft, details.localPosition.dx),
-                    onHorizontalDragUpdate: (details) =>
-                        _scrubFromGrab(grabLeft, details.localPosition.dx),
-                    onHorizontalDragEnd: (_) => onScrubEnd?.call(),
-                    onHorizontalDragCancel: () => onScrubEnd?.call(),
-                  ),
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: _playheadGrabWidth,
+              child: ValueListenableBuilder<ProjectRationalTime?>(
+                valueListenable: playhead,
+                builder: (context, playhead, _) {
+                  final seconds = playhead?.secondsForDisplay;
+                  final visible =
+                      seconds != null &&
+                      seconds.isFinite &&
+                      seconds >= 0 &&
+                      seconds * pixelsPerSecond <= width;
+                  if (!canScrub || !visible) return const SizedBox.shrink();
+                  final playheadX = seconds * pixelsPerSecond;
+                  final grabLeft = (playheadX - _playheadGrabWidth / 2)
+                      .clamp(0.0, math.max(0.0, width - _playheadGrabWidth))
+                      .toDouble();
+                  return Transform.translate(
+                    offset: Offset(grabLeft, 0),
+                    child: MouseRegion(
+                      key: ValueKey('timeline-playhead-grab-${track.trackId}'),
+                      cursor: SystemMouseCursors.resizeLeftRight,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTapDown: (details) =>
+                            _scrubFromGrab(grabLeft, details.localPosition.dx),
+                        onTapUp: (_) => onScrubEnd?.call(),
+                        onTapCancel: onScrubEnd,
+                        onHorizontalDragStart: (details) =>
+                            _scrubFromGrab(grabLeft, details.localPosition.dx),
+                        onHorizontalDragUpdate: (details) =>
+                            _scrubFromGrab(grabLeft, details.localPosition.dx),
+                        onHorizontalDragEnd: (_) => onScrubEnd?.call(),
+                        onHorizontalDragCancel: () => onScrubEnd?.call(),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            Positioned.fill(
+              child: RepaintBoundary(
+                child: Stack(
+                  clipBehavior: Clip.hardEdge,
+                  children: [
+                    for (final clip in clips)
+                      if (gesture?.clip.clipId != clip.clipId)
+                        _positionedClip(context, clip),
+                    if (gesture != null &&
+                        gesture!.targetTrackId == track.trackId)
+                      _positionedGhost(gesture!),
+                  ],
                 ),
               ),
-            for (final clip in clips)
-              if (gesture?.clip.clipId != clip.clipId)
-                _positionedClip(context, clip),
-            if (gesture != null && gesture!.targetTrackId == track.trackId)
-              _positionedGhost(gesture!),
-            if (playheadVisible)
-              Positioned(
-                key: ValueKey('timeline-playhead-${track.trackId}'),
-                left: playheadX,
-                top: 0,
-                bottom: 0,
-                width: 2,
-                child: const IgnorePointer(
-                  child: ColoredBox(color: OrColors.selection),
-                ),
-              ),
+            ),
           ],
         ),
       ),
