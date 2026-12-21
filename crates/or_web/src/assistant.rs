@@ -745,7 +745,7 @@ impl AssistantService {
         command.env("PATH", augmented_path());
         // OR owns the permission policy: set the full-access override after the
         // DSH_* strip so the harness default cannot win.
-        apply_full_access_env(&mut command, &harness.kind);
+        apply_full_access_env(&mut command, harness.kind);
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {
