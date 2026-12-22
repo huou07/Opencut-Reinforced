@@ -2645,33 +2645,10 @@ fn write_harness_patch(
         patch.push_str(&overlay.block);
         patch.push('\n');
     }
-    // One model, no delegation: OR disables every delegation tool the harness
-    // ships in its base bundle so the Assistant can never spawn a sub-agent, a
-    // workflow, or a vision child on another model. Written last so these rows
-    // win over the bundle defaults.
-    for row in DELEGATION_ROWS {
-        patch.push_str(&format!("- id: {row}\n  disabled: true\n"));
-    }
     write_private(&path, patch.as_bytes())
         .map_err(|error| format!("the assistant patch could not be written: {error}"))?;
     Ok(path)
 }
-
-/// dsh-base rows that give an agent delegation powers. None of these may stay
-/// enabled for the OR Assistant: one task uses one user-selected model.
-pub(crate) const DELEGATION_ROWS: [&str; 11] = [
-    "tool-subagent",
-    "tool-subagent-fork",
-    "tool-agent-team",
-    "tool-subagent-control",
-    "tool-workflow",
-    "workflow-ptc",
-    "subagent",
-    "agent-team",
-    "subagent-spawn-in-process",
-    "subagent-fork-in-process",
-    "subagent-model-selection-settings",
-];
 
 fn assistant_persona(workspace: &Path, project_name: &str) -> String {
     format!(
@@ -3156,18 +3133,15 @@ mod one_model_tests {
     use super::*;
 
     #[test]
-    fn harness_patch_disables_every_delegation_row() {
+    fn harness_patch_carries_the_shared_no_subagent_instruction() {
         let dir = env::temp_dir().join(format!("or-web-patch-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = write_harness_patch(None, &dir, None).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        for row in DELEGATION_ROWS {
-            let expected = format!("- id: {row}\n  disabled: true");
-            assert!(text.contains(&expected), "missing disabled row for {row}");
-        }
-        assert!(text.contains("tool-workflow"));
-        assert!(text.contains("tool-subagent"));
+        // The no-delegation rule is shared guidance, not a harness-specific
+        // plugin toggle: the persona says it plainly.
+        assert!(text.contains("Do not spawn sub-agents"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

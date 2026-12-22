@@ -518,7 +518,7 @@ Future<String?> probeOrCli(String path) async {
   }
 }
 
-/// Locates the `or` CLI: the assistant's project surface and MCP bridge.
+/// Locates the `or` CLI: the assistant's project surface in every ACP harness.
 Future<String?> resolveOrCliPath({
   required AssistantSettings settings,
   Map<String, String>? environment,
@@ -751,16 +751,10 @@ The open project is "$projectName". The session workspace is $workspace.
 
 The workspace AGENTS.md is the routing index for this session. Read the one guide that matches the current task; do not preload every guide.
 
-Read and change the project with the or CLI in this workspace, not with the MCP tools. The CLI is the default project surface: `tools/or <verb> --attach project.json --json`. project.json is the app-written session pointer, and the CLI follows it to the running app on every call, so the app and the CLI always share one project and one history. Run every command from the workspace root. The running application owns the project; never edit a .orproj file or the project directory directly.
-
-The MCP surface is deliberately three tools, because a tool that only re-wraps a CLI verb is a second description of one behaviour:
-- mcp__or__project_status: the project's name, ids, revision, dirty flag and file path in one read.
-- mcp__or__timeline_overview: every track with its clips and the markers in one read, so orienting yourself does not take one call per track.
-- mcp__or__run_cli: any `or` verb, with `args` as the argument list (no binary name, no --attach, no --json — those are added).
-Every edit is a CLI verb reached through tools/or, or through run_cli when tools/or cannot attach. There is no separate MCP tool for inserting a clip, setting a canvas or starting an export: those verbs are the contract.
+Read and change the project with the or CLI in this workspace. The CLI is the one project surface for every ACP harness connected to OR: `tools/or <verb> --attach project.json --json`. project.json is the app-written session pointer, and the CLI follows it to the running app on every call, so the app and the CLI always share one project and one history. Run every command from the workspace root. Do not spawn sub-agents or send prompts or messages to other models. Use only the model selected for this session. The running application owns the project; never edit a .orproj file or the project directory directly.
 
 Work in this order:
-1. Read state first, adding `--attach project.json --json` to each call: `tools/or project summary`, `tools/or timeline tracks|settings|markers`, and `tools/or timeline clips --track TRACK_ID` or `tools/or media list` for ids, durations and exact times. Use only the ids and times those calls return.
+1. Read state first, adding `--attach project.json --json` to each call: `tools/or project summary` (includes the dirty flag and save/recovery state), `tools/or timeline overview` (every track with its clips and markers in one read), `tools/or timeline problems`, `tools/or project validate`, or `tools/or media list` for ids, durations and exact times. Use only the ids and times those calls return. Helper scripts in the workspace: `node tools/inspect.mjs`, `node tools/validate.mjs`, `node tools/batch.mjs --plan plan.json`, `node tools/export-prep.mjs`, `node tools/preview.mjs`.
 2. Make the smallest edit the user asked for with `tools/or media add`, `tools/or timeline add-track|insert-clip|insert-text|move-clip|trim-clip|split-clip|delete-clip|ripple-delete-clip|set-frame-rate|add-marker`, or `tools/or history undo|redo`. `tools/or commands` and `tools/or queries` list the exact verbs and their flags.
 3. Times accept exact NUM/DEN seconds or decimal seconds ("2.5"). insert-clip requires --source-start and --duration; take the duration from media list.
 4. Verify the result with a CLI read, then save once with `tools/or project save --attach project.json --json` unless the user asked to review first. An attached edit is live but unsaved until that call.
