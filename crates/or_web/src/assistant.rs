@@ -2747,6 +2747,20 @@ run_cli with [\"commands\"]; for one verb call e.g.\n\
 [\"timeline\", \"set-text\", \"--track\", TRACK, \"--clip\", CLIP, \"--text\", \"Hello\"]\n\
 Tracks have ids, kind and state but no independent display name; do not invent a\n\
 name field. Media and project files must stay on the host, not in the browser.\n\n\
+Inspect first, with the cheapest tool that answers the question:\n\
+- Start with `or project summary` and `or timeline problems`; then `or timeline\n\
+  tracks`, `or project validate`. Use `or timeline clip --clip ID` for one clip's\n\
+  transform, keyframes and transitions instead of reading a whole track page.\n\
+- For 3D/MotionScene layout, use `or 3d inspect --file X.or3d` and `or motion\n\
+  inspect --file X.ormotion.json` (hierarchy, transforms, bounds, cameras,\n\
+  missing models) instead of calling vision on preview frames.\n\
+- `or timeline problems` separates levels: errors are missing media and same-track\n\
+  overlap; warnings are clips outside the canvas; gaps, cross-track overlap,\n\
+  layered compositing and transitions are info only — never defects.\n\
+- During iteration use preview frames (`or motion render --at ...`, `or 3d\n\
+  preview`) and `or project validate`; run a full export once the timeline is\n\
+  final. Batch related edits in one script rather than one CLI call per tweak.\n\
+- The assistant shell is /bin/sh (dash): no `time` builtin; use `or`'s own timing.\n\n\
 Production guardrails:\n\
 - A named track, image or video the brief requires must exist in the project library\n\
   or a path the user gave. If it is missing, stop and ask the user for it; do not\n\

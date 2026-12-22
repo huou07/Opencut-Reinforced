@@ -209,3 +209,20 @@ clip wherever the voice track has clips. It is one command and one undo entry;
 the music clip is split at the voice boundaries and the overlapping segments get
 the gain. The app's Music dialog applies the same command automatically when a
 voice track is selected.
+
+## Inspect before editing
+
+- `tools/or timeline problems --attach project.json --json` is a read-only
+  diagnostic: `errors` are missing media references and same-track clip overlap;
+  `warnings` are clips drawn outside the canvas; `info` covers gaps, cross-track
+  overlap, layered compositing and transitions. Cross-track overlap and
+  transitions are never defects.
+- `tools/or timeline clip --attach project.json --clip CLIP_ID --json` returns
+  one clip's full state (start, duration, transform, keyframes, transitions,
+  effects) without paging a whole track.
+- `tools/or project validate --attach project.json --json` is the read-only
+  pre-export check: `ok`, the grouped issues, duration, canvas, frame rate and
+  missing media. It never changes the project.
+- `tools/or 3d inspect --file SCENE.or3d --json` reads a 3D scene's objects,
+  transforms, cameras and missing models without rendering or vision.
+- The assistant shell is `/bin/sh` (dash): there is no `time` builtin.
