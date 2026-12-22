@@ -83,3 +83,27 @@ class _BrowserWebPreviewQuality extends WebPreviewQuality {
 final WebPreviewQuality _instance = _BrowserWebPreviewQuality();
 
 WebPreviewQuality webPreviewQuality() => _instance;
+
+bool? _webGlAvailable;
+
+/// A hardware WebGL CanvasKit canvas repaints quickly enough to follow the
+/// playback clock every frame. Software CanvasKit repaints the whole editor
+/// surface, so the picture updates at full rate through its own DOM layer while
+/// the timeline follows at 4 Hz instead of consuming the main thread.
+Duration remotePreviewEditorUiInterval() {
+  var available = _webGlAvailable;
+  if (available == null) {
+    try {
+      final canvas =
+          web.document.createElement('canvas') as web.HTMLCanvasElement;
+      available =
+          (canvas.getContext('webgl2') ?? canvas.getContext('webgl')) != null;
+    } catch (_) {
+      available = false;
+    }
+    _webGlAvailable = available;
+  }
+  return available
+      ? const Duration(milliseconds: 16)
+      : const Duration(milliseconds: 250);
+}

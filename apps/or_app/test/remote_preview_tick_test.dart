@@ -57,23 +57,27 @@ void main() {
     await webPreviewQuality().setFpsOverride(null);
   });
 
-  test('state reads follow the selected frame rate', () async {
+  test('tick requests follow the selected frame rate', () async {
     final host = _Host(_state());
     final gateway = RemoteProjectGateway(transport: host);
     var millis = 0;
     gateway.now = () =>
         DateTime.utc(2026, 12, 9).add(Duration(milliseconds: millis));
     final session = await gateway.openProject('');
-    host.stateReads = 0;
 
     // One second of the viewer's own clock: 60 ticks at 16 ms. Auto for the
-    // 720p preset is 24 fps, so the state read is paced to that target.
+    // 720p preset is 24 fps, so the host tick is paced to that target.
     for (var tick = 0; tick < 60; tick += 1) {
       millis += 16;
       await gateway.previewTick(session);
     }
-    expect(host.stateReads, lessThanOrEqualTo(26));
-    expect(host.stateReads, greaterThanOrEqualTo(16));
+    expect(
+      host.stateReads,
+      1,
+      reason: 'only the first read has no cached state',
+    );
+    expect(host.tickPosts, lessThanOrEqualTo(26));
+    expect(host.tickPosts, greaterThanOrEqualTo(16));
 
     await webPreviewQuality().setFpsOverride(60);
     final fastHost = _Host(_state());
@@ -82,13 +86,13 @@ void main() {
     fastGateway.now = () =>
         DateTime.utc(2026, 12, 9).add(Duration(milliseconds: fastMillis));
     final fastSession = await fastGateway.openProject('');
-    fastHost.stateReads = 0;
     for (var tick = 0; tick < 60; tick += 1) {
       fastMillis += 16;
       await fastGateway.previewTick(fastSession);
     }
+    expect(fastHost.stateReads, 1);
     expect(
-      fastHost.stateReads,
+      fastHost.tickPosts,
       greaterThanOrEqualTo(55),
       reason: 'an explicit 60 fps target uses every 16 ms tick',
     );
@@ -120,17 +124,20 @@ void main() {
       gateway.now = () =>
           DateTime.utc(2026, 12, 9).add(Duration(milliseconds: millis));
       final session = await gateway.openProject('');
+      await gateway.previewTick(session);
       host.stateReads = 0;
+      host.tickPosts = 0;
 
       millis = 16;
-      await gateway.previewTick(session);
+      final first = gateway.previewTick(session);
+      await Future<void>.delayed(Duration.zero);
       expect(host.tickPosts, 1);
       millis = 32;
-      await gateway.previewTick(session);
+      final second = gateway.previewTick(session);
       expect(host.tickPosts, 1, reason: 'the render is still in flight');
 
       host.release();
-      await Future<void>.delayed(Duration.zero);
+      await Future.wait([first, second]);
       millis = 64;
       await gateway.previewTick(session);
       expect(host.tickPosts, 2, reason: 'a finished tick may start the next');
@@ -138,13 +145,14 @@ void main() {
       await webPreviewQuality().setFpsOverride(60);
       final fastHost = _Host(_state());
       final fastGateway = RemoteProjectGateway(transport: fastHost);
-      var fastMillis = 16;
+      var fastMillis = 0;
       fastGateway.now = () =>
           DateTime.utc(2026, 12, 9).add(Duration(milliseconds: fastMillis));
       final fastSession = await fastGateway.openProject('');
-      fastHost.tickPosts = 0;
       await fastGateway.previewTick(fastSession);
-      await Future<void>.delayed(Duration.zero);
+      fastHost.tickPosts = 0;
+      fastMillis = 16;
+      await fastGateway.previewTick(fastSession);
       fastMillis = 32;
       await fastGateway.previewTick(fastSession);
       expect(

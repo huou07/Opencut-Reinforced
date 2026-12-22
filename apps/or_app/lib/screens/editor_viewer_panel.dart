@@ -10,6 +10,8 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../support/byte_size.dart';
+import '../support/web_preview_quality.dart';
+import '../widgets/preview_still_image.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'editor_frame_rate.dart';
@@ -158,6 +160,12 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   static const _rateChoices = editorSequenceRateChoices;
 
   ProjectPreviewState? _preview;
+
+  /// Latest state for the browser still loop; the editor UI may apply it less
+  /// often so a remote frame does not repaint the entire timeline every tick.
+  ProjectPreviewState? _playbackState;
+  DateTime? _lastUiStateAt;
+
   ProjectSequenceCanvas? _canvas;
   double _speed = 1;
   ViewerZoomLevel _zoom = ViewerZoomLevel.fit;
@@ -172,6 +180,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   final ValueNotifier<ProjectSequenceCanvas?> _canvasNotifier = ValueNotifier(
     null,
   );
+  final ValueNotifier<Uint8List?> _stillNotifier = ValueNotifier(null);
   ProjectRationalTime? _scrubPosition;
 
   /// Newest scrub target that has not been sent to the preview yet.
@@ -332,6 +341,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     _stillRetry?.cancel();
     _previewAudio.dispose();
     _previewNotifier.dispose();
+    _stillNotifier.dispose();
     _speedNotifier.dispose();
     _zoomNotifier.dispose();
     _canvasNotifier.dispose();
@@ -352,10 +362,13 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     if (!mounted) return;
     setState(() {
       _preview = null;
+      _playbackState = null;
+      _lastUiStateAt = null;
       _scrubPosition = null;
       _textureId = null;
       _still = null;
       _stillFor = null;
+      _stillNotifier.value = null;
       _error = null;
       _canvas = null;
       _canvasNotifier.value = null;
@@ -420,6 +433,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     if (acceptRewind ? _isStaleGeneration(state) : _isOlder(state)) return;
     final previous = _preview;
     if (previous != null && _samePreviewState(previous, state)) return;
+    _playbackState = state;
     setState(() {
       _preview = state;
       _scrubPosition = null;
@@ -461,7 +475,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       while (_isCurrent(epoch) && run == _stillRun && _textureId == null) {
         final gateway = widget.gateway;
         final session = widget.session;
-        final preview = _preview;
+        final preview = _playbackState ?? _preview;
         if (gateway == null || session == null || preview == null) break;
         final key = _stillKey(preview);
         if (key == _stillFor) break;
@@ -489,12 +503,11 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
           // Record the key without scheduling another canvas repaint.
           _stillFor = key;
         } else {
-          setState(() {
-            _still = bytes;
-            _stillFor = key;
-          });
+          _still = bytes;
+          _stillFor = key;
+          _stillNotifier.value = bytes;
         }
-        final latest = _preview;
+        final latest = _playbackState ?? _preview;
         if (latest == null) break;
         final latestKey = _stillKey(latest);
         if (latestKey == key) break;
@@ -503,7 +516,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       if (run == _stillRun) {
         _stillLoading = false;
         if (!failed && _isCurrent(epoch) && _textureId == null) {
-          final latest = _preview;
+          final latest = _playbackState ?? _preview;
           if (latest != null && _stillKey(latest) != _stillFor) {
             unawaited(_refreshStill(epoch));
           }
@@ -598,7 +611,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
 
   void _startTimer(int epoch) {
     if (_timer != null || !_applicationResumed) return;
-    _timer = Timer.periodic(const Duration(milliseconds: 16), (_) {
+    _timer = Timer.periodic(Duration(milliseconds: kIsWeb ? 8 : 16), (_) {
       if (!_isCurrent(epoch) || _tickInFlight || _busy) return;
       unawaited(_tick(epoch));
     });
@@ -610,7 +623,41 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     if (gateway == null || session == null || _tickInFlight) return;
     _tickInFlight = true;
     try {
-      _acceptState(await gateway.previewTick(session), epoch);
+      final state = await gateway.previewTick(session);
+      if (!_isCurrent(epoch)) return;
+      if (_isStaleGeneration(state)) return;
+      if (_preview?.playing == false && state.playing) return;
+      final previous = _playbackState;
+      _playbackState = state;
+      if (kIsWeb && state.playing && _textureId == null) {
+        final advanced =
+            previous == null ||
+            previous.generation != state.generation ||
+            previous.frameSequence != state.frameSequence;
+        if (advanced) unawaited(_refreshStill(epoch));
+        _previewAudio.sync(
+          playing: state.playing,
+          positionSeconds: state.position.secondsForDisplay,
+          contentEndSeconds:
+              state.contentEnd?.secondsForDisplay ?? double.infinity,
+        );
+        final now = DateTime.now();
+        final last = _lastUiStateAt;
+        final needsUi =
+            previous == null ||
+            previous.playing != state.playing ||
+            previous.generation != state.generation ||
+            _preview == null ||
+            last == null ||
+            now.difference(last) >= remotePreviewEditorUiInterval();
+        if (needsUi) {
+          _lastUiStateAt = now;
+          _acceptState(state, epoch);
+        }
+        return;
+      }
+      _lastUiStateAt = DateTime.now();
+      _acceptState(state, epoch);
     } catch (error) {
       if (_isCurrent(epoch)) setState(() => _error = _errorMessage(error));
     } finally {
@@ -1233,29 +1280,33 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                         textureId: textureId,
                         filterQuality: FilterQuality.medium,
                       )
-                    else if (_still != null)
-                      Image.memory(
-                        _still!,
-                        key: const ValueKey('or-viewer-still'),
-                        fit: BoxFit.contain,
-                        gaplessPlayback: true,
-                        filterQuality: FilterQuality.medium,
-                        errorBuilder: (context, error, stackTrace) =>
-                            _viewerPlaceholder(
-                              icon: Icons.image_not_supported_outlined,
-                              message:
-                                  'The host sent a picture this build cannot '
-                                  'decode',
-                            ),
-                      )
                     else
-                      _viewerPlaceholder(
-                        icon: hasSession
-                            ? Icons.error_outline
-                            : Icons.movie_outlined,
-                        message: hasSession
-                            ? 'Viewer texture unavailable'
-                            : 'Open a project to preview',
+                      buildPreviewStillImage(
+                        bytes: _stillNotifier,
+                        placeholder: _viewerPlaceholder(
+                          icon: hasSession
+                              ? Icons.error_outline
+                              : Icons.movie_outlined,
+                          message: hasSession
+                              ? 'Viewer texture unavailable'
+                              : 'Open a project to preview',
+                        ),
+                        imageBuilder: (still) => RepaintBoundary(
+                          child: Image.memory(
+                            still,
+                            key: const ValueKey('or-viewer-still'),
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                            filterQuality: FilterQuality.medium,
+                            errorBuilder: (context, error, stackTrace) =>
+                                _viewerPlaceholder(
+                                  icon: Icons.image_not_supported_outlined,
+                                  message:
+                                      'The host sent a picture this build '
+                                      'cannot decode',
+                                ),
+                          ),
+                        ),
                       ),
                     if (transferStats != null &&
                         transferStats.width > 0 &&

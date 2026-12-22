@@ -991,9 +991,6 @@ class RemoteProjectGateway
     _lastPreviewState = state;
     _lastPreviewAt = now();
     _lastPreviewTickRequestAt = null;
-    _throttleFrameBytes = null;
-    _throttleFrameAt = null;
-    _throttleFrameSetting = null;
     return state;
   }
 
@@ -5497,21 +5494,44 @@ class RemoteProjectGateway
 
   /// One frame of the transport's clock.
   ///
-  /// The window's viewer ticks this every 16 ms; over the surface it is a read of
-  /// `/api/preview/state`, which is what the host publishes when its own runtime
-  /// advances. A page therefore follows the window's playhead rather than owning a
-  /// second one — two clocks on one project is how a browser and a window come to
-  /// disagree about where the edit is.
-  ///
-  /// The state route is a read now: rendering happens on `/api/preview/tick`, which is
-  /// started in the background while the transport is playing. One read in flight at a
-  /// time and a short [_previewStateInterval] floor keep ticks from multiplying HTTP
-  /// requests without starving the viewer of new frame sequences.
+  /// While the host is playing, `/api/preview/tick` advances the runtime and answers
+  /// with the snapshot it just published, so one request carries both the clock and
+  /// the new frame sequence. Reading state and ticking on separate connections doubled
+  /// the per-frame requests and hid every rendered frame behind a second round trip.
   @override
   Future<ProjectPreviewState> previewTick(ProjectSessionHandle session) async {
-    final state = await _readPreviewState(session);
-    if (state.playing) _drivePreviewTick();
-    return state;
+    final cached = _lastPreviewState;
+    if (cached == null) return _readPreviewState(session);
+    if (!cached.playing) return _readPreviewState(session);
+    final inFlight = _previewTickInFlight;
+    if (inFlight != null) return inFlight;
+    final current = now();
+    final interval = _previewFrameInterval(_desiredPreviewFps());
+    final previous = _lastPreviewTickRequestAt;
+    if (previous != null && current.difference(previous) < interval) {
+      return cached;
+    }
+    _lastPreviewTickRequestAt = current;
+    late final Future<ProjectPreviewState> tick;
+    tick = () async {
+      await ensureAttached();
+      final payload = await transport.post(
+        '/api/preview/tick',
+        const <String, Object?>{},
+      );
+      final state = payload.isEmpty
+          ? (_lastPreviewState ?? await previewState(session))
+          : _previewStateFrom(payload);
+      _lastPreviewState = state;
+      _lastPreviewAt = now();
+      return state;
+    }();
+    _previewTickInFlight = tick;
+    try {
+      return await tick;
+    } finally {
+      if (identical(_previewTickInFlight, tick)) _previewTickInFlight = null;
+    }
   }
 
   int _desiredPreviewFps() {
@@ -5562,29 +5582,8 @@ class RemoteProjectGateway
     }
   }
 
-  void _drivePreviewTick() {
-    if (_previewTickInFlight != null) return;
-    final current = now();
-    final interval = _previewFrameInterval(_desiredPreviewFps());
-    final previous = _lastPreviewTickRequestAt;
-    if (previous != null && current.difference(previous) < interval) {
-      return;
-    }
-    _lastPreviewTickRequestAt = current;
-    late final Future<void> tick;
-    tick = transport
-        .post('/api/preview/tick', const <String, Object?>{})
-        .then<void>((_) {}, onError: (Object _) {})
-        .whenComplete(() {
-          if (identical(_previewTickInFlight, tick)) {
-            _previewTickInFlight = null;
-          }
-        });
-    _previewTickInFlight = tick;
-  }
-
   Future<ProjectPreviewState>? _previewInFlight;
-  Future<void>? _previewTickInFlight;
+  Future<ProjectPreviewState>? _previewTickInFlight;
   ProjectPreviewState? _lastPreviewState;
   DateTime? _lastPreviewAt;
   DateTime? _lastPreviewTickRequestAt;
@@ -5593,9 +5592,6 @@ class RemoteProjectGateway
   final List<({DateTime at, int bytes})> _frameTransferSamples = [];
   int _previewTotalBytes = 0;
   int _previewFrames = 0;
-  Uint8List? _throttleFrameBytes;
-  DateTime? _throttleFrameAt;
-  String? _throttleFrameSetting;
 
   @override
   ProjectPreviewStats? get previewStats => _previewStats;
@@ -5605,9 +5601,6 @@ class RemoteProjectGateway
     _frameTransferSamples.clear();
     _previewTotalBytes = 0;
     _previewFrames = 0;
-    _throttleFrameBytes = null;
-    _throttleFrameAt = null;
-    _throttleFrameSetting = null;
     _lastPreviewTickRequestAt = null;
   }
 
@@ -5682,7 +5675,6 @@ class RemoteProjectGateway
     }
     final bytesTransport = binary as RemoteBinaryTransport;
     final preset = webPreviewQuality().preset;
-    final playing = _lastPreviewState?.playing ?? false;
     final frameCache = webMediaCache();
     final cacheKey =
         'frame:${projectInstanceId.isEmpty ? projectId : projectInstanceId}'
@@ -5691,16 +5683,6 @@ class RemoteProjectGateway
     if (cache) {
       final cached = await frameCache.get(cacheKey);
       if (cached != null) return cached;
-    }
-    final setting = '${preset.wireName}:${_desiredPreviewFps()}';
-    if (playing &&
-        _throttleFrameBytes != null &&
-        _throttleFrameAt != null &&
-        _throttleFrameSetting == setting) {
-      final interval = _previewFrameInterval(_desiredPreviewFps());
-      if (now().difference(_throttleFrameAt!) < interval) {
-        return _throttleFrameBytes!;
-      }
     }
     final path =
         '/api/preview/frame?numerator=${position.numerator}'
@@ -5722,11 +5704,6 @@ class RemoteProjectGateway
         int.tryParse(reply.headers['x-or-preview-height'] ?? '') ?? 0;
     final at = now();
     _recordPreviewTransfer(bytes.length, width, height, preset, at);
-    if (playing) {
-      _throttleFrameBytes = bytes;
-      _throttleFrameAt = at;
-      _throttleFrameSetting = setting;
-    }
     if (cache) {
       unawaited(
         frameCache.put(

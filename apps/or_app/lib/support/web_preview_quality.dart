@@ -6,3 +6,7 @@ import 'web_preview_quality_stub.dart'
 export 'web_preview_quality_base.dart';
 
 WebPreviewQuality webPreviewQuality() => implementation.webPreviewQuality();
+
+/// How often the editor UI follows the remote playback clock on this renderer.
+Duration remotePreviewEditorUiInterval() =>
+    implementation.remotePreviewEditorUiInterval();

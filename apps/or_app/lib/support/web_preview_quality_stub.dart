@@ -31,3 +31,5 @@ class _StubWebPreviewQuality extends WebPreviewQuality {
 final WebPreviewQuality _instance = _StubWebPreviewQuality();
 
 WebPreviewQuality webPreviewQuality() => _instance;
+
+Duration remotePreviewEditorUiInterval() => const Duration(milliseconds: 250);

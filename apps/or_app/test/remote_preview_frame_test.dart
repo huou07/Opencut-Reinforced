@@ -142,39 +142,11 @@ void main() {
     expect(RemotePreviewPreset.p360.wireName, '360p');
   });
 
-  test('an explicit fps override raises the frame-rate throttle', () async {
-    await webPreviewQuality().setPreset(RemotePreviewPreset.p360);
-    await webPreviewQuality().setFpsOverride(30);
-    final host = _MetaBytes();
-    final gateway = RemoteProjectGateway(transport: host);
-    final session = await gateway.openProject('');
-    var clock = DateTime(2026, 1, 1, 12);
-    gateway.now = () => clock;
-    await gateway.previewTick(session);
-
-    await gateway.previewFramePng(
-      session,
-      ProjectRationalTime(BigInt.zero, 1),
-      cache: false,
-    );
-    clock = clock.add(const Duration(milliseconds: 35));
-    await gateway.previewFramePng(
-      session,
-      ProjectRationalTime(BigInt.from(1), 30),
-      cache: false,
-    );
-    expect(
-      host.asked.length,
-      2,
-      reason: '30 fps interval is shorter than the 15 fps default for 360p',
-    );
-    await webPreviewQuality().setFpsOverride(null);
-    await webPreviewQuality().setPreset(RemotePreviewPreset.p720);
-  });
-
   test(
-    'a preset frame reports its size, throttles playback and records bytes',
+    'each requested playback frame asks the host without stale substitution',
     () async {
+      await webPreviewQuality().setPreset(RemotePreviewPreset.p360);
+      await webPreviewQuality().setFpsOverride(30);
       final host = _MetaBytes();
       final gateway = RemoteProjectGateway(transport: host);
       final session = await gateway.openProject('');
@@ -187,49 +159,79 @@ void main() {
         ProjectRationalTime(BigInt.zero, 1),
         cache: false,
       );
-      expect(host.asked.single, contains('preset=720p'));
-      expect(host.asked.single, isNot(contains('max_width')));
-      expect(first, _png());
-      expect(gateway.previewStats?.preset, '720p');
-      expect(gateway.previewStats?.width, 1280);
-      expect(gateway.previewStats?.height, 720);
-      expect(gateway.previewStats?.frames, 1);
-      expect(gateway.previewStats?.totalBytes, _png().length);
-
-      // Inside one 30 fps interval the previous bytes are reused without a request.
-      clock = clock.add(const Duration(milliseconds: 8));
-      final throttled = await gateway.previewFramePng(
+      clock = clock.add(const Duration(milliseconds: 35));
+      final second = await gateway.previewFramePng(
         session,
         ProjectRationalTime(BigInt.from(1), 30),
         cache: false,
       );
-      expect(identical(throttled, first), isTrue);
-      expect(host.asked.length, 1);
-
-      clock = clock.add(const Duration(milliseconds: 50));
-      await gateway.previewFramePng(
-        session,
-        ProjectRationalTime(BigInt.from(2), 30),
-        cache: false,
-      );
       expect(host.asked.length, 2);
-      expect(gateway.previewStats?.frames, 2);
-      expect(gateway.previewStats?.totalBytes, _png().length * 2);
-      expect(gateway.previewStats!.fps, greaterThan(0));
-      expect(gateway.previewStats!.kbps, greaterThan(0));
-
-      await webPreviewQuality().setPreset(RemotePreviewPreset.p360);
-      clock = clock.add(const Duration(seconds: 1));
-      await gateway.previewFramePng(
-        session,
-        ProjectRationalTime(BigInt.from(3), 30),
-        cache: false,
+      expect(
+        identical(first, second),
+        isFalse,
+        reason:
+            'a new frame must reach the image, not reuse the previous bytes',
       );
-      expect(host.asked.last, contains('preset=360p'));
-      expect(gateway.previewStats?.preset, '360p');
+      await webPreviewQuality().setFpsOverride(null);
       await webPreviewQuality().setPreset(RemotePreviewPreset.p720);
     },
   );
+
+  test('a preset frame reports its size and records bytes', () async {
+    final host = _MetaBytes();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    var clock = DateTime(2026, 1, 1, 12);
+    gateway.now = () => clock;
+    await gateway.previewTick(session);
+
+    final first = await gateway.previewFramePng(
+      session,
+      ProjectRationalTime(BigInt.zero, 1),
+      cache: false,
+    );
+    expect(host.asked.single, contains('preset=720p'));
+    expect(host.asked.single, isNot(contains('max_width')));
+    expect(first, _png());
+    expect(gateway.previewStats?.preset, '720p');
+    expect(gateway.previewStats?.width, 1280);
+    expect(gateway.previewStats?.height, 720);
+    expect(gateway.previewStats?.frames, 1);
+    expect(gateway.previewStats?.totalBytes, _png().length);
+
+    clock = clock.add(const Duration(milliseconds: 8));
+    await gateway.previewFramePng(
+      session,
+      ProjectRationalTime(BigInt.from(1), 30),
+      cache: false,
+    );
+    expect(host.asked.length, 2);
+    expect(gateway.previewStats?.frames, 2);
+    expect(gateway.previewStats?.totalBytes, _png().length * 2);
+
+    clock = clock.add(const Duration(milliseconds: 50));
+    await gateway.previewFramePng(
+      session,
+      ProjectRationalTime(BigInt.from(2), 30),
+      cache: false,
+    );
+    expect(host.asked.length, 3);
+    expect(gateway.previewStats?.frames, 3);
+    expect(gateway.previewStats?.totalBytes, _png().length * 3);
+    expect(gateway.previewStats!.fps, greaterThan(0));
+    expect(gateway.previewStats!.kbps, greaterThan(0));
+
+    await webPreviewQuality().setPreset(RemotePreviewPreset.p360);
+    clock = clock.add(const Duration(seconds: 1));
+    await gateway.previewFramePng(
+      session,
+      ProjectRationalTime(BigInt.from(3), 30),
+      cache: false,
+    );
+    expect(host.asked.last, contains('preset=360p'));
+    expect(gateway.previewStats?.preset, '360p');
+    await webPreviewQuality().setPreset(RemotePreviewPreset.p720);
+  });
 }
 
 class _MetaBytes extends _JsonOnly
