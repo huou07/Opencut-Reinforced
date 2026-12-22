@@ -69,10 +69,9 @@ Files under `work/` are not project state until imported. Pass absolute paths to
 - **Choose a folder** — a path the user picks; the harness starts there and no
   runtime files are written into it.
 
-A workspace without `project.json` or `tools/or` cannot attach the CLI. Reach the
-project through `mcp__or__run_cli` and tell the user that switching to **Agent
-workspace** in the assistant settings gives the session the CLI and AGENTS.md
-routing.
+A workspace without `project.json` or `tools/or` cannot attach the CLI. Tell the
+user that switching to **Agent workspace** in the assistant settings gives the
+session the shared CLI and AGENTS.md routing.
 
 ## Bounds
 

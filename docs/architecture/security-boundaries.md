@@ -66,9 +66,9 @@ retrieve stored credentials.
 
 The in-editor assistant adds hops, not a new trust path: an external DeepSeek
 Harness process speaks ACP to the app, and the `or` CLI it runs attaches to the
-same local IPC descriptor (the `or mcp` server is the fallback and does the
-same). Neither exposes project files over IPC: both speak project commands and queries,
-and the MCP server cannot execute a shell. The workspace `project.json` pointer
+same local IPC descriptor. It exposes no project files over IPC: it speaks
+project commands and queries only, and has no shell tool of its own beyond the
+harness's own process access. The workspace `project.json` pointer
 names the descriptor but never carries its token; the CLI reads the descriptor
 itself under the user's own file permissions. Provider credentials stay in the
 harness's credential service, and the generated `--patch` overlay contains no
@@ -97,7 +97,7 @@ inside the scene directory or the app-owned library.
 | No secrets in tracked files or history | `gitleaks detect` in the acceptance lane and pinned in CI |
 | Project mutations only through the command path | code review plus command/revision tests |
 | Local IPC cannot reach arbitrary paths or shell | protocol surface plus transport tests |
-| Assistant tools go through the command path | `or mcp` has no file/shell tool; only typed commands and queries |
+| Assistant project tools go through the command path | the `tools/or` CLI exposes only typed commands and queries over the command path |
 | Assistant host can reach the harness credentials | macOS Developer Preview runs unsandboxed on purpose (ADR 0009); the harness keeps the credentials, OR never receives them |
 
 ## Related

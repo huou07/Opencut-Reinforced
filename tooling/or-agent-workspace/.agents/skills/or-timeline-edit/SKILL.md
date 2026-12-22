@@ -45,8 +45,8 @@ Workspace guide: `docs/timeline-editing.md`.
   delivery nobody asked to be smeared.
 - Styling text or captions is `set-text` (font, size, colour, anchor, offset,
   background). Do not fake a setting with a trim, split or duplicate.
-- When this workspace has no `project.json` to attach through, run the same verb
-  through `mcp__or__run_cli` and say so.
+- Every verb runs through the workspace `tools/or` against the session pointer
+  (`project.json` on desktop, `project.web.json` in a served session).
 - A refused edit is information: re-read, retry once with valid values, then
   report.
 

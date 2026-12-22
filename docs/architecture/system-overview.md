@@ -32,9 +32,9 @@ and bounded read-model caches. It never keeps a second editable project model,
 and it never writes project state directly.
 
 The in-editor assistant follows the same rule. DeepSeek Harness runs out of
-process and runs the `or` CLI attached to the running app by default; its
-`or mcp` server is the fallback for motion insertion and the motion library. Both
-use the typed command path, and provider credentials stay with the harness
+process and runs the `or` CLI attached to the running app; every ACP harness
+shares the same Agent workspace (`tools/or`, AGENTS.md, helper scripts). All use
+the typed command path, and provider credentials stay with the harness
 (ADR 0009).
 
 ## Two planes
@@ -96,7 +96,7 @@ its feature document, and recheck source and runtime before relying on it.
   timeline tracks/clips with exact edits, markers and snapping, typed
   transforms, text and captions, selected audio controls, preview transport on
   desktop, Matroska/WebM export, local IPC and CLI parity, and a desktop
-  assistant panel over ACP plus `or mcp`.
+  assistant panel over ACP (shared workspace, `tools/or`).
 - Planned or partial: hardware decode/encode, proxies as a user workflow, AI
   providers, plugins, OTIO/Lottie interchange, cross-platform parity evidence.
 

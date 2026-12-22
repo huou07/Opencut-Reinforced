@@ -42,9 +42,10 @@ identity, releases the host lock and renders; the IPC transport serves each
 connection on its own thread, so preview, queries and edits never queue behind a
 long scene render.
 
-`or mcp` is an MCP stdio server that exposes these commands and queries to an
-external agent. It holds no project state: every tool call attaches through the
-live descriptor, so the CLI, the GUI and the assistant share one session.
+The assistant runs the `or` CLI from the shared Agent workspace, which exposes
+this same command and query surface. The CLI holds no project state: every call
+attaches through the live descriptor, so the CLI, the GUI and the assistant
+share one session.
 
 ## Queries
 

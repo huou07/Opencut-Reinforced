@@ -158,11 +158,10 @@ the MCP pointer, not the session folder.
 The workspace never holds canonical project state. `project.json` (desktop) or
 `project.web.json` (served web session) is the marker the agent names the project
 by and attaches the CLI through: it carries `descriptor_path`, and `--attach` on the
-session's pointer follows it to the running app on every call. The session pointer in the assistant directory is what `or mcp`
-reads. Reads and edits go through the `or` CLI by default; the `mcp__or__*` tools
-remain for motion insertion, the motion library and a CLI failure, and every
-guide repeats the rule that a `.orproj` file or the project directory is never
-edited directly. Importing an absolute path is the one file read outside the
+session's pointer follows it to the running app on every call. Reads and edits
+go through the `or` CLI, the single surface for every ACP harness; there is no
+MCP server. Every guide repeats the rule that a `.orproj` file or the project
+directory is never edited directly. Importing an absolute path is the one file read outside the
 workspace, and it is a project command.
 
 `project.json` also carries `app_support_path` (the application-support folder that
@@ -171,7 +170,7 @@ holds `narration-settings.json` and the cleanup output) and `motion_library_path
 from the pointer it attaches through, so `or motion asset ... --attach
 project.json` and `or motion publish --attach project.json` use the same folder the
 app shows, and `--library` only overrides it for one call. The assistant session
-pointer carries the same path, so `or mcp` and the CLI agree.
+pointer carries the same path, so every session agrees.
 
 Every project edit has a validated CLI verb. The timeline settings verbs cover
 what the inspector shows — `set-clip-visual` (transform, crop, opacity, effects,
@@ -187,7 +186,7 @@ they are capture or provider surfaces, not project edits.
 - The bundle is compiled into the app; installing it writes only inside
   `<application support>/agent-workspace/`.
 - No secret is written into the workspace. `project.json` and `or-cli.json`
-  contain paths, not credentials; `or mcp` resolves the descriptor and the
+  contain paths, not credentials; the CLI resolves the descriptor and the
   harness resolves its own credentials.
 - The workspace adds no tool surface: the `or` CLI, the agent's `or` MCP server
   and the harness skill catalog are the ones the assistant already had.
@@ -273,7 +272,7 @@ export table's first extractor modelled its shapes and found four of eighteen.
   and the model the app installed.
 - A project-folder or chosen-folder workspace has no `project.json` pointer, so
   the CLI attach guidance only applies to the default agent workspace; those
-  sessions fall back to the `mcp__or__*` tools.
+  sessions cannot attach the CLI until the user switches to the Agent workspace.
 
 ## Where
 

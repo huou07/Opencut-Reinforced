@@ -62,7 +62,7 @@ could corrupt a project file.
 - **R9** The workspace never holds canonical project state. `project.json` carries
   `descriptor_path`, `app_support_path` and `motion_library_path`; `--attach
   project.json` follows the descriptor on every call, and the assistant session
-  pointer is what `or mcp` reads.
+  pointer is what the `tools/or` CLI reads.
 - **R10** No secret is written into the workspace; the pointer carries paths, never
   the auth token.
 - **R11** Every project edit has a validated CLI verb. Microphone recording, cloud
