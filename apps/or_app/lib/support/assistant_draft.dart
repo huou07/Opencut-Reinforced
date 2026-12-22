@@ -5,4 +5,5 @@ import 'assistant_draft_stub.dart'
 
 export 'assistant_draft_base.dart';
 
-AssistantDraftStore assistantDraftStore() => implementation.assistantDraftStore();
+AssistantDraftStore assistantDraftStore() =>
+    implementation.assistantDraftStore();

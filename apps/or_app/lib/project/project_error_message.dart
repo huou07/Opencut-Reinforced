@@ -50,6 +50,8 @@ String projectErrorMessage(
   // stopped at "…was blocked", so the same refusal read two ways depending on
   // which button produced it. The reason is the useful half.
   'PROJECT_FILE_CHANGED' => 'The project file changed outside OR. The save was blocked to protect those changes.',
+  'PROJECT_ALREADY_OPEN' => 'Another OR window already owns this project. Close it there first, or use that window.',
+  'SALVAGE_REQUIRED' => 'These unsaved edits cannot be saved because the project file changed. Save a salvage copy first, then close.',
   'DESTINATION_BUSY' =>
     'The project file stayed locked by another program for long enough that '
         'this save gave up. Close the other program, then save again.',

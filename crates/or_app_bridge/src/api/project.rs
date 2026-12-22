@@ -5748,6 +5748,13 @@ pub(super) mod tests {
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
+            saved_revision: None,
+            disk_revision: None,
+            recovery_status: None,
+            salvage_available: None,
+            timeline_problems: None,
+            timeline_clip: None,
+            project_validate: None,
         };
         let clip_id = ClipId::generate();
         let text_clip_id = ClipId::generate();
@@ -5887,6 +5894,13 @@ pub(super) mod tests {
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
+            saved_revision: None,
+            disk_revision: None,
+            recovery_status: None,
+            salvage_available: None,
+            timeline_problems: None,
+            timeline_clip: None,
+            project_validate: None,
         };
         let marker_id = MarkerId::generate();
         let marker_page = TimelineMarkerPage {
@@ -5945,6 +5959,13 @@ pub(super) mod tests {
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
+            saved_revision: None,
+            disk_revision: None,
+            recovery_status: None,
+            salvage_available: None,
+            timeline_problems: None,
+            timeline_clip: None,
+            project_validate: None,
         };
         let snap = TimelineSnapResult {
             raw_target_time: RationalTime::new(5, 2).unwrap(),
