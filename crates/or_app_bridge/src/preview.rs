@@ -2427,7 +2427,7 @@ mod desktop {
                         matches!(output, RenderOutput::Nv12)
                             .then(|| covers_canvas_clip_at(program, time))
                             .flatten()
-                            .filter(|clip| !clip.adjustment && clip_covers_output(clip))
+                            .filter(|clip| !clip.adjustment && clip_covers_output_at(clip, time))
                     })
             {
                 let trace_direct = or_render::trace::start();
@@ -2681,7 +2681,8 @@ mod desktop {
                 // gains nothing from a YUV detour: it would pay the swscale pass
                 // twice and, for an RGB source, lose chroma precision on the way.
                 let wants_planes = layer_wants_planes(output, clip);
-                let nv12_size = fixed_size.filter(|_| wants_planes && clip_covers_output(clip));
+                let nv12_size =
+                    fixed_size.filter(|_| wants_planes && clip_covers_output_at(clip, time));
                 if let MediaSourceRef::Scene3d { scene } = &clip.source {
                     let scene_dims = or_core::Scene3dDocument::parse(scene)
                         .map(|document| (document.width, document.height))
@@ -4388,7 +4389,42 @@ mod desktop {
         )
     }
 
+    /// Whether a clip is an untransformed, opaque full-canvas source at `time`.
+    ///
+    /// A transition on the clip only disqualifies the frames where that
+    /// transition is actually drawn. Refusing the whole clip because an edge
+    /// join exists sent every interior frame through the GPU compositor even
+    /// though the join contributes nothing there; preview and export share this
+    /// rule, so both take the same direct path for the same frames.
+    fn clip_covers_output_at(clip: &VideoClip, time: RationalTime) -> bool {
+        if !clip_covers_output_base(clip) {
+            return false;
+        }
+        if let Some(transition) = clip.transition_in
+            && let Ok(elapsed) = time.checked_sub(clip.timeline_start)
+            && elapsed <= transition.duration
+        {
+            return false;
+        }
+        if let Some(transition) = clip.transition_out
+            && let Ok(end) = clip.timeline_start.checked_add(clip.duration)
+            && let Ok(remaining) = end.checked_sub(time)
+            && remaining <= transition.duration
+        {
+            return false;
+        }
+        true
+    }
+
+    /// The static form of [`clip_covers_output_at`] used by construction tests:
+    /// a clip that carries any transition is never statically "covers".
     fn clip_covers_output(clip: &VideoClip) -> bool {
+        clip_covers_output_base(clip)
+            && clip.transition_in.is_none()
+            && clip.transition_out.is_none()
+    }
+
+    fn clip_covers_output_base(clip: &VideoClip) -> bool {
         // The same rule as `direct_video_clip_at`, for the NV12 fallback: a compound clip
         // has no source to hand a decoder, so it can never take a decode shortcut.
         !matches!(clip.source, MediaSourceRef::Scene3d { .. })
@@ -4401,8 +4437,6 @@ mod desktop {
             // draws, so it may take the shortcut; one live effect anywhere means
             // the frame has to be processed.
             && clip.live_effect_count() == 0
-            && clip.transition_in.is_none()
-            && clip.transition_out.is_none()
             // A blend mode composites the layer over whatever is already in the
             // frame, which the direct path does not draw at all: it returns the
             // source frame as the output. Multiply over black would have to be
@@ -4476,7 +4510,7 @@ mod desktop {
             .iter()
             .filter(|clip| active(clip.timeline_start, clip.duration));
         let clip = video_clips.next()?;
-        if video_clips.next().is_some() || !clip_covers_output(clip) {
+        if video_clips.next().is_some() || !clip_covers_output_at(clip, time) {
             return None;
         }
         Some(clip)
@@ -4898,6 +4932,34 @@ mod desktop {
                 direct_video_clip_at(&program, RationalTime::new(10, 1).unwrap(), (1920, 1080),)
                     .is_none()
             );
+
+            // An edge transition only refuses the frames inside its window.
+            program.video_clips[0].transition_in = Some(TransitionReference {
+                kind: or_core::TransitionKind::CrossDissolve,
+                duration: RationalTime::new(2, 5).unwrap(),
+                easing: or_core::TransitionEasing::Linear,
+            });
+            program.video_clips[0].transition_out = Some(TransitionReference {
+                kind: or_core::TransitionKind::CrossDissolve,
+                duration: RationalTime::new(2, 5).unwrap(),
+                easing: or_core::TransitionEasing::Linear,
+            });
+            assert!(
+                direct_video_clip_at(&program, RationalTime::new(1, 5).unwrap(), (1920, 1080))
+                    .is_none(),
+                "the opening join is drawn at its start"
+            );
+            assert!(
+                direct_video_clip_at(&program, RationalTime::new(49, 5).unwrap(), (1920, 1080))
+                    .is_none(),
+                "the closing join is drawn at its end"
+            );
+            assert!(
+                direct_video_clip_at(&program, middle, (1920, 1080)).is_some(),
+                "an interior frame has no transition to draw"
+            );
+            program.video_clips[0].transition_in = None;
+            program.video_clips[0].transition_out = None;
 
             program.video_clips[0].transform.rotation_milli_degrees = 1_000;
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_none());

@@ -3462,7 +3462,7 @@ mod tests {
                 let ripple = ((x * 13 + y * 7) % 251) as u8;
                 bgra[i] = (x as u8).wrapping_add(y as u8);
                 bgra[i + 1] = ripple;
-                bgra[i + 2] = (255 - (x as u8));
+                bgra[i + 2] = 255 - (x as u8);
                 bgra[i + 3] = 255;
             }
         }
