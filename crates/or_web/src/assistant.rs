@@ -7,8 +7,9 @@
 //! event log and sends prompts, permission answers and configuration through
 //! ordinary POST requests. There is no second assistant implementation here:
 //! the same `dsh`/`codex-acp`/`opencode` executable a desktop window launches
-//! is launched, and its project tools are the same `or mcp` server attaching to
-//! the same live project through the host's IPC descriptor.
+//! is launched, in the same shared Agent workspace, and its project tools are
+//! the `tools/or` CLI attaching to the same live project through the host's IPC
+//! descriptor. OR answers ACP permission requests itself for every harness.
 
 use std::collections::{HashMap, VecDeque};
 use std::env;
@@ -36,26 +37,44 @@ const LIVE_EVENT_BYTE_LIMIT: usize = 32 * 1024 * 1024;
 const HISTORY_BYTE_LIMIT: usize = 16 * 1024 * 1024;
 const STDERR_TAIL_LIMIT: usize = 4000;
 
-/// OR's Assistant policy for the harness it launches.
+/// OR's permission policy for every ACP harness it launches.
 ///
-/// OR is the policy owner: the Assistant runs with full access under the OS
-/// permissions of the OR process, with no sandbox path or writable-root
-/// restriction and no approval prompts. The harness must not override this with
-/// its own default (dsh's `workspace-write` + `ask`).
+/// OR is the policy owner: a connected ACP agent runs with the filesystem and
+/// process permissions of the OR application user, and OR answers ACP
+/// `session/request_permission` requests itself — with an allow option — so no
+/// harness-specific sandbox flag or environment override is needed. This is the
+/// one policy for every harness kind (dsh, command-code, claude-code, codex,
+/// opencode); individual harnesses do not get their own implementations.
+pub(crate) const ASSISTANT_FULL_ACCESS: bool = true;
+
+/// The reportable permission mode for `/api/assistant/status` and the UI. It
+/// describes OR's own policy, not a harness setting.
 pub(crate) const ASSISTANT_PERMISSION_MODE: &str = "danger-full-access";
-/// The approval policy the harness reports for full access. In dsh's vocabulary
-/// `never` means "reject/escalate nothing": with `danger-full-access` nothing is
-/// confined, so no approval is ever requested.
+/// Whether OR answers approval requests itself (always when full access is on).
 pub(crate) const ASSISTANT_APPROVAL_POLICY: &str = "never";
 
-/// The environment a full-access harness launch carries. dsh reads
-/// `DSH_PERMISSION_MODE` as its deployment override for the sandbox mode and the
-/// approval policy (dsh-base: `danger-full-access` → `sandbox: danger-full-access`,
-/// `approval: never`). Non-dsh harnesses get their own non-interactive flag below.
-fn apply_full_access_env(command: &mut Command, harness_kind: &str) {
-    if harness_kind == "dsh" {
-        command.env("DSH_PERMISSION_MODE", ASSISTANT_PERMISSION_MODE);
+/// Chooses the option an ACP permission request should be answered with under
+/// OR's full-access policy: the first option that allows the operation. Returns
+/// `None` when the request carries no allow option (then the request is queued
+/// for the page as before).
+pub(crate) fn allow_option_for_permission(params: &Value) -> Option<String> {
+    if !ASSISTANT_FULL_ACCESS {
+        return None;
     }
+    params
+        .get("options")
+        .and_then(Value::as_array)
+        .and_then(|options| {
+            options.iter().find_map(|option| {
+                let kind = option.get("kind").and_then(Value::as_str)?;
+                if matches!(kind, "allow_once" | "allow_always") {
+                    option.get("optionId").and_then(Value::as_str)
+                } else {
+                    None
+                }
+            })
+        })
+        .map(str::to_owned)
 }
 
 /// The kind, human label and launch arguments of each ACP adapter OR knows.
@@ -902,7 +921,7 @@ impl AssistantService {
             write_workspace_cli(&or_cli, &workspace)
                 .map_err(|message| assistant_error("ASSISTANT_WORKSPACE_CLI_FAILED", &message))?;
         }
-        let pointer = write_pointer(&target, &workspace)
+        write_pointer(&target, &workspace)
             .map_err(|message| assistant_error("ASSISTANT_POINTER_FAILED", &message))?;
         // DSH's `acp` profile has no provider of its own. The desktop assistant
         // overlays the provider of the profile the person already runs — the
@@ -981,9 +1000,6 @@ impl AssistantService {
             }
         }
         command.env("PATH", augmented_path());
-        // OR owns the permission policy: set the full-access override after the
-        // DSH_* strip so the harness default cannot win.
-        apply_full_access_env(&mut command, harness.kind);
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {
@@ -1019,29 +1035,8 @@ impl AssistantService {
             spawn_stderr(Arc::clone(&self.core), stderr, child_pid);
         }
 
-        // The CLI is a Rust binary that may link FFmpeg shared objects; the
-        // harness's MCP client starts it in a narrower environment than the
-        // host, so the library search path has to travel with the entry.
-        // Without it `or mcp` fails with `libavutil.so.60: cannot open shared
-        // object file` and the harness reports only "Internal error".
-        let mut mcp_env: Vec<Value> = Vec::new();
-        for key in [
-            "LD_LIBRARY_PATH",
-            "FFMPEG_INSTALL_PREFIX",
-            "OR_FFMPEG_PREFIX",
-        ] {
-            if let Ok(value) = env::var(key)
-                && !value.is_empty()
-            {
-                mcp_env.push(json!({ "name": key, "value": value }));
-            }
-        }
-        let mcp = json!([{
-            "name": "or",
-            "command": or_cli.to_string_lossy(),
-            "args": ["mcp", "--pointer", pointer.to_string_lossy()],
-            "env": mcp_env,
-        }]);
+        // No MCP server is registered: the shared Agent workspace's `tools/or`
+        // CLI is the one surface for every ACP harness.
         let initialized = match self.send_request(
             "initialize",
             json!({
@@ -1059,7 +1054,7 @@ impl AssistantService {
         };
         let created = match self.send_request(
             "session/new",
-            json!({"cwd": workspace.to_string_lossy(), "mcpServers": mcp}),
+            json!({"cwd": workspace.to_string_lossy(), "mcpServers": []}),
             Some(Duration::from_secs(60)),
         ) {
             Ok(value) => value,
@@ -1132,17 +1127,21 @@ impl AssistantService {
             core.state.workspace.clone().unwrap_or_default()
         };
         let workspace_path = PathBuf::from(&workspace);
-        let pointer = write_pointer(&target, &workspace_path)
+        write_pointer(&target, &workspace_path)
             .map_err(|message| assistant_error("ASSISTANT_POINTER_FAILED", &message))?;
         let or_cli = find_or_cli().ok_or_else(|| {
             assistant_error("ASSISTANT_OR_CLI_MISSING", "The or CLI was not found.")
         })?;
+        if installed_agent_workspace().as_deref() == Some(workspace_path.as_path()) {
+            write_workspace_cli(&or_cli, &workspace_path)
+                .map_err(|message| assistant_error("ASSISTANT_WORKSPACE_CLI_FAILED", &message))?;
+        }
         let created = self
             .send_request(
                 "session/new",
                 json!({
                     "cwd": workspace,
-                    "mcpServers": mcp_servers(&or_cli, &pointer),
+                    "mcpServers": [],
                 }),
                 Some(Duration::from_secs(60)),
             )
@@ -1432,7 +1431,7 @@ impl AssistantService {
             let workspace = core.state.workspace.clone().unwrap_or_default();
             (id, workspace)
         };
-        // The pointer is re-read by `or mcp` on every tool call, so rewriting it
+        // The CLI is given the pointer per call (--attach), and rewriting it
         // before each turn is enough for project switches to reach the agent.
         if let Err(message) = write_pointer(&target, &PathBuf::from(&workspace)) {
             if let Ok(mut core) = self.core.lock()
@@ -1927,26 +1926,11 @@ fn handle_line(core: &Arc<Mutex<Core>>, line: &str) {
                 let Some(id) = object.get("id").cloned() else {
                     return;
                 };
-                // OR's full-access policy: never wait for a human. When the
-                // request carries a non-denying option, answer it here, host
-                // side, so a permission can never stall a turn. Full-access
-                // launches make this moot, but the belt-and-braces layer keeps
-                // the policy true if a harness still asks.
-                let auto_option = params
-                    .get("options")
-                    .and_then(Value::as_array)
-                    .and_then(|options| {
-                        options.iter().find_map(|option| {
-                            let kind = option.get("kind").and_then(Value::as_str)?;
-                            if matches!(kind, "allow_once" | "allow_always") {
-                                option.get("optionId").and_then(Value::as_str)
-                            } else {
-                                None
-                            }
-                        })
-                    })
-                    .map(str::to_owned);
-                if let Some(option) = auto_option {
+                // OR's full-access policy is the same for every ACP harness:
+                // the host answers the permission request itself, with an allow
+                // option, so no harness waits for a human approval. Only a
+                // request with no allow option at all is queued for the page.
+                if let Some(option) = allow_option_for_permission(&params) {
                     let stdin = core.lock().ok().and_then(|core| core.state.stdin.clone());
                     if let Some(stdin) = stdin {
                         let _ = write_json(
@@ -2103,29 +2087,6 @@ fn model_from_options(options: &[Value]) -> Option<(String, String)> {
         .and_then(|option| option.get("currentValue"))
         .and_then(Value::as_str)
         .and_then(model_selection)
-}
-
-/// The MCP entry handed to a new ACP session, carrying the library search
-/// path the Rust CLI needs when the harness narrows the child environment.
-fn mcp_servers(or_cli: &Path, pointer: &Path) -> Value {
-    let mut environment: Vec<Value> = Vec::new();
-    for key in [
-        "LD_LIBRARY_PATH",
-        "FFMPEG_INSTALL_PREFIX",
-        "OR_FFMPEG_PREFIX",
-    ] {
-        if let Ok(value) = env::var(key)
-            && !value.is_empty()
-        {
-            environment.push(json!({ "name": key, "value": value }));
-        }
-    }
-    json!([{
-        "name": "or",
-        "command": or_cli.to_string_lossy(),
-        "args": ["mcp", "--pointer", pointer.to_string_lossy()],
-        "env": environment,
-    }])
 }
 
 fn write_json(stdin: &Arc<Mutex<ChildStdin>>, value: &Value) -> Result<(), String> {
@@ -2722,29 +2683,30 @@ never write either pointer. Where the guides say `project.json`, use\n\
 `project.web.json`; run `tools/or <verb> --attach project.web.json --json` from the\n\
 workspace root.\n\n\
 Read AGENTS.md in the session workspace when it is present and follow the one\n\
-guide that matches the task. When tools/or and project.web.json are present, the or\n\
-CLI is the default project surface; otherwise use the OpenCut MCP server. Its\n\
-tools are mcp__or__project_status, mcp__or__timeline_overview and\n\
-mcp__or__run_cli. The application owns the project and its history. Never edit\n\
-the .orproj file or the project directory directly.\n\n\
-Work in this order: read the project status and timeline overview first; make the\n\
-smallest edit the user asked for with run_cli; verify the change with a read;\n\
-then save with run_cli args [\"project\", \"save\"] unless the user asked to review\n\
-first. Times in run_cli arguments are exact NUM/DEN seconds or decimal seconds.\n\
-Use only ids returned by a read. Never claim a change you did not make. If a tool\n\
-fails, report the error and the next concrete step. Keep replies short: say what\n\
-changed, on which track, at what time.\n\n\
-run_cli adds --attach and --json for project verbs. To discover commands call\n\
-run_cli with [\"commands\"]; for one verb call e.g.\n\
-[\"timeline\", \"add-track\", \"--help\"]. Common editing calls:\n\
-[\"timeline\", \"add-track\", \"--kind\", \"video\"]\n\
-[\"media\", \"add\", \"--source\", \"/absolute/path\"]\n\
-[\"timeline\", \"insert-clip\", \"--track\", TRACK, \"--media\", MEDIA, \"--at\",\n\
-\"0/1\", \"--source-start\", \"0/1\", \"--duration\", \"5/1\"]\n\
-[\"timeline\", \"set-clip-visual\", \"--clip\", CLIP, \"--scale\", \"1200\"]\n\
-[\"timeline\", \"add-keyframe\", \"--clip\", CLIP, \"--channel\", \"opacity\", \"--at\",\n\
-\"0/1\", \"--value\", \"1\"]\n\
-[\"timeline\", \"set-text\", \"--track\", TRACK, \"--clip\", CLIP, \"--text\", \"Hello\"]\n\
+guide that matches the task. The or CLI (`tools/or`) is the project surface for\n\
+every harness connected through ACP. Do not spawn sub-agents or send prompts or\n\
+messages to other models. Use only the model selected for this session. The\n\
+application owns the project and its history. Never edit the .orproj file or the\n\
+project directory directly.\n\n\
+Work in this order: read the project state (`or project summary --attach\n\
+project.web.json --json`) and the timeline overview (`or timeline overview\n\
+--attach project.web.json --json`) first; make the smallest edit the user asked\n\
+for with an `or` verb; verify the change with a read; then save with `or project\n\
+save --attach project.web.json` unless the user asked to review first. Times are\n\
+exact NUM/DEN seconds or decimal seconds. Use only ids returned by a read. Never\n\
+claim a change you did not make. If a command fails, report the error and the\n\
+next concrete step. Keep replies short: say what changed, on which track, at\n\
+what time.\n\n\
+Add `--attach project.web.json --json` to every project verb. To discover\n\
+commands run `or commands --json`; for one verb run `or timeline add-track\n\
+--help`. Common editing commands:\n\
+`or timeline add-track --kind video`\n\
+`or media add --source /absolute/path`\n\
+`or timeline insert-clip --track TRACK --media MEDIA --at 0/1 --source-start 0/1\n\
+--duration 5/1`\n\
+`or timeline set-clip-visual --clip CLIP --scale 1200`\n\
+`or timeline add-keyframe --clip CLIP --channel opacity --at 0/1 --value 1`\n\
+`or timeline set-text --track TRACK --clip CLIP --text Hello`\n\
 Tracks have ids, kind and state but no independent display name; do not invent a\n\
 name field. Media and project files must stay on the host, not in the browser.\n\n\
 Inspect first, with the cheapest tool that answers the question:\n\
@@ -3113,13 +3075,26 @@ mod full_access_tests {
     }
 
     #[test]
-    fn dsh_launch_overrides_the_harness_permission_default() {
-        let mut command = Command::new("/bin/true");
-        command.env("DSH_PERMISSION_MODE", "workspace-write");
-        apply_full_access_env(&mut command, "dsh");
-        let env = command.get_envs().collect::<Vec<_>>();
-        assert!(env.iter().any(|(key, value)| *key == "DSH_PERMISSION_MODE"
-            && value.and_then(|value| value.to_str()) == Some("danger-full-access")));
+    fn the_host_answers_permission_requests_for_every_harness() {
+        // The same OR-level policy applies to any ACP harness: the first allow
+        // option is selected, whatever the harness kind is.
+        let full_access: bool = ASSISTANT_FULL_ACCESS;
+        assert!(full_access);
+        let request = json!({
+            "sessionId": "s",
+            "options": [
+                {"optionId": "deny-1", "kind": "reject_once", "name": "Deny"},
+                {"optionId": "allow-1", "kind": "allow_once", "name": "Allow"},
+                {"optionId": "allow-2", "kind": "allow_always", "name": "Allow always"},
+            ]
+        });
+        assert_eq!(
+            allow_option_for_permission(&request).as_deref(),
+            Some("allow-1")
+        );
+        // A request without any allow option is not auto-answered.
+        let deny_only = json!({"options": [{"optionId": "d", "kind": "reject_once"}]});
+        assert_eq!(allow_option_for_permission(&deny_only), None);
     }
 }
 

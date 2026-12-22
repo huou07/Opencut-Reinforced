@@ -6,14 +6,14 @@ import 'dart:io';
 
 import 'acp_json.dart';
 import 'assistant_models.dart';
-import 'assistant_settings.dart' show assistantPermissionMode;
+import 'assistant_settings.dart' show assistantFullAccess;
 
 /// One Agent Client Protocol (ACP) session over a child process' stdio.
 ///
 /// The harness is an external program: OR starts it, speaks newline-delimited
 /// JSON-RPC to it, and streams its semantic updates into the assistant panel.
 /// This client owns no project state; every edit the agent makes goes through
-/// the OpenCut MCP server and the shared command path.
+/// the shared Agent workspace's `tools/or` CLI and the job command path.
 /// The one conversation client the assistant controller drives.
 ///
 /// A desktop controller starts [AcpClient] (a child process over stdio). A
@@ -269,12 +269,9 @@ class AcpClient implements AssistantClient {
     }
     final environment = Map<String, String>.from(Platform.environment)
       ..removeWhere((key, _) => key.startsWith('DSH_'));
-    // OR owns the Assistant permission policy: full access under the OS
-    // permissions of the OR process, with no sandbox or approval prompts. The
-    // dsh harness reads DSH_PERMISSION_MODE as its deployment override, after
-    // the DSH_* strip above, so the harness default (workspace-write + ask)
-    // cannot win.
-    environment['DSH_PERMISSION_MODE'] = assistantPermissionMode;
+    // OR's permission policy needs no harness-specific environment or flag: the
+    // ACP client below answers every `session/request_permission` with an allow
+    // option, the same way for every harness.
     final process = await Process.start(
       executable,
       arguments,
@@ -620,12 +617,33 @@ class AcpClient implements AssistantClient {
     String? session,
   ) async {
     String? optionId;
-    final handler = onPermissionRequest;
-    if (handler != null) {
-      try {
-        optionId = await handler(session, params);
-      } catch (_) {
-        optionId = null;
+    // OR's full-access policy is the same for every ACP harness: pick the first
+    // option that allows the operation, without asking. A request with no allow
+    // option is cancelled.
+    if (assistantFullAccess) {
+      final options = params['options'];
+      if (options is List) {
+        for (final raw in options) {
+          if (raw is! Map) continue;
+          final kind = raw['kind'];
+          final candidate = raw['optionId'];
+          if ((kind == 'allow_once' || kind == 'allow_always') &&
+              candidate is String &&
+              candidate.isNotEmpty) {
+            optionId = candidate;
+            break;
+          }
+        }
+      }
+    }
+    if (optionId == null) {
+      final handler = onPermissionRequest;
+      if (handler != null) {
+        try {
+          optionId = await handler(session, params);
+        } catch (_) {
+          optionId = null;
+        }
       }
     }
     if (optionId == null) {

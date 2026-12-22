@@ -10,9 +10,13 @@ import '../support/atomic_file.dart';
 import '../support/host_platform.dart';
 import '../support/file_name.dart';
 
-/// OR's Assistant permission policy, shared by the desktop launch and the web
-/// host: full access under the OS permissions of the OR process, with no
-/// sandbox path restriction and no approval prompts.
+/// OR's Assistant permission policy, shared by every ACP harness the desktop
+/// and the web host launch: the agent runs with the filesystem and process
+/// permissions of the OR application user, and OR itself answers ACP
+/// permission requests with an allow option. There is no per-harness policy.
+const bool assistantFullAccess = true;
+
+/// The policy name reported to the UI and `/api/assistant/status`.
 const String assistantPermissionMode = 'danger-full-access';
 
 /// Which ACP harness the assistant starts. `auto` prefers DSH and falls back

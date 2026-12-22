@@ -60,7 +60,8 @@ class _Conversation {
 }
 
 /// Owns the assistant conversations: the harness process, its ACP sessions, the
-/// transcripts, and the pointer the OpenCut MCP server reads.
+/// transcripts, and the session pointer the shared Agent workspace's `tools/or`
+/// CLI reads.
 ///
 /// The controller never mutates project state itself. Edits happen because the
 /// agent calls OpenCut tools, which attach to the app over local IPC and use
@@ -871,28 +872,19 @@ class AssistantController extends ChangeNotifier {
           ? workspace
           : Directory.current.path;
       _lastCwd = cwd;
-      final mcpEnvironment = <Object?>[];
-      for (final key in const [
-        'LD_LIBRARY_PATH',
-        'FFMPEG_INSTALL_PREFIX',
-        'OR_FFMPEG_PREFIX',
-      ]) {
-        final value = Platform.environment[key];
-        if (value != null && value.isNotEmpty) {
-          mcpEnvironment.add({'name': key, 'value': value});
+      // No MCP server is registered: the shared Agent workspace's `tools/or`
+      // CLI is the one surface for every ACP harness. Point the workspace
+      // wrapper at this build's CLI.
+      _lastMcpServers = const [];
+      final installedWorkspace = _agentWorkspace;
+      if (installedWorkspace != null && installedWorkspace.path.isNotEmpty) {
+        try {
+          await installedWorkspace.writeOrCli(orCli);
+        } catch (_) {
+          // The wrapper is rewritten on the next connection; the CLI may still
+          // be reachable through an existing pointer.
         }
       }
-      _lastMcpServers = [
-        {
-          'name': 'or',
-          'command': orCli,
-          'args': ['mcp', '--pointer', pointerPath],
-          // The CLI links FFmpeg shared objects; an MCP client narrows the
-          // environment it starts the server in, so the library search path
-          // has to travel with the entry.
-          'env': mcpEnvironment,
-        },
-      ];
       final client = _clientFactory(
         onUpdate: _onUpdate,
         onPermissionRequest: _onPermissionRequest,
@@ -951,8 +943,8 @@ class AssistantController extends ChangeNotifier {
   /// Starts the host-owned ACP session for a browser page.
   ///
   /// Everything that needs the host's filesystem — finding the harness,
-  /// installing the workspace, writing the MCP pointer and starting the `or`
-  /// MCP server — happens behind `/api/assistant/connect`. The page receives
+  /// installing the workspace and writing the session pointer — happens
+  /// behind `/api/assistant/connect`. The page receives
   /// only what the panel draws: the session id, model choices, agent info and
   /// the workspace the host selected.
   Future<void> _connectRemote() async {
