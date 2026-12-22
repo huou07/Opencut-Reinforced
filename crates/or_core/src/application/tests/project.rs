@@ -331,6 +331,18 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 id: "project.shaders",
                 schema_version: 1,
             },
+            QueryDescriptor {
+                id: "timeline.problems",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "timeline.clip",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.validate",
+                schema_version: 1,
+            },
         ]
     );
     assert_eq!(command_catalog(), command_catalog());
@@ -339,7 +351,7 @@ fn catalogs_are_exact_unique_and_deterministic() {
     // this project, each time needing the same edit and each time telling nobody
     // anything the equality above had not already said. What actually needs guarding
     // is that the list above and the catalog agree, which the comparison does.
-    assert_eq!(QUERIES.len(), 11);
+    assert_eq!(QUERIES.len(), 14);
 }
 
 #[test]

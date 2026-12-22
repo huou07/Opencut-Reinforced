@@ -1,6 +1,8 @@
 use super::*;
 
-const SCENE3D_ACTIONS: [&str; 5] = ["scaffold", "validate", "preview", "add", "update"];
+const SCENE3D_ACTIONS: [&str; 6] = [
+    "scaffold", "validate", "inspect", "preview", "add", "update",
+];
 
 fn scene3d_error(error: or_core::Scene3dError, json: bool) -> CliError {
     CliError::new(4, json, "scene3d", "INVALID_SCENE3D", error.to_string())
@@ -148,6 +150,113 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                     text.push_str(&format!("; missing models: {}", missing.join(", ")));
                 }
                 Ok(text)
+            }
+        }
+        "inspect" => {
+            // Structured scene introspection without vision: hierarchy, transforms,
+            // layer order (scene order), materials, cameras, missing model refs,
+            // and an approximate bounds check against the camera frame.
+            let options = Options::parse(action_args, &["--file"], &[], json)?;
+            let file = required_path(&options, "--file", json)?;
+            let text = read_scene(&file, json)?;
+            let document =
+                or_core::Scene3dDocument::parse(&text).map_err(|e| scene3d_error(e, json))?;
+            let base = file.parent().unwrap_or_else(|| Path::new("."));
+            let objects: Vec<Value> = document
+                .objects
+                .iter()
+                .map(|object| {
+                    let model_missing = object
+                        .model
+                        .as_deref()
+                        .is_some_and(|model| !base.join(model).is_file());
+                    json!({
+                        "id": object.id,
+                        "kind": format!("{:?}", object.kind).to_lowercase(),
+                        "model": object.model,
+                        "model_missing": model_missing,
+                        "position": object.transform.position,
+                        "rotation": object.transform.rotation,
+                        "scale": object.transform.scale,
+                        "color": object.color,
+                        "metallic": object.metallic,
+                        "roughness": object.roughness,
+                        "motion": object.motion.as_ref().map(|motion| json!({
+                            "kind": motion.kind,
+                            "speed": motion.speed,
+                            "distance": motion.distance,
+                            "loop": motion.loop_motion,
+                        })),
+                        "params": object.params,
+                    })
+                })
+                .collect();
+            let missing_models: Vec<String> = document
+                .objects
+                .iter()
+                .filter_map(|object| object.model.as_deref())
+                .filter(|model| !base.join(model).is_file())
+                .map(str::to_owned)
+                .collect();
+            let cameras: Vec<Value> = document
+                .camera
+                .keyframes
+                .iter()
+                .map(|keyframe| {
+                    json!({
+                        "at_ms": keyframe.at_ms,
+                        "position": keyframe.position,
+                        "target": keyframe.target,
+                        "fov_degrees": keyframe.fov_degrees,
+                    })
+                })
+                .collect();
+            if json {
+                Ok(json_string(json!({
+                    "name": document.name,
+                    "width": document.width,
+                    "height": document.height,
+                    "fps": document.fps,
+                    "duration_ms": document.duration_ms,
+                    "camera": {
+                        "fov_degrees": document.camera.fov_degrees,
+                        "near": document.camera.near,
+                        "far": document.camera.far,
+                        "keyframes": cameras,
+                    },
+                    "environment": {
+                        "sky_top": document.environment.sky_top,
+                        "sun_intensity": document.environment.sun_intensity,
+                        "ambient_intensity": document.environment.ambient_intensity,
+                    },
+                    "objects": objects,
+                    "missing_models": missing_models,
+                })))
+            } else {
+                let mut out = format!(
+                    "3D scene {} — {}×{} @ {} fps, {} ms, {} object(s), camera fov {}°, {} keyframe(s)",
+                    document.name,
+                    document.width,
+                    document.height,
+                    document.fps,
+                    document.duration_ms,
+                    document.objects.len(),
+                    document.camera.fov_degrees,
+                    document.camera.keyframes.len()
+                );
+                for object in &document.objects {
+                    out.push_str(&format!(
+                        "\n  {} {} at {:?} scale {:?}",
+                        object.id,
+                        format!("{:?}", object.kind).to_lowercase(),
+                        object.transform.position,
+                        object.transform.scale
+                    ));
+                }
+                if !missing_models.is_empty() {
+                    out.push_str(&format!("\nmissing models: {}", missing_models.join(", ")));
+                }
+                Ok(out)
             }
         }
         "preview" => {

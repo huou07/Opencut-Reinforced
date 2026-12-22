@@ -276,7 +276,7 @@ pub(super) const COMMANDS: [CommandDescriptor; 41] = [
     },
 ];
 
-pub(super) const QUERIES: [QueryDescriptor; 11] = [
+pub(super) const QUERIES: [QueryDescriptor; 14] = [
     QueryDescriptor {
         id: PROJECT_SUMMARY_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -319,6 +319,18 @@ pub(super) const QUERIES: [QueryDescriptor; 11] = [
     },
     QueryDescriptor {
         id: PROJECT_SHADERS_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: TIMELINE_PROBLEMS_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: TIMELINE_CLIP_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_VALIDATE_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
     },
 ];
@@ -2769,6 +2781,12 @@ pub struct QueryResult {
     pub recovery_status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub salvage_available: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_problems: Option<TimelineProblems>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_clip: Option<Box<TimelineClipView>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_validate: Option<Box<ProjectValidateResult>>,
 }
 
 /// One shader a project holds, with its source.
@@ -2921,6 +2939,72 @@ pub struct TimelineClipPageV2 {
     pub limit: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_offset: Option<usize>,
+}
+
+/// Arguments of the `timeline.clip` query: one clip by id.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineClipQueryArguments {
+    pub clip_id: ClipId,
+}
+
+/// One diagnostic from `timeline.problems` or `project.validate`.
+///
+/// `level` separates a real defect from a note: a missing media reference or a
+/// same-track overlap is an `error`; a clip outside the canvas is a `warning`;
+/// a gap, a cross-track overlap or a layered/transition relationship is `info`
+/// only — intentional overlap and layering are never reported as defects.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineProblem {
+    pub level: String,
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_id: Option<TrackId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip_id: Option<ClipId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<RationalTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<TimeRange>,
+    pub message: String,
+}
+
+/// The answer to `timeline.problems`: grouped by severity, never mixed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineProblems {
+    pub errors: Vec<TimelineProblem>,
+    pub warnings: Vec<TimelineProblem>,
+    pub info: Vec<TimelineProblem>,
+}
+
+/// The answer to `project.validate`: read-only, no change to the project.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectValidateResult {
+    pub ok: bool,
+    pub errors: Vec<TimelineProblem>,
+    pub warnings: Vec<TimelineProblem>,
+    pub info: Vec<TimelineProblem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<RationalTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canvas_width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canvas_height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<RationalRate>,
+    pub missing_media: Vec<MediaId>,
+}
+
+/// The answer to `timeline.clip`: one clip's full state (start, duration,
+/// transform, keyframes, transitions, effects) without a track page.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineClipView {
+    pub track_id: TrackId,
+    pub clip: TimelineClipState,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

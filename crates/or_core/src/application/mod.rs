@@ -59,6 +59,9 @@ const TIMELINE_SEQUENCE_SETTINGS_ID: &str = "timeline.sequence.settings";
 const PROJECT_SEQUENCES_ID: &str = "project.sequences";
 const PROJECT_SEQUENCE_TIMELINE_ID: &str = "project.sequence.timeline";
 const PROJECT_SHADERS_ID: &str = "project.shaders";
+const TIMELINE_PROBLEMS_ID: &str = "timeline.problems";
+const TIMELINE_CLIP_ID: &str = "timeline.clip";
+const PROJECT_VALIDATE_ID: &str = "project.validate";
 const OPERATION_SCHEMA_VERSION: u64 = 1;
 pub const MAX_MEDIA_PAGE_SIZE: usize = 100;
 pub const MAX_TIMELINE_CLIP_PAGE_SIZE: usize = 100;
@@ -67,6 +70,7 @@ pub const CURRENT_TRANSACTION_SCHEMA_VERSION: u64 = 1;
 
 mod history;
 mod media;
+mod problems;
 mod queries;
 mod timeline;
 mod types;
@@ -763,6 +767,9 @@ impl ProjectSession {
             disk_revision: None,
             recovery_status: None,
             salvage_available: None,
+            timeline_problems: None,
+            timeline_clip: None,
+            project_validate: None,
         };
 
         if result.query_id == PROJECT_SUMMARY_ID {
@@ -875,6 +882,27 @@ impl ProjectSession {
                     .map(TimelineMarkerState::from)
                     .collect(),
             }));
+        } else if result.query_id == TIMELINE_PROBLEMS_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.timeline_problems = Some(problems::timeline_problems(&self.project));
+        } else if result.query_id == TIMELINE_CLIP_ID {
+            let arguments: TimelineClipQueryArguments =
+                serde_json::from_value(envelope.arguments)
+                    .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+            let found = problems::timeline_clip(&self.project, arguments.clip_id).ok_or_else(
+                || OperationError::new(OperationErrorCode::TimelineClipNotFound),
+            )?;
+            result.timeline_clip = Some(Box::new(TimelineClipView {
+                track_id: found.0,
+                clip: found.1,
+            }));
+        } else if result.query_id == PROJECT_VALIDATE_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.project_validate = Some(Box::new(problems::project_validate(&self.project)));
         } else {
             return Err(OperationError::new(OperationErrorCode::UnknownQuery));
         }

@@ -517,11 +517,12 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
     Ok(CommandOutput::Immediate(output))
 }
 
-const PROJECT_ACTIONS: [&str; 9] = [
+const PROJECT_ACTIONS: [&str; 10] = [
     "create",
     "audit",
     "receipt",
     "summary",
+    "validate",
     "rename",
     "save",
     "resolve-save",
@@ -562,6 +563,47 @@ fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
                 attached_summary(&path, json)
             } else {
                 headless_summary(&path, json)
+            }
+        }
+        "validate" => {
+            // Read-only pre-export validation: duration, canvas, fps and the
+            // grouped problems. Never modifies the project.
+            let options = Options::parse(&args[1..], &["--file", "--attach"], &[], json)?;
+            let (path, attached) = project_path(&options, json)?;
+            if attached {
+                let client = attached_client(path, json)?;
+                let description = client
+                    .describe()
+                    .map_err(|error| CliError::ipc(error, json))?;
+                let request = QueryEnvelope {
+                    query_id: "project.validate".to_owned(),
+                    schema_version: 1,
+                    project_id: description.project_id,
+                    project_instance_id: description.project_instance_id,
+                    arguments: json!({}),
+                };
+                let result = expect_remote_query(
+                    client
+                        .application(ApplicationRequest::Query(request))
+                        .map_err(|error| CliError::ipc(error, json))?,
+                    json,
+                )?;
+                render_validate(&result, json)
+            } else {
+                let mut session =
+                    ProjectFileSession::open(&path).map_err(|error| CliError::file(error, json))?;
+                let request = QueryEnvelope {
+                    query_id: "project.validate".to_owned(),
+                    schema_version: 1,
+                    project_id: session.session().project_id(),
+                    project_instance_id: session.session().project_instance_id(),
+                    arguments: json!({}),
+                };
+                let result = expect_query(
+                    session.handle_application_request(ApplicationRequest::Query(request)),
+                    json,
+                )?;
+                render_validate(&result, json)
             }
         }
         "rename" => {
@@ -4202,6 +4244,8 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "tracks",
     "link",
     "clips",
+    "clip",
+    "problems",
     "markers",
     "settings",
     "set-frame-rate",
@@ -7553,6 +7597,44 @@ fn expect_remote_command(
             "server returned an unexpected application response",
         )),
     }
+}
+
+/// Renders the read-only `project.validate` answer.
+fn render_validate(result: &or_core::QueryResult, json: bool) -> Result<String, CliError> {
+    let validate = result
+        .project_validate
+        .as_ref()
+        .ok_or_else(|| CliError::operation_message(json, "project.validate returned no result"))?;
+    if json {
+        return Ok(json_string(
+            serde_json::to_value(result).expect("project validate result is serializable"),
+        ));
+    }
+    let mut lines = vec![format!(
+        "Project validate at revision {}: {} ({} errors, {} warnings, {} info)",
+        result.summary.project_revision,
+        if validate.ok { "ok" } else { "NOT READY" },
+        validate.errors.len(),
+        validate.warnings.len(),
+        validate.info.len()
+    )];
+    if let Some(duration) = validate.duration {
+        lines.push(format!(
+            "duration={}/{} s",
+            duration.numerator(),
+            duration.denominator()
+        ));
+    }
+    for (label, entries) in [
+        ("ERROR", &validate.errors),
+        ("WARNING", &validate.warnings),
+        ("INFO", &validate.info),
+    ] {
+        for problem in entries {
+            lines.push(format!("{label} {}: {}", problem.code, problem.message));
+        }
+    }
+    Ok(lines.join("\n"))
 }
 
 fn render_summary(summary: &or_core::QueryResult, json: bool) -> String {

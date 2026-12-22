@@ -1767,6 +1767,37 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
                 Some(("clip_id", clip_id.to_string())),
             ))
         }
+        "clip" => {
+            // One clip's full state (start, duration, transform, keyframes,
+            // transitions, effects) without reading a whole track page.
+            let options = Options::parse(
+                action_args,
+                &["--project", "--attach", "--clip"],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let clip_id = parse_clip_id(&required_name(&options, "--clip", json)?, json)?;
+            let result = timeline_query(
+                &path,
+                attached,
+                "timeline.clip",
+                json!({"clip_id": clip_id}),
+                json,
+            )?;
+            render_timeline_clip(&result, json)
+        }
+        "problems" => {
+            // Read-only diagnostics: errors (missing media, same-track overlap),
+            // warnings (outside canvas) and info (gaps, cross-track layering,
+            // transitions). Cross-track overlap is never a defect.
+            let options =
+                Options::parse(action_args, &["--project", "--attach"], &[], json)?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let result =
+                timeline_query(&path, attached, "timeline.problems", json!({}), json)?;
+            render_timeline_problems(&result, json)
+        }
         "clips" => {
             let options = Options::parse(
                 action_args,
@@ -3721,6 +3752,54 @@ fn render_timeline_tracks(result: &QueryResult, json: bool) -> Result<String, Cl
                 track.state.solo(),
             )
         }));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Renders the single `timeline.clip` answer.
+fn render_timeline_clip(result: &QueryResult, json: bool) -> Result<String, CliError> {
+    let view = result
+        .timeline_clip
+        .as_ref()
+        .ok_or_else(|| CliError::operation_message(json, "timeline.clip returned no clip"))?;
+    if json {
+        return Ok(json_string(
+            serde_json::to_value(result).expect("timeline clip result is serializable"),
+        ));
+    }
+    Ok(format!(
+        "{} (track {}) at revision {}",
+        clip_line(&view.clip),
+        view.track_id,
+        result.summary.project_revision
+    ))
+}
+
+/// Renders the grouped `timeline.problems` answer: errors, warnings, info.
+fn render_timeline_problems(result: &QueryResult, json: bool) -> Result<String, CliError> {
+    let problems = result.timeline_problems.as_ref().ok_or_else(|| {
+        CliError::operation_message(json, "timeline.problems returned no problems")
+    })?;
+    if json {
+        return Ok(json_string(
+            serde_json::to_value(result).expect("timeline problems result is serializable"),
+        ));
+    }
+    let mut lines = vec![format!(
+        "Timeline problems at revision {}: {} errors, {} warnings, {} info",
+        result.summary.project_revision,
+        problems.errors.len(),
+        problems.warnings.len(),
+        problems.info.len()
+    )];
+    for (label, entries) in [
+        ("ERROR", &problems.errors),
+        ("WARNING", &problems.warnings),
+        ("INFO", &problems.info),
+    ] {
+        for problem in entries {
+            lines.push(format!("{label} {}: {}", problem.code, problem.message));
+        }
     }
     Ok(lines.join("\n"))
 }
