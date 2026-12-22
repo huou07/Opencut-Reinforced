@@ -24,7 +24,16 @@ use serde_json::{Value, json};
 
 use crate::server::{AssistantTarget, FrameError};
 
-const EVENT_LIMIT: usize = 1000;
+/// Byte budget for the live event ring (what `events` returns as it streams).
+/// Full token-by-token streaming is kept here, so it can be large; when it
+/// overflows the oldest live events are dropped and `truncated_before_sequence`
+/// says where the retained window now starts.
+const LIVE_EVENT_BYTE_LIMIT: usize = 32 * 1024 * 1024;
+/// Byte budget for the persisted conversation history (semantic entries only:
+/// whole assistant messages, tool calls, permission events, user prompts —
+/// never per-token deltas). The history is not silently evicted: when the cap is
+/// reached `truncated_before_sequence` is reported and the UI can say so.
+const HISTORY_BYTE_LIMIT: usize = 16 * 1024 * 1024;
 const STDERR_TAIL_LIMIT: usize = 4000;
 
 /// OR's Assistant policy for the harness it launches.
@@ -96,7 +105,15 @@ const HARNESSES: [Harness; 5] = [
 #[derive(Default)]
 struct EventLog {
     sequence: u64,
+    /// Full streaming events (per-token deltas included), byte-bounded.
     events: VecDeque<Value>,
+    events_bytes: usize,
+    /// Where the retained live window starts (None: nothing was dropped).
+    truncated_before_sequence: Option<u64>,
+    /// Semantic conversation history: whole assistant messages, tool calls,
+    /// permission events and prompts — never per-token deltas.
+    history: Vec<Value>,
+    history_bytes: usize,
 }
 
 impl EventLog {
@@ -106,9 +123,119 @@ impl EventLog {
         if let Some(object) = event.as_object_mut() {
             object.insert("sequence".to_owned(), json!(self.sequence));
         }
-        self.events.push_back(event);
-        while self.events.len() > EVENT_LIMIT {
-            self.events.pop_front();
+        let size = event.to_string().len();
+        self.events_bytes += size;
+        self.events.push_back(event.clone());
+        while self.events_bytes > LIVE_EVENT_BYTE_LIMIT && self.events.len() > 1 {
+            if let Some(dropped) = self.events.pop_front() {
+                self.events_bytes = self.events_bytes.saturating_sub(dropped.to_string().len());
+                if let Some(sequence) = dropped.get("sequence").and_then(Value::as_u64) {
+                    self.truncated_before_sequence = Some(sequence);
+                }
+            }
+        }
+        self.record_history(event);
+    }
+
+    /// Keeps the semantic history: chunks are folded into the message they
+    /// belong to, and in-progress tool updates are folded into the final one.
+    fn record_history(&mut self, event: Value) {
+        let kind = event.get("kind").and_then(Value::as_str);
+        let update = event.get("update");
+        let session_update = update
+            .and_then(|update| update.get("sessionUpdate"))
+            .and_then(Value::as_str);
+
+        match (kind, session_update) {
+            // A text delta belongs to one assistant message: append the text to
+            // the message entry already recorded for that messageId.
+            (Some("update"), Some("agent_message_chunk")) => {
+                let message_id = update
+                    .and_then(|update| update.get("messageId"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let text = update
+                    .and_then(|update| update.get("content"))
+                    .and_then(|content| content.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Some(last) = self.history.last_mut()
+                    && let Some(last_id) = last.get("message_id").and_then(Value::as_str)
+                    && Some(last_id) == message_id.as_deref()
+                {
+                    let before = last.to_string().len();
+                    if let Some(object) = last.as_object_mut() {
+                        let combined = format!(
+                            "{}{}",
+                            object
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default(),
+                            text
+                        );
+                        object.insert("text".to_owned(), Value::String(combined));
+                    }
+                    let after = last.to_string().len();
+                    self.history_bytes = self
+                        .history_bytes
+                        .saturating_add(after.saturating_sub(before));
+                    return;
+                }
+                let mut entry = json!({
+                    "kind": "assistant",
+                    "text": text,
+                    "message_id": message_id,
+                    "sequence": event.get("sequence").cloned().unwrap_or(Value::Null),
+                });
+                if let Some(id) = entry.get_mut("message_id")
+                    && id.is_null()
+                {
+                    let _ = id;
+                }
+                self.push_history(entry);
+            }
+            // Thinking deltas and usage counters are not conversation history.
+            (Some("update"), Some("agent_thought_chunk"))
+            | (Some("update"), Some("usage_update"))
+            | (Some("update"), Some("agent_thought")) => {}
+            // A tool call is kept once, when it settles (completed/failed).
+            (Some("update"), Some("tool_call")) => {
+                self.push_history(json!({
+                    "kind": "tool_call",
+                    "title": update.and_then(|update| update.get("title")).cloned().unwrap_or(Value::Null),
+                    "sequence": event.get("sequence").cloned().unwrap_or(Value::Null),
+                }));
+            }
+            (Some("update"), Some("tool_call_update")) => {
+                let status = update
+                    .and_then(|update| update.get("status"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if status == "completed" || status == "failed" {
+                    self.push_history(json!({
+                        "kind": "tool_result",
+                        "status": status,
+                        "sequence": event.get("sequence").cloned().unwrap_or(Value::Null),
+                    }));
+                }
+            }
+            // Prompts, permission events and anything else meaningful are kept.
+            (Some("user"), _) | (Some("permission"), _) => self.push_history(event),
+            _ => {}
+        }
+    }
+
+    fn push_history(&mut self, event: Value) {
+        let size = event.to_string().len();
+        self.history_bytes += size;
+        self.history.push(event);
+        while self.history_bytes > HISTORY_BYTE_LIMIT && self.history.len() > 1 {
+            let dropped = self.history.remove(0);
+            self.history_bytes = self.history_bytes.saturating_sub(dropped.to_string().len());
+            if let Some(sequence) = dropped.get("sequence").and_then(Value::as_u64) {
+                self.truncated_before_sequence = Some(sequence);
+            }
         }
     }
 
@@ -120,6 +247,19 @@ impl EventLog {
                     .get("sequence")
                     .and_then(Value::as_u64)
                     .is_some_and(|value| value > sequence)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn history_after(&self, sequence: u64) -> Vec<Value> {
+        self.history
+            .iter()
+            .filter(|event| {
+                event
+                    .get("sequence")
+                    .and_then(Value::as_u64)
+                    .map_or(true, |value| value > sequence)
             })
             .cloned()
             .collect()
@@ -249,6 +389,86 @@ struct Core {
     /// "project" or "custom"). Empty means "agent".
     workspace_mode: String,
     workspace_path: String,
+    /// Sessions recorded from earlier hosts (harness switch or restart): listed
+    /// read-only so a conversation title, model and history pointer survive.
+    saved_sessions: Vec<Value>,
+}
+
+impl Core {
+    /// Keeps the sessions of the host that is going away as read-only entries,
+    /// so a harness switch or host restart keeps the conversation list.
+    fn archive_sessions(&mut self) {
+        for session in self.sessions.drain(..) {
+            let summary = session.summary(false, false);
+            if let Some(position) = self
+                .saved_sessions
+                .iter()
+                .position(|saved| saved.get("session_id") == summary.get("session_id"))
+            {
+                self.saved_sessions[position] = summary;
+            } else {
+                self.saved_sessions.push(summary);
+            }
+        }
+        // The archived list is bounded: keep the most recent 40.
+        if self.saved_sessions.len() > 40 {
+            let excess = self.saved_sessions.len() - 40;
+            self.saved_sessions.drain(0..excess);
+        }
+        save_sessions(self);
+    }
+}
+
+fn sessions_store_path() -> Option<PathBuf> {
+    app_support_root().map(|root| root.join("assistant").join("sessions.v1.json"))
+}
+
+fn load_saved_sessions() -> Vec<Value> {
+    let Some(path) = sessions_store_path() else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    value
+        .get("sessions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Writes the session list next to the workspace preference (best effort: a
+/// failed write never breaks the assistant).
+fn save_sessions(core: &Core) {
+    let Some(file) = sessions_store_path() else {
+        return;
+    };
+    let mut sessions: Vec<Value> = core
+        .sessions
+        .iter()
+        .map(|session| session.summary(false, true))
+        .collect();
+    for saved in &core.saved_sessions {
+        sessions.push(saved.clone());
+    }
+    if let Some(parent) = file.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return;
+    }
+    let Ok(body) = serde_json::to_vec_pretty(&json!({
+        "version": 1,
+        "sessions": sessions,
+    })) else {
+        return;
+    };
+    let temporary = file.with_extension(format!("tmp-{}", std::process::id()));
+    if std::fs::write(&temporary, body).is_ok() && std::fs::rename(&temporary, &file).is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
 }
 
 fn workspace_mode_name(raw: &str) -> &'static str {
@@ -490,6 +710,7 @@ impl AssistantService {
         let (workspace_mode, workspace_path) = load_workspace_prefs();
         core.workspace_mode = workspace_mode;
         core.workspace_path = workspace_path;
+        core.saved_sessions = load_saved_sessions();
         Self {
             core: Arc::new(Mutex::new(core)),
             next_id: AtomicI64::new(1),
@@ -498,16 +719,18 @@ impl AssistantService {
 
     pub fn status(&self, target: Option<&AssistantTarget>) -> Value {
         let core = self.core.lock();
-        let (state, sessions, active, workspace_mode, workspace_path) = match core {
+        let (state, sessions, saved_sessions, active, workspace_mode, workspace_path) = match core {
             Ok(core) => (
                 core.state_snapshot(),
                 core.session_summaries(),
+                core.saved_sessions.clone(),
                 core.state.session_id.clone(),
                 workspace_mode_name(&core.workspace_mode).to_owned(),
                 core.workspace_path.clone(),
             ),
             Err(_) => (
                 StateSnapshot::unavailable(),
+                Vec::new(),
                 Vec::new(),
                 None,
                 "agent".to_owned(),
@@ -533,6 +756,7 @@ impl AssistantService {
             "overlay_profile": state.overlay_profile,
             "session_id": state.session_id,
             "sessions": sessions,
+            "saved_sessions": saved_sessions,
             "active_session_id": active,
             "config_options": state.config_options,
             "workspace": state.workspace,
@@ -560,6 +784,7 @@ impl AssistantService {
         match core {
             Ok(core) => json!({
                 "sessions": core.session_summaries(),
+                "saved_sessions": core.saved_sessions,
                 "active_session_id": core.state.session_id,
                 "running": core.state.connected,
                 "connecting": core.state.connecting,
@@ -575,6 +800,13 @@ impl AssistantService {
     }
 
     pub fn events(&self, after: u64, session_id: Option<&str>) -> Value {
+        self.events_with(after, session_id, false)
+    }
+
+    /// `history = true` returns the semantic conversation history (complete
+    /// assistant messages, tool calls, permission events and prompts) rather
+    /// than the full token-by-token live stream.
+    pub fn events_with(&self, after: u64, session_id: Option<&str>, history: bool) -> Value {
         let core = match self.core.lock() {
             Ok(core) => core,
             Err(_) => {
@@ -596,9 +828,15 @@ impl AssistantService {
                 "error": core.state.error,
             });
         };
+        let events = if history {
+            session.events.history_after(after)
+        } else {
+            session.events.after(after)
+        };
         json!({
-            "events": session.events.after(after),
+            "events": events,
             "last_sequence": session.events.sequence,
+            "truncated_before_sequence": session.events.truncated_before_sequence,
             "session_id": session.session_id,
             "running": core.state.connected,
             "error": core.state.error,
@@ -708,7 +946,7 @@ impl AssistantService {
                     "the assistant state is unavailable",
                 )
             })?;
-            core.sessions.clear();
+            core.archive_sessions();
             core.permissions.clear();
             core.pending.clear();
             core.set_active(None);
@@ -871,6 +1109,7 @@ impl AssistantService {
             core.state.connected = true;
             core.state.connecting = false;
             core.state.error = None;
+            save_sessions(&core);
             session_payload(&core, session_id, 0)
         };
         Ok(result)
@@ -941,7 +1180,9 @@ impl AssistantService {
         }
         core.sessions.push(session);
         core.set_active(Some(session_id.clone()));
-        Ok(session_payload(&core, &session_id, 0))
+        let payload = session_payload(&core, &session_id, 0);
+        save_sessions(&core);
+        Ok(payload)
     }
 
     pub fn select_session(&self, session_id: &str) -> Result<Value, FrameError> {
@@ -1092,6 +1333,9 @@ impl AssistantService {
         }
         core.permissions
             .retain(|_, (_, owner)| owner.as_deref() != Some(id.as_str()));
+        core.saved_sessions
+            .retain(|saved| saved.get("session_id").and_then(Value::as_str) != Some(id.as_str()));
+        save_sessions(&core);
         let sessions = core.session_summaries();
         let active = core.state.session_id.clone();
         let payload = match active.clone() {
@@ -1503,7 +1747,7 @@ impl AssistantService {
                 .map(|(_, sender)| sender)
                 .collect::<Vec<_>>();
             core.permissions.clear();
-            core.sessions.clear();
+            core.archive_sessions();
             core.state.connected = false;
             core.state.connecting = false;
             core.state.session_id = None;
@@ -2862,6 +3106,59 @@ mod full_access_tests {
         let env = command.get_envs().collect::<Vec<_>>();
         assert!(env.iter().any(|(key, value)| *key == "DSH_PERMISSION_MODE"
             && value.and_then(|value| value.to_str()) == Some("danger-full-access")));
+    }
+}
+
+#[cfg(test)]
+mod event_history_tests {
+    use super::*;
+
+    #[test]
+    fn token_chunks_fold_into_one_history_message() {
+        let mut log = EventLog::default();
+        // 500 token deltas for one message → one history entry.
+        for index in 0..500 {
+            log.push(json!({
+                "kind": "update",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "messageId": "m-1",
+                    "content": {"text": format!("t{index} "), "type": "text"},
+                },
+            }));
+        }
+        // Thinking and usage never enter history.
+        log.push(json!({"kind": "update", "update": {
+            "sessionUpdate": "agent_thought_chunk", "content": {"text": "hmm"}}}));
+        log.push(json!({"kind": "update", "update": {"sessionUpdate": "usage_update"}}));
+        // A tool call and its in-progress updates: one call entry + one result entry.
+        log.push(
+            json!({"kind": "update", "update": {"sessionUpdate": "tool_call", "title": "bash"}}),
+        );
+        log.push(json!({"kind": "update", "update": {"sessionUpdate": "tool_call_update", "status": "in_progress"}}));
+        log.push(json!({"kind": "update", "update": {"sessionUpdate": "tool_call_update", "status": "completed"}}));
+        log.push(json!({"kind": "user", "text": "hello"}));
+
+        assert_eq!(log.events.len(), 506, "the live stream keeps every chunk");
+        let history = log.history_after(0);
+        let kinds: Vec<_> = history
+            .iter()
+            .map(|entry| entry["kind"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(kinds, ["assistant", "tool_call", "tool_result", "user"]);
+        let message = history[0]["text"].as_str().unwrap();
+        assert!(message.starts_with("t0 ") && message.ends_with("t499 "));
+    }
+
+    #[test]
+    fn history_does_not_evict_silently() {
+        let mut log = EventLog::default();
+        // 1_000_000 tiny events is too slow; the byte limit is what evicts, so a
+        // single big history entry shows truncation_before_sequence is reported.
+        log.push(json!({"kind": "user", "text": "a".repeat(HISTORY_BYTE_LIMIT + 100)}));
+        log.push(json!({"kind": "user", "text": "second"}));
+        assert!(log.truncated_before_sequence.is_some());
+        assert!(!log.history.is_empty());
     }
 }
 

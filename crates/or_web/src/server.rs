@@ -1768,7 +1768,12 @@ fn route(request: &Request, context: &Context) -> Route {
                 let session_id = request
                     .param("session_id")
                     .filter(|value| !value.trim().is_empty());
-                return Route::Respond(json_response(context.assistant.events(after, session_id)));
+                let history = request
+                    .param("history")
+                    .is_some_and(|value| value == "1" || value == "true");
+                return Route::Respond(json_response(
+                    context.assistant.events_with(after, session_id, history),
+                ));
             }
             "/api/assistant/sessions" => {
                 return Route::Respond(json_response(context.assistant.sessions()));

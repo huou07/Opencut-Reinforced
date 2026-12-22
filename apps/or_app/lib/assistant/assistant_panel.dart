@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../support/assistant_draft.dart';
 import '../support/host_platform.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
@@ -38,6 +39,8 @@ class _AssistantPanelState extends State<AssistantPanel> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _focus = FocusNode();
+  final _draftStore = assistantDraftStore();
+  String _draftSessionId = '';
   bool _autoStarted = false;
   bool _followLatest = true;
 
@@ -71,6 +74,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   void _onChanged() {
     if (!mounted) return;
+    _restoreDraftForActiveSession();
     final follow = _followLatest;
     setState(() {});
     if (follow) _scrollToEnd();
@@ -86,7 +90,28 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   void _onInputChanged() {
+    // Persist the prompt draft per session (web: localStorage) so a sudden
+    // refresh does not lose what is being typed in the composer.
+    final sessionId = controller.activeSessionId;
+    if (sessionId.isNotEmpty) {
+      if (_input.text.isEmpty) {
+        _draftStore.clear(sessionId);
+      } else {
+        _draftStore.write(sessionId, _input.text);
+      }
+    }
     if (mounted) setState(() {});
+  }
+
+  /// Restores the saved draft when the active session changes.
+  void _restoreDraftForActiveSession() {
+    final sessionId = controller.activeSessionId;
+    if (sessionId.isEmpty || _draftSessionId == sessionId) return;
+    _draftSessionId = sessionId;
+    final saved = _draftStore.read(sessionId);
+    if (saved != null && saved.isNotEmpty && _input.text.isEmpty) {
+      _input.text = saved;
+    }
   }
 
   void _scrollToEnd() {

@@ -320,8 +320,25 @@ class AssistantController extends ChangeNotifier {
   }) async {
     final client = _client;
     if (reset) {
-      _conversations.clear();
-      _active = null;
+      // A harness switch or reconnect starts a new client: keep the previous
+      // conversations as offline records instead of dropping them, so the
+      // session list survives the switch (read-only, marked offline). Cap the
+      // retained list so it cannot grow without bound.
+      if (_conversations.isEmpty) {
+        _active = null;
+      } else {
+        for (final conversation in _conversations) {
+          conversation.hostStatus = 'offline';
+          conversation.hostBusy = false;
+        }
+        if (_conversations.length > 40) {
+          final excess = _conversations.length - 40;
+          _conversations.removeRange(0, excess);
+        }
+        if (_active != null && !_conversations.contains(_active)) {
+          _active = null;
+        }
+      }
     }
     if (client == null) return;
     List<AssistantSessionSummary> summaries = const [];
@@ -350,8 +367,18 @@ class AssistantController extends ChangeNotifier {
       }
     }
     if (summaries.isEmpty && !allowPlaceholder) {
-      _conversations.clear();
-      _active = null;
+      // A harness switch or reconnect can leave the new harness with no
+      // sessions while the previous conversation records still exist. Do not
+      // silently drop them: keep them listed (read-only, marked offline) so a
+      // harness switch never loses the conversation list.
+      if (_conversations.isEmpty) {
+        _active = null;
+        return;
+      }
+      for (final conversation in _conversations) {
+        conversation.hostStatus = 'offline';
+        conversation.hostBusy = false;
+      }
       return;
     }
     if (summaries.isNotEmpty) {
@@ -378,6 +405,13 @@ class AssistantController extends ChangeNotifier {
         if (summary.messageCount > 0) {
           conversation.messageCount = summary.messageCount;
         }
+        merged.add(conversation);
+      }
+      // Conversations the current harness no longer lists (a harness switch or
+      // a restart) stay listed read-only, marked offline, after the live ones.
+      for (final conversation in existing.values) {
+        conversation.hostStatus = 'offline';
+        conversation.hostBusy = false;
         merged.add(conversation);
       }
       _conversations
@@ -445,6 +479,19 @@ class AssistantController extends ChangeNotifier {
             AssistantEntry(
               id: _nextEntryIdFor(conversation),
               kind: AssistantEntryKind.user,
+              text: text,
+            ),
+          );
+        }
+      } else if (kind == 'assistant') {
+        // A semantic history entry: one complete assistant message (folded
+        // from its token chunks), not a replay of every delta.
+        final text = event['text'];
+        if (text is String && text.isNotEmpty) {
+          conversation.entries.add(
+            AssistantEntry(
+              id: _nextEntryIdFor(conversation),
+              kind: AssistantEntryKind.assistant,
               text: text,
             ),
           );

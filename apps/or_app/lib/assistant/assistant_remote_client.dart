@@ -200,7 +200,7 @@ class RemoteAssistantClient implements AssistantClient {
   @override
   Future<List<Map<String, Object?>>> sessionHistory(String sessionId) async {
     final answer = await transport.get(
-      '/api/assistant/events?after=0&session_id=${Uri.encodeQueryComponent(sessionId)}',
+      '/api/assistant/events?after=0&history=1&session_id=${Uri.encodeQueryComponent(sessionId)}',
     );
     final raw = answer['events'];
     if (raw is! List) return const [];
