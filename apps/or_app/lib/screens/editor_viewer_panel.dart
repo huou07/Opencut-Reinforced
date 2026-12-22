@@ -463,9 +463,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
         final session = widget.session;
         final preview = _preview;
         if (gateway == null || session == null || preview == null) break;
-        final key =
-            '${preview.position.numerator}/${preview.position.denominator}'
-            '@${preview.frameSequence}';
+        final key = _stillKey(preview);
         if (key == _stillFor) break;
         final Uint8List bytes;
         try {
@@ -486,15 +484,19 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
           return;
         }
         _stillRetry?.cancel();
-        setState(() {
-          _still = bytes;
+        if (identical(bytes, _still)) {
+          // A throttled request answered with the frame already on screen.
+          // Record the key without scheduling another canvas repaint.
           _stillFor = key;
-        });
+        } else {
+          setState(() {
+            _still = bytes;
+            _stillFor = key;
+          });
+        }
         final latest = _preview;
         if (latest == null) break;
-        final latestKey =
-            '${latest.position.numerator}/${latest.position.denominator}'
-            '@${latest.frameSequence}';
+        final latestKey = _stillKey(latest);
         if (latestKey == key) break;
       }
     } finally {
@@ -502,11 +504,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
         _stillLoading = false;
         if (!failed && _isCurrent(epoch) && _textureId == null) {
           final latest = _preview;
-          if (latest != null) {
-            final latestKey =
-                '${latest.position.numerator}/${latest.position.denominator}'
-                '@${latest.frameSequence}';
-            if (latestKey != _stillFor) unawaited(_refreshStill(epoch));
+          if (latest != null && _stillKey(latest) != _stillFor) {
+            unawaited(_refreshStill(epoch));
           }
         }
       }
@@ -531,6 +530,14 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     final physical = (viewport * ratio).ceil();
     return physical.clamp(320, math.min(sourceWidth, 1280));
   }
+
+  /// While playing, a frame is named by the host's published sequence: the
+  /// request route returns the latest picture and ignores the requested clock
+  /// time. While paused, the exact playhead matters.
+  String _stillKey(ProjectPreviewState preview) => preview.playing
+      ? '${preview.generation}:${preview.frameSequence}'
+      : '${preview.position.numerator}/${preview.position.denominator}'
+            '@${preview.frameSequence}';
 
   String _transferStatsLabel(ProjectPreviewStats stats) {
     final fps = stats.fps >= 10

@@ -39,9 +39,24 @@ extension RemotePreviewPresetSpec on RemotePreviewPreset {
   };
 }
 
+/// The explicit remote preview frame rates a client may request.
+const List<int> kRemotePreviewFpsChoices = [10, 15, 24, 30, 60];
+
 /// The browser's remote preview quality preference.
 abstract class WebPreviewQuality extends ChangeNotifier {
   RemotePreviewPreset get preset;
 
   Future<void> setPreset(RemotePreviewPreset value);
+
+  /// An explicit frame-rate cap for this browser, or null to follow [preset].
+  int? get fpsOverride;
+
+  Future<void> setFpsOverride(int? value);
+
+  /// The frame rate actually requested for this browser.
+  int effectiveFps(int presetMax) {
+    final chosen = fpsOverride;
+    if (chosen == null || chosen <= 0) return presetMax;
+    return chosen.clamp(1, 120);
+  }
 }

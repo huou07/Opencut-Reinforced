@@ -678,6 +678,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
             ),
             ListenableBuilder(
+              listenable: webPreviewQuality(),
+              builder: (context, _) {
+                final quality = webPreviewQuality();
+                final selected = quality.preset;
+                final override = quality.fpsOverride;
+                return Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    key: const ValueKey('settings-remote-preview-fps'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Remote preview frame rate'),
+                    subtitle: Text(
+                      override == null
+                          ? 'Auto uses ${selected.maxFps} fps for ${selected.label}. '
+                                'Higher rates feel smoother and send more data; '
+                                'heavy effects may still render slower on the host.'
+                          : '${quality.effectiveFps(selected.maxFps)} fps target. '
+                                'Higher rates feel smoother and send more data; '
+                                'heavy effects may still render slower on the host.',
+                    ),
+                    trailing: DropdownButton<int>(
+                      key: const ValueKey('settings-remote-preview-fps-menu'),
+                      value: override ?? 0,
+                      onChanged: (value) {
+                        if (value == null) return;
+                        unawaited(
+                          quality.setFpsOverride(value == 0 ? null : value),
+                        );
+                      },
+                      items: [
+                        const DropdownMenuItem(value: 0, child: Text('Auto')),
+                        for (final fps in kRemotePreviewFpsChoices)
+                          DropdownMenuItem(value: fps, child: Text('$fps fps')),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+            ListenableBuilder(
               listenable: webLowDataMode(),
               builder: (context, _) => Material(
                 type: MaterialType.transparency,

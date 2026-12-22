@@ -990,8 +990,10 @@ class RemoteProjectGateway
     );
     _lastPreviewState = state;
     _lastPreviewAt = now();
+    _lastPreviewTickRequestAt = null;
     _throttleFrameBytes = null;
     _throttleFrameAt = null;
+    _throttleFrameSetting = null;
     return state;
   }
 
@@ -5512,6 +5514,15 @@ class RemoteProjectGateway
     return state;
   }
 
+  int _desiredPreviewFps() {
+    final quality = webPreviewQuality();
+    return quality.effectiveFps(quality.preset.maxFps);
+  }
+
+  /// One target frame interval with a small margin for the viewer's 16 ms timer.
+  Duration _previewFrameInterval(int fps) =>
+      Duration(microseconds: (1000000 / fps.clamp(1, 120) * 0.92).round());
+
   Future<ProjectPreviewState> _readPreviewState(
     ProjectSessionHandle session,
   ) async {
@@ -5519,14 +5530,28 @@ class RemoteProjectGateway
     if (inFlight != null) return inFlight;
     final cached = _lastPreviewState;
     final readAt = _lastPreviewAt;
+    final interval = _previewFrameInterval(_desiredPreviewFps());
     if (cached != null &&
         readAt != null &&
-        now().difference(readAt) < _previewStateInterval) {
+        now().difference(readAt) < interval) {
       return cached;
     }
     final read = previewState(session).then((state) {
+      final previous = _lastPreviewState;
+      final at = now();
+      if (previous != null &&
+          previous.playing &&
+          state.playing &&
+          previous.generation == state.generation &&
+          previous.frameSequence == state.frameSequence) {
+        // The host has not published a new picture yet. Keeping the previous
+        // snapshot stops timer ticks from repainting the editor for a frame
+        // that has not changed.
+        _lastPreviewAt = at;
+        return previous;
+      }
       _lastPreviewState = state;
-      _lastPreviewAt = now();
+      _lastPreviewAt = at;
       return state;
     });
     _previewInFlight = read;
@@ -5539,6 +5564,13 @@ class RemoteProjectGateway
 
   void _drivePreviewTick() {
     if (_previewTickInFlight != null) return;
+    final current = now();
+    final interval = _previewFrameInterval(_desiredPreviewFps());
+    final previous = _lastPreviewTickRequestAt;
+    if (previous != null && current.difference(previous) < interval) {
+      return;
+    }
+    _lastPreviewTickRequestAt = current;
     late final Future<void> tick;
     tick = transport
         .post('/api/preview/tick', const <String, Object?>{})
@@ -5551,16 +5583,11 @@ class RemoteProjectGateway
     _previewTickInFlight = tick;
   }
 
-  /// The shortest gap between two reads of the host's transport.
-  ///
-  /// Shorter than the viewer's 16 ms tick so a cheap state read is not accidentally
-  /// skipped by timer jitter; the single in-flight read is the real ceiling.
-  static const Duration _previewStateInterval = Duration(milliseconds: 12);
-
   Future<ProjectPreviewState>? _previewInFlight;
   Future<void>? _previewTickInFlight;
   ProjectPreviewState? _lastPreviewState;
   DateTime? _lastPreviewAt;
+  DateTime? _lastPreviewTickRequestAt;
 
   ProjectPreviewStats? _previewStats;
   final List<({DateTime at, int bytes})> _frameTransferSamples = [];
@@ -5568,6 +5595,7 @@ class RemoteProjectGateway
   int _previewFrames = 0;
   Uint8List? _throttleFrameBytes;
   DateTime? _throttleFrameAt;
+  String? _throttleFrameSetting;
 
   @override
   ProjectPreviewStats? get previewStats => _previewStats;
@@ -5579,6 +5607,8 @@ class RemoteProjectGateway
     _previewFrames = 0;
     _throttleFrameBytes = null;
     _throttleFrameAt = null;
+    _throttleFrameSetting = null;
+    _lastPreviewTickRequestAt = null;
   }
 
   void _recordPreviewTransfer(
@@ -5662,12 +5692,12 @@ class RemoteProjectGateway
       final cached = await frameCache.get(cacheKey);
       if (cached != null) return cached;
     }
-    if (playing && _throttleFrameBytes != null && _throttleFrameAt != null) {
-      // The viewer ticks at 16 ms; leave room for that tick so a 30 fps
-      // target is not accidentally halved by timer jitter.
-      final interval = Duration(
-        microseconds: (1000000 / preset.maxFps * 0.92).round(),
-      );
+    final setting = '${preset.wireName}:${_desiredPreviewFps()}';
+    if (playing &&
+        _throttleFrameBytes != null &&
+        _throttleFrameAt != null &&
+        _throttleFrameSetting == setting) {
+      final interval = _previewFrameInterval(_desiredPreviewFps());
       if (now().difference(_throttleFrameAt!) < interval) {
         return _throttleFrameBytes!;
       }
@@ -5695,6 +5725,7 @@ class RemoteProjectGateway
     if (playing) {
       _throttleFrameBytes = bytes;
       _throttleFrameAt = at;
+      _throttleFrameSetting = setting;
     }
     if (cache) {
       unawaited(

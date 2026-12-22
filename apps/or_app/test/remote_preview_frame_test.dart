@@ -63,6 +63,11 @@ class _Bytes extends _JsonOnly implements RemoteBinaryTransport {
 Uint8List _png() => File('test/fixtures/preview-frame.png').readAsBytesSync();
 
 void main() {
+  setUp(() async {
+    await webPreviewQuality().setPreset(RemotePreviewPreset.p720);
+    await webPreviewQuality().setFpsOverride(null);
+  });
+
   test(
     'the still carries the host\'s bytes and the position asked for',
     () async {
@@ -135,6 +140,36 @@ void main() {
     expect(RemotePreviewPreset.p360.maxFps, 15);
     expect(RemotePreviewPreset.p720.maxFps, 24);
     expect(RemotePreviewPreset.p360.wireName, '360p');
+  });
+
+  test('an explicit fps override raises the frame-rate throttle', () async {
+    await webPreviewQuality().setPreset(RemotePreviewPreset.p360);
+    await webPreviewQuality().setFpsOverride(30);
+    final host = _MetaBytes();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    var clock = DateTime(2026, 1, 1, 12);
+    gateway.now = () => clock;
+    await gateway.previewTick(session);
+
+    await gateway.previewFramePng(
+      session,
+      ProjectRationalTime(BigInt.zero, 1),
+      cache: false,
+    );
+    clock = clock.add(const Duration(milliseconds: 35));
+    await gateway.previewFramePng(
+      session,
+      ProjectRationalTime(BigInt.from(1), 30),
+      cache: false,
+    );
+    expect(
+      host.asked.length,
+      2,
+      reason: '30 fps interval is shorter than the 15 fps default for 360p',
+    );
+    await webPreviewQuality().setFpsOverride(null);
+    await webPreviewQuality().setPreset(RemotePreviewPreset.p720);
   });
 
   test(

@@ -1996,6 +1996,7 @@ mod desktop {
             cancellation: &CancellationToken,
         ) -> Result<Presentation, PreviewError> {
             let fixed_size = program.canvas.map(preview_canvas_size);
+            let _preview_render = PreviewFrameRenderGuard::enter();
             self.render_resources.render_with_size(
                 program,
                 time,
@@ -2775,12 +2776,13 @@ mod desktop {
                             .rgba_pixels()
                             .expect("a packed or drawn frame carries RGBA");
                         let matte_pixels = if let Some(removal) = &clip.background_removal {
+                            let trace_matte = or_render::trace::start();
                             let offset =
                                 time.checked_sub(clip.timeline_start).map_err(|error| {
                                     PreviewError::new("INVALID_TIMELINE_TIME", error.to_string())
                                 })?;
                             let source_time = clip_source_time(clip, offset)?;
-                            Some(matte_cutout(
+                            let pixels = Some(matte_cutout(
                                 self,
                                 program.key,
                                 program.frame_rate,
@@ -2791,7 +2793,9 @@ mod desktop {
                                 frame_height,
                                 source_time,
                                 cancellation,
-                            )?)
+                            )?);
+                            or_render::trace::record_at("matte", trace_matte);
+                            pixels
                         } else {
                             None
                         };
@@ -3854,6 +3858,186 @@ mod desktop {
         hash
     }
 
+    thread_local! {
+        /// Set only while `PreviewRuntime::render_at` draws a transient preview
+        /// frame. Export renders call `render_integrated` directly and keep the
+        /// exact temporal matte pass.
+        static PREVIEW_FRAME_RENDER: std::cell::Cell<u32> =
+            const { std::cell::Cell::new(0) };
+    }
+
+    struct PreviewFrameRenderGuard;
+
+    impl PreviewFrameRenderGuard {
+        fn enter() -> Self {
+            PREVIEW_FRAME_RENDER.with(|depth| depth.set(depth.get().saturating_add(1)));
+            Self
+        }
+    }
+
+    impl Drop for PreviewFrameRenderGuard {
+        fn drop(&mut self) {
+            PREVIEW_FRAME_RENDER.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        }
+    }
+
+    fn preview_frame_render() -> bool {
+        PREVIEW_FRAME_RENDER.with(|depth| depth.get() > 0)
+    }
+
+    struct MatteCache {
+        entries: std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>,
+        order: std::collections::VecDeque<String>,
+        bytes: usize,
+        preview_samples: Vec<PreviewMatteSample>,
+    }
+
+    struct PreviewMatteSample {
+        group: String,
+        pixels: std::sync::Arc<Vec<u8>>,
+        cutout: std::sync::Arc<Vec<u8>>,
+    }
+
+    static MATTE_CACHE: std::sync::OnceLock<std::sync::Mutex<MatteCache>> =
+        std::sync::OnceLock::new();
+    static MATTE_VERIFIED: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<String>>,
+    > = std::sync::OnceLock::new();
+    const MATTE_CACHE_BYTE_LIMIT: usize = 160 * 1024 * 1024;
+    const MATTE_CACHE_ENTRIES: usize = 2048;
+    const PREVIEW_MATTE_SAMPLES: usize = 4;
+
+    fn matte_cache() -> &'static std::sync::Mutex<MatteCache> {
+        MATTE_CACHE.get_or_init(|| {
+            std::sync::Mutex::new(MatteCache {
+                entries: std::collections::HashMap::new(),
+                order: std::collections::VecDeque::new(),
+                bytes: 0,
+                preview_samples: Vec::new(),
+            })
+        })
+    }
+
+    fn matte_cache_key(group: &str, fingerprint: u64) -> String {
+        format!("{group}|{fingerprint:016x}")
+    }
+
+    fn insert_matte_cache(key: String, shared: std::sync::Arc<Vec<u8>>) {
+        let Ok(mut state) = matte_cache().lock() else {
+            return;
+        };
+        if let Some(previous) = state.entries.remove(&key) {
+            state.bytes = state.bytes.saturating_sub(previous.len());
+        }
+        state.order.retain(|entry| entry != &key);
+        state.bytes = state.bytes.saturating_add(shared.len());
+        state
+            .entries
+            .insert(key.clone(), std::sync::Arc::clone(&shared));
+        state.order.push_back(key);
+        while (state.bytes > MATTE_CACHE_BYTE_LIMIT && state.order.len() > 1)
+            || state.order.len() > MATTE_CACHE_ENTRIES
+        {
+            if let Some(oldest) = state.order.pop_front()
+                && let Some(removed) = state.entries.remove(&oldest)
+            {
+                state.bytes = state.bytes.saturating_sub(removed.len());
+            }
+        }
+    }
+
+    fn cached_matte_cutout(key: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+        let Ok(mut state) = matte_cache().lock() else {
+            return None;
+        };
+        let hit = state.entries.get(key).cloned()?;
+        state.order.retain(|entry| entry != key);
+        state.order.push_back(key.to_owned());
+        Some(hit)
+    }
+
+    /// Whether two source frames differ only by tiny codec noise.
+    ///
+    /// Preview playback may skip frames while an expensive model runs; the next
+    /// decoded frame then differs by a handful of codec-noise levels. Reusing a
+    /// matte for that frame avoids a 600 ms inference for a visually identical
+    /// picture. The limits are deliberately tight; moving content fails at the
+    /// first changed pixel above the delta cap.
+    pub(super) fn nearly_identical_matte_input(
+        a: &[u8],
+        b: &[u8],
+        width: u32,
+        height: u32,
+    ) -> bool {
+        if a.len() != b.len()
+            || a.len() != (width as usize) * (height as usize) * 4
+            || width == 0
+            || height == 0
+        {
+            return false;
+        }
+        let total_pixels = a.len() / 4;
+        let mut changed = 0usize;
+        for (pa, pb) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+            let mut differs = false;
+            for channel in 0..4 {
+                let delta = pa[channel].abs_diff(pb[channel]);
+                if delta > 8 {
+                    return false;
+                }
+                differs |= delta > 0;
+            }
+            if differs {
+                changed += 1;
+                if changed.saturating_mul(200) > total_pixels {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn matte_model_group(
+        clip: &VideoClip,
+        removal: &or_core::BackgroundRemoval,
+        width: u32,
+        height: u32,
+    ) -> Option<String> {
+        let manifest = or_ai::matting_model(&removal.model_id)?;
+        let root = crate::transcription::model_store_root()?;
+        let model_path = or_ai::model_artifact_path(&root, &manifest)?;
+        let stamp = std::fs::metadata(&model_path)
+            .ok()
+            .map(|meta| {
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0);
+                format!("{}:{}", meta.len(), modified)
+            })
+            .unwrap_or_else(|| "missing".to_owned());
+        Some(format!(
+            "{}|{width}x{height}|{}|{}|{}|{stamp}",
+            clip.source.uri(),
+            removal.model_id,
+            removal.edge_shift_basis_points,
+            removal.feather_basis_points,
+        ))
+    }
+
+    fn preview_cached_neighbour_cutout(
+        clip: &VideoClip,
+        removal: &or_core::BackgroundRemoval,
+        width: u32,
+        height: u32,
+        fingerprint: u64,
+    ) -> Option<std::sync::Arc<Vec<u8>>> {
+        let group = matte_model_group(clip, removal, width, height)?;
+        cached_matte_cutout(&matte_cache_key(&group, fingerprint))
+    }
+
     fn raw_matte_cutout(
         clip: &VideoClip,
         removal: &or_core::BackgroundRemoval,
@@ -3862,15 +4046,9 @@ mod desktop {
         height: u32,
         fingerprint: u64,
     ) -> Result<std::sync::Arc<Vec<u8>>, PreviewError> {
-        use std::sync::{Mutex, OnceLock};
-        struct MatteCache {
-            entries: std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>,
-            order: std::collections::VecDeque<String>,
-            bytes: usize,
-        }
-        static CACHE: OnceLock<Mutex<MatteCache>> = OnceLock::new();
-        static VERIFIED: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
-        const CACHE_BYTE_LIMIT: usize = 160 * 1024 * 1024;
+        let cache = matte_cache();
+        let verified_cache =
+            MATTE_VERIFIED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
         let manifest = or_ai::matting_model(&removal.model_id).ok_or_else(|| {
             PreviewError::new(
                 "MATTING_MODEL_UNKNOWN",
@@ -3908,18 +4086,14 @@ mod desktop {
             })
             .unwrap_or_else(|| "missing".to_owned());
         let verification_key = format!("{}|{stamp}", model_path.display());
-        let verified = VERIFIED
-            .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+        let verified = verified_cache
             .lock()
             .ok()
             .is_some_and(|set| set.contains(&verification_key));
         if !verified {
             or_ai::verify_installed_model(&root, &manifest)
                 .map_err(|error| PreviewError::new("MATTING_MODEL_INVALID", error.to_string()))?;
-            if let Ok(mut set) = VERIFIED
-                .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
-                .lock()
-            {
+            if let Ok(mut set) = verified_cache.lock() {
                 set.insert(verification_key);
             }
         }
@@ -3928,27 +4102,34 @@ mod desktop {
         // timestamp, and relinking a file with different bytes must miss the
         // cache. The model stamp invalidates the same entry when a model file
         // is replaced or reinstalled.
-        let key = format!(
-            "{}|{fingerprint:016x}|{width}x{height}|{}|{}|{}|{stamp}",
+        let group = format!(
+            "{}|{width}x{height}|{}|{}|{}|{stamp}",
             clip.source.uri(),
             removal.model_id,
             removal.edge_shift_basis_points,
             removal.feather_basis_points,
         );
-        let cache = CACHE.get_or_init(|| {
-            Mutex::new(MatteCache {
-                entries: std::collections::HashMap::new(),
-                order: std::collections::VecDeque::new(),
-                bytes: 0,
-            })
-        });
-        if let Ok(mut state) = cache.lock()
-            && let Some(hit) = state.entries.get(&key).cloned()
-        {
-            state.order.retain(|entry| entry != &key);
-            state.order.push_back(key);
+        let key = matte_cache_key(&group, fingerprint);
+        if let Some(hit) = cached_matte_cutout(&key) {
+            or_render::trace::count("matte_cache_hits", 1);
             return Ok(hit);
         }
+        if preview_frame_render()
+            && let Ok(state) = cache.lock()
+            && let Some(sample) = state
+                .preview_samples
+                .iter()
+                .find(|sample| sample.group == group)
+            && nearly_identical_matte_input(&sample.pixels, pixels, width, height)
+        {
+            let hit = std::sync::Arc::clone(&sample.cutout);
+            drop(state);
+            insert_matte_cache(key, std::sync::Arc::clone(&hit));
+            or_render::trace::count("matte_near_duplicate_hits", 1);
+            return Ok(hit);
+        }
+        or_render::trace::count("matte_inferences", 1);
+        let trace_inference = or_render::trace::start();
         let cutout = or_media::matting::apply_background_removal(
             &model_path,
             &removal.model_id,
@@ -3966,23 +4147,20 @@ mod desktop {
             }
             other => PreviewError::new("MATTING_INFERENCE_FAILED", other.to_string()),
         })?;
+        or_render::trace::record_at("matte_inference", trace_inference);
         let shared = std::sync::Arc::new(cutout);
-        if let Ok(mut state) = cache.lock() {
-            if let Some(previous) = state.entries.remove(&key) {
-                state.bytes = state.bytes.saturating_sub(previous.len());
-            }
-            state.order.retain(|entry| entry != &key);
-            state.bytes += shared.len();
-            state
-                .entries
-                .insert(key.clone(), std::sync::Arc::clone(&shared));
-            state.order.push_back(key);
-            while state.bytes > CACHE_BYTE_LIMIT && state.order.len() > 1 {
-                if let Some(oldest) = state.order.pop_front()
-                    && let Some(removed) = state.entries.remove(&oldest)
-                {
-                    state.bytes = state.bytes.saturating_sub(removed.len());
-                }
+        insert_matte_cache(key, std::sync::Arc::clone(&shared));
+        if preview_frame_render()
+            && let Ok(mut state) = cache.lock()
+        {
+            state.preview_samples.retain(|sample| sample.group != group);
+            state.preview_samples.push(PreviewMatteSample {
+                group,
+                pixels: std::sync::Arc::new(pixels.to_vec()),
+                cutout: std::sync::Arc::clone(&shared),
+            });
+            while state.preview_samples.len() > PREVIEW_MATTE_SAMPLES {
+                state.preview_samples.remove(0);
             }
         }
         Ok(shared)
@@ -4051,14 +4229,31 @@ mod desktop {
                     if neighbour_fingerprint == fingerprint {
                         continue;
                     }
-                    let cutout = raw_matte_cutout(
-                        clip,
-                        removal,
-                        frame_pixels,
-                        width,
-                        height,
-                        neighbour_fingerprint,
-                    )?;
+                    let cutout = if preview_frame_render() {
+                        // Preview playback may be skipping frames. Do not pay a
+                        // model inference for a neighbour just to stabilise the
+                        // current frame's edge pixels; reuse it only when a
+                        // previous render already cached that exact frame.
+                        match preview_cached_neighbour_cutout(
+                            clip,
+                            removal,
+                            width,
+                            height,
+                            neighbour_fingerprint,
+                        ) {
+                            Some(cached) => cached,
+                            None => continue,
+                        }
+                    } else {
+                        raw_matte_cutout(
+                            clip,
+                            removal,
+                            frame_pixels,
+                            width,
+                            height,
+                            neighbour_fingerprint,
+                        )?
+                    };
                     neighbours.push((is_previous, frame, cutout));
                 }
                 Ok(None) => {}
@@ -20110,6 +20305,28 @@ mod text_scissor_tests {
             text_scissor(&clip(Transform::IDENTITY), true, TextInkBounds::EMPTY),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod preview_matte_cache_tests {
+    use super::desktop::nearly_identical_matte_input;
+
+    #[test]
+    fn near_identical_frames_only_reuse_tiny_codec_noise() {
+        let width = 40;
+        let height = 40;
+        let mut a = vec![128u8; (width * height * 4) as usize];
+        let b = a.clone();
+        assert!(nearly_identical_matte_input(&a, &b, width, height));
+        // A handful of changed pixels by codec-noise levels still shares a matte.
+        for pixel in 0..4 {
+            a[pixel * 4] = 131;
+        }
+        assert!(nearly_identical_matte_input(&a, &b, width, height));
+        // A moved/edited picture does not reuse the old matte.
+        a[400] = 200;
+        assert!(!nearly_identical_matte_input(&a, &b, width, height));
     }
 }
 
