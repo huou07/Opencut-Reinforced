@@ -3527,6 +3527,39 @@ fn run_media_probe(args: &[OsString], json: bool) -> Result<String, CliError> {
     }
 }
 
+/// The same per-user media-artifact cache folder the app uses, so a CLI
+/// thumbnail/waveform shares cache entries with the window. Mirrors
+/// `or_app_bridge`'s `configured_media_artifact_cache_root` conventions without
+/// depending on that crate.
+fn default_media_artifact_cache_root() -> Option<PathBuf> {
+    let env = |key: &str| {
+        std::env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty())
+    };
+    if cfg!(target_os = "macos") {
+        return env("HOME").map(|home| {
+            home.join("Library")
+                .join("Caches")
+                .join("Opencut-Reinforced")
+                .join("media-artifacts")
+        });
+    }
+    if cfg!(target_os = "windows") {
+        return env("LOCALAPPDATA").map(|root| {
+            root.join("Opencut Reinforced")
+                .join("Cache")
+                .join("media-artifacts")
+        });
+    }
+    if cfg!(target_os = "linux") {
+        return env("XDG_CACHE_HOME")
+            .or_else(|| env("HOME").map(|home| home.join(".cache")))
+            .map(|root| root.join("opencut-reinforced").join("media-artifacts"));
+    }
+    None
+}
+
 /// Writes a media item's host-generated thumbnail or waveform PNG to `--out`.
 ///
 /// The picture comes from the same `MediaArtifactService` the app uses (FFmpeg
@@ -3538,9 +3571,15 @@ fn run_media_artifact(args: &[OsString], kind: &str, json: bool) -> Result<Strin
     let out = required_path(&options, "--out", json)?;
     let item = or_core::prepare_media_import(&source)
         .map_err(|error| CliError::media_import(error, json))?;
-    let cache_root = options
-        .optional_path("--cache")
-        .unwrap_or_else(|| std::env::temp_dir().join("or-media-artifacts"));
+    let cache_root = match options.optional_path("--cache") {
+        Some(path) => path,
+        None => default_media_artifact_cache_root().ok_or_else(|| {
+            CliError::usage(
+                json,
+                "no cache directory: pass --cache DIR (the platform cache folder could not be resolved)",
+            )
+        })?,
+    };
     let job_config = or_core::JobManagerConfig::new(2, 32, 128).map_err(|_| {
         CliError::operation_message(json, "the artifact job pool could not be configured")
     })?;
