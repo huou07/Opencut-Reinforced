@@ -759,6 +759,10 @@ impl ProjectSession {
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
+            saved_revision: None,
+            disk_revision: None,
+            recovery_status: None,
+            salvage_available: None,
         };
 
         if result.query_id == PROJECT_SUMMARY_ID {

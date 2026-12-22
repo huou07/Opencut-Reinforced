@@ -966,12 +966,17 @@ fn dispatch_application_response(response: ApplicationResponse) -> IpcResponseRe
 }
 
 fn describe(session: &ProjectFileSession) -> DescribeResponse {
+    let status = session.status_snapshot();
     DescribeResponse {
         protocol_version: OR_LOCAL_IPC_PROTOCOL_VERSION,
         project_id: session.session().project_id(),
         project_instance_id: session.session().project_instance_id(),
         project_revision: session.session().project_revision(),
         dirty: session.is_dirty(),
+        saved_revision: status.saved_revision,
+        disk_revision: status.disk_revision,
+        recovery_status: status.recovery_status,
+        salvage_available: status.salvage_available,
         commands: command_catalog()
             .iter()
             .map(|descriptor| IpcCommandDescriptor {
@@ -1001,6 +1006,7 @@ fn map_file_error(code: ProjectFileSessionErrorCode) -> IpcErrorCode {
     match code {
         ProjectFileSessionErrorCode::RecoveryRequired => IpcErrorCode::RecoveryRequired,
         ProjectFileSessionErrorCode::ProjectFileChanged => IpcErrorCode::ProjectFileChanged,
+        ProjectFileSessionErrorCode::SalvageRequired => IpcErrorCode::SalvageRequired,
         ProjectFileSessionErrorCode::DestinationExists => IpcErrorCode::DestinationExists,
         ProjectFileSessionErrorCode::DestinationBusy => IpcErrorCode::DestinationBusy,
         ProjectFileSessionErrorCode::StorageFailure => IpcErrorCode::StorageFailure,

@@ -7,7 +7,7 @@ use crate::{
     discard_project_recovery, inspect_project_recovery, load_project_file, prepare_media_import,
     save_project_file_atomic, write_recovery_checkpoint,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     error::Error,
     fmt,
@@ -21,6 +21,9 @@ use std::{
 pub enum ProjectFileSessionErrorCode {
     RecoveryRequired,
     ProjectFileChanged,
+    /// A dirty document whose save is blocked cannot be discarded until a salvage
+    /// copy of the live edits exists.
+    SalvageRequired,
     DestinationExists,
     /// The destination was held open by another program for the whole retry
     /// window. Distinct from `StorageFailure` because the user can fix it.
@@ -136,6 +139,7 @@ impl ProjectFileSessionErrorCode {
         match self {
             Self::RecoveryRequired => "RECOVERY_REQUIRED",
             Self::ProjectFileChanged => "PROJECT_FILE_CHANGED",
+            Self::SalvageRequired => "SALVAGE_REQUIRED",
             Self::DestinationExists => "DESTINATION_EXISTS",
             Self::DestinationBusy => "DESTINATION_BUSY",
             Self::StorageFailure => "STORAGE_FAILURE",
@@ -290,7 +294,26 @@ impl ProjectFileSession {
 
     /// Removes this session's recovery snapshot when the user explicitly discards its edits.
     /// An unrelated or conflicting checkpoint is never removed.
+    ///
+    /// A failed save followed by Discard must never destroy the only recoverable
+    /// version: when the document is dirty and the canonical file no longer equals
+    /// this session's saved base (so `save` would be refused), the discard is
+    /// refused with `SALVAGE_REQUIRED` unless a salvage copy of the live document
+    /// was already written for this state.
     pub fn discard_unsaved_recovery_checkpoint(&mut self) -> Result<bool, ProjectFileSessionError> {
+        if self.is_dirty() && self.last_salvage_copy.as_ref().is_none_or(|path| !path.exists()) {
+            let disk = load_project_file(&self.project_path).map_err(storage_error)?;
+            if disk != self.last_saved_project {
+                return Err(ProjectFileSessionError {
+                    code: ProjectFileSessionErrorCode::SalvageRequired,
+                    detail: "unsaved edits cannot be saved (the project file changed); \
+                             write a salvage copy first"
+                        .to_owned(),
+                    disk_revision: Some(disk.revision().value()),
+                    base_revision: Some(self.last_saved_project.revision().value()),
+                });
+            }
+        }
         let discarded = if let Some(autosaved) = &self.last_autosaved_project
             && let RecoveryInspection::Candidate(candidate) =
                 inspect_project_recovery(&self.project_path)
@@ -312,7 +335,20 @@ impl ProjectFileSession {
         &mut self,
         request: ApplicationRequest,
     ) -> ApplicationResponse {
-        self.session.handle_application_request(request)
+        let is_summary = matches!(
+            &request,
+            ApplicationRequest::Query(envelope) if envelope.query_id == "project.summary"
+        );
+        let response = self.session.handle_application_request(request);
+        if is_summary && let ApplicationResponse::Query(mut result) = response {
+            let status = self.status_snapshot();
+            result.saved_revision = Some(status.saved_revision);
+            result.disk_revision = status.disk_revision;
+            result.recovery_status = Some(status.recovery_status);
+            result.salvage_available = Some(status.salvage_available);
+            return ApplicationResponse::Query(result);
+        }
+        response
     }
 
     /// Prepares an external source, then adds it through the normal command path.
@@ -461,6 +497,27 @@ impl ProjectFileSession {
         load_project_file(&self.project_path)
             .map(|document| document.revision().value())
             .map_err(storage_error)
+    }
+
+    /// Small status snapshot for the summary: disk revision, whether a recovery
+    /// candidate or salvage copy exists, and the saved-base revision.
+    pub fn status_snapshot(&self) -> ProjectStatusSnapshot {
+        let disk_revision = self.disk_revision().ok();
+        let recovery_status = match inspect_project_recovery(&self.project_path) {
+            Ok(RecoveryInspection::Candidate(_)) => "candidate",
+            Ok(RecoveryInspection::Conflict { .. }) => "conflict",
+            Ok(RecoveryInspection::Stale(_) | RecoveryInspection::None) | Err(_) => "none",
+        };
+        let salvage_available = self
+            .last_salvage_copy
+            .as_ref()
+            .is_some_and(|path| path.exists());
+        ProjectStatusSnapshot {
+            saved_revision: self.last_saved_project.revision().value(),
+            disk_revision,
+            recovery_status: recovery_status.to_owned(),
+            salvage_available,
+        }
     }
 
     /// Resolves a `PROJECT_FILE_CHANGED` conflict by keeping the live document.
@@ -666,6 +723,16 @@ fn recovery_error(detail: &str) -> ProjectFileSessionError {
     }
 }
 
+/// Disk/recovery status of a file-backed session, for the summary payload.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectStatusSnapshot {
+    pub saved_revision: u64,
+    pub disk_revision: Option<u64>,
+    /// `none`, `candidate` or `conflict` — the recovery sidecar's state.
+    pub recovery_status: String,
+    pub salvage_available: bool,
+}
+
 /// What an explicit conflict resolution wrote and kept, for the caller to report.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolvedSave {
@@ -715,8 +782,8 @@ mod tests {
     use super::*;
     use crate::{
         CommandEnvelope, MediaId, MediaItem, MediaMetadata, MediaSourceRef, ProjectRevision,
-        RecoveryInspection, decode_project, inspect_project_recovery, save_project_file_atomic,
-        write_recovery_checkpoint,
+        QueryEnvelope, RecoveryInspection, decode_project, inspect_project_recovery,
+        save_project_file_atomic, write_recovery_checkpoint,
     };
     use serde_json::json;
     use std::{fs, io, str::FromStr};
@@ -1174,6 +1241,28 @@ mod tests {
     }
 
     #[test]
+    fn discard_is_refused_when_save_is_blocked_and_no_salvage_exists() {
+        // A failed save followed by Discard must never destroy the only
+        // recoverable version of a project.
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let base = document("A", 4);
+        save_project_file_atomic(&path, &base).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        session.handle_application_request(rename(session.session(), "Local edit"));
+        let external = document("External edit", 4);
+        save_project_file_atomic(&path, &external).unwrap();
+
+        let error = session.discard_unsaved_recovery_checkpoint().unwrap_err();
+        assert_eq!(error.code(), ProjectFileSessionErrorCode::SalvageRequired);
+
+        // Once a salvage copy exists the discard is allowed.
+        assert!(session.autosave_checkpoint().unwrap());
+        assert!(session.last_salvage_copy().is_some());
+        session.discard_unsaved_recovery_checkpoint().unwrap();
+    }
+
+    #[test]
     fn explicit_discard_preserves_a_recovery_checkpoint_replaced_by_another_session() {
         let directory = TestDirectory::new();
         let path = directory.project_path();
@@ -1358,6 +1447,32 @@ mod tests {
         assert_eq!(load_project_file(&salvage).unwrap().name(), "Local edit");
         // The canonical file the other owner saved is untouched.
         assert_eq!(load_project_file(path).unwrap(), external);
+    }
+
+    /// `project.summary` on a file session reports the disk revision, the saved
+    /// base revision, the recovery sidecar's state and whether a salvage exists.
+    #[test]
+    fn project_summary_carries_the_file_status_snapshot() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let base = document("A", 4);
+        save_project_file_atomic(&path, &base).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        let request = ApplicationRequest::Query(QueryEnvelope {
+            query_id: "project.summary".to_owned(),
+            schema_version: 1,
+            project_id: session.session().project_id(),
+            project_instance_id: session.session().project_instance_id(),
+            arguments: json!({}),
+        });
+        let ApplicationResponse::Query(result) = session.handle_application_request(request)
+        else {
+            panic!("expected a summary query result");
+        };
+        assert_eq!(result.saved_revision, Some(4));
+        assert_eq!(result.disk_revision, Some(4));
+        assert_eq!(result.recovery_status.as_deref(), Some("none"));
+        assert_eq!(result.salvage_available, Some(false));
     }
 
     /// Reproduces the 2026-12-21 production incident: two owners of the same

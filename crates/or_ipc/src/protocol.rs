@@ -169,6 +169,15 @@ pub struct DescribeResponse {
     pub dirty: bool,
     pub commands: Vec<IpcCommandDescriptor>,
     pub queries: Vec<IpcQueryDescriptor>,
+    /// Disk/recovery status report, filled by the live host.
+    #[serde(default)]
+    pub saved_revision: u64,
+    #[serde(default)]
+    pub disk_revision: Option<u64>,
+    #[serde(default)]
+    pub recovery_status: String,
+    #[serde(default)]
+    pub salvage_available: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -271,6 +280,7 @@ pub enum IpcErrorCode {
     /// A file already sits at the destination this save would publish to.
     DestinationExists,
     ProjectFileChanged,
+    SalvageRequired,
     RecoveryRequired,
     DestinationBusy,
     UnsavedChanges,

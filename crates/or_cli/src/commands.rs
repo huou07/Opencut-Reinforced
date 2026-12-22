@@ -8020,6 +8020,9 @@ fn error_message_for_remote(code: IpcErrorCode) -> String {
             "a file already exists at the destination; choose another path or remove it"
         }
         IpcErrorCode::ProjectFileChanged => "the project file changed outside this session",
+        IpcErrorCode::SalvageRequired => {
+            "unsaved edits cannot be discarded until a salvage copy is written"
+        }
         IpcErrorCode::RecoveryRequired => "a recovery checkpoint needs explicit attention",
         IpcErrorCode::DestinationBusy => {
             "the project file is open in another program; close it and save again"

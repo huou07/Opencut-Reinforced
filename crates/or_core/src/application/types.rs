@@ -2758,6 +2758,17 @@ pub struct QueryResult {
     pub sequence_timeline: Option<Box<SequenceTimelineView>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_shaders: Option<Vec<ShaderSummary>>,
+    /// File-backed status for `project.summary` (filled by the file session only):
+    /// the disk revision, the recovery sidecar's state and whether a salvage copy
+    /// of blocked edits exists. Absent for an in-memory session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salvage_available: Option<bool>,
 }
 
 /// One shader a project holds, with its source.
