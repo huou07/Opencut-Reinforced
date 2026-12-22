@@ -582,6 +582,30 @@ mod tests {
     }
 
     #[test]
+    fn solid_rgb_colors_round_trip_in_the_right_channel() {
+        for (name, color, channel) in [
+            ("red", [230u8, 30, 30], 0usize),
+            ("green", [30, 220, 30], 1usize),
+            ("blue", [30, 30, 230], 2usize),
+        ] {
+            let mut rgb = Vec::with_capacity(16 * 16 * 3);
+            for _ in 0..16 * 16 {
+                rgb.extend_from_slice(&color);
+            }
+            let jpeg = encode(16, 16, &rgb, 90).expect("encodes");
+            let decoded = image::load_from_memory(&jpeg).expect("decodes").to_rgb8();
+            let pixel = decoded.into_raw();
+            let pixel = &pixel[..3];
+            assert!(
+                pixel[channel] > 170
+                    && pixel[(channel + 1) % 3] < 90
+                    && pixel[(channel + 2) % 3] < 90,
+                "{name} decoded as {pixel:?}"
+            );
+        }
+    }
+
+    #[test]
     fn encodes_odd_and_tiny_pictures_with_edge_padding() {
         for (width, height) in [(1, 1), (7, 5), (17, 13), (33, 18)] {
             let rgb = gradient(width, height);

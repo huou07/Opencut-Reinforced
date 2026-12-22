@@ -2105,16 +2105,21 @@ impl PreviewFrameHandler for HostFrameRelay {
             message: "the runtime has not published a frame at that position".to_owned(),
         })?;
         let descriptor = lease.descriptor();
+        let rgba = matches!(
+            descriptor.pixel_format(),
+            or_runtime::FramePixelFormat::Rgba8
+        );
         let (source_width, source_height) = (descriptor.width(), descriptor.height());
         let (scaled_bytes, content_type, width, height, quality) =
             if let Some(preset) = request.preset {
                 let (width, height) = preset_dimensions(source_width, source_height, preset);
-                let rgb = scale_bgra_premultiplied_to_rgb(
+                let rgb = scale_premultiplied_to_rgb(
                     lease.pixels(),
                     source_width,
                     source_height,
                     width,
                     height,
+                    rgba,
                 );
                 (
                     rgb,
@@ -2129,6 +2134,7 @@ impl PreviewFrameHandler for HostFrameRelay {
                     source_width,
                     source_height,
                     request.max_width,
+                    rgba,
                 );
                 (
                     scaled.pixels,
@@ -2258,8 +2264,9 @@ fn preset_dimensions(source_width: u32, source_height: u32, preset: PreviewPrese
 
 /// Box-resamples premultiplied BGRA to tightly packed RGB for JPEG.
 ///
-/// Preview frames are rendered over an opaque black background, so premultiplied
-/// channels are already the picture as seen; no alpha channel travels in JPEG.
+/// Kept as the Windows/macOS spelling used by tests; the relay asks
+/// [`scale_premultiplied_to_rgb`] with the mailbox's actual byte order because
+/// Linux's FlPixelBufferTexture contract is RGBA.
 fn scale_bgra_premultiplied_to_rgb(
     pixels: &[u8],
     width: u32,
@@ -2267,6 +2274,26 @@ fn scale_bgra_premultiplied_to_rgb(
     target_width: u32,
     target_height: u32,
 ) -> Vec<u8> {
+    scale_premultiplied_to_rgb(pixels, width, height, target_width, target_height, false)
+}
+
+/// Box-resamples premultiplied pixels in `rgba` or BGRA order to packed RGB.
+///
+/// Preview frames are rendered over an opaque black background, so premultiplied
+/// channels are already the picture as seen; no alpha channel travels in JPEG.
+fn scale_premultiplied_to_rgb(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    target_width: u32,
+    target_height: u32,
+    rgba: bool,
+) -> Vec<u8> {
+    let (red_index, blue_index) = if rgba {
+        (0usize, 2usize)
+    } else {
+        (2usize, 0usize)
+    };
     let target_width = target_width.clamp(1, width.max(1));
     let target_height = target_height.clamp(1, height.max(1));
     let row_bytes = target_width as usize * 3;
@@ -2278,9 +2305,9 @@ fn scale_bgra_premultiplied_to_rgb(
             .iter()
             .zip(out.chunks_exact_mut(3))
         {
-            dest[0] = source[2];
+            dest[0] = source[red_index];
             dest[1] = source[1];
-            dest[2] = source[0];
+            dest[2] = source[blue_index];
         }
         return out;
     }
@@ -2304,9 +2331,9 @@ fn scale_bgra_premultiplied_to_rgb(
                 let slice = &row[x_start * 4..x_end * 4];
                 let (mut red, mut green, mut blue) = (0u32, 0u32, 0u32);
                 for pixel in slice.as_chunks::<4>().0 {
-                    blue += u32::from(pixel[0]);
+                    red += u32::from(pixel[red_index]);
                     green += u32::from(pixel[1]);
-                    red += u32::from(pixel[2]);
+                    blue += u32::from(pixel[blue_index]);
                 }
                 accum[out_index] += red;
                 accum[out_index + 1] += green;
@@ -2341,12 +2368,18 @@ struct ScaledFrame {
 /// The adapter stores premultiplied BGRA; a PNG carries straight RGBA. Both
 /// conversions happen here, once, at the boundary — not in the page, and not in an
 /// encoder that only knows about straight colour.
-fn scale_rgba(pixels: &[u8], width: u32, height: u32, max_width: u32) -> ScaledFrame {
+fn scale_rgba(pixels: &[u8], width: u32, height: u32, max_width: u32, rgba: bool) -> ScaledFrame {
+    let (red_index, blue_index) = if rgba {
+        (0usize, 2usize)
+    } else {
+        (2usize, 0usize)
+    };
     let target_width = width.min(max_width).max(1);
     if target_width == width && width > 0 && height > 0 {
         let mut out = Vec::with_capacity(pixels.len());
         for chunk in pixels.as_chunks::<4>().0 {
-            let (red, green, blue) = unpremultiply(chunk[2], chunk[1], chunk[0], chunk[3]);
+            let (red, green, blue) =
+                unpremultiply(chunk[red_index], chunk[1], chunk[blue_index], chunk[3]);
             out.extend_from_slice(&[red, green, blue, chunk[3]]);
         }
         return ScaledFrame {
@@ -2372,10 +2405,10 @@ fn scale_rgba(pixels: &[u8], width: u32, height: u32, max_width: u32) -> ScaledF
             * 4;
         for &column in &source_xs {
             let index = row + column;
-            let (blue, green, red, alpha) = (
-                pixels[index],
+            let (red, green, blue, alpha) = (
+                pixels[index + red_index],
                 pixels[index + 1],
-                pixels[index + 2],
+                pixels[index + blue_index],
                 pixels[index + 3],
             );
             let (red, green, blue) = unpremultiply(red, green, blue, alpha);
@@ -3445,7 +3478,8 @@ fn web_error(code: &str, message: &str) -> ProjectBridgeError {
 mod tests {
     use super::{
         FrameEncodeCache, FrameEncodeKey, FrameEncoding, preset_dimensions, reachable_address,
-        scale_bgra_premultiplied_to_rgb, scaled_content_hash, unpremultiply,
+        scale_bgra_premultiplied_to_rgb, scale_premultiplied_to_rgb, scaled_content_hash,
+        unpremultiply,
     };
     use or_web::PreviewPreset;
     use std::sync::Arc;
@@ -3560,6 +3594,22 @@ mod tests {
         let passthrough = scale_bgra_premultiplied_to_rgb(&bgra, 2, 2, 2, 2);
         assert_eq!(
             passthrough,
+            vec![100, 50, 25, 20, 10, 0, 100, 50, 25, 20, 10, 0]
+        );
+    }
+
+    #[test]
+    fn rgba_mailbox_pixels_scale_without_swapping_red_and_blue() {
+        // The same colours in RGBA order: (R,G,B,A) for two pixels.
+        let rgba = [
+            100, 50, 25, 255, 20, 10, 0, 255, 100, 50, 25, 255, 20, 10, 0, 255,
+        ];
+        assert_eq!(
+            scale_premultiplied_to_rgb(&rgba, 2, 2, 1, 1, true),
+            vec![60, 30, 12]
+        );
+        assert_eq!(
+            scale_premultiplied_to_rgb(&rgba, 2, 2, 2, 2, true),
             vec![100, 50, 25, 20, 10, 0, 100, 50, 25, 20, 10, 0]
         );
     }
