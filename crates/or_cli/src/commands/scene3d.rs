@@ -378,10 +378,26 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
             } else {
                 "media.add"
             };
-            let result =
-                timeline_mutation(&target, attached, command, json!({"item": item}), json)?;
+            // `3d update` forces the relink so a changed model file (same scene
+            // text) is applied instead of a silent no-op; when the scene and
+            // model really are identical the command says so.
+            let arguments = if action == "update" {
+                json!({"item": item, "force": true})
+            } else {
+                json!({"item": item})
+            };
+            let result = timeline_mutation(&target, attached, command, arguments, json)?;
+            let unchanged = action == "update" && !result.changed;
             if json {
-                Ok(json_string(json!({"media": item, "command": result})))
+                let mut value = json!({"media": item, "command": result});
+                if unchanged {
+                    value["unchanged"] = json!(true);
+                }
+                Ok(json_string(value))
+            } else if unchanged {
+                Ok(format!(
+                    "Updated 3D scene media {media_id}: UNCHANGED (scene text and model are identical)"
+                ))
             } else {
                 Ok(format!(
                     "{} 3D scene media {} at revision {}",

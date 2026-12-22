@@ -98,7 +98,7 @@ impl ProjectSession {
             .item
             .inheriting_asset_of(&before)
             .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
-        if before == item {
+        if before == item && !arguments.force {
             return Ok(ChangeSet::default());
         }
         if self
@@ -152,6 +152,11 @@ struct MediaRemoveArguments {
 #[serde(deny_unknown_fields)]
 struct MediaRelinkArguments {
     item: MediaItem,
+    /// Apply the update even when the new item equals the old one: `3d update`
+    /// passes this so a changed model file (same scene text) is applied instead
+    /// of a silent no-op.
+    #[serde(default)]
+    force: bool,
 }
 
 pub(super) fn deserialize_canonical_media_id<'de, D>(deserializer: D) -> Result<MediaId, D::Error>

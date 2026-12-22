@@ -1770,12 +1770,8 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
         "clip" => {
             // One clip's full state (start, duration, transform, keyframes,
             // transitions, effects) without reading a whole track page.
-            let options = Options::parse(
-                action_args,
-                &["--project", "--attach", "--clip"],
-                &[],
-                json,
-            )?;
+            let options =
+                Options::parse(action_args, &["--project", "--attach", "--clip"], &[], json)?;
             let (path, attached) = media_project_path(&options, json)?;
             let clip_id = parse_clip_id(&required_name(&options, "--clip", json)?, json)?;
             let result = timeline_query(
@@ -1791,11 +1787,9 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
             // Read-only diagnostics: errors (missing media, same-track overlap),
             // warnings (outside canvas) and info (gaps, cross-track layering,
             // transitions). Cross-track overlap is never a defect.
-            let options =
-                Options::parse(action_args, &["--project", "--attach"], &[], json)?;
+            let options = Options::parse(action_args, &["--project", "--attach"], &[], json)?;
             let (path, attached) = media_project_path(&options, json)?;
-            let result =
-                timeline_query(&path, attached, "timeline.problems", json!({}), json)?;
+            let result = timeline_query(&path, attached, "timeline.problems", json!({}), json)?;
             render_timeline_problems(&result, json)
         }
         "clips" => {

@@ -225,6 +225,10 @@ pub enum Scene3dError {
     InvalidField,
     InvalidModelPath,
     ModelUnreadable,
+    /// Copying a referenced model into the project folder was refused by the OS
+    /// (permission/folder not writable). Distinct from `ModelUnreadable` so the
+    /// caller can tell an unwritable project folder from a missing model file.
+    ModelCopyDenied,
 }
 
 impl std::fmt::Display for Scene3dError {
@@ -238,6 +242,10 @@ impl std::fmt::Display for Scene3dError {
                 "a referenced 3D model path must be relative and stay beside the scene"
             }
             Self::ModelUnreadable => "a referenced 3D model could not be read or copied",
+            Self::ModelCopyDenied => {
+                "the project folder refused the model copy (permission denied); \
+                 the folder must be writable by the OR process"
+            }
         })
     }
 }
@@ -408,7 +416,7 @@ pub fn prepare_scene_for_project(
     project_dir: &std::path::Path,
 ) -> Result<String, Scene3dError> {
     let mut document = Scene3dDocument::parse(scene_json)?;
-    std::fs::create_dir_all(project_dir).map_err(|_| Scene3dError::ModelUnreadable)?;
+    std::fs::create_dir_all(project_dir).map_err(map_project_write_error)?;
     for object in &mut document.objects {
         let Some(model) = object.model.clone() else {
             continue;
@@ -420,13 +428,23 @@ pub fn prepare_scene_for_project(
         let target = project_dir.join(file_name);
         if model_path != target {
             let bytes = std::fs::read(&model_path).map_err(|_| Scene3dError::ModelUnreadable)?;
-            std::fs::write(&target, bytes).map_err(|_| Scene3dError::ModelUnreadable)?;
+            std::fs::write(&target, bytes).map_err(map_project_write_error)?;
         }
         let name = file_name.to_string_lossy().replace('\\', "/");
         object.model = Some(name);
     }
     document.validate()?;
     Ok(document.to_json())
+}
+
+/// A write into the project folder that the OS refused is a permission problem,
+/// not a missing model file: report it as such so the caller can act.
+fn map_project_write_error(error: std::io::Error) -> Scene3dError {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        Scene3dError::ModelCopyDenied
+    } else {
+        Scene3dError::ModelUnreadable
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

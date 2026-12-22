@@ -1083,21 +1083,36 @@ fn a_session_keeps_work_it_cannot_save() {
         &["--kind", "audio", "--json"],
     ));
 
-    // Its save is refused, and so is a checkpoint: both would overwrite the other's work.
+    // Its save is refused: it would overwrite the other's work.
     let save_refusal = cli(attach_args(
         &["project", "save"],
         &second_descriptor,
         &["--json"],
     ));
     assert!(!save_refusal.status.success());
-    let checkpoint_refusal = cli(attach_args(
+    // A checkpoint over somebody else's save must not overwrite the canonical
+    // file — but it no longer loses the edit either: it writes a salvage copy
+    // beside the canonical file and reports success.
+    let checkpoint = json_success(attach_args(
         &["session", "checkpoint"],
         &second_descriptor,
         &["--json"],
-    ));
+    ))
+    .0;
+    assert_eq!(checkpoint["written"], true);
+    let recovered: Vec<_> = std::fs::read_dir(&directory.0)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.contains("recovered-r"))
+        })
+        .collect();
     assert!(
-        !checkpoint_refusal.status.success(),
-        "a checkpoint over somebody else's save would overwrite it, so it must refuse"
+        !recovered.is_empty(),
+        "the checkpoint must keep the edits as a salvage copy"
     );
 
     // A salvage writes the second session's LIVE document somewhere it names.

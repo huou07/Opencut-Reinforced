@@ -701,8 +701,26 @@ fn timeline_problems_separate_defects_from_layering_and_validate_is_read_only() 
     add_track(&mut session, TRACK_A, "video").unwrap();
     add_track(&mut session, TRACK_B, "video").unwrap();
     // Two video tracks with clips at the same time: layering, never a defect.
-    insert_clip(&mut session, CLIP_A, TRACK_A, MEDIA_A, (0, 1), (0, 1), (2, 1)).unwrap();
-    insert_clip(&mut session, CLIP_B, TRACK_B, MEDIA_A, (0, 1), (0, 1), (2, 1)).unwrap();
+    insert_clip(
+        &mut session,
+        CLIP_A,
+        TRACK_A,
+        MEDIA_A,
+        (0, 1),
+        (0, 1),
+        (2, 1),
+    )
+    .unwrap();
+    insert_clip(
+        &mut session,
+        CLIP_B,
+        TRACK_B,
+        MEDIA_A,
+        (0, 1),
+        (0, 1),
+        (2, 1),
+    )
+    .unwrap();
 
     let before = session.project().clone();
     let request = QueryEnvelope {
@@ -714,12 +732,17 @@ fn timeline_problems_separate_defects_from_layering_and_validate_is_read_only() 
     };
     let result = session.execute_query(request).unwrap();
     let problems = result.timeline_problems.unwrap();
-    assert!(problems.errors.is_empty(), "cross-track overlap is not an error");
+    assert!(
+        problems.errors.is_empty(),
+        "cross-track overlap is not an error"
+    );
     assert!(problems.warnings.is_empty());
-    assert!(problems
-        .info
-        .iter()
-        .any(|problem| problem.code == "CROSS_TRACK_OVERLAP"));
+    assert!(
+        problems
+            .info
+            .iter()
+            .any(|problem| problem.code == "CROSS_TRACK_OVERLAP")
+    );
 
     let validate = session
         .execute_query(QueryEnvelope {

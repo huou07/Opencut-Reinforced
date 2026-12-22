@@ -3550,6 +3550,18 @@ fn run_media_list(args: &[OsString], json: bool) -> Result<String, CliError> {
     render_media_list(&result, query.as_deref(), json)
 }
 
+/// Adds a `hint` to an error whose path argument does not exist, so a caller
+/// (typically the AI agent) can see the typo instead of a bare OS error.
+fn with_missing_path_hint(mut error: CliError, path: &Path, flag: &str, json: bool) -> CliError {
+    if json && !path.exists() {
+        error.details = Some(json!({
+            "hint": format!("{flag} does not exist: {}", path.display()),
+            "path": path.to_string_lossy(),
+        }));
+    }
+    error
+}
+
 fn run_media_add(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(
         args,
@@ -3559,6 +3571,17 @@ fn run_media_add(args: &[OsString], json: bool) -> Result<String, CliError> {
     )?;
     let (path, attached) = media_project_path(&options, json)?;
     let source = required_path(&options, "--source", json)?;
+    if !source.exists() {
+        return Err(with_missing_path_hint(
+            CliError::usage(
+                json,
+                format!("--source does not exist: {}", source.display()),
+            ),
+            &source,
+            "--source",
+            json,
+        ));
+    }
     let asset_id = options
         .value("--asset")
         .map(|value| value.to_string_lossy().into_owned());

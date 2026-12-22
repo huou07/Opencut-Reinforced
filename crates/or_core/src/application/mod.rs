@@ -888,12 +888,10 @@ impl ProjectSession {
             }
             result.timeline_problems = Some(problems::timeline_problems(&self.project));
         } else if result.query_id == TIMELINE_CLIP_ID {
-            let arguments: TimelineClipQueryArguments =
-                serde_json::from_value(envelope.arguments)
-                    .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
-            let found = problems::timeline_clip(&self.project, arguments.clip_id).ok_or_else(
-                || OperationError::new(OperationErrorCode::TimelineClipNotFound),
-            )?;
+            let arguments: TimelineClipQueryArguments = serde_json::from_value(envelope.arguments)
+                .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+            let found = problems::timeline_clip(&self.project, arguments.clip_id)
+                .ok_or_else(|| OperationError::new(OperationErrorCode::TimelineClipNotFound))?;
             result.timeline_clip = Some(Box::new(TimelineClipView {
                 track_id: found.0,
                 clip: found.1,

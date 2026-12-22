@@ -177,6 +177,9 @@ fn real_local_transport_runs_semantic_requests_saves_and_shuts_down_cleanly() {
             "project.sequences",
             "project.sequence.timeline",
             "project.shaders",
+            "timeline.problems",
+            "timeline.clip",
+            "project.validate",
         ]
     );
     let describe_json = serde_json::to_string(&describe).unwrap();

@@ -301,7 +301,12 @@ impl ProjectFileSession {
     /// refused with `SALVAGE_REQUIRED` unless a salvage copy of the live document
     /// was already written for this state.
     pub fn discard_unsaved_recovery_checkpoint(&mut self) -> Result<bool, ProjectFileSessionError> {
-        if self.is_dirty() && self.last_salvage_copy.as_ref().is_none_or(|path| !path.exists()) {
+        if self.is_dirty()
+            && self
+                .last_salvage_copy
+                .as_ref()
+                .is_none_or(|path| !path.exists())
+        {
             let disk = load_project_file(&self.project_path).map_err(storage_error)?;
             if disk != self.last_saved_project {
                 return Err(ProjectFileSessionError {
@@ -1465,8 +1470,7 @@ mod tests {
             project_instance_id: session.session().project_instance_id(),
             arguments: json!({}),
         });
-        let ApplicationResponse::Query(result) = session.handle_application_request(request)
-        else {
+        let ApplicationResponse::Query(result) = session.handle_application_request(request) else {
             panic!("expected a summary query result");
         };
         assert_eq!(result.saved_revision, Some(4));
