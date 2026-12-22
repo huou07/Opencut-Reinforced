@@ -1,25 +1,36 @@
 import 'dart:js_interop';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:web/web.dart' as web;
 
+import 'preview_still_image.dart';
+
 Widget buildPreviewStillImage({
   Key? key,
-  required ValueListenable<Uint8List?> bytes,
+  required ValueListenable<PreviewStillFrame?> bytes,
   required Widget placeholder,
   required Widget Function(Uint8List bytes) imageBuilder,
-}) => _BrowserStillImage(key: key, bytes: bytes, placeholder: placeholder);
+  ValueChanged<String>? onFrameDisplayed,
+}) => _BrowserStillImage(
+  key: key,
+  bytes: bytes,
+  placeholder: placeholder,
+  onFrameDisplayed: onFrameDisplayed,
+);
 
 class _BrowserStillImage extends StatefulWidget {
   const _BrowserStillImage({
     super.key,
     required this.bytes,
     required this.placeholder,
+    this.onFrameDisplayed,
   });
 
-  final ValueListenable<Uint8List?> bytes;
+  final ValueListenable<PreviewStillFrame?> bytes;
   final Widget placeholder;
+  final ValueChanged<String>? onFrameDisplayed;
 
   @override
   State<_BrowserStillImage> createState() => _BrowserStillImageState();
@@ -28,6 +39,8 @@ class _BrowserStillImage extends StatefulWidget {
 class _BrowserStillImageState extends State<_BrowserStillImage> {
   web.HTMLImageElement? _image;
   String? _objectUrl;
+  String? _requestedKey;
+  String? _displayedKey;
   late final Widget _view;
 
   @override
@@ -66,14 +79,34 @@ class _BrowserStillImageState extends State<_BrowserStillImage> {
     image.onerror = ((web.Event _) {
       image.style.display = 'none';
     }).toJS;
+    image.onload = ((web.Event _) {
+      final key = _requestedKey;
+      final url = _objectUrl;
+      if (!mounted || key == null || url == null || image.src != url) return;
+      web.window.requestAnimationFrame(
+        ((JSNumber _) {
+          if (!mounted) return;
+          final current = widget.bytes.value;
+          if (current == null || current.key != key || _objectUrl != url) {
+            return;
+          }
+          if (_displayedKey == key) return;
+          _displayedKey = key;
+          widget.onFrameDisplayed?.call(key);
+        }).toJS,
+      );
+    }).toJS;
     _sync();
   }
 
   void _sync() {
     final image = _image;
     if (image == null) return;
-    final bytes = widget.bytes.value;
+    final frame = widget.bytes.value;
+    final bytes = frame?.bytes;
     if (bytes == null || bytes.isEmpty) {
+      _requestedKey = null;
+      _displayedKey = null;
       image.style.display = 'none';
       image.removeAttribute('src');
       final old = _objectUrl;
@@ -81,6 +114,7 @@ class _BrowserStillImageState extends State<_BrowserStillImage> {
       if (old != null) web.URL.revokeObjectURL(old);
       return;
     }
+    _requestedKey = frame!.key;
     final mime = bytes.length >= 2 && bytes[0] == 0x89 && bytes[1] == 0x50
         ? 'image/png'
         : 'image/jpeg';

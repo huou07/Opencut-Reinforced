@@ -1,5 +1,5 @@
 use or_core::RationalTime;
-use or_runtime::{ViewerFrameLease, ViewerTextureAdapter};
+use or_runtime::{ViewerFrameLease, ViewerPixelOrder, ViewerTextureAdapter};
 use std::{
     ffi::c_void,
     slice,
@@ -46,7 +46,11 @@ pub(crate) fn publish_rgba_frame(
     timestamp: RationalTime,
     rgba: Vec<u8>,
 ) -> Result<(), or_runtime::ViewerTextureError> {
-    adapter().publish_rgba(generation, width, height, timestamp, rgba)
+    #[cfg(target_os = "linux")]
+    let order = ViewerPixelOrder::Rgba;
+    #[cfg(not(target_os = "linux"))]
+    let order = ViewerPixelOrder::Bgra;
+    adapter().publish_rgba_ordered(generation, width, height, timestamp, rgba, order)
 }
 
 /// C ABI pixel data held until the Flutter platform release callback.

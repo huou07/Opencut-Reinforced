@@ -21,6 +21,7 @@ use std::{
 };
 use wgpu::util::DeviceExt;
 
+mod fast_jpeg;
 mod scene3d;
 
 /// The exact upstream wgpu version used by this render foundation.

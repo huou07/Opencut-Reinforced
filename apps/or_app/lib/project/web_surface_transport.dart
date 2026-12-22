@@ -19,6 +19,7 @@ class WebSurfaceTransport
         RemoteProjectTransport,
         RemoteBinaryTransport,
         RemoteBinaryMetaTransport,
+        RemoteBinaryPostMetaTransport,
         RemoteUploadTransport,
         RemoteChunkUploadTransport {
   WebSurfaceTransport({this.origin = ''});
@@ -40,6 +41,29 @@ class WebSurfaceTransport
     final response = await web.window
         .fetch('$origin$path'.toJS, web.RequestInit(method: 'GET'))
         .toDart;
+    return _binaryReply(response, path);
+  }
+
+  @override
+  Future<RemoteBinaryReply> postBytesWithMeta(String path) async {
+    final response = await web.window
+        .fetch(
+          '$origin$path'.toJS,
+          web.RequestInit(
+            method: 'POST',
+            headers:
+                {'content-type': 'application/json'}.jsify() as web.HeadersInit,
+            body: '{}'.toJS,
+          ),
+        )
+        .toDart;
+    return _binaryReply(response, path);
+  }
+
+  Future<RemoteBinaryReply> _binaryReply(
+    web.Response response,
+    String path,
+  ) async {
     final buffer = await response.arrayBuffer().toDart;
     final bytes = buffer.toDart.asUint8List();
     if (!response.ok) {
@@ -63,6 +87,15 @@ class WebSurfaceTransport
       'x-or-preview-sequence',
       'x-or-preview-max-fps',
       'x-or-preview-cached',
+      'x-or-preview-state-playing',
+      'x-or-preview-position-numerator',
+      'x-or-preview-position-denominator',
+      'x-or-preview-generation',
+      'x-or-preview-carries-sound',
+      'x-or-preview-content-end-numerator',
+      'x-or-preview-content-end-denominator',
+      'x-or-preview-frame-rate-numerator',
+      'x-or-preview-frame-rate-denominator',
     ]) {
       final value = response.headers.get(name);
       if (value != null) headers[name] = value;

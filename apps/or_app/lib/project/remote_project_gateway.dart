@@ -73,6 +73,16 @@ abstract interface class RemoteBinaryMetaTransport {
   Future<RemoteBinaryReply> getBytesWithMeta(String path);
 }
 
+/// A binary transport that can post a combined request and read headers.
+///
+/// The web playback loop uses this for `/api/preview/tick-frame`: one POST
+/// advances the host clock and returns the preset picture with the new state in
+/// response headers, so a frame no longer waits behind a separate state read and
+/// a second frame fetch.
+abstract interface class RemoteBinaryPostMetaTransport {
+  Future<RemoteBinaryReply> postBytesWithMeta(String path);
+}
+
 /// A transport that can carry a file TO the host, which only the browser's can.
 ///
 /// The window imports a path; a page has no path to give, so it hands the bytes it
@@ -204,6 +214,7 @@ class RemoteProjectGateway
     implements
         ProjectGateway,
         ProjectPreviewStatsGateway,
+        ProjectPreviewDisplayGateway,
         WebMediaImportGateway,
         ProjectSaveAsGateway,
         LocalTtsEngineGateway,
@@ -991,6 +1002,9 @@ class RemoteProjectGateway
     _lastPreviewState = state;
     _lastPreviewAt = now();
     _lastPreviewTickRequestAt = null;
+    _streamFrame = null;
+    _streamFrameKey = null;
+    _streamPreset = null;
     return state;
   }
 
@@ -5513,25 +5527,134 @@ class RemoteProjectGateway
     }
     _lastPreviewTickRequestAt = current;
     late final Future<ProjectPreviewState> tick;
-    tick = () async {
-      await ensureAttached();
-      final payload = await transport.post(
-        '/api/preview/tick',
-        const <String, Object?>{},
-      );
-      final state = payload.isEmpty
-          ? (_lastPreviewState ?? await previewState(session))
-          : _previewStateFrom(payload);
-      _lastPreviewState = state;
-      _lastPreviewAt = now();
-      return state;
-    }();
+    final binary = transport;
+    if (binary is RemoteBinaryPostMetaTransport && !_tickFrameUnsupported) {
+      tick = () async {
+        await ensureAttached();
+        final preset = webPreviewQuality().preset;
+        try {
+          final reply = await (binary as RemoteBinaryPostMetaTransport)
+              .postBytesWithMeta(
+                '/api/preview/tick-frame?preset=${preset.wireName}',
+              );
+          final state = _tickFrameState(reply.headers);
+          final at = now();
+          final width =
+              int.tryParse(reply.headers['x-or-preview-width'] ?? '') ?? 0;
+          final height =
+              int.tryParse(reply.headers['x-or-preview-height'] ?? '') ?? 0;
+          _recordPreviewTransfer(
+            reply.bytes.length,
+            width,
+            height,
+            preset,
+            at,
+            sequence: state.frameSequence,
+            dedupeSequence: true,
+          );
+          _streamFrame = reply;
+          _streamFrameKey = '${state.generation}:${state.frameSequence}';
+          _streamPreset = preset.wireName;
+          _lastPreviewState = state;
+          _lastPreviewAt = at;
+          return state;
+        } on ProjectGatewayException catch (error) {
+          if (error.code == 'WEB_HTTP_404' ||
+              error.code == 'WEB_HTTP_405' ||
+              error.code == 'WEB_NOT_FOUND') {
+            _tickFrameUnsupported = true;
+          }
+          return _tickJson(session);
+        }
+      }();
+    } else {
+      tick = _tickJson(session);
+    }
     _previewTickInFlight = tick;
     try {
       return await tick;
     } finally {
       if (identical(_previewTickInFlight, tick)) _previewTickInFlight = null;
     }
+  }
+
+  Future<ProjectPreviewState> _tickJson(ProjectSessionHandle session) async {
+    await ensureAttached();
+    final payload = await transport.post(
+      '/api/preview/tick',
+      const <String, Object?>{},
+    );
+    final state = payload.isEmpty
+        ? (_lastPreviewState ?? await previewState(session))
+        : _previewStateFrom(payload);
+    _lastPreviewState = state;
+    _lastPreviewAt = now();
+    return state;
+  }
+
+  /// Rebuilds the playback state from the headers of a combined tick-frame
+  /// reply. Static UI facts (canvas size, audio meters) stay as the last full
+  /// state had them because this route deliberately sends no JSON body.
+  ProjectPreviewState _tickFrameState(Map<String, String> headers) {
+    final positionNumerator = int.tryParse(
+      headers['x-or-preview-position-numerator'] ?? '',
+    );
+    final positionDenominator = int.tryParse(
+      headers['x-or-preview-position-denominator'] ?? '',
+    );
+    if (positionNumerator == null ||
+        positionDenominator == null ||
+        positionDenominator <= 0) {
+      throw const ProjectGatewayException(
+        'WEB_PREVIEW_UNREADABLE',
+        'the host did not say where its playhead is',
+      );
+    }
+    ProjectRationalTime? rational(String prefix) {
+      final numerator = int.tryParse(
+        headers['x-or-preview-$prefix-numerator'] ?? '',
+      );
+      final denominator = int.tryParse(
+        headers['x-or-preview-$prefix-denominator'] ?? '',
+      );
+      if (numerator == null || denominator == null || denominator <= 0) {
+        return null;
+      }
+      return ProjectRationalTime(BigInt.from(numerator), denominator);
+    }
+
+    ProjectRationalRate? rate(String prefix) {
+      final numerator = int.tryParse(
+        headers['x-or-preview-$prefix-numerator'] ?? '',
+      );
+      final denominator = int.tryParse(
+        headers['x-or-preview-$prefix-denominator'] ?? '',
+      );
+      if (numerator == null || denominator == null || denominator <= 0) {
+        return null;
+      }
+      return ProjectRationalRate(numerator, denominator);
+    }
+
+    final previous = _lastPreviewState;
+    return ProjectPreviewState(
+      position: ProjectRationalTime(
+        BigInt.from(positionNumerator),
+        positionDenominator,
+      ),
+      playing: headers['x-or-preview-state-playing'] == '1',
+      generation: BigInt.from(
+        int.tryParse(headers['x-or-preview-generation'] ?? '') ?? 0,
+      ),
+      frameSequence: BigInt.from(
+        int.tryParse(headers['x-or-preview-sequence'] ?? '') ?? 0,
+      ),
+      width: previous?.width ?? 0,
+      height: previous?.height ?? 0,
+      carriesSound: headers['x-or-preview-carries-sound'] == '1',
+      contentEnd: rational('content-end'),
+      sequenceFrameRate: rate('frame-rate') ?? previous?.sequenceFrameRate,
+    );
   }
 
   int _desiredPreviewFps() {
@@ -5592,6 +5715,14 @@ class RemoteProjectGateway
   final List<({DateTime at, int bytes})> _frameTransferSamples = [];
   int _previewTotalBytes = 0;
   int _previewFrames = 0;
+  RemoteBinaryReply? _streamFrame;
+  String? _streamFrameKey;
+  String? _streamPreset;
+  bool _tickFrameUnsupported = false;
+  BigInt? _lastRecordedSequence;
+  final List<DateTime> _frameDisplaySamples = [];
+  String? _lastDisplayedKey;
+  double? _displayedFps;
 
   @override
   ProjectPreviewStats? get previewStats => _previewStats;
@@ -5602,6 +5733,14 @@ class RemoteProjectGateway
     _previewTotalBytes = 0;
     _previewFrames = 0;
     _lastPreviewTickRequestAt = null;
+    _streamFrame = null;
+    _streamFrameKey = null;
+    _streamPreset = null;
+    _lastRecordedSequence = null;
+    _tickFrameUnsupported = false;
+    _frameDisplaySamples.clear();
+    _lastDisplayedKey = null;
+    _displayedFps = null;
   }
 
   void _recordPreviewTransfer(
@@ -5609,9 +5748,29 @@ class RemoteProjectGateway
     int width,
     int height,
     RemotePreviewPreset preset,
-    DateTime at,
-  ) {
+    DateTime at, {
+    BigInt? sequence,
+    bool dedupeSequence = false,
+  }) {
     _previewTotalBytes += bytes;
+    if (dedupeSequence &&
+        sequence != null &&
+        sequence == _lastRecordedSequence &&
+        _previewStats != null) {
+      final previous = _previewStats!;
+      _previewStats = ProjectPreviewStats(
+        preset: previous.preset,
+        width: previous.width,
+        height: previous.height,
+        fps: previous.fps,
+        kbps: previous.kbps,
+        totalBytes: _previewTotalBytes,
+        frames: previous.frames,
+        displayedFps: _displayedFps,
+      );
+      return;
+    }
+    if (dedupeSequence) _lastRecordedSequence = sequence;
     _previewFrames += 1;
     if (_frameTransferSamples.isNotEmpty &&
         at.difference(_frameTransferSamples.last.at) >
@@ -5645,7 +5804,46 @@ class RemoteProjectGateway
       kbps: kbps,
       totalBytes: _previewTotalBytes,
       frames: _previewFrames,
+      displayedFps: _displayedFps,
     );
+  }
+
+  @override
+  void recordPreviewFrameDisplayed(String frameKey) {
+    if (_lastDisplayedKey == frameKey) return;
+    _lastDisplayedKey = frameKey;
+    final at = now();
+    if (_frameDisplaySamples.isNotEmpty &&
+        at.difference(_frameDisplaySamples.last) > const Duration(seconds: 1)) {
+      _frameDisplaySamples.clear();
+    }
+    _frameDisplaySamples.add(at);
+    while (_frameDisplaySamples.length > 30) {
+      _frameDisplaySamples.removeAt(0);
+    }
+    if (_frameDisplaySamples.length >= 2) {
+      final seconds =
+          _frameDisplaySamples.last
+              .difference(_frameDisplaySamples.first)
+              .inMicroseconds /
+          1000000.0;
+      if (seconds > 0.05) {
+        _displayedFps = (_frameDisplaySamples.length - 1) / seconds;
+      }
+    }
+    final previous = _previewStats;
+    if (previous != null) {
+      _previewStats = ProjectPreviewStats(
+        preset: previous.preset,
+        width: previous.width,
+        height: previous.height,
+        fps: previous.fps,
+        kbps: previous.kbps,
+        totalBytes: previous.totalBytes,
+        frames: previous.frames,
+        displayedFps: _displayedFps,
+      );
+    }
   }
 
   /// The clock the interval is measured with, injectable so a lane can move it.
@@ -5675,6 +5873,16 @@ class RemoteProjectGateway
     }
     final bytesTransport = binary as RemoteBinaryTransport;
     final preset = webPreviewQuality().preset;
+    final streamFrame = _streamFrame;
+    final streamState = _lastPreviewState;
+    if (streamFrame != null &&
+        streamState != null &&
+        streamState.playing &&
+        _streamPreset == preset.wireName &&
+        _streamFrameKey ==
+            '${streamState.generation}:${streamState.frameSequence}') {
+      return streamFrame.bytes;
+    }
     final frameCache = webMediaCache();
     final cacheKey =
         'frame:${projectInstanceId.isEmpty ? projectId : projectInstanceId}'

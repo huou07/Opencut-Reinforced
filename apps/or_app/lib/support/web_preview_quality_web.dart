@@ -86,10 +86,11 @@ WebPreviewQuality webPreviewQuality() => _instance;
 
 bool? _webGlAvailable;
 
-/// A hardware WebGL CanvasKit canvas repaints quickly enough to follow the
-/// playback clock every frame. Software CanvasKit repaints the whole editor
-/// surface, so the picture updates at full rate through its own DOM layer while
-/// the timeline follows at 4 Hz instead of consuming the main thread.
+/// The picture updates at the selected frame rate through its own native DOM
+/// layer; the editor UI follows the playback clock only four times a second on
+/// a hardware WebGL canvas and twice a second on software CanvasKit, because
+/// each full-editor repaint costs the browser's main thread far more than a
+/// preview frame does.
 Duration remotePreviewEditorUiInterval() {
   var available = _webGlAvailable;
   if (available == null) {
@@ -104,6 +105,6 @@ Duration remotePreviewEditorUiInterval() {
     _webGlAvailable = available;
   }
   return available
-      ? const Duration(milliseconds: 100)
-      : const Duration(milliseconds: 250);
+      ? const Duration(milliseconds: 250)
+      : const Duration(milliseconds: 500);
 }

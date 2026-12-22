@@ -52,6 +52,16 @@ pub(crate) struct PreviewSnapshot {
     pub spectrum_edges_hz: Vec<f32>,
 }
 
+/// The subset of runtime state the frame relay needs to answer one picture.
+///
+/// Building the full [`PreviewSnapshot`] also reads audio meters, loudness and
+/// the spectrum analyser; a frame request needs none of those and runs at the
+/// frame rate, so it asks for just the transport and canvas facts.
+#[derive(Clone, Debug)]
+pub(crate) struct FrameStatus {
+    pub playback: PlaybackSnapshot,
+}
+
 #[derive(Debug)]
 pub(crate) struct PreviewError {
     pub code: String,
@@ -186,7 +196,8 @@ pub(crate) struct PreviewPreparation {
 ))]
 mod desktop {
     use super::{
-        ExportFailure, PreviewError, PreviewPreparation, PreviewPreparationAction, PreviewSnapshot,
+        ExportFailure, FrameStatus, PreviewError, PreviewPreparation, PreviewPreparationAction,
+        PreviewSnapshot,
     };
     use crate::viewer_texture;
     use or_audio::{
@@ -1084,6 +1095,18 @@ mod desktop {
         pub fn status(&self, host: &LiveProjectHost) -> Result<PreviewSnapshot, PreviewError> {
             self.ensure_program(host)?;
             Ok(self.snapshot())
+        }
+
+        /// Transport and canvas facts only, for the web frame relay.
+        pub(crate) fn frame_status(
+            &self,
+            host: &LiveProjectHost,
+        ) -> Result<FrameStatus, PreviewError> {
+            self.ensure_program(host)?;
+            let state = lock(&self.state);
+            Ok(FrameStatus {
+                playback: state.transport.snapshot(),
+            })
         }
 
         /// The project revision the loaded program belongs to, when one is loaded.

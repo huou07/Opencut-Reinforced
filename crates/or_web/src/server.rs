@@ -771,6 +771,19 @@ pub struct FrameReply {
     pub cached: bool,
 }
 
+/// One transport tick plus the encoded picture for it, from one request.
+///
+/// Browser playback used to read `/api/preview/state`, post `/api/preview/tick`
+/// and fetch `/api/preview/frame` as separate requests. The state is small, but
+/// the round trips serialised the picture behind the clock and doubled the HTTP
+/// work per frame. The combined reply carries the same facts the page needs and
+/// the preset image in one response.
+#[derive(Clone, Debug)]
+pub struct TickFrameReply {
+    pub state: PreviewStateSnapshot,
+    pub frame: FrameReply,
+}
+
 /// Why a frame could not be produced.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FrameError {
@@ -951,6 +964,27 @@ pub trait PreviewFrameHandler: Send + Sync {
             frame_sequence: 0,
             cached: false,
         })
+    }
+
+    /// Advances the runtime and returns the encoded picture for the new snapshot.
+    ///
+    /// The default keeps frame-only harnesses working: it asks each existing
+    /// door in order. The production relay overrides this with one call into the
+    /// shared runtime so no second state read or extra round trip sits between
+    /// the tick and the picture.
+    fn tick_frame(
+        &self,
+        preset: Option<PreviewPreset>,
+        max_width: u32,
+    ) -> Result<TickFrameReply, FrameError> {
+        let state = self.tick()?;
+        let frame = self.frame(FrameRequest {
+            numerator: state.position_numerator,
+            denominator: i64::from(state.position_denominator),
+            max_width,
+            preset,
+        })?;
+        Ok(TickFrameReply { state, frame })
     }
 
     /// What the runtime is showing right now, or `None` when it has published nothing.
@@ -1977,6 +2011,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/command" => Route::Respond(application(request, context)),
             "/api/preview/transport" => Route::Respond(preview_transport(request, context)),
             "/api/preview/tick" => Route::Respond(preview_tick(context)),
+            "/api/preview/tick-frame" => Route::Respond(preview_tick_frame(request, context)),
             "/api/preview/meters" => Route::Respond(preview_meters(context)),
             "/api/projects/create" => Route::Respond(create_project(request, context)),
             "/api/projects/save-as" => Route::Respond(save_project_as(request, context)),
@@ -4740,6 +4775,104 @@ fn preview_tick(context: &Context) -> Response {
     };
     match frames.tick() {
         Ok(state) => Response::json(200, state_json(state).to_string().into_bytes()),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+/// Advances the transport and returns the preset picture in the same response.
+///
+/// This is the browser playback loop's hot path: one request per displayed frame,
+/// with the state facts in headers and the picture as the body. A paused or
+/// unsupported tick still answers an image; the page falls back to the paused
+/// frame route whenever the state says playback stopped.
+fn preview_tick_frame(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(frames) = surface.frames.as_ref() else {
+        return Response::error(
+            503,
+            "WEB_PREVIEW_ABSENT",
+            "this host has no preview runtime to drive",
+        );
+    };
+    let preset = match request.param("preset") {
+        None => {
+            return Response::error(
+                400,
+                "WEB_INVALID_PRESET",
+                "the tick-frame route needs a preset",
+            );
+        }
+        Some(raw) => match PreviewPreset::parse(raw) {
+            Some(preset) => preset,
+            None => {
+                return Response::error(
+                    400,
+                    "WEB_INVALID_PRESET",
+                    "preview preset must be 144p, 360p, 720p or 1080p",
+                );
+            }
+        },
+    };
+    match frames.tick_frame(Some(preset), 3840) {
+        Ok(reply) => {
+            let state = reply.state;
+            let frame = reply.frame;
+            let mut headers = vec![
+                ("X-OR-Preview-Preset", preset.as_str().to_owned()),
+                ("X-OR-Preview-Width", frame.width.to_string()),
+                ("X-OR-Preview-Height", frame.height.to_string()),
+                ("X-OR-Preview-Sequence", frame.frame_sequence.to_string()),
+                (
+                    "X-OR-Preview-Cached",
+                    if frame.cached { "1" } else { "0" }.to_owned(),
+                ),
+                ("X-OR-Preview-Max-Fps", preset.max_fps().to_string()),
+                (
+                    "X-OR-Preview-State-Playing",
+                    if state.playing { "1" } else { "0" }.to_owned(),
+                ),
+                (
+                    "X-OR-Preview-Position-Numerator",
+                    state.position_numerator.to_string(),
+                ),
+                (
+                    "X-OR-Preview-Position-Denominator",
+                    state.position_denominator.to_string(),
+                ),
+                ("X-OR-Preview-Generation", state.generation.to_string()),
+                (
+                    "X-OR-Preview-Carries-Sound",
+                    if state.carries_sound { "1" } else { "0" }.to_owned(),
+                ),
+            ];
+            if let Some(numerator) = state.content_end_numerator {
+                headers.push(("X-OR-Preview-Content-End-Numerator", numerator.to_string()));
+            }
+            if let Some(denominator) = state.content_end_denominator {
+                headers.push((
+                    "X-OR-Preview-Content-End-Denominator",
+                    denominator.to_string(),
+                ));
+            }
+            if let Some(numerator) = state.frame_rate_numerator {
+                headers.push(("X-OR-Preview-Frame-Rate-Numerator", numerator.to_string()));
+            }
+            if let Some(denominator) = state.frame_rate_denominator {
+                headers.push((
+                    "X-OR-Preview-Frame-Rate-Denominator",
+                    denominator.to_string(),
+                ));
+            }
+            Response::WithHeaders {
+                status: 200,
+                content_type: frame.content_type,
+                headers,
+                body: frame.bytes,
+            }
+        }
         Err(error) => Response::error(409, &error.code, &error.message),
     }
 }

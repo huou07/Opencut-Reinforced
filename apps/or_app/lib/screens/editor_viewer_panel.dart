@@ -180,7 +180,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   final ValueNotifier<ProjectSequenceCanvas?> _canvasNotifier = ValueNotifier(
     null,
   );
-  final ValueNotifier<Uint8List?> _stillNotifier = ValueNotifier(null);
+  final ValueNotifier<PreviewStillFrame?> _stillNotifier = ValueNotifier(null);
   ProjectRationalTime? _scrubPosition;
 
   /// Newest scrub target that has not been sent to the preview yet.
@@ -505,7 +505,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
         } else {
           _still = bytes;
           _stillFor = key;
-          _stillNotifier.value = bytes;
+          _stillNotifier.value = PreviewStillFrame(bytes: bytes, key: key);
         }
         final latest = _playbackState ?? _preview;
         if (latest == null) break;
@@ -553,9 +553,10 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
             '@${preview.frameSequence}';
 
   String _transferStatsLabel(ProjectPreviewStats stats) {
-    final fps = stats.fps >= 10
-        ? stats.fps.toStringAsFixed(0)
-        : stats.fps.toStringAsFixed(1);
+    final shown = stats.displayedFps ?? stats.fps;
+    final fps = shown >= 10
+        ? shown.toStringAsFixed(0)
+        : shown.toStringAsFixed(1);
     final rate = stats.kbps >= 1000
         ? '${(stats.kbps / 1000).toStringAsFixed(2)} Mbps'
         : '${stats.kbps.toStringAsFixed(0)} kbps';
@@ -1291,6 +1292,13 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                               ? 'Viewer texture unavailable'
                               : 'Open a project to preview',
                         ),
+                        onFrameDisplayed: (frameKey) {
+                          final gateway = widget.gateway;
+                          if (gateway is ProjectPreviewDisplayGateway) {
+                            (gateway as ProjectPreviewDisplayGateway)
+                                .recordPreviewFrameDisplayed(frameKey);
+                          }
+                        },
                         imageBuilder: (still) => RepaintBoundary(
                           child: Image.memory(
                             still,

@@ -51,8 +51,8 @@ use or_scratch::Scratch;
 use or_web::{
     FrameError, FrameReply, FrameRequest, MediaArtifact, MediaArtifactHandler,
     MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
-    PreviewPreset, PreviewStateSnapshot, PreviewTransitionHandler, TransportAction, WebServer,
-    WebServerConfig,
+    PreviewPreset, PreviewStateSnapshot, PreviewTransitionHandler, TickFrameReply, TransportAction,
+    WebServer, WebServerConfig,
 };
 
 struct Fixture {
@@ -1913,6 +1913,92 @@ fn a_frame_preset_reaches_the_relay_and_reports_its_metadata() {
         "GET /api/preview/frame?numerator=3&denominator=2&preset=4k HTTP/1.1\r\nHost: x\r\n\r\n",
         b"",
     );
+    assert_eq!(refused.status, 400);
+    let decoded: serde_json::Value = serde_json::from_slice(&refused.body).unwrap();
+    assert_eq!(decoded["code"], "WEB_INVALID_PRESET");
+}
+
+#[test]
+fn a_combined_tick_frame_request_returns_state_headers_and_the_picture() {
+    struct Combined;
+    impl PreviewFrameHandler for Combined {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            unreachable!("the combined reply is overridden")
+        }
+
+        fn tick_frame(
+            &self,
+            preset: Option<PreviewPreset>,
+            max_width: u32,
+        ) -> Result<TickFrameReply, FrameError> {
+            assert_eq!(preset, Some(PreviewPreset::P144));
+            assert_eq!(max_width, 3840);
+            Ok(TickFrameReply {
+                state: PreviewStateSnapshot {
+                    position_numerator: 3,
+                    position_denominator: 2,
+                    playing: true,
+                    width: 1920,
+                    height: 1080,
+                    generation: 7,
+                    frame_sequence: 42,
+                    carries_sound: true,
+                    content_end_numerator: Some(30),
+                    content_end_denominator: Some(1),
+                    frame_rate_numerator: Some(25),
+                    frame_rate_denominator: Some(25),
+                },
+                frame: FrameReply {
+                    bytes: vec![1, 2, 3],
+                    content_type: "image/jpeg",
+                    width: 256,
+                    height: 144,
+                    frame_sequence: 42,
+                    cached: false,
+                },
+            })
+        }
+    }
+
+    let fixture = Fixture::new("web-tick-frame");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        Some(std::sync::Arc::new(Combined)),
+    )
+    .unwrap();
+
+    let reply = post(
+        server.address(),
+        "/api/preview/tick-frame?preset=144p",
+        b"{}",
+    );
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.header("Content-Type"), Some("image/jpeg"));
+    assert_eq!(reply.header("X-OR-Preview-Preset"), Some("144p"));
+    assert_eq!(reply.header("X-OR-Preview-Width"), Some("256"));
+    assert_eq!(reply.header("X-OR-Preview-Height"), Some("144"));
+    assert_eq!(reply.header("X-OR-Preview-Sequence"), Some("42"));
+    assert_eq!(reply.header("X-OR-Preview-State-Playing"), Some("1"));
+    assert_eq!(reply.header("X-OR-Preview-Position-Numerator"), Some("3"));
+    assert_eq!(reply.header("X-OR-Preview-Position-Denominator"), Some("2"));
+    assert_eq!(reply.header("X-OR-Preview-Generation"), Some("7"));
+    assert_eq!(reply.header("X-OR-Preview-Carries-Sound"), Some("1"));
+    assert_eq!(
+        reply.header("X-OR-Preview-Content-End-Numerator"),
+        Some("30")
+    );
+    assert_eq!(
+        reply.header("X-OR-Preview-Frame-Rate-Numerator"),
+        Some("25")
+    );
+    assert_eq!(reply.body, vec![1, 2, 3]);
+
+    let refused = post(server.address(), "/api/preview/tick-frame?preset=4k", b"{}");
     assert_eq!(refused.status, 400);
     let decoded: serde_json::Value = serde_json::from_slice(&refused.body).unwrap();
     assert_eq!(decoded["code"], "WEB_INVALID_PRESET");

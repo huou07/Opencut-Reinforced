@@ -1356,13 +1356,7 @@ pub fn encode_jpeg(
     if width == 0 || height == 0 || rgb.len() != expected {
         return Err(MotionRasterError::InvalidCanvas);
     }
-    let mut bytes = Vec::new();
-    let mut encoder =
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality.clamp(1, 100));
-    encoder
-        .encode(rgb, width, height, image::ExtendedColorType::Rgb8)
-        .map_err(|_| MotionRasterError::InvalidCanvas)?;
-    Ok(bytes)
+    crate::fast_jpeg::encode(width, height, rgb, quality).ok_or(MotionRasterError::InvalidCanvas)
 }
 
 /// A PNG picture, decoded to packed RGBA.

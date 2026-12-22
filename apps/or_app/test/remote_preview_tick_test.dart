@@ -7,8 +7,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/project/remote_project_gateway.dart';
 import 'package:or_app/support/web_preview_quality.dart';
 
@@ -163,6 +165,62 @@ void main() {
     },
   );
 
+  test('a playing tick uses one combined tick-frame reply', () async {
+    final host = _CombinedHost(_state());
+    final gateway = RemoteProjectGateway(transport: host);
+    var millis = 0;
+    gateway.now = () =>
+        DateTime.utc(2026, 12, 9).add(Duration(milliseconds: millis));
+    final session = await gateway.openProject('');
+    await gateway.previewTick(session);
+    expect(host.combinedPosts, 0);
+    millis = 100;
+    final state = await gateway.previewTick(session);
+    expect(host.combinedPosts, 1);
+    expect(
+      host.tickPosts,
+      0,
+      reason: 'the combined reply replaces the JSON tick',
+    );
+    expect(state.frameSequence, BigInt.from(42));
+
+    final readsBefore = host.stateReads;
+    final frame = await gateway.previewFramePng(
+      session,
+      state.position,
+      cache: false,
+    );
+    expect(frame, _CombinedHost.frameBytes);
+    expect(
+      host.stateReads,
+      readsBefore,
+      reason: 'the combined reply already carried the picture; no frame GET',
+    );
+    expect(gateway.previewStats?.totalBytes, _CombinedHost.frameBytes.length);
+
+    // Displayed feedback counts distinct keys only, and updates the shown rate.
+    gateway.recordPreviewFrameDisplayed('7:42');
+    gateway.recordPreviewFrameDisplayed('7:42');
+    millis = 160;
+    gateway.recordPreviewFrameDisplayed('7:43');
+    expect(gateway.previewStats?.displayedFps, closeTo(1000 / 60, 0.01));
+  });
+
+  test('a missing combined route falls back to the JSON tick', () async {
+    final host = _MissingCombinedHost(_state());
+    final gateway = RemoteProjectGateway(transport: host);
+    var millis = 0;
+    gateway.now = () =>
+        DateTime.utc(2026, 12, 9).add(Duration(milliseconds: millis));
+    final session = await gateway.openProject('');
+    await gateway.previewTick(session);
+    millis = 100;
+    final state = await gateway.previewTick(session);
+    expect(host.combinedPosts, 1);
+    expect(host.tickPosts, 1);
+    expect(state.playing, isTrue);
+  });
+
   test('a paused state does not drive the host tick', () async {
     final state = Map<String, Object?>.of(_state())..['playing'] = false;
     final host = _Host(state);
@@ -175,6 +233,53 @@ void main() {
     expect(host.stateReads, 1);
     expect(host.tickPosts, 0);
   });
+}
+
+class _CombinedHost extends _Host
+    implements RemoteBinaryPostMetaTransport, RemoteBinaryTransport {
+  _CombinedHost(super.state);
+
+  static final Uint8List frameBytes = Uint8List.fromList([1, 2, 3]);
+  int combinedPosts = 0;
+
+  @override
+  Future<Uint8List> getBytes(String path) async => frameBytes;
+
+  @override
+  Future<RemoteBinaryReply> postBytesWithMeta(String path) async {
+    combinedPosts += 1;
+    return RemoteBinaryReply(
+      bytes: frameBytes,
+      headers: const {
+        'x-or-preview-width': '256',
+        'x-or-preview-height': '144',
+        'x-or-preview-sequence': '42',
+        'x-or-preview-cached': '0',
+        'x-or-preview-state-playing': '1',
+        'x-or-preview-position-numerator': '5',
+        'x-or-preview-position-denominator': '2',
+        'x-or-preview-generation': '7',
+        'x-or-preview-carries-sound': '1',
+        'x-or-preview-content-end-numerator': '30',
+        'x-or-preview-content-end-denominator': '1',
+        'x-or-preview-frame-rate-numerator': '25',
+        'x-or-preview-frame-rate-denominator': '25',
+      },
+    );
+  }
+}
+
+class _MissingCombinedHost extends _Host
+    implements RemoteBinaryPostMetaTransport {
+  _MissingCombinedHost(super.state);
+
+  int combinedPosts = 0;
+
+  @override
+  Future<RemoteBinaryReply> postBytesWithMeta(String path) async {
+    combinedPosts += 1;
+    throw const ProjectGatewayException('WEB_HTTP_404', 'no combined route');
+  }
 }
 
 class _TickHost extends _Host {

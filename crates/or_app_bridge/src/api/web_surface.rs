@@ -30,9 +30,9 @@ use or_core::{RationalRate, RationalTime};
 use or_web::{
     AssistantTarget, FrameError, FrameReply, FrameRequest, MediaArtifact, MediaArtifactHandler,
     MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
-    PreviewPreset, PreviewTrackingHandler, PreviewTransitionHandler, TransportAction,
-    WebProjectActions, WebProjectHosting, WebProjectSurface, WebServer, WebServerConfig,
-    WebServerError, WebTranscriptionControl,
+    PreviewPreset, PreviewTrackingHandler, PreviewTransitionHandler, TickFrameReply,
+    TransportAction, WebProjectActions, WebProjectHosting, WebProjectSurface, WebServer,
+    WebServerConfig, WebServerError, WebTranscriptionControl,
 };
 
 use super::project::{
@@ -2037,36 +2037,42 @@ impl PreviewFrameHandler for HostFrameRelay {
             code: "WEB_INVALID_TIME".to_owned(),
             message: error.to_string(),
         })?;
-        // A borrowed host is the same session, not a second one: the render sees the
-        // project the desktop window is editing, at the revision it is editing.
         let borrowed = self.session.borrowed_host();
-        let current = self.runtime.status(&borrowed).map_err(|error| FrameError {
-            code: error.code,
-            message: error.message,
-        })?;
+        let status = self
+            .runtime
+            .frame_status(&borrowed)
+            .map_err(|error| FrameError {
+                code: error.code,
+                message: error.message,
+            })?;
         let revision = self.runtime.program_revision().unwrap_or(0);
-        let playing = current.playback.playing;
         let encoding = request
             .preset
             .map(FrameEncoding::Preset)
             .unwrap_or(FrameEncoding::Legacy {
                 max_width: request.max_width,
             });
-        let key = if playing {
-            FrameEncodeKey::Playing {
-                revision,
-                generation: current.playback.generation,
-                frame_sequence: current.playback.frame_sequence,
-                encoding,
-            }
-        } else {
-            FrameEncodeKey::Paused {
-                revision,
-                numerator,
-                denominator: i64::from(denominator),
-                encoding,
+        let playing = status.playback.playing;
+        let mut sequence = status.playback.frame_sequence;
+        let generation = status.playback.generation;
+        let cache_key = |frame_sequence: u64| {
+            if playing {
+                FrameEncodeKey::Playing {
+                    revision,
+                    generation,
+                    frame_sequence,
+                    encoding,
+                }
+            } else {
+                FrameEncodeKey::Paused {
+                    revision,
+                    numerator,
+                    denominator: i64::from(denominator),
+                    encoding,
+                }
             }
         };
+        let key = cache_key(sequence);
         if let Ok(mut cache) = self.frame_cache.lock()
             && let Some((bytes, content_type, width, height)) = cache.get(&key)
         {
@@ -2075,23 +2081,25 @@ impl PreviewFrameHandler for HostFrameRelay {
                 content_type,
                 width,
                 height,
-                frame_sequence: current.playback.frame_sequence,
+                frame_sequence: sequence,
                 cached: true,
             });
         }
-        // Running playback is a live picture: seeking it to the time this request named
-        // would stop the transport and freeze the page at the first still. The latest
-        // published frame is what the window's texture shows too.
-        let snapshot = if playing {
-            current
-        } else {
-            self.runtime
+        // A paused frame that is already the latest published texture must not
+        // be rendered a second time: the seek that produced it ran moments ago
+        // and its pixels are still in the viewer mailbox. Only a paused request
+        // for a time the runtime has not published seeks. Running playback is a
+        // live picture and never seeks the transport.
+        if !playing && status.playback.presented_time != Some(time) {
+            let rendered = self
+                .runtime
                 .seek(&borrowed, time)
                 .map_err(|error| FrameError {
                     code: error.code,
                     message: error.message,
-                })?
-        };
+                })?;
+            sequence = rendered.playback.frame_sequence;
+        }
         let lease = crate::viewer_texture::acquire_latest().ok_or_else(|| FrameError {
             code: "WEB_PREVIEW_NOT_READY".to_owned(),
             message: "the runtime has not published a frame at that position".to_owned(),
@@ -2177,9 +2185,29 @@ impl PreviewFrameHandler for HostFrameRelay {
             content_type,
             width,
             height,
-            frame_sequence: snapshot.playback.frame_sequence,
+            frame_sequence: sequence,
             cached,
         })
+    }
+
+    fn tick_frame(
+        &self,
+        preset: Option<PreviewPreset>,
+        max_width: u32,
+    ) -> Result<TickFrameReply, FrameError> {
+        let borrowed = self.session.borrowed_host();
+        let snapshot = self.runtime.tick(&borrowed).map_err(|error| FrameError {
+            code: error.code,
+            message: error.message,
+        })?;
+        let state = preview_state_snapshot(snapshot);
+        let frame = self.frame(FrameRequest {
+            numerator: state.position_numerator,
+            denominator: i64::from(state.position_denominator),
+            max_width,
+            preset,
+        })?;
+        Ok(TickFrameReply { state, frame })
     }
 }
 
@@ -2273,12 +2301,12 @@ fn scale_bgra_premultiplied_to_rgb(
             let row = &pixels[row_index as usize * width as usize * 4..];
             let mut out_index = 0usize;
             for &(x_start, x_end) in &columns {
+                let slice = &row[x_start * 4..x_end * 4];
                 let (mut red, mut green, mut blue) = (0u32, 0u32, 0u32);
-                for x in x_start..x_end {
-                    let index = x * 4;
-                    blue += u32::from(row[index]);
-                    green += u32::from(row[index + 1]);
-                    red += u32::from(row[index + 2]);
+                for pixel in slice.as_chunks::<4>().0 {
+                    blue += u32::from(pixel[0]);
+                    green += u32::from(pixel[1]);
+                    red += u32::from(pixel[2]);
                 }
                 accum[out_index] += red;
                 accum[out_index + 1] += green;
@@ -2289,8 +2317,9 @@ fn scale_bgra_premultiplied_to_rgb(
         let dest = &mut out[y as usize * row_bytes..(y as usize + 1) * row_bytes];
         let mut accum_index = 0usize;
         let mut dest_index = 0usize;
+        let rows = (y_end - y_start).max(1);
         for &(x_start, x_end) in &columns {
-            let count = ((x_end - x_start) as u32 * (y_end - y_start)).max(1);
+            let count = ((x_end - x_start) as u32 * rows).max(1);
             dest[dest_index] = (accum[accum_index] / count) as u8;
             dest[dest_index + 1] = (accum[accum_index + 1] / count) as u8;
             dest[dest_index + 2] = (accum[accum_index + 2] / count) as u8;
@@ -3420,6 +3449,65 @@ mod tests {
     };
     use or_web::PreviewPreset;
     use std::sync::Arc;
+
+    /// Times the backend-only web encode stages on a dense 1080p frame.
+    #[test]
+    #[ignore = "microbenchmark; run with --ignored --nocapture"]
+    fn web_frame_scale_and_jpeg_cost() {
+        let (width, height) = (1920u32, 1080u32);
+        let mut bgra = vec![0u8; width as usize * height as usize * 4];
+        for y in 0..height {
+            for x in 0..width {
+                let i = (y as usize * width as usize + x as usize) * 4;
+                let ripple = ((x * 13 + y * 7) % 251) as u8;
+                bgra[i] = (x as u8).wrapping_add(y as u8);
+                bgra[i + 1] = ripple;
+                bgra[i + 2] = (255 - (x as u8));
+                bgra[i + 3] = 255;
+            }
+        }
+        for preset in [
+            PreviewPreset::P144,
+            PreviewPreset::P360,
+            PreviewPreset::P720,
+            PreviewPreset::P1080,
+        ] {
+            let (tw, th) = preset_dimensions(width, height, preset);
+            let mut samples = Vec::new();
+            let mut sizes = Vec::new();
+            for round in 0..12u32 {
+                let scale_start = std::time::Instant::now();
+                let rgb = scale_bgra_premultiplied_to_rgb(&bgra, width, height, tw, th);
+                let scale_ms = scale_start.elapsed().as_secs_f64() * 1000.0;
+                let t0 = std::time::Instant::now();
+                let _hash = scaled_content_hash(&rgb);
+                let hash_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                let t1 = std::time::Instant::now();
+                let encoded = or_render::encode_jpeg(tw, th, &rgb, preset.jpeg_quality())
+                    .expect("jpeg encodes");
+                let encode_ms = t1.elapsed().as_secs_f64() * 1000.0;
+                if round >= 2 {
+                    samples.push((scale_ms, hash_ms, encode_ms));
+                    sizes.push(encoded.len());
+                }
+            }
+            let median = |index: usize| {
+                let mut values: Vec<f64> = samples.iter().map(|s| [s.0, s.1, s.2][index]).collect();
+                values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                values[values.len() / 2]
+            };
+            println!(
+                "WEB_ENCODE preset={} size={}x{} scale_p50_ms={:.2} hash_p50_ms={:.3} jpeg_p50_ms={:.2} bytes_mean={}",
+                preset.as_str(),
+                tw,
+                th,
+                median(0),
+                median(1),
+                median(2),
+                sizes.iter().sum::<usize>() / sizes.len().max(1)
+            );
+        }
+    }
 
     #[test]
     fn a_specific_host_is_reported_verbatim() {

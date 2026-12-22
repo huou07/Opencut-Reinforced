@@ -934,6 +934,7 @@ class ProjectPreviewStats {
     required this.kbps,
     required this.totalBytes,
     required this.frames,
+    this.displayedFps,
   });
 
   final String preset;
@@ -943,11 +944,21 @@ class ProjectPreviewStats {
   final double kbps;
   final int totalBytes;
   final int frames;
+
+  /// Frames this browser actually loaded and presented, when it can observe
+  /// presentation. A fetch is not a displayed frame.
+  final double? displayedFps;
 }
 
 /// Optional preview diagnostics a browser gateway can expose.
 abstract interface class ProjectPreviewStatsGateway {
   ProjectPreviewStats? get previewStats;
+}
+
+/// Optional client presentation feedback for a browser gateway.
+abstract interface class ProjectPreviewDisplayGateway {
+  /// One preview frame finished loading and reached a presentation frame.
+  void recordPreviewFrameDisplayed(String frameKey);
 }
 
 /// One frame's histogram, waveform and vectorscope, as the panel draws them.
