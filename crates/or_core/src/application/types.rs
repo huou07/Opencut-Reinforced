@@ -2782,7 +2782,7 @@ pub struct QueryResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub salvage_available: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeline_problems: Option<TimelineProblems>,
+    pub timeline_problems: Option<Box<TimelineProblems>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline_clip: Option<Box<TimelineClipView>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

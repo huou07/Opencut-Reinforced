@@ -1,15 +1,12 @@
 //! Read-only timeline diagnostics: `timeline.problems` and `project.validate`.
 //!
 //! The checks answer "what is wrong with this project before export" without
-//! changing it. They separate a real defect from a note:
-//!
-//! * `error`   — a missing media reference, or two clips on the SAME track
-//!               overlapping (the timeline rejects that by construction, so it
-//!               only shows up in a damaged document).
-//! * `warning` — a clip whose visual is drawn outside the sequence canvas.
-//! * `info`    — a gap between clips, a cross-track overlap (layering is the
-//!               point of multiple tracks), and transitions. These are never
-//!               defects.
+//! changing it. They separate a real defect from a note. An `error` is a
+//! missing media reference or two clips on the same track overlapping (the
+//! timeline rejects that by construction, so it only shows up in a damaged
+//! document). A `warning` is a clip whose visual is drawn outside the sequence
+//! canvas. `info` covers a gap between clips, a cross-track overlap (layering
+//! is the point of multiple tracks) and transitions; those are never defects.
 //!
 //! Intentional cross-track overlap, layered compositing and valid transitions
 //! must not be reported as errors.

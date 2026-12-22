@@ -259,7 +259,7 @@ impl EventLog {
                 event
                     .get("sequence")
                     .and_then(Value::as_u64)
-                    .map_or(true, |value| value > sequence)
+                    .is_none_or(|value| value > sequence)
             })
             .cloned()
             .collect()
