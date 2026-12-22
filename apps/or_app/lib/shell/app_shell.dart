@@ -10063,27 +10063,47 @@ class _AppShellState extends State<AppShell> {
         if (!_matchesTimelineProject(tracks, current)) {
           inconsistent = true;
         } else {
+          // Every track page and the marker page are independent reads; issuing
+          // them serially made an eight-track refresh ten round trips (tracks,
+          // eight clip pages, markers) before any retry path.
+          final clipFuture = Future.wait<ProjectTimelineClipPage>([
+            for (final track in tracks.items)
+              track.clipCount == 0
+                  ? Future.value(
+                      ProjectTimelineClipPage(
+                        projectId: tracks.projectId,
+                        projectInstanceId: tracks.projectInstanceId,
+                        projectRevision: tracks.projectRevision,
+                        trackId: track.trackId,
+                        items: const [],
+                        totalCount: 0,
+                        offset: 0,
+                        limit: _timelineClipPageSize,
+                        nextOffset: null,
+                      ),
+                    )
+                  : widget.projectGateway.listTimelineClips(
+                      session,
+                      trackId: track.trackId,
+                      offset: 0,
+                      limit: _timelineClipPageSize,
+                    ),
+          ]);
+          final combined = await Future.wait<Object>([
+            clipFuture,
+            widget.projectGateway.listTimelineMarkers(
+              session,
+              offset: 0,
+              limit: _timelineMarkerPageSize,
+            ),
+          ]);
+          if (!_timelineRequestIsCurrent(session, generation)) return;
+          final clipPages = combined[0] as List<ProjectTimelineClipPage>;
+          final markers = combined[1] as ProjectTimelineMarkerPage;
           final pages = <String, ProjectTimelineClipPage>{};
-          for (final track in tracks.items) {
-            final page = track.clipCount == 0
-                ? ProjectTimelineClipPage(
-                    projectId: tracks.projectId,
-                    projectInstanceId: tracks.projectInstanceId,
-                    projectRevision: tracks.projectRevision,
-                    trackId: track.trackId,
-                    items: const [],
-                    totalCount: 0,
-                    offset: 0,
-                    limit: _timelineClipPageSize,
-                    nextOffset: null,
-                  )
-                : await widget.projectGateway.listTimelineClips(
-                    session,
-                    trackId: track.trackId,
-                    offset: 0,
-                    limit: _timelineClipPageSize,
-                  );
-            if (!_timelineRequestIsCurrent(session, generation)) return;
+          for (var index = 0; index < tracks.items.length; index++) {
+            final track = tracks.items[index];
+            final page = clipPages[index];
             if (!_matchesTimelineClipPage(
               page,
               current,
@@ -10096,21 +10116,12 @@ class _AppShellState extends State<AppShell> {
             }
             pages[track.trackId] = page;
           }
-
-          ProjectTimelineMarkerPage? markers;
-          if (!inconsistent) {
-            markers = await widget.projectGateway.listTimelineMarkers(
-              session,
-              offset: 0,
-              limit: _timelineMarkerPageSize,
-            );
-            if (!_timelineRequestIsCurrent(session, generation)) return;
-            if (!_matchesTimelineMarkerPage(markers, current, offset: 0)) {
-              inconsistent = true;
-            }
+          if (!inconsistent &&
+              !_matchesTimelineMarkerPage(markers, current, offset: 0)) {
+            inconsistent = true;
           }
 
-          if (!inconsistent && markers != null) {
+          if (!inconsistent) {
             setState(() {
               _activeProject = current;
               _timelineTracks = tracks;

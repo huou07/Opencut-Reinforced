@@ -185,10 +185,11 @@ const fn full_range_code() -> i32 {
 /// session still owns the context exclusively, so nothing here is shared.
 fn open_video_decoder(
     mut context: codec::context::Context,
+    threads: Option<usize>,
 ) -> Result<codec::decoder::Video, DecodeError> {
     context.set_threading(codec::threading::Config {
         kind: codec::threading::Type::Frame,
-        count: decode_thread_count(),
+        count: threads.unwrap_or_else(decode_thread_count),
     });
     context.decoder().video().map_err(DecodeError::Ffmpeg)
 }
@@ -434,6 +435,9 @@ pub struct SoftwareMediaDecoder {
     #[cfg(unix)]
     _media_io: Option<SeekableMediaIoCapability>,
     budgets: RuntimeBudgets,
+    /// Explicit frame-threading count for video decoders this value opens, or
+    /// `None` for FFmpeg's automatic count (the export default).
+    video_threads: Option<usize>,
 }
 
 // Field order closes the format context before its custom AVIO owner.
@@ -471,7 +475,17 @@ impl SoftwareMediaDecoder {
             #[cfg(unix)]
             _media_io: None,
             budgets,
+            video_threads: None,
         })
+    }
+
+    /// Selects an explicit frame-threading count for video decoders opened from
+    /// this value. Playback sessions use fewer threads than a full export: a
+    /// frame-threaded decoder keeps one picture per thread, so sixteen threads
+    /// per cached session cost hundreds of megabytes for no preview gain.
+    pub fn with_video_threading(mut self, threads: Option<usize>) -> Self {
+        self.video_threads = threads;
+        self
     }
 
     /// Creates a decoder from transient seekable provider I/O without
@@ -486,6 +500,7 @@ impl SoftwareMediaDecoder {
             path: PathBuf::new(),
             _media_io: Some(capability),
             budgets,
+            video_threads: None,
         })
     }
 
@@ -563,7 +578,14 @@ impl SoftwareMediaDecoder {
                 display_rotation,
             )
         };
-        let decoder = open_video_decoder(context)?;
+        let decoder = open_video_decoder(
+            context,
+            if still_image {
+                None
+            } else {
+                self.video_threads
+            },
+        )?;
         Ok(VideoDecodeSession {
             input,
             decoder,
@@ -620,7 +642,14 @@ impl SoftwareMediaDecoder {
                 display_rotation,
             )
         };
-        let mut decoder = open_video_decoder(context)?;
+        let mut decoder = open_video_decoder(
+            context,
+            if still_image {
+                None
+            } else {
+                self.video_threads
+            },
+        )?;
         if !still_image {
             seek_to_range(&mut input, stream_index, range, time_base)?;
         }
@@ -696,7 +725,14 @@ impl SoftwareMediaDecoder {
                 display_rotation,
             )
         };
-        let mut decoder = open_video_decoder(context)?;
+        let mut decoder = open_video_decoder(
+            context,
+            if still_image {
+                None
+            } else {
+                self.video_threads
+            },
+        )?;
         let presentation = VideoStreamPresentation {
             time_base,
             display_rotation,

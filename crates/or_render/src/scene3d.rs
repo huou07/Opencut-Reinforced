@@ -1763,9 +1763,16 @@ struct Scene3dResources {
     sky_pipeline: wgpu::RenderPipeline,
     mesh_pipeline: wgpu::RenderPipeline,
     shadow_sampler: wgpu::Sampler,
+    texture_sampler: wgpu::Sampler,
+    _white_texture: wgpu::Texture,
+    white_view: wgpu::TextureView,
 }
 
-fn resources(device: &wgpu::Device, sample_count: u32) -> Arc<Scene3dResources> {
+fn resources(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    sample_count: u32,
+) -> Arc<Scene3dResources> {
     type ResourceCache = Mutex<HashMap<(usize, u32), Arc<Scene3dResources>>>;
     static CACHE: OnceLock<ResourceCache> = OnceLock::new();
     let key = (device as *const wgpu::Device as usize, sample_count);
@@ -1986,6 +1993,35 @@ fn resources(device: &wgpu::Device, sample_count: u32) -> Arc<Scene3dResources> 
         min_filter: wgpu::FilterMode::Linear,
         ..Default::default()
     });
+    let texture_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("or_render.scene3d.texture_sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    let white_texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("or_render.scene3d.white"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        &[255, 255, 255, 255],
+    );
+    let white_view = white_texture.create_view(&wgpu::TextureViewDescriptor::default());
     let resources = Arc::new(Scene3dResources {
         shadow_shader,
         sky_shader,
@@ -1999,6 +2035,9 @@ fn resources(device: &wgpu::Device, sample_count: u32) -> Arc<Scene3dResources> 
         sky_pipeline,
         mesh_pipeline,
         shadow_sampler,
+        texture_sampler,
+        _white_texture: white_texture,
+        white_view,
     });
     if let Ok(mut map) = cache.lock() {
         map.insert(key, Arc::clone(&resources));
@@ -2009,6 +2048,455 @@ fn resources(device: &wgpu::Device, sample_count: u32) -> Arc<Scene3dResources> 
         &resources.mesh_shader,
     );
     resources
+}
+
+/// One mesh uploaded to the shared render device.
+struct GpuMesh {
+    vertex: wgpu::Buffer,
+    index: wgpu::Buffer,
+    index_count: u32,
+    bind_group: wgpu::BindGroup,
+    texture_bind_group: wgpu::BindGroup,
+    _textures: Vec<wgpu::Texture>,
+}
+
+struct SceneMeshCacheEntry {
+    meshes: Arc<Vec<GpuMesh>>,
+    bytes: usize,
+    last_used: u64,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct SceneMeshKey {
+    device: usize,
+    scene_hash: u64,
+    scene_len: usize,
+    base_dir: Option<std::path::PathBuf>,
+}
+
+#[derive(Default)]
+struct SceneMeshCache {
+    entries: HashMap<SceneMeshKey, SceneMeshCacheEntry>,
+    clock: u64,
+    total_bytes: usize,
+}
+
+/// How much uploaded scene geometry/texture memory the cache keeps.
+///
+/// A 1080p 3D clip repeats the same meshes for its whole duration; the scenes
+/// used by the open projects hold 1.8k-186k vertices and up to 12.8 MB glTF
+/// sources. The cap keeps several recently shown scenes warm without holding
+/// every scene a long project has ever rendered.
+const SCENE_MESH_CACHE_BUDGET_BYTES: usize = 128 * 1024 * 1024;
+const SCENE_MESH_CACHE_MAX_ENTRIES: usize = 8;
+
+fn scene_mesh_cache() -> &'static Mutex<SceneMeshCache> {
+    static CACHE: OnceLock<Mutex<SceneMeshCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(SceneMeshCache::default()))
+}
+
+fn scene_hash(scene_json: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in scene_json.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn cached_scene_meshes(key: &SceneMeshKey) -> Option<Arc<Vec<GpuMesh>>> {
+    let mut cache = scene_mesh_cache().lock().ok()?;
+    cache.clock = cache.clock.wrapping_add(1);
+    let clock = cache.clock;
+    let entry = cache.entries.get_mut(key)?;
+    entry.last_used = clock;
+    Some(Arc::clone(&entry.meshes))
+}
+
+fn store_scene_meshes(key: SceneMeshKey, meshes: Arc<Vec<GpuMesh>>, bytes: usize) {
+    let Ok(mut cache) = scene_mesh_cache().lock() else {
+        return;
+    };
+    cache.clock = cache.clock.wrapping_add(1);
+    let clock = cache.clock;
+    if let Some(previous) = cache.entries.insert(
+        key,
+        SceneMeshCacheEntry {
+            meshes,
+            bytes,
+            last_used: clock,
+        },
+    ) {
+        cache.total_bytes = cache.total_bytes.saturating_sub(previous.bytes);
+    }
+    cache.total_bytes = cache.total_bytes.saturating_add(bytes);
+    while cache.entries.len() > SCENE_MESH_CACHE_MAX_ENTRIES
+        || (cache.total_bytes > SCENE_MESH_CACHE_BUDGET_BYTES && cache.entries.len() > 1)
+    {
+        let Some(oldest) = cache
+            .entries
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used)
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        if let Some(removed) = cache.entries.remove(&oldest) {
+            cache.total_bytes = cache.total_bytes.saturating_sub(removed.bytes);
+        }
+    }
+}
+
+/// Uploads one scene's CPU meshes and textures once.
+fn upload_scene_meshes(
+    device: &RenderDevice,
+    res: &Scene3dResources,
+    meshes: &[CpuMesh],
+) -> (Vec<GpuMesh>, usize) {
+    let upload_texture =
+        |texture: &CpuTexture, label: &str| -> (wgpu::Texture, wgpu::TextureView) {
+            let tex = device.device.create_texture_with_data(
+                &device.queue,
+                &wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: texture.width.max(1),
+                        height: texture.height.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &texture.pixels,
+            );
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            (tex, view)
+        };
+    let mut gpu_meshes = Vec::with_capacity(meshes.len());
+    let mut bytes = 0usize;
+    for mesh in meshes {
+        if mesh.vertices.is_empty() || mesh.indices.is_empty() {
+            continue;
+        }
+        let vertex_bytes = bytemuck_like_vertices(&mesh.vertices);
+        let index_bytes = bytemuck_like_indices(&mesh.indices);
+        bytes = bytes
+            .saturating_add(vertex_bytes.len())
+            .saturating_add(index_bytes.len());
+        let vertex = device
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.scene3d.vertex"),
+                contents: &vertex_bytes,
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let index = device
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.scene3d.index"),
+                contents: &index_bytes,
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        let uniform = device
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.scene3d.mesh_uniforms"),
+                contents: &mesh_uniform_bytes(mesh),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bind_group = device.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("or_render.scene3d.mesh_bind"),
+            layout: &res.mesh_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            }],
+        });
+        let mut owned_textures = Vec::new();
+        let texture_bind_group = if mesh.base_texture.is_some() || mesh.orm_texture.is_some() {
+            let base_view = if let Some(texture) = mesh.base_texture.as_ref() {
+                bytes = bytes.saturating_add(texture.pixels.len());
+                let (tex, view) =
+                    upload_texture(texture.as_ref(), "or_render.scene3d.base_texture");
+                owned_textures.push(tex);
+                view
+            } else {
+                res.white_view.clone()
+            };
+            let orm_view = if let Some(texture) = mesh.orm_texture.as_ref() {
+                bytes = bytes.saturating_add(texture.pixels.len());
+                let (tex, view) = upload_texture(texture.as_ref(), "or_render.scene3d.orm_texture");
+                owned_textures.push(tex);
+                view
+            } else {
+                res.white_view.clone()
+            };
+            device.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("or_render.scene3d.texture_bind"),
+                layout: &res.texture_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&base_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&res.texture_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&orm_view),
+                    },
+                ],
+            })
+        } else {
+            device.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("or_render.scene3d.white_texture_bind"),
+                layout: &res.texture_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&res.white_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&res.texture_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&res.white_view),
+                    },
+                ],
+            })
+        };
+        gpu_meshes.push(GpuMesh {
+            vertex,
+            index,
+            index_count: mesh.indices.len() as u32,
+            bind_group,
+            texture_bind_group,
+            _textures: owned_textures,
+        });
+    }
+    (gpu_meshes, bytes)
+}
+
+fn scene_geometry_is_static(scene: &Scene3dDocument) -> bool {
+    // Car spin/bob and road scroll are the only geometry terms that read time.
+    // glTF node animation is cached by path today (independent of time), so a
+    // scene with no motion object produces the same meshes on every frame.
+    scene.objects.iter().all(|object| object.motion.is_none())
+}
+
+struct Scene3dTargets {
+    _shadow_texture: wgpu::Texture,
+    shadow_view: wgpu::TextureView,
+    shadow_bind: wgpu::BindGroup,
+    resolve_texture: wgpu::Texture,
+    resolve_view: wgpu::TextureView,
+    _color_texture: wgpu::Texture,
+    color_view: wgpu::TextureView,
+    _depth_texture: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    readback_buffer: wgpu::Buffer,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct Scene3dTargetKey {
+    device: usize,
+    width: u32,
+    height: u32,
+    sample_count: u32,
+}
+
+/// At most two target sets are kept: one is roughly 100 MB at 1080p with 4x
+/// MSAA, so retaining every size ever rendered would be a memory regression.
+const SCENE3D_TARGET_CACHE_MAX_SETS: usize = 2;
+
+fn create_scene3d_targets(
+    device: &RenderDevice,
+    res: &Scene3dResources,
+    width: u32,
+    height: u32,
+    sample_count: u32,
+) -> Scene3dTargets {
+    let shadow_texture = device.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("or_render.scene3d.shadow_map"),
+        size: wgpu::Extent3d {
+            width: SHADOW_SIZE,
+            height: SHADOW_SIZE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let shadow_view = shadow_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let resolve_texture = device.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("or_render.scene3d.resolve"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let resolve_view = resolve_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let color_texture = device.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("or_render.scene3d.color"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let color_view = color_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let depth_texture = device.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("or_render.scene3d.depth"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let shadow_bind = device.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("or_render.scene3d.shadow_tex_bind"),
+        layout: &res.shadow_tex_layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&shadow_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&res.shadow_sampler),
+            },
+        ],
+    });
+    let padded_bytes_per_row = align_row(width * 4);
+    let readback_buffer = device.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("or_render.scene3d.readback"),
+        size: padded_bytes_per_row as u64 * height as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    Scene3dTargets {
+        _shadow_texture: shadow_texture,
+        shadow_view,
+        shadow_bind,
+        resolve_texture,
+        resolve_view,
+        _color_texture: color_texture,
+        color_view,
+        _depth_texture: depth_texture,
+        depth_view,
+        readback_buffer,
+    }
+}
+
+struct Scene3dTargetsGuard {
+    key: Scene3dTargetKey,
+    targets: Option<Scene3dTargets>,
+    recycle: bool,
+}
+
+impl std::ops::Deref for Scene3dTargetsGuard {
+    type Target = Scene3dTargets;
+
+    fn deref(&self) -> &Self::Target {
+        self.targets.as_ref().expect("targets are held until drop")
+    }
+}
+
+impl std::ops::DerefMut for Scene3dTargetsGuard {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.targets.as_mut().expect("targets are held until drop")
+    }
+}
+
+impl Scene3dTargetsGuard {
+    /// Drops a target set whose readback did not finish cleanly instead of
+    /// returning a possibly mapped or pending buffer to the pool.
+    fn discard(&mut self) {
+        self.recycle = false;
+    }
+}
+
+impl Drop for Scene3dTargetsGuard {
+    fn drop(&mut self) {
+        let Some(targets) = self.targets.take() else {
+            return;
+        };
+        if !self.recycle {
+            return;
+        }
+        let Ok(mut pool) = scene3d_target_pool().lock() else {
+            return;
+        };
+        pool.retain(|(key, _)| *key != self.key);
+        pool.push((self.key, targets));
+        while pool.len() > SCENE3D_TARGET_CACHE_MAX_SETS {
+            pool.remove(0);
+        }
+    }
+}
+
+fn scene3d_target_pool() -> &'static Mutex<Vec<(Scene3dTargetKey, Scene3dTargets)>> {
+    static POOL: OnceLock<Mutex<Vec<(Scene3dTargetKey, Scene3dTargets)>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn acquire_scene3d_targets(
+    device: &RenderDevice,
+    res: &Scene3dResources,
+    width: u32,
+    height: u32,
+    sample_count: u32,
+) -> Scene3dTargetsGuard {
+    let key = Scene3dTargetKey {
+        device: &device.device as *const wgpu::Device as usize,
+        width,
+        height,
+        sample_count,
+    };
+    let existing = scene3d_target_pool().lock().ok().and_then(|mut pool| {
+        pool.iter()
+            .position(|(candidate, _)| *candidate == key)
+            .map(|index| pool.remove(index).1)
+    });
+    let targets = existing
+        .unwrap_or_else(|| create_scene3d_targets(device, res, width, height, sample_count));
+    Scene3dTargetsGuard {
+        key,
+        targets: Some(targets),
+        recycle: true,
+    }
 }
 
 fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
@@ -2158,6 +2646,7 @@ pub fn render_scene_json(
     height: u32,
     base_dir: Option<&std::path::Path>,
 ) -> Result<Vec<u8>, RenderError> {
+    let trace = crate::trace::start();
     let scene = Scene3dDocument::parse(scene_json).map_err(|e| RenderError::FrameDescriptor {
         message: format!("scene3d: {e}"),
     })?;
@@ -2166,64 +2655,42 @@ pub fn render_scene_json(
     }
     let time_ms = (time_seconds.max(0.0) * 1000.0).min(scene.duration_ms as f64);
     let camera = scene.camera_at(time_ms);
-    let meshes = push_scene_meshes(&scene, time_ms, width, height, base_dir)
-        .map_err(|message| RenderError::FrameDescriptor { message })?;
-    let sample_count = 4;
-    let res = resources(&device.device, sample_count);
-    let texture_sampler = device.device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("or_render.scene3d.texture_sampler"),
-        address_mode_u: wgpu::AddressMode::Repeat,
-        address_mode_v: wgpu::AddressMode::Repeat,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::FilterMode::Linear,
-        ..Default::default()
-    });
-    let white_texture = device.device.create_texture_with_data(
-        &device.queue,
-        &wgpu::TextureDescriptor {
-            label: Some("or_render.scene3d.white"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        },
-        wgpu::util::TextureDataOrder::LayerMajor,
-        &[255, 255, 255, 255],
-    );
-    let white_view = white_texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let upload_texture =
-        |texture: &CpuTexture, label: &str| -> (wgpu::Texture, wgpu::TextureView) {
-            let tex = device.device.create_texture_with_data(
-                &device.queue,
-                &wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d {
-                        width: texture.width.max(1),
-                        height: texture.height.max(1),
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                },
-                wgpu::util::TextureDataOrder::LayerMajor,
-                &texture.pixels,
-            );
-            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-            (tex, view)
-        };
+    crate::trace::record_at("scene3d_parse", trace);
 
+    let sample_count = 4;
+    let cacheable = scene_geometry_is_static(&scene);
+    let mesh_key = cacheable.then(|| SceneMeshKey {
+        device: &device.device as *const wgpu::Device as usize,
+        scene_hash: scene_hash(scene_json),
+        scene_len: scene_json.len(),
+        base_dir: base_dir.map(std::path::Path::to_path_buf),
+    });
+    let trace = crate::trace::start();
+    let res = resources(&device.device, &device.queue, sample_count);
+    crate::trace::record_at("scene3d_setup", trace);
+    let gpu_meshes = if let Some(cached) = mesh_key.as_ref().and_then(cached_scene_meshes) {
+        cached
+    } else {
+        let trace = crate::trace::start();
+        let meshes = push_scene_meshes(&scene, time_ms, width, height, base_dir)
+            .map_err(|message| RenderError::FrameDescriptor { message })?;
+        crate::trace::sample("scene3d_mesh_count", meshes.len() as f64);
+        crate::trace::sample(
+            "scene3d_vertex_count",
+            meshes.iter().map(|mesh| mesh.vertices.len()).sum::<usize>() as f64,
+        );
+        crate::trace::record_at("scene3d_meshes", trace);
+        let trace = crate::trace::start();
+        let (built, bytes) = upload_scene_meshes(device, &res, &meshes);
+        let built = Arc::new(built);
+        crate::trace::record_at("scene3d_mesh_upload", trace);
+        if let Some(key) = mesh_key {
+            store_scene_meshes(key, Arc::clone(&built), bytes);
+        }
+        built
+    };
+
+    let trace = crate::trace::start();
     let aspect = width as f32 / height as f32;
     let view = mat4_look_at(
         Vec3::new(camera.position[0], camera.position[1], camera.position[2]),
@@ -2289,197 +2756,13 @@ pub fn render_scene_json(
             resource: shadow_uniform_buffer.as_entire_binding(),
         }],
     });
+    crate::trace::record_at("scene3d_uniforms", trace);
 
-    // GPU mesh buffers.
-    struct GpuMesh {
-        vertex: wgpu::Buffer,
-        index: wgpu::Buffer,
-        index_count: u32,
-        bind_group: wgpu::BindGroup,
-        texture_bind_group: wgpu::BindGroup,
-        _textures: Vec<wgpu::Texture>,
-    }
-    let mut gpu_meshes = Vec::with_capacity(meshes.len());
-    for mesh in &meshes {
-        if mesh.vertices.is_empty() || mesh.indices.is_empty() {
-            continue;
-        }
-        let vertex_bytes = bytemuck_like_vertices(&mesh.vertices);
-        let index_bytes = bytemuck_like_indices(&mesh.indices);
-        let vertex = device
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("or_render.scene3d.vertex"),
-                contents: &vertex_bytes,
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let index = device
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("or_render.scene3d.index"),
-                contents: &index_bytes,
-                usage: wgpu::BufferUsages::INDEX,
-            });
-        let uniform = device
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("or_render.scene3d.mesh_uniforms"),
-                contents: &mesh_uniform_bytes(mesh),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-        let bind_group = device.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("or_render.scene3d.mesh_bind"),
-            layout: &res.mesh_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
-        });
-        let mut owned_textures = Vec::new();
-        let texture_bind_group = if mesh.base_texture.is_some() || mesh.orm_texture.is_some() {
-            let (base_tex, base_view) = if let Some(texture) = mesh.base_texture.as_ref() {
-                let (tex, view) =
-                    upload_texture(texture.as_ref(), "or_render.scene3d.base_texture");
-                owned_textures.push(tex);
-                (Some(()), view)
-            } else {
-                (None, white_view.clone())
-            };
-            let _ = base_tex;
-            let orm_view = if let Some(texture) = mesh.orm_texture.as_ref() {
-                let (tex, view) = upload_texture(texture.as_ref(), "or_render.scene3d.orm_texture");
-                owned_textures.push(tex);
-                view
-            } else {
-                white_view.clone()
-            };
-            device.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("or_render.scene3d.texture_bind"),
-                layout: &res.texture_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&base_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&texture_sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&orm_view),
-                    },
-                ],
-            })
-        } else {
-            device.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("or_render.scene3d.white_texture_bind"),
-                layout: &res.texture_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&white_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&texture_sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&white_view),
-                    },
-                ],
-            })
-        };
-        gpu_meshes.push(GpuMesh {
-            vertex,
-            index,
-            index_count: mesh.indices.len() as u32,
-            bind_group,
-            texture_bind_group,
-            _textures: owned_textures,
-        });
-    }
+    let trace = crate::trace::start();
+    let mut targets = acquire_scene3d_targets(device, &res, width, height, sample_count);
+    crate::trace::record_at("scene3d_targets", trace);
 
-    // Shadow map.
-    let shadow_texture = device.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("or_render.scene3d.shadow_map"),
-        size: wgpu::Extent3d {
-            width: SHADOW_SIZE,
-            height: SHADOW_SIZE,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    let shadow_view = shadow_texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-    // Main resolve target and MSAA attachment.
-    let resolve_texture = device.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("or_render.scene3d.resolve"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let resolve_view = resolve_texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let color_texture = device.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("or_render.scene3d.color"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    let color_view = color_texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let depth_texture = device.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("or_render.scene3d.depth"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-    let shadow_bind = device.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("or_render.scene3d.shadow_tex_bind"),
-        layout: &res.shadow_tex_layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&shadow_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(&res.shadow_sampler),
-            },
-        ],
-    });
-
+    let trace = crate::trace::start();
     let mut encoder = device
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -2491,7 +2774,7 @@ pub fn render_scene_json(
             label: Some("or_render.scene3d.shadow_pass"),
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &shadow_view,
+                view: &targets.shadow_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Store,
@@ -2503,27 +2786,29 @@ pub fn render_scene_json(
         });
         pass.set_pipeline(&res.shadow_pipeline);
         pass.set_bind_group(0, &shadow_uniform_bind, &[]);
-        for mesh in &gpu_meshes {
+        for mesh in gpu_meshes.iter() {
             pass.set_bind_group(1, &mesh.bind_group, &[]);
             pass.set_vertex_buffer(0, mesh.vertex.slice(..));
             pass.set_index_buffer(mesh.index.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..mesh.index_count, 0, 0..1);
         }
     }
+    crate::trace::record_at("scene3d_shadow_record", trace);
+    let trace = crate::trace::start();
     // Main pass.
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("or_render.scene3d.main_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &color_view,
-                resolve_target: (sample_count > 1).then_some(&resolve_view),
+                view: &targets.color_view,
+                resolve_target: (sample_count > 1).then_some(&targets.resolve_view),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                     store: wgpu::StoreOp::Store,
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &depth_view,
+                view: &targets.depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Store,
@@ -2537,8 +2822,8 @@ pub fn render_scene_json(
         pass.set_pipeline(&res.sky_pipeline);
         pass.draw(0..3, 0..1);
         pass.set_pipeline(&res.mesh_pipeline);
-        pass.set_bind_group(2, &shadow_bind, &[]);
-        for mesh in &gpu_meshes {
+        pass.set_bind_group(2, &targets.shadow_bind, &[]);
+        for mesh in gpu_meshes.iter() {
             pass.set_bind_group(1, &mesh.bind_group, &[]);
             pass.set_bind_group(3, &mesh.texture_bind_group, &[]);
             pass.set_vertex_buffer(0, mesh.vertex.slice(..));
@@ -2547,24 +2832,20 @@ pub fn render_scene_json(
         }
     }
 
+    crate::trace::record_at("scene3d_main_record", trace);
+
+    let trace = crate::trace::start();
     // Read back resolve target.
     let padded_bytes_per_row = align_row(width * 4);
-    let output_bytes = padded_bytes_per_row as u64 * height as u64;
-    let readback_buffer = device.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("or_render.scene3d.readback"),
-        size: output_bytes,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
-            texture: &resolve_texture,
+            texture: &targets.resolve_texture,
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
         wgpu::TexelCopyBufferInfo {
-            buffer: &readback_buffer,
+            buffer: &targets.readback_buffer,
             layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(padded_bytes_per_row),
@@ -2577,35 +2858,54 @@ pub fn render_scene_json(
             depth_or_array_layers: 1,
         },
     );
-    let submission = device.queue.submit(Some(encoder.finish()));
-    let slice = readback_buffer.slice(..);
+    let command_buffer = encoder.finish();
+    crate::trace::record_at("scene3d_encode", trace);
+    let trace = crate::trace::start();
+    let submission = device.queue.submit(Some(command_buffer));
+    crate::trace::record_at("scene3d_submit", trace);
+
+    let trace = crate::trace::start();
+    let slice = targets.readback_buffer.slice(..);
     let (sender, receiver) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = sender.send(result);
     });
-    device
+    if let Err(error) = device
         .device
         .poll(wgpu::PollType::WaitForSubmissionIndex(submission))
-        .map_err(|error| RenderError::DevicePoll {
+    {
+        targets.discard();
+        return Err(RenderError::DevicePoll {
             message: error.to_string(),
-        })?;
-    receiver
-        .recv()
-        .map_err(|error| RenderError::ReadbackMap {
-            message: error.to_string(),
-        })?
-        .map_err(|error| RenderError::ReadbackMap {
-            message: error.to_string(),
-        })?;
-    let mapped = slice.get_mapped_range();
-    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
-    for row in 0..height as usize {
-        let start = row * padded_bytes_per_row as usize;
-        let end = start + width as usize * 4;
-        pixels.extend_from_slice(&mapped[start..end]);
+        });
     }
+    let mapped_result = receiver
+        .recv()
+        .map_err(|error| error.to_string())
+        .and_then(|result| result.map_err(|error| error.to_string()));
+    if let Err(message) = mapped_result {
+        targets.discard();
+        return Err(RenderError::ReadbackMap { message });
+    }
+    crate::trace::record_at("scene3d_gpu_wait", trace);
+
+    let trace = crate::trace::start();
+    let mapped = slice.get_mapped_range();
+    let row_bytes = width as usize * 4;
+    let pixels = if padded_bytes_per_row as usize == row_bytes {
+        mapped[..row_bytes * height as usize].to_vec()
+    } else {
+        let mut pixels = Vec::with_capacity(row_bytes * height as usize);
+        for row in 0..height as usize {
+            let start = row * padded_bytes_per_row as usize;
+            pixels.extend_from_slice(&mapped[start..start + row_bytes]);
+        }
+        pixels
+    };
     drop(mapped);
-    readback_buffer.unmap();
+    targets.readback_buffer.unmap();
+    drop(targets);
+    crate::trace::record_at("scene3d_readback_copy", trace);
     Ok(pixels)
 }
 

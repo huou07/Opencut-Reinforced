@@ -9,6 +9,7 @@ import 'package:or_viewer_texture/or_viewer_texture.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../support/byte_size.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'editor_frame_rate.dart';
@@ -529,6 +530,17 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     final ratio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
     final physical = (viewport * ratio).ceil();
     return physical.clamp(320, math.min(sourceWidth, 1280));
+  }
+
+  String _transferStatsLabel(ProjectPreviewStats stats) {
+    final fps = stats.fps >= 10
+        ? stats.fps.toStringAsFixed(0)
+        : stats.fps.toStringAsFixed(1);
+    final rate = stats.kbps >= 1000
+        ? '${(stats.kbps / 1000).toStringAsFixed(2)} Mbps'
+        : '${stats.kbps.toStringAsFixed(0)} kbps';
+    return '${stats.preset} · ${stats.width}×${stats.height} · $fps fps · '
+        '$rate · ${byteSizeLabel(stats.totalBytes)}';
   }
 
   bool _samePreviewState(ProjectPreviewState a, ProjectPreviewState b) =>
@@ -1139,6 +1151,11 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     final textureId = _textureId;
     final preview = _preview;
     final hasSession = _connected;
+    final statsSource = widget.gateway;
+    ProjectPreviewStats? transferStats;
+    if (statsSource is ProjectPreviewStatsGateway) {
+      transferStats = (statsSource as ProjectPreviewStatsGateway).previewStats;
+    }
     final width = preview?.width ?? 0;
     final height = preview?.height ?? 0;
     final aspectRatio = width > 0 && height > 0 ? width / height : 16 / 9;
@@ -1232,6 +1249,45 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                         message: hasSession
                             ? 'Viewer texture unavailable'
                             : 'Open a project to preview',
+                      ),
+                    if (transferStats != null &&
+                        transferStats.width > 0 &&
+                        transferStats.height > 0)
+                      Positioned(
+                        left: OrSpacing.x2,
+                        top: OrSpacing.x2,
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            key: const ValueKey('preview-transfer-stats'),
+                            decoration: BoxDecoration(
+                              color: OrColors.background.withValues(
+                                alpha: 0.72,
+                              ),
+                              borderRadius: BorderRadius.circular(
+                                OrRadii.small,
+                              ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: OrSpacing.x2,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                _transferStatsLabel(transferStats),
+                                key: const ValueKey(
+                                  'preview-transfer-stats-text',
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: OrColors.textSecondary,
+                                  fontSize: OrType.tinySize,
+                                  fontFamily: 'monospace',
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     if (widget.showGuides)
                       const Positioned.fill(

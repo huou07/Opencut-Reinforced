@@ -49,9 +49,10 @@ use or_core::{
 use or_ipc::LiveProjectHost;
 use or_scratch::Scratch;
 use or_web::{
-    FrameError, FrameRequest, MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome,
-    MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, PreviewStateSnapshot,
-    PreviewTransitionHandler, TransportAction, WebServer, WebServerConfig,
+    FrameError, FrameReply, FrameRequest, MediaArtifact, MediaArtifactHandler,
+    MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
+    PreviewPreset, PreviewStateSnapshot, PreviewTransitionHandler, TransportAction, WebServer,
+    WebServerConfig,
 };
 
 struct Fixture {
@@ -163,8 +164,17 @@ fn read_reply(stream: &mut TcpStream) -> Reply {
         let (name, value) = header.split_once(':').expect("a header");
         headers.push((name.trim().to_owned(), value.trim().to_owned()));
     }
+    let content_length = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("Content-Length"))
+        .and_then(|(_, value)| value.parse::<usize>().ok());
     let mut body = Vec::new();
-    reader.read_to_end(&mut body).unwrap();
+    if let Some(length) = content_length {
+        body.resize(length, 0);
+        reader.read_exact(&mut body).unwrap();
+    } else {
+        reader.read_to_end(&mut body).unwrap();
+    }
     Reply {
         status,
         headers,
@@ -247,6 +257,36 @@ fn the_server_answers_health_and_the_app_facts() {
             capability.id
         );
     }
+}
+
+#[test]
+fn a_persistent_connection_serves_more_than_one_request() {
+    let fixture = Fixture::new("web-keep-alive");
+    let server = start(&fixture);
+    let address = server.address();
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let head = b"GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n";
+    for expected in 0..3 {
+        stream.write_all(head).unwrap();
+        let reply = read_reply(&mut stream);
+        assert_eq!(reply.status, 200);
+        assert_eq!(
+            reply.header("Connection"),
+            Some("keep-alive"),
+            "an HTTP/1.1 request without `Connection: close` keeps the socket"
+        );
+        assert_eq!(reply.body_as_str(), r#"{"status":"ok"}"#);
+        assert_eq!(fixture.ids().0.to_string().len(), 36, "fixture {expected}");
+    }
+    stream
+        .write_all(b"GET /api/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let closed = read_reply(&mut stream);
+    assert_eq!(closed.status, 200);
+    assert_eq!(closed.header("Connection"), Some("close"));
 }
 
 #[test]
@@ -1814,6 +1854,68 @@ fn a_frame_request_answers_png_bytes() {
         .unwrap(),
         "the route forwards the encoder's bytes, not a re-encoding"
     );
+}
+
+#[test]
+fn a_frame_preset_reaches_the_relay_and_reports_its_metadata() {
+    struct Framed(std::sync::Arc<std::sync::Mutex<Vec<FrameRequest>>>);
+    impl PreviewFrameHandler for Framed {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            unreachable!("the frame reply is overridden")
+        }
+
+        fn frame(&self, request: FrameRequest) -> Result<FrameReply, FrameError> {
+            self.0.lock().unwrap().push(request);
+            Ok(FrameReply {
+                bytes: vec![1, 2, 3],
+                content_type: "image/jpeg",
+                width: 1280,
+                height: 720,
+                frame_sequence: 42,
+                cached: false,
+            })
+        }
+    }
+
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture = Fixture::new("web-frame-preset");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        Some(std::sync::Arc::new(Framed(std::sync::Arc::clone(&seen)))),
+    )
+    .unwrap();
+
+    let reply = request(
+        server.address(),
+        "GET /api/preview/frame?numerator=3&denominator=2&preset=720p HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.header("Content-Type"), Some("image/jpeg"));
+    assert_eq!(reply.header("X-OR-Preview-Preset"), Some("720p"));
+    assert_eq!(reply.header("X-OR-Preview-Width"), Some("1280"));
+    assert_eq!(reply.header("X-OR-Preview-Height"), Some("720"));
+    assert_eq!(reply.header("X-OR-Preview-Sequence"), Some("42"));
+    assert_eq!(reply.header("X-OR-Preview-Max-Fps"), Some("24"));
+    assert_eq!(reply.body, vec![1, 2, 3]);
+    let seen_request = seen.lock().unwrap()[0];
+    assert_eq!(seen_request.preset, Some(PreviewPreset::P720));
+    assert_eq!(seen_request.numerator, 3);
+    assert_eq!(seen_request.denominator, 2);
+
+    let refused = request(
+        server.address(),
+        "GET /api/preview/frame?numerator=3&denominator=2&preset=4k HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(refused.status, 400);
+    let decoded: serde_json::Value = serde_json::from_slice(&refused.body).unwrap();
+    assert_eq!(decoded["code"], "WEB_INVALID_PRESET");
 }
 
 #[test]

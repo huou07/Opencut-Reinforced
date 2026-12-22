@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/project_gateway.dart'
     show ProjectGatewayException, ProjectRationalTime;
 import 'package:or_app/project/remote_project_gateway.dart';
+import 'package:or_app/support/web_preview_quality.dart';
 
 class _JsonOnly implements RemoteProjectTransport {
   @override
@@ -87,7 +88,8 @@ void main() {
       ], reason: 'a PNG signature, which is what the route sends');
       expect(host.asked.single, contains('numerator=3'));
       expect(host.asked.single, contains('denominator=2'));
-      expect(host.asked.single, contains('max_width=1280'));
+      expect(host.asked.single, contains('preset=720p'));
+      expect(host.asked.single, isNot(contains('max_width')));
     },
   );
 
@@ -123,4 +125,115 @@ void main() {
       expect(state.sequenceFrameRate, isNull);
     },
   );
+
+  test('the presets name their short side and target frame rate', () {
+    expect(RemotePreviewPreset.p144.shortSide, 144);
+    expect(RemotePreviewPreset.p360.shortSide, 360);
+    expect(RemotePreviewPreset.p720.shortSide, 720);
+    expect(RemotePreviewPreset.p1080.shortSide, 1080);
+    expect(RemotePreviewPreset.p144.maxFps, 12);
+    expect(RemotePreviewPreset.p360.maxFps, 15);
+    expect(RemotePreviewPreset.p720.maxFps, 24);
+    expect(RemotePreviewPreset.p360.wireName, '360p');
+  });
+
+  test(
+    'a preset frame reports its size, throttles playback and records bytes',
+    () async {
+      final host = _MetaBytes();
+      final gateway = RemoteProjectGateway(transport: host);
+      final session = await gateway.openProject('');
+      var clock = DateTime(2026, 1, 1, 12);
+      gateway.now = () => clock;
+      await gateway.previewTick(session);
+
+      final first = await gateway.previewFramePng(
+        session,
+        ProjectRationalTime(BigInt.zero, 1),
+        cache: false,
+      );
+      expect(host.asked.single, contains('preset=720p'));
+      expect(host.asked.single, isNot(contains('max_width')));
+      expect(first, _png());
+      expect(gateway.previewStats?.preset, '720p');
+      expect(gateway.previewStats?.width, 1280);
+      expect(gateway.previewStats?.height, 720);
+      expect(gateway.previewStats?.frames, 1);
+      expect(gateway.previewStats?.totalBytes, _png().length);
+
+      // Inside one 30 fps interval the previous bytes are reused without a request.
+      clock = clock.add(const Duration(milliseconds: 8));
+      final throttled = await gateway.previewFramePng(
+        session,
+        ProjectRationalTime(BigInt.from(1), 30),
+        cache: false,
+      );
+      expect(identical(throttled, first), isTrue);
+      expect(host.asked.length, 1);
+
+      clock = clock.add(const Duration(milliseconds: 50));
+      await gateway.previewFramePng(
+        session,
+        ProjectRationalTime(BigInt.from(2), 30),
+        cache: false,
+      );
+      expect(host.asked.length, 2);
+      expect(gateway.previewStats?.frames, 2);
+      expect(gateway.previewStats?.totalBytes, _png().length * 2);
+      expect(gateway.previewStats!.fps, greaterThan(0));
+      expect(gateway.previewStats!.kbps, greaterThan(0));
+
+      await webPreviewQuality().setPreset(RemotePreviewPreset.p360);
+      clock = clock.add(const Duration(seconds: 1));
+      await gateway.previewFramePng(
+        session,
+        ProjectRationalTime(BigInt.from(3), 30),
+        cache: false,
+      );
+      expect(host.asked.last, contains('preset=360p'));
+      expect(gateway.previewStats?.preset, '360p');
+      await webPreviewQuality().setPreset(RemotePreviewPreset.p720);
+    },
+  );
+}
+
+class _MetaBytes extends _JsonOnly
+    implements RemoteBinaryTransport, RemoteBinaryMetaTransport {
+  final List<String> asked = [];
+
+  @override
+  Future<Map<String, Object?>> get(String path) async {
+    if (path == '/api/preview/state') {
+      return {
+        'position': {'numerator': 0, 'denominator': 1},
+        'playing': true,
+        'width': 1920,
+        'height': 1080,
+        'generation': 1,
+        'frame_sequence': 10,
+        'carries_sound': true,
+      };
+    }
+    return super.get(path);
+  }
+
+  @override
+  Future<Uint8List> getBytes(String path) async {
+    asked.add(path);
+    return _png();
+  }
+
+  @override
+  Future<RemoteBinaryReply> getBytesWithMeta(String path) async {
+    asked.add(path);
+    return RemoteBinaryReply(
+      bytes: _png(),
+      headers: const {
+        'content-type': 'image/jpeg',
+        'x-or-preview-preset': '720p',
+        'x-or-preview-width': '1280',
+        'x-or-preview-height': '720',
+      },
+    );
+  }
 }

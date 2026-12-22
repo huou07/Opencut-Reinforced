@@ -885,6 +885,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     final view = await _motionLibrary.loadStarter(starter);
     if (!mounted) return;
     setState(() => _selectedTool = 'Motion');
+    _syncPreviewScopes();
     if (view == null) {
       OrSnackBar.show(
         context,
@@ -1005,6 +1006,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         await _addGuidedTitle();
       case GuidedStepKind.addAudio:
         setState(() => _selectedTool = 'Audio');
+        _syncPreviewScopes();
         widget.onImportMedia?.call();
       case GuidedStepKind.exportVideo:
         widget.onExport?.call();
@@ -1144,6 +1146,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       // states it is re-read whenever the project moves — otherwise an undo of a
       // shutter change would leave the inspector showing the value it undid.
       unawaited(_loadSequenceShutter());
+    }
+    if (projectIdentityChanged) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncPreviewScopes();
+      });
     }
     if (projectIdentityChanged || oldWidget.assistant != widget.assistant) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1687,6 +1694,39 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       // object is never the same instance. The guard now means what it says.
       setState(() {});
     }
+  }
+
+  int _scopesDetailGeneration = 0;
+
+  /// Asks the runtime to measure scopes only while that tool is the open panel.
+  ///
+  /// The viewer ticks at 16 ms whether or not Scopes is open, and a scope walk
+  /// costs every pixel plus worker threads per frame. Keeping the request tied
+  /// to the selected tool means the rest of the editor never pays for it.
+  void _syncPreviewScopes() {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    final generation = ++_scopesDetailGeneration;
+    if (session == null || gateway is! ProjectPreviewScopesGateway) return;
+    final scopesGateway = gateway as ProjectPreviewScopesGateway;
+    final enabled = _selectedTool == 'Scopes';
+    unawaited(
+      scopesGateway.previewSetScopes(session, enabled: enabled).then((state) {
+        if (!mounted || generation != _scopesDetailGeneration) return;
+        final current = _previewState.value;
+        if (current != null) {
+          final order = state.generation.compareTo(current.generation);
+          if (order < 0 ||
+              (order == 0 && state.frameSequence < current.frameSequence)) {
+            return;
+          }
+        }
+        // While playing, the viewer tick carries fresher snapshots; this reply
+        // exists for the paused frame a tool switch re-renders.
+        if (current?.playing ?? false) return;
+        _onPreviewStateChanged(state);
+      }, onError: (Object _) {}),
+    );
   }
 
   void _onTimelineClipSelectionChanged(
@@ -2645,6 +2685,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   void selectTool(String tool) {
     if (_selectedTool == tool) return;
     setState(() => _selectedTool = tool);
+    _syncPreviewScopes();
     // `selectTool` is the second door onto the same state as the tool panel, so the
     // watch is started and stopped HERE too: a shortcut that opened the Levels panel
     // without it would show a list that never refreshed, and one that left it would
@@ -2762,6 +2803,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   selectedTool: _selectedTool,
                   onSelectedTool: (picked) {
                     setState(() => _selectedTool = picked);
+                    _syncPreviewScopes();
                     // The Levels panel states the master's real setting and whether
                     // each render is current, so both reads happen when the panel that
                     // shows them opens rather than on every frame.
@@ -3607,6 +3649,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
 
   Future<void> _showMobileToolSheet(String tool) async {
     setState(() => _selectedTool = tool);
+    _syncPreviewScopes();
     // The desktop rail states the master's real setting and keeps the render
     // list current while its Levels panel is open; the sheet has to do the same
     // reads to say anything true, and to stop watching when it closes — a poll
@@ -3799,6 +3842,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 selectedTool: tool,
                 onSelectedTool: (picked) {
                   setState(() => _selectedTool = picked);
+                  _syncPreviewScopes();
                   if (picked == 'Levels') {
                     _compositionWatch.start();
                     unawaited(_loadMasterSettings());

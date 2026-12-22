@@ -1339,6 +1339,32 @@ pub fn encode_png(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>, Mot
     Ok(bytes)
 }
 
+/// Encodes one tightly packed RGB frame as a baseline JPEG.
+///
+/// Used by the remote preview's data-saver presets: JPEG is decoded natively by
+/// every browser and Flutter, needs no keyframe/stream state, and a single
+/// intra frame is the lowest-latency picture a browser can draw. The encoder is
+/// the `image` crate's pure-Rust one already compiled into this crate; no extra
+/// dependency or FFmpeg subprocess is involved.
+pub fn encode_jpeg(
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+    quality: u8,
+) -> Result<Vec<u8>, MotionRasterError> {
+    let expected = width as usize * height as usize * 3;
+    if width == 0 || height == 0 || rgb.len() != expected {
+        return Err(MotionRasterError::InvalidCanvas);
+    }
+    let mut bytes = Vec::new();
+    let mut encoder =
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality.clamp(1, 100));
+    encoder
+        .encode(rgb, width, height, image::ExtendedColorType::Rgb8)
+        .map_err(|_| MotionRasterError::InvalidCanvas)?;
+    Ok(bytes)
+}
+
 /// A PNG picture, decoded to packed RGBA.
 ///
 /// The sibling of [`encode_png`], for the verbs that take a picture IN: a shader has to

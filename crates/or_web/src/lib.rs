@@ -19,10 +19,10 @@ pub use http::{
     content_type_for, parse_range, percent_decode, percent_encode, read_request, write_response,
 };
 pub use server::{
-    AssistantTarget, FrameError, FrameRequest, LoudnessCorrectionSnapshot, MediaArtifact,
-    MediaArtifactHandler, MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome,
-    PreviewFrameHandler, PreviewStateSnapshot, PreviewTrackingHandler, PreviewTransitionHandler,
-    TransportAction, WebProjectActions, WebProjectHosting, WebProjectSurface, WebServer,
-    WebServerConfig, WebServerError, WebServerStatus, WebTranscriptionControl,
-    notify_workspace_changed, workspace_generation,
+    AssistantTarget, FrameError, FrameReply, FrameRequest, LoudnessCorrectionSnapshot,
+    MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome, MediaImportHandler,
+    MediaImportOutcome, PreviewFrameHandler, PreviewPreset, PreviewStateSnapshot,
+    PreviewTrackingHandler, PreviewTransitionHandler, TransportAction, WebProjectActions,
+    WebProjectHosting, WebProjectSurface, WebServer, WebServerConfig, WebServerError,
+    WebServerStatus, WebTranscriptionControl, notify_workspace_changed, workspace_generation,
 };

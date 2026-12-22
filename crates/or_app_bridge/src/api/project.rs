@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::media_artifact_config::create_media_artifact_service;
+use super::media_artifact_config::{MediaArtifactPool, create_shared_media_artifact_service};
 #[cfg(target_os = "android")]
 use crate::android_media_io::capability_for;
 use crate::api::timeline::{
@@ -15,19 +15,18 @@ use or_core::{
     ClipContent, ClipId, ClipSettings, CommandEnvelope, CompositionSourceKind, CompositionState,
     CompressorSettings, EchoSettings, EffectReference, EqSettings, ExportRequest, ExportResponse,
     FontIdentity, ImportedCaption, JobId, JobSnapshot, KeyframeTrack, MediaArtifactEvent,
-    MediaArtifactEventState, MediaArtifactRequest, MediaArtifactRequestState, MediaArtifactService,
-    MediaId, MediaItem, MediaStreamMetadata, OperationError, OperationErrorCode,
-    ProjectFileSession, ProjectId, ProjectInstanceId, ProjectRecoveryError, ProjectRevision,
-    ProjectSession, QueryEnvelope, QueryResult, RationalRate, RationalTime, RecoveryApplyOutcome,
-    RecoveryConflictReason, RecoveryInspection, TextAlignment, TextColor, TextFormatting,
-    TextWeight, TimelineClipPageV2, TimelineClipState, TimelineMarkerPage, TimelineMarkerState,
-    TimelineSnapMovingAnchor, TimelineSnapOperation, TimelineSnapResult, TimelineSnapTargetKind,
-    TimelineTrackSummaryV2, TrackId, TrackKind, TranscriptionFailure, TranscriptionJobView,
-    TranscriptionProposalView, TranscriptionRequest, TranscriptionResponse,
-    TranscriptionSegmentView, TransitionEasing, TransitionKind, TransitionReference,
-    VisualSettings, apply_project_recovery, discard_project_recovery, encode_caption_file,
-    inspect_project_recovery, parse_caption_file, prepare_media_import,
-    prepare_media_import_with_probe,
+    MediaArtifactEventState, MediaArtifactRequest, MediaArtifactRequestState, MediaId, MediaItem,
+    MediaStreamMetadata, OperationError, OperationErrorCode, ProjectFileSession, ProjectId,
+    ProjectInstanceId, ProjectRecoveryError, ProjectRevision, ProjectSession, QueryEnvelope,
+    QueryResult, RationalRate, RationalTime, RecoveryApplyOutcome, RecoveryConflictReason,
+    RecoveryInspection, TextAlignment, TextColor, TextFormatting, TextWeight, TimelineClipPageV2,
+    TimelineClipState, TimelineMarkerPage, TimelineMarkerState, TimelineSnapMovingAnchor,
+    TimelineSnapOperation, TimelineSnapResult, TimelineSnapTargetKind, TimelineTrackSummaryV2,
+    TrackId, TrackKind, TranscriptionFailure, TranscriptionJobView, TranscriptionProposalView,
+    TranscriptionRequest, TranscriptionResponse, TranscriptionSegmentView, TransitionEasing,
+    TransitionKind, TransitionReference, VisualSettings, apply_project_recovery,
+    discard_project_recovery, encode_caption_file, inspect_project_recovery, parse_caption_file,
+    prepare_media_import, prepare_media_import_with_probe,
 };
 #[cfg(target_os = "android")]
 use or_core::{MediaSourceRef, prepare_media_import_from_probe};
@@ -60,7 +59,7 @@ pub struct ProjectHostHandle {
     /// bridge method cannot ask a `LiveProjectHost` for a path: the host speaks
     /// queries, and a query answers about content rather than about the filesystem.
     pub(crate) project_path: std::path::PathBuf,
-    pub(crate) media_artifact_service: Option<std::sync::Arc<MediaArtifactService>>,
+    pub(crate) media_artifact_service: Option<std::sync::Arc<MediaArtifactPool>>,
     pub(crate) transcription_service: Option<Arc<TranscriptionService>>,
     pub(crate) preview_runtime: Arc<PreviewRuntime>,
     /// The embedded web surface, when this build has one and the person has used
@@ -530,7 +529,7 @@ pub(crate) fn start_host(
     let handle = ProjectHostHandle {
         host,
         project_path,
-        media_artifact_service: create_media_artifact_service().map(std::sync::Arc::new),
+        media_artifact_service: create_shared_media_artifact_service(),
         transcription_service,
         preview_runtime,
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -765,13 +764,14 @@ pub(crate) fn transcription_service_failure(
 }
 impl Clone for ProjectHostHandle {
     fn clone(&self) -> Self {
-        // A surface owns its own media cache reader, but the session, its IPC
-        // listener, its event stream, its preview clock and its speech service
-        // are the project's one set.
+        // A surface owns its own media cache reader only in the sense that it
+        // holds a clone of the project's one reader; sharing the pool keeps one
+        // cache store and one four-worker job queue per project rather than one
+        // set per surface.
         Self {
             host: self.host.clone(),
             project_path: self.project_path.clone(),
-            media_artifact_service: create_media_artifact_service().map(std::sync::Arc::new),
+            media_artifact_service: self.media_artifact_service.clone(),
             transcription_service: self.transcription_service.clone(),
             preview_runtime: std::sync::Arc::clone(&self.preview_runtime),
             #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -791,9 +791,8 @@ impl Drop for ProjectHostHandle {
         {
             server.stop();
         }
-        if let Some(service) = self.media_artifact_service.take() {
-            service.shutdown();
-        }
+        // The media artifact pool shuts down when its last clone drops; stopping
+        // it here would close the cache under the other surfaces of this project.
     }
 }
 

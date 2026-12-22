@@ -10,7 +10,11 @@ import 'package:or_viewer_texture/or_viewer_texture.dart';
 import 'project_gateway.dart';
 
 class RustProjectGateway
-    implements ProjectGateway, DetachedWebSurfaceGateway, ProjectSaveAsGateway {
+    implements
+        ProjectGateway,
+        ProjectPreviewScopesGateway,
+        DetachedWebSurfaceGateway,
+        ProjectSaveAsGateway {
   const RustProjectGateway();
 
   /// Runs one bridge call and turns the bridge's own exception into the window's.
@@ -173,6 +177,18 @@ class RustProjectGateway
   Future<ProjectPreviewState> previewState(ProjectSessionHandle session) async {
     try {
       return _preview(await _host(session).previewState());
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectPreviewState> previewSetScopes(
+    ProjectSessionHandle session, {
+    required bool enabled,
+  }) async {
+    try {
+      return _preview(await _host(session).previewSetScopes(enabled: enabled));
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
     }

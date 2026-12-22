@@ -17,6 +17,7 @@ import '../assistant/assistant_settings_dialog.dart';
 import '../assistant/assistant_settings.dart';
 import '../project/project_gateway.dart';
 import '../support/web_low_data.dart';
+import '../support/web_preview_quality.dart';
 import '../updates/export_capability_panel.dart';
 import '../updates/performance_panel.dart';
 import '../updates/system_check_panel.dart';
@@ -639,7 +640,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: _setShowInspector,
             ),
           ),
-          if (kIsWeb)
+          if (kIsWeb) ...[
+            ListenableBuilder(
+              listenable: webPreviewQuality(),
+              builder: (context, _) {
+                final selected = webPreviewQuality().preset;
+                return Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    key: const ValueKey('settings-remote-preview-quality'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Remote preview resolution'),
+                    subtitle: Text(
+                      '${selected.summary}. Encoded on the host for this '
+                      'browser only; desktop previews and exports are unchanged.',
+                    ),
+                    trailing: DropdownButton<RemotePreviewPreset>(
+                      key: const ValueKey(
+                        'settings-remote-preview-quality-menu',
+                      ),
+                      value: selected,
+                      onChanged: (value) {
+                        if (value != null) {
+                          unawaited(webPreviewQuality().setPreset(value));
+                        }
+                      },
+                      items: [
+                        for (final preset in RemotePreviewPreset.values)
+                          DropdownMenuItem(
+                            value: preset,
+                            child: Text(preset.label),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
             ListenableBuilder(
               listenable: webLowDataMode(),
               builder: (context, _) => Material(
@@ -649,8 +686,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Low-data mode'),
                   subtitle: const Text(
-                    'Smaller preview frames, lighter thumbnails and less traffic '
-                    'when this page runs on a phone over VPN.',
+                    'Smaller thumbnails and file transfers, and no eager audio '
+                    'fetches, when this page runs on a phone over VPN.',
                   ),
                   value: webLowDataMode().enabled,
                   onChanged: (value) =>
@@ -658,6 +695,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ),
+          ],
         ],
       ),
     );

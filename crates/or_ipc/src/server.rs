@@ -559,9 +559,13 @@ fn serve(
     stopping: Arc<AtomicBool>,
 ) -> Result<(), IpcProtocolError> {
     let BoundEndpoint::Unix(listener) = bound;
-    listener
-        .set_nonblocking(true)
-        .map_err(IpcProtocolError::Io)?;
+    // A blocking `accept` sleeps until a client arrives instead of waking twice
+    // a millisecond to ask the same question. `stop` and a shutdown request wake
+    // it by connecting to the endpoint, so the loop still leaves promptly.
+    let wake_socket = listener
+        .local_addr()
+        .ok()
+        .and_then(|address| address.as_pathname().map(Path::to_path_buf));
     let connections = Arc::new(ConnectionBudget::new(MAX_CONCURRENT_CONNECTIONS));
     loop {
         if stopping.load(Ordering::SeqCst) {
@@ -569,13 +573,20 @@ fn serve(
         }
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(std::time::Duration::from_millis(2));
-                continue;
-            }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(IpcProtocolError::Io(error)),
+            Err(error) => {
+                if stopping.load(Ordering::SeqCst) {
+                    break;
+                }
+                return Err(IpcProtocolError::Io(error));
+            }
         };
+        // The wake connection exists only to end `accept`; it is not a request
+        // and must not hold a worker waiting for a handshake that never comes.
+        if stopping.load(Ordering::SeqCst) {
+            drop(stream);
+            break;
+        }
         stream
             .set_nonblocking(false)
             .map_err(IpcProtocolError::Io)?;
@@ -607,11 +618,15 @@ fn serve(
         let shared = Arc::clone(&shared);
         let auth_token = auth_token.clone();
         let worker_stopping = Arc::clone(&stopping);
+        let wake_socket = wake_socket.clone();
         thread::spawn(move || {
             let _permit = entered;
             let mut stream = stream;
             if let Ok(true) = handle_shared_connection(&mut stream, &shared, &auth_token) {
                 worker_stopping.store(true, Ordering::SeqCst);
+                if let Some(path) = wake_socket {
+                    let _ = std::os::unix::net::UnixStream::connect(path);
+                }
             }
         });
     }

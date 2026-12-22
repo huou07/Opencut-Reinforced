@@ -684,6 +684,70 @@ pub struct WebServerStatus {
     pub connections: u64,
 }
 
+/// Remote preview data-saver presets.
+///
+/// The number is the frame's short side (height for landscape, width for
+/// portrait), so the aspect ratio is preserved on both orientations and
+/// 16:9 maps to 256x144, 640x360, 1280x720 and 1920x1080. A preset never
+/// upscales a smaller source.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum PreviewPreset {
+    P144,
+    P360,
+    P720,
+    P1080,
+}
+
+impl PreviewPreset {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "144p" => Some(Self::P144),
+            "360p" => Some(Self::P360),
+            "720p" => Some(Self::P720),
+            "1080p" => Some(Self::P1080),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::P144 => "144p",
+            Self::P360 => "360p",
+            Self::P720 => "720p",
+            Self::P1080 => "1080p",
+        }
+    }
+
+    pub const fn short_side(self) -> u32 {
+        match self {
+            Self::P144 => 144,
+            Self::P360 => 360,
+            Self::P720 => 720,
+            Self::P1080 => 1080,
+        }
+    }
+
+    /// The JPEG quality used for this preset.
+    pub const fn jpeg_quality(self) -> u8 {
+        match self {
+            Self::P144 => 38,
+            Self::P360 => 45,
+            Self::P720 => 52,
+            Self::P1080 => 60,
+        }
+    }
+
+    /// The most frames per second this preset delivers while playing.
+    pub const fn max_fps(self) -> u32 {
+        match self {
+            Self::P144 => 12,
+            Self::P360 => 15,
+            Self::P720 => 24,
+            Self::P1080 => 24,
+        }
+    }
+}
+
 /// One preview frame, as the browser asks for it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameRequest {
@@ -692,6 +756,19 @@ pub struct FrameRequest {
     pub denominator: i64,
     /// The widest the frame may be, so a phone does not receive a 4K PNG.
     pub max_width: u32,
+    /// The remote data-saver preset, when the page asked for one.
+    pub preset: Option<PreviewPreset>,
+}
+
+/// One encoded preview frame and the facts the client display reports.
+#[derive(Clone, Debug)]
+pub struct FrameReply {
+    pub bytes: Vec<u8>,
+    pub content_type: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub frame_sequence: u64,
+    pub cached: bool,
 }
 
 /// Why a frame could not be produced.
@@ -852,9 +929,29 @@ pub trait PreviewTrackingHandler: Send + Sync {
 }
 
 pub trait PreviewFrameHandler: Send + Sync {
-    /// Renders one frame. Rendering is runtime activity: it must not change the
-    /// project revision or write a history entry.
+    /// Renders one legacy PNG frame. Rendering is runtime activity: it must not
+    /// change the project revision or write a history entry.
     fn frame_png(&self, request: FrameRequest) -> Result<Vec<u8>, FrameError>;
+
+    /// Renders one frame with its encoding metadata.
+    ///
+    /// The default keeps every test harness that only implements [`Self::frame_png`]
+    /// working: a preset request is reported as JPEG, a legacy one as PNG.
+    fn frame(&self, request: FrameRequest) -> Result<FrameReply, FrameError> {
+        let bytes = self.frame_png(request)?;
+        Ok(FrameReply {
+            bytes,
+            content_type: if request.preset.is_some() {
+                "image/jpeg"
+            } else {
+                "image/png"
+            },
+            width: 0,
+            height: 0,
+            frame_sequence: 0,
+            cached: false,
+        })
+    }
 
     /// What the runtime is showing right now, or `None` when it has published nothing.
     ///
@@ -1214,6 +1311,7 @@ enum Route {
 }
 
 fn serve_connection(stream: TcpStream, context: &Arc<Context>) {
+    let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(READ_TIMEOUT));
     let Ok(write_half) = stream.try_clone() else {
@@ -1221,51 +1319,70 @@ fn serve_connection(stream: TcpStream, context: &Arc<Context>) {
     };
     let mut reader = BufReader::new(stream);
     let mut writer = write_half;
-    let head = match read_head(&mut reader) {
-        Ok(head) => head,
-        // A client that opens a socket to say hello and closes it is how `stop`
-        // releases the accept loop, and how a probe asks "is this up".
-        Err(RequestError::Closed) => return,
-        Err(error) => {
-            let response = Response::error(400, "WEB_MALFORMED_REQUEST", &error.to_string());
-            let _ = write_response(&mut writer, response, true);
-            return;
-        }
-    };
-    // Resumable upload chunks are raw file bodies, streamed to the session's
-    // partial file rather than held in memory as JSON.
-    if head.method == "PUT" && upload_chunk_request(&head) {
-        let response = upload_chunk(&head, &mut reader, context);
-        let _ = write_response(&mut writer, response, true);
-        return;
-    }
-    // Other uploads are also bodies whose size is a file rather than a message.
-    if head.method == "POST"
-        && (head.path == "/api/media/upload" || head.path == "/api/tts/voices/enroll")
-    {
-        let response = if head.path == "/api/media/upload" {
-            upload_media(&head, &mut reader, context)
-        } else {
-            upload_voice_enrollment(&head, &mut reader)
+    loop {
+        let head = match read_head(&mut reader) {
+            Ok(head) => head,
+            // A client that opens a socket to say hello and closes it is how `stop`
+            // releases the accept loop, and how a probe asks "is this up".
+            Err(RequestError::Closed) => return,
+            Err(RequestError::Io(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                return;
+            }
+            Err(error) => {
+                let response = Response::error(400, "WEB_MALFORMED_REQUEST", &error.to_string());
+                let _ = write_response(&mut writer, response, true);
+                return;
+            }
         };
-        let _ = write_response(&mut writer, response, true);
-        return;
-    }
-    let request = match read_body(&mut reader, &head) {
-        Ok(body) => head.into_request(body),
-        Err(error) => {
-            let response = Response::error(400, "WEB_MALFORMED_REQUEST", &error.to_string());
+        // A page that polls /api/preview/state at 16-30 ms must not pay a new
+        // TCP connect and a new OS thread per read. HTTP/1.1 is persistent
+        // unless the client (or a streaming route) asks to close.
+        let client_closed = !head.keep_alive;
+        // Resumable upload chunks are raw file bodies, streamed to the session's
+        // partial file rather than held in memory as JSON.
+        if head.method == "PUT" && upload_chunk_request(&head) {
+            let response = upload_chunk(&head, &mut reader, context);
             let _ = write_response(&mut writer, response, true);
             return;
         }
-    };
-    match route(&request, context) {
-        Route::Respond(response) => {
-            let response = finalize_api_response(&request, response);
+        // Other uploads are also bodies whose size is a file rather than a message.
+        if head.method == "POST"
+            && (head.path == "/api/media/upload" || head.path == "/api/tts/voices/enroll")
+        {
+            let response = if head.path == "/api/media/upload" {
+                upload_media(&head, &mut reader, context)
+            } else {
+                upload_voice_enrollment(&head, &mut reader)
+            };
             let _ = write_response(&mut writer, response, true);
+            return;
         }
-        Route::Events => {
-            let _ = write_events(&request, context, &mut writer);
+        let request = match read_body(&mut reader, &head) {
+            Ok(body) => head.into_request(body),
+            Err(error) => {
+                let response = Response::error(400, "WEB_MALFORMED_REQUEST", &error.to_string());
+                let _ = write_response(&mut writer, response, true);
+                return;
+            }
+        };
+        match route(&request, context) {
+            Route::Respond(response) => {
+                let streaming = matches!(response, Response::Stream { .. });
+                let response = finalize_api_response(&request, response);
+                let close = client_closed || streaming;
+                if write_response(&mut writer, response, close).is_err() || close {
+                    return;
+                }
+            }
+            Route::Events => {
+                let _ = write_events(&request, context, &mut writer);
+                return;
+            }
         }
     }
 }
@@ -5191,21 +5308,61 @@ fn preview_frame(request: &Request, context: &Context) -> Response {
             "this host has no preview runtime to render a frame",
         );
     };
-    let max_width = request
-        .param("max_width")
-        .and_then(|value| value.parse::<u32>().ok())
-        .unwrap_or(1280)
-        .clamp(64, 3840);
-    match frames.frame_png(FrameRequest {
+    let preset = match request.param("preset") {
+        None => None,
+        Some(raw) => match PreviewPreset::parse(raw) {
+            Some(preset) => Some(preset),
+            None => {
+                return Response::error(
+                    400,
+                    "WEB_INVALID_PRESET",
+                    "preview preset must be 144p, 360p, 720p or 1080p",
+                );
+            }
+        },
+    };
+    let max_width = if preset.is_some() {
+        3840
+    } else {
+        request
+            .param("max_width")
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(1280)
+            .clamp(64, 3840)
+    };
+    match frames.frame(FrameRequest {
         numerator,
         denominator,
         max_width,
+        preset,
     }) {
-        Ok(png) => Response::Body {
-            status: 200,
-            content_type: "image/png",
-            body: png,
-        },
+        Ok(reply) => {
+            let mut headers = vec![
+                (
+                    "X-OR-Preview-Preset",
+                    preset
+                        .map(PreviewPreset::as_str)
+                        .unwrap_or("standard")
+                        .to_owned(),
+                ),
+                ("X-OR-Preview-Width", reply.width.to_string()),
+                ("X-OR-Preview-Height", reply.height.to_string()),
+                ("X-OR-Preview-Sequence", reply.frame_sequence.to_string()),
+                (
+                    "X-OR-Preview-Cached",
+                    if reply.cached { "1" } else { "0" }.to_owned(),
+                ),
+            ];
+            if let Some(preset) = preset {
+                headers.push(("X-OR-Preview-Max-Fps", preset.max_fps().to_string()));
+            }
+            Response::WithHeaders {
+                status: 200,
+                content_type: reply.content_type,
+                headers,
+                body: reply.bytes,
+            }
+        }
         Err(error) => Response::error(409, &error.code, &error.message),
     }
 }

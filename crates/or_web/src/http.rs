@@ -97,6 +97,8 @@ pub struct Head {
     pub query: HashMap<String, String>,
     pub headers: HashMap<String, String>,
     pub content_length: u64,
+    /// Whether the client permits another request on this connection after this one.
+    pub keep_alive: bool,
 }
 
 impl Head {
@@ -166,6 +168,14 @@ pub fn read_head(stream: &mut BufReader<TcpStream>) -> Result<Head, RequestError
         .transpose()
         .map_err(|_| RequestError::Malformed("invalid content-length"))?
         .unwrap_or(0);
+    let keep_alive = match version {
+        "HTTP/1.1" => !headers
+            .get("connection")
+            .is_some_and(|value| value.eq_ignore_ascii_case("close")),
+        _ => headers
+            .get("connection")
+            .is_some_and(|value| value.eq_ignore_ascii_case("keep-alive")),
+    };
     let (path, query) = split_target(&target);
     Ok(Head {
         method,
@@ -173,6 +183,7 @@ pub fn read_head(stream: &mut BufReader<TcpStream>) -> Result<Head, RequestError
         query,
         headers,
         content_length,
+        keep_alive,
     })
 }
 
@@ -358,9 +369,10 @@ impl Response {
 /**
  * Writes one response, then flushes.
  *
- * Every reply declares its length and closes the connection: this surface serves
- * one client that reloads often, and keep-alive would buy a socket round trip at
- * the cost of a timeout state machine nobody reads.
+ * Every reply declares its length. `close` asks the peer to close the socket
+ * after this reply; a persistent HTTP/1.1 connection is answered with
+ * `keep-alive` so a page polling preview state at 16-30 ms reuses the socket
+ * instead of opening a connection and a server thread per read.
  */
 pub fn write_response(
     stream: &mut TcpStream,
@@ -384,13 +396,13 @@ pub fn write_response(
             content_type,
             mut body,
         } => {
-            write!(
-                stream,
+            let head = format!(
                 "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                 status,
                 Response::reason(status),
                 content_type
-            )?;
+            );
+            stream.write_all(head.as_bytes())?;
             stream.flush()?;
             body.flush()?;
             Ok(())
@@ -403,30 +415,52 @@ pub fn write_response(
             mut body,
         } => {
             let connection = if close { "close" } else { "keep-alive" };
-            let cache_control = headers
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case("Cache-Control"))
-                .map(|(_, value)| value.as_str())
-                .unwrap_or("no-store");
-            write!(
-                stream,
-                "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: {cache_control}\r\n",
-                status,
-                Response::reason(status),
-                content_type,
-                length
-            )?;
-            for (name, value) in &headers {
-                if name.eq_ignore_ascii_case("Cache-Control") {
-                    continue;
-                }
-                write!(stream, "{name}: {value}\r\n")?;
-            }
-            write!(stream, "\r\n")?;
+            let head = response_head(status, content_type, &headers, Some(length), connection);
+            stream.write_all(&head)?;
             std::io::copy(&mut body, stream)?;
             stream.flush()
         }
     }
+}
+
+/// Builds one response head in memory, so a socket never receives the header as
+/// a dozen independent `write` calls. On a persistent connection those small
+/// writes interact with Nagle and delayed ACK and cost ~40 ms per read; one
+/// buffer also saves the syscalls.
+fn response_head(
+    status: u16,
+    content_type: &str,
+    headers: &[(&'static str, String)],
+    content_length: Option<u64>,
+    connection: &str,
+) -> Vec<u8> {
+    // A route that has its own caching rule states it; everything else is a live
+    // answer about a project and must not be reused.
+    let cache_control = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("Cache-Control"))
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("no-store");
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n",
+        status,
+        Response::reason(status),
+        content_type
+    );
+    if let Some(length) = content_length {
+        head.push_str(&format!("Content-Length: {length}\r\n"));
+    }
+    head.push_str(&format!(
+        "Connection: {connection}\r\nCache-Control: {cache_control}\r\n"
+    ));
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("Cache-Control") {
+            continue;
+        }
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    head.into_bytes()
 }
 
 fn write_head_and_body(
@@ -438,29 +472,15 @@ fn write_head_and_body(
     close: bool,
 ) -> std::io::Result<()> {
     let connection = if close { "close" } else { "keep-alive" };
-    // A route that has its own caching rule states it; everything else is a live
-    // answer about a project and must not be reused.
-    let cache_control = headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("Cache-Control"))
-        .map(|(_, value)| value.as_str())
-        .unwrap_or("no-store");
-    write!(
-        stream,
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: {cache_control}\r\n",
+    let mut response = response_head(
         status,
-        Response::reason(status),
         content_type,
-        body.len()
-    )?;
-    for (name, value) in headers {
-        if name.eq_ignore_ascii_case("Cache-Control") {
-            continue;
-        }
-        write!(stream, "{name}: {value}\r\n")?;
-    }
-    write!(stream, "\r\n")?;
-    stream.write_all(body)?;
+        headers,
+        Some(body.len() as u64),
+        connection,
+    );
+    response.extend_from_slice(body);
+    stream.write_all(&response)?;
     stream.flush()
 }
 

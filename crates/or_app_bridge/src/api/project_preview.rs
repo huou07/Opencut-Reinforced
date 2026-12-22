@@ -157,6 +157,21 @@ impl ProjectHostHandle {
             .map_err(preview_bridge_error)
     }
 
+    /// Tells the runtime whether the Scopes tool is showing scopes right now.
+    ///
+    /// Scopes cost a full-frame pass and worker thread spawns per rendered
+    /// frame; the panel is closed most of the time, so the viewer asks for them
+    /// only while the tool that reads them is open.
+    pub fn preview_set_scopes(
+        &self,
+        enabled: bool,
+    ) -> Result<ProjectPreviewStateView, ProjectBridgeError> {
+        self.preview_runtime
+            .set_scopes(&self.host, enabled)
+            .map(preview_state_view)
+            .map_err(preview_bridge_error)
+    }
+
     pub fn preview_set_speed(
         &self,
         speed: f64,

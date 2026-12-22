@@ -3,6 +3,7 @@ use or_core::{
     ffmpeg_executable_from_environment,
 };
 use std::path::PathBuf;
+use std::sync::Arc;
 
 // The artifact cache location and worker pool are configured once per host.
 
@@ -19,6 +20,41 @@ pub(crate) fn media_artifact_worker_count() -> usize {
 #[cfg(test)]
 pub(crate) fn media_artifact_worker_count_for(parallelism: usize) -> usize {
     or_core::artifact_worker_count_for(parallelism)
+}
+
+/// One project's media-artifact service, shared by every handle clone.
+///
+/// `ProjectHostHandle` is cloned for each surface that reads the project. A
+/// clone is the same project seen twice, not a second project: it must not
+/// open another cache store and another four-worker job pool. Measured on the
+/// three-tab app before this wrapper: 12 live pools (48 worker threads) for
+/// three projects. The pool is released when the last clone goes away.
+pub(crate) struct MediaArtifactPool {
+    service: MediaArtifactService,
+}
+
+impl MediaArtifactPool {
+    fn new(service: MediaArtifactService) -> Arc<Self> {
+        Arc::new(Self { service })
+    }
+}
+
+impl std::ops::Deref for MediaArtifactPool {
+    type Target = MediaArtifactService;
+
+    fn deref(&self) -> &Self::Target {
+        &self.service
+    }
+}
+
+impl Drop for MediaArtifactPool {
+    fn drop(&mut self) {
+        self.service.shutdown();
+    }
+}
+
+pub(crate) fn create_shared_media_artifact_service() -> Option<Arc<MediaArtifactPool>> {
+    create_media_artifact_service().map(MediaArtifactPool::new)
 }
 
 pub(crate) fn create_media_artifact_service() -> Option<MediaArtifactService> {

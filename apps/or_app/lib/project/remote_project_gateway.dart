@@ -8,6 +8,7 @@ import '../screens/editor_media_preview.dart' show mediaDisplayName;
 import '../library/catalogue_bytes.dart';
 import '../support/uuid_v4.dart';
 import '../support/web_low_data.dart';
+import '../support/web_preview_quality.dart';
 import '../support/web_media_cache.dart';
 import '../support/web_surface_origin.dart';
 import 'project_error_message.dart';
@@ -53,6 +54,23 @@ abstract interface class RemoteProjectTransport {
 abstract interface class RemoteBinaryTransport {
   /// Reads one host path and returns its body unparsed.
   Future<Uint8List> getBytes(String path);
+}
+
+/// One binary reply plus the response headers this client reads.
+class RemoteBinaryReply {
+  const RemoteBinaryReply({required this.bytes, required this.headers});
+
+  final Uint8List bytes;
+  final Map<String, String> headers;
+}
+
+/// A binary transport that can also expose response headers.
+///
+/// Separate from [RemoteBinaryTransport] so test fakes that only answer bytes do
+/// not have to grow an HTTP header map; the browser implementation supplies it
+/// for the preview statistics readout.
+abstract interface class RemoteBinaryMetaTransport {
+  Future<RemoteBinaryReply> getBytesWithMeta(String path);
 }
 
 /// A transport that can carry a file TO the host, which only the browser's can.
@@ -185,6 +203,7 @@ class _RemoteIdentity {
 class RemoteProjectGateway
     implements
         ProjectGateway,
+        ProjectPreviewStatsGateway,
         WebMediaImportGateway,
         ProjectSaveAsGateway,
         LocalTtsEngineGateway,
@@ -347,6 +366,7 @@ class RemoteProjectGateway
       return;
     }
     if (id == _currentIdentityId && attached) return;
+    if (id != _currentIdentityId) _resetPreviewTransfer();
     _currentIdentityId = id;
     _applyIdentity(identity);
     await transport.post('/api/projects/activate', {
@@ -970,6 +990,8 @@ class RemoteProjectGateway
     );
     _lastPreviewState = state;
     _lastPreviewAt = now();
+    _throttleFrameBytes = null;
+    _throttleFrameAt = null;
     return state;
   }
 
@@ -5540,6 +5562,69 @@ class RemoteProjectGateway
   ProjectPreviewState? _lastPreviewState;
   DateTime? _lastPreviewAt;
 
+  ProjectPreviewStats? _previewStats;
+  final List<({DateTime at, int bytes})> _frameTransferSamples = [];
+  int _previewTotalBytes = 0;
+  int _previewFrames = 0;
+  Uint8List? _throttleFrameBytes;
+  DateTime? _throttleFrameAt;
+
+  @override
+  ProjectPreviewStats? get previewStats => _previewStats;
+
+  void _resetPreviewTransfer() {
+    _previewStats = null;
+    _frameTransferSamples.clear();
+    _previewTotalBytes = 0;
+    _previewFrames = 0;
+    _throttleFrameBytes = null;
+    _throttleFrameAt = null;
+  }
+
+  void _recordPreviewTransfer(
+    int bytes,
+    int width,
+    int height,
+    RemotePreviewPreset preset,
+    DateTime at,
+  ) {
+    _previewTotalBytes += bytes;
+    _previewFrames += 1;
+    if (_frameTransferSamples.isNotEmpty &&
+        at.difference(_frameTransferSamples.last.at) >
+            const Duration(seconds: 1)) {
+      _frameTransferSamples.clear();
+    }
+    _frameTransferSamples.add((at: at, bytes: bytes));
+    while (_frameTransferSamples.length > 30) {
+      _frameTransferSamples.removeAt(0);
+    }
+    var fps = 0.0;
+    var kbps = 0.0;
+    if (_frameTransferSamples.length >= 2) {
+      final first = _frameTransferSamples.first.at;
+      final last = _frameTransferSamples.last.at;
+      final seconds = last.difference(first).inMicroseconds / 1000000.0;
+      if (seconds > 0.05) {
+        fps = (_frameTransferSamples.length - 1) / seconds;
+        var windowBytes = 0;
+        for (final sample in _frameTransferSamples.skip(1)) {
+          windowBytes += sample.bytes;
+        }
+        kbps = windowBytes * 8 / seconds / 1000.0;
+      }
+    }
+    _previewStats = ProjectPreviewStats(
+      preset: preset.wireName,
+      width: width,
+      height: height,
+      fps: fps,
+      kbps: kbps,
+      totalBytes: _previewTotalBytes,
+      frames: _previewFrames,
+    );
+  }
+
   /// The clock the interval is measured with, injectable so a lane can move it.
   @visibleForTesting
   DateTime Function() now = DateTime.now;
@@ -5565,23 +5650,61 @@ class RemoteProjectGateway
         'this transport cannot carry a picture',
       );
     }
-    final lowData = webLowDataMode().enabled;
-    final width = lowData && maxWidth > 640 ? 640 : maxWidth;
+    final bytesTransport = binary as RemoteBinaryTransport;
+    final preset = webPreviewQuality().preset;
+    final playing = _lastPreviewState?.playing ?? false;
     final frameCache = webMediaCache();
     final cacheKey =
         'frame:${projectInstanceId.isEmpty ? projectId : projectInstanceId}'
         ':$revision:${position.numerator}/${position.denominator}'
-        ':w$width${lowData ? ':low' : ''}';
+        ':${preset.wireName}';
     if (cache) {
       final cached = await frameCache.get(cacheKey);
       if (cached != null) return cached;
     }
-    final bytes = await (binary as RemoteBinaryTransport).getBytes(
-      '/api/preview/frame?numerator=${position.numerator}'
-      '&denominator=${position.denominator}&max_width=$width'
-      '${lowData ? '&low_data=1' : ''}',
-    );
-    if (cache) unawaited(frameCache.put(cacheKey, bytes));
+    if (playing && _throttleFrameBytes != null && _throttleFrameAt != null) {
+      // The viewer ticks at 16 ms; leave room for that tick so a 30 fps
+      // target is not accidentally halved by timer jitter.
+      final interval = Duration(
+        microseconds: (1000000 / preset.maxFps * 0.92).round(),
+      );
+      if (now().difference(_throttleFrameAt!) < interval) {
+        return _throttleFrameBytes!;
+      }
+    }
+    final path =
+        '/api/preview/frame?numerator=${position.numerator}'
+        '&denominator=${position.denominator}&preset=${preset.wireName}';
+    final RemoteBinaryReply reply;
+    if (binary is RemoteBinaryMetaTransport) {
+      reply = await (binary as RemoteBinaryMetaTransport).getBytesWithMeta(
+        path,
+      );
+    } else {
+      reply = RemoteBinaryReply(
+        bytes: await bytesTransport.getBytes(path),
+        headers: const {},
+      );
+    }
+    final bytes = reply.bytes;
+    final width = int.tryParse(reply.headers['x-or-preview-width'] ?? '') ?? 0;
+    final height =
+        int.tryParse(reply.headers['x-or-preview-height'] ?? '') ?? 0;
+    final at = now();
+    _recordPreviewTransfer(bytes.length, width, height, preset, at);
+    if (playing) {
+      _throttleFrameBytes = bytes;
+      _throttleFrameAt = at;
+    }
+    if (cache) {
+      unawaited(
+        frameCache.put(
+          cacheKey,
+          bytes,
+          mimeType: reply.headers['content-type'] ?? 'image/jpeg',
+        ),
+      );
+    }
     return bytes;
   }
 

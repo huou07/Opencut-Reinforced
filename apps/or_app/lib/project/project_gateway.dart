@@ -6,6 +6,18 @@ import '../support/file_name.dart';
 
 abstract interface class ProjectSessionHandle {}
 
+/// Optional preview capability for surfaces that measure frame scopes.
+///
+/// Scopes cost a full-frame pass and worker threads per rendered frame, so the
+/// viewer turns them on only while the Scopes tool is open. The browser route
+/// does not carry scopes and its gateway does not implement this interface.
+abstract interface class ProjectPreviewScopesGateway {
+  Future<ProjectPreviewState> previewSetScopes(
+    ProjectSessionHandle session, {
+    required bool enabled,
+  });
+}
+
 /// One entry in the bundled asset catalogue, as the library draws it.
 ///
 /// The panel reads this rather than a hand-written list, so an asset added to the
@@ -907,6 +919,35 @@ class ProjectTrackLevel {
 
   /// Whether anything has been heard on this track at all.
   bool get isSilent => peakDb <= -120.0;
+}
+
+/// What the remote preview is sending to this browser.
+///
+/// Measured on this client from the bytes actually received and the host's
+/// response headers, so the readout describes the link rather than a guess.
+class ProjectPreviewStats {
+  const ProjectPreviewStats({
+    required this.preset,
+    required this.width,
+    required this.height,
+    required this.fps,
+    required this.kbps,
+    required this.totalBytes,
+    required this.frames,
+  });
+
+  final String preset;
+  final int width;
+  final int height;
+  final double fps;
+  final double kbps;
+  final int totalBytes;
+  final int frames;
+}
+
+/// Optional preview diagnostics a browser gateway can expose.
+abstract interface class ProjectPreviewStatsGateway {
+  ProjectPreviewStats? get previewStats;
 }
 
 /// One frame's histogram, waveform and vectorscope, as the panel draws them.

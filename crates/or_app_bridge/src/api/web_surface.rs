@@ -28,11 +28,11 @@ use flutter_rust_bridge::frb;
 use or_core::{ApplicationRequest, ApplicationResponse, CommandEnvelope};
 use or_core::{RationalRate, RationalTime};
 use or_web::{
-    AssistantTarget, FrameError, FrameRequest, MediaArtifact, MediaArtifactHandler,
+    AssistantTarget, FrameError, FrameReply, FrameRequest, MediaArtifact, MediaArtifactHandler,
     MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
-    PreviewTrackingHandler, PreviewTransitionHandler, TransportAction, WebProjectActions,
-    WebProjectHosting, WebProjectSurface, WebServer, WebServerConfig, WebServerError,
-    WebTranscriptionControl,
+    PreviewPreset, PreviewTrackingHandler, PreviewTransitionHandler, TransportAction,
+    WebProjectActions, WebProjectHosting, WebProjectSurface, WebServer, WebServerConfig,
+    WebServerError, WebTranscriptionControl,
 };
 
 use super::project::{
@@ -204,7 +204,7 @@ impl WebTranscriptionControl for SurfaceTranscription {
 /// event stream behind it would leave a grey square forever.
 struct SurfaceMediaArtifacts {
     session: or_ipc::SharedProjectHost,
-    service: Option<Arc<or_core::MediaArtifactService>>,
+    service: Option<Arc<super::media_artifact_config::MediaArtifactPool>>,
 }
 
 impl MediaArtifactHandler for SurfaceMediaArtifacts {
@@ -414,6 +414,193 @@ fn reachable_address(host: &str, port: u16) -> String {
 struct HostFrameRelay {
     runtime: Arc<crate::preview::PreviewRuntime>,
     session: or_ipc::SharedProjectHost,
+    frame_cache: std::sync::Mutex<FrameEncodeCache>,
+}
+
+/// How one remote preview frame is encoded. The same frame and encoding asked
+/// for twice — or by two clients with the same setting — is encoded once.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum FrameEncoding {
+    Preset(PreviewPreset),
+    Legacy { max_width: u32 },
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum FrameEncodeKey {
+    Paused {
+        revision: u64,
+        numerator: i64,
+        denominator: i64,
+        encoding: FrameEncoding,
+    },
+    Playing {
+        revision: u64,
+        generation: u64,
+        frame_sequence: u64,
+        encoding: FrameEncoding,
+    },
+}
+
+struct EncodedFrame {
+    key: FrameEncodeKey,
+    bytes: Arc<Vec<u8>>,
+    content_type: &'static str,
+    width: u32,
+    height: u32,
+    last_used: u64,
+}
+
+struct EncodedContent {
+    encoding: FrameEncoding,
+    width: u32,
+    height: u32,
+    hash: u64,
+    bytes: Arc<Vec<u8>>,
+    content_type: &'static str,
+    last_used: u64,
+}
+
+struct FrameEncodeCache {
+    entries: Vec<EncodedFrame>,
+    content_entries: Vec<EncodedContent>,
+    clock: u64,
+}
+
+impl Default for FrameEncodeCache {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            content_entries: Vec::new(),
+            clock: 0,
+        }
+    }
+}
+
+impl FrameEncodeCache {
+    const CAPACITY: usize = 8;
+    const CONTENT_CAPACITY: usize = 4;
+
+    fn tick(&mut self) -> u64 {
+        self.clock = self.clock.wrapping_add(1);
+        self.clock
+    }
+
+    fn get(&mut self, key: &FrameEncodeKey) -> Option<(Arc<Vec<u8>>, &'static str, u32, u32)> {
+        let clock = self.tick();
+        let entry = self.entries.iter_mut().find(|entry| entry.key == *key)?;
+        entry.last_used = clock;
+        Some((
+            Arc::clone(&entry.bytes),
+            entry.content_type,
+            entry.width,
+            entry.height,
+        ))
+    }
+
+    fn put(
+        &mut self,
+        key: FrameEncodeKey,
+        bytes: Arc<Vec<u8>>,
+        content_type: &'static str,
+        width: u32,
+        height: u32,
+    ) {
+        let clock = self.tick();
+        self.entries.retain(|entry| entry.key != key);
+        self.entries.push(EncodedFrame {
+            key,
+            bytes,
+            content_type,
+            width,
+            height,
+            last_used: clock,
+        });
+        while self.entries.len() > Self::CAPACITY {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|entry| entry.last_used)
+                .map(|entry| entry.key)
+            else {
+                break;
+            };
+            self.entries.retain(|entry| entry.key != oldest);
+        }
+    }
+
+    fn get_content(
+        &mut self,
+        encoding: FrameEncoding,
+        width: u32,
+        height: u32,
+        hash: u64,
+    ) -> Option<(Arc<Vec<u8>>, &'static str)> {
+        let clock = self.tick();
+        let entry = self.content_entries.iter_mut().find(|entry| {
+            entry.encoding == encoding
+                && entry.width == width
+                && entry.height == height
+                && entry.hash == hash
+        })?;
+        entry.last_used = clock;
+        Some((Arc::clone(&entry.bytes), entry.content_type))
+    }
+
+    fn put_content(
+        &mut self,
+        encoding: FrameEncoding,
+        width: u32,
+        height: u32,
+        hash: u64,
+        bytes: Arc<Vec<u8>>,
+        content_type: &'static str,
+    ) {
+        let clock = self.tick();
+        self.content_entries.retain(|entry| {
+            !(entry.encoding == encoding
+                && entry.width == width
+                && entry.height == height
+                && entry.hash == hash)
+        });
+        self.content_entries.push(EncodedContent {
+            encoding,
+            width,
+            height,
+            hash,
+            bytes,
+            content_type,
+            last_used: clock,
+        });
+        while self.content_entries.len() > Self::CONTENT_CAPACITY {
+            let Some(oldest) = self
+                .content_entries
+                .iter()
+                .min_by_key(|entry| entry.last_used)
+                .map(|entry| (entry.encoding, entry.width, entry.height, entry.hash))
+            else {
+                break;
+            };
+            self.content_entries
+                .retain(|entry| (entry.encoding, entry.width, entry.height, entry.hash) != oldest);
+        }
+    }
+}
+
+fn scaled_content_hash(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let word = u64::from_le_bytes(chunk.try_into().unwrap_or([0; 8]));
+        hash ^= word;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        hash ^= hash >> 29;
+    }
+    for &byte in chunks.remainder() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash = hash.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    hash ^ (hash >> 32)
 }
 
 /// The window's importer, reached from an HTTP route.
@@ -1837,6 +2024,10 @@ impl PreviewFrameHandler for HostFrameRelay {
     }
 
     fn frame_png(&self, request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+        self.frame(request).map(|reply| reply.bytes)
+    }
+
+    fn frame(&self, request: FrameRequest) -> Result<FrameReply, FrameError> {
         let numerator = request.numerator;
         let denominator = u32::try_from(request.denominator).map_err(|_| FrameError {
             code: "WEB_INVALID_TIME".to_owned(),
@@ -1849,39 +2040,146 @@ impl PreviewFrameHandler for HostFrameRelay {
         // A borrowed host is the same session, not a second one: the render sees the
         // project the desktop window is editing, at the revision it is editing.
         let borrowed = self.session.borrowed_host();
+        let current = self.runtime.status(&borrowed).map_err(|error| FrameError {
+            code: error.code,
+            message: error.message,
+        })?;
+        let revision = self.runtime.program_revision().unwrap_or(0);
+        let playing = current.playback.playing;
+        let encoding = request
+            .preset
+            .map(FrameEncoding::Preset)
+            .unwrap_or(FrameEncoding::Legacy {
+                max_width: request.max_width,
+            });
+        let key = if playing {
+            FrameEncodeKey::Playing {
+                revision,
+                generation: current.playback.generation,
+                frame_sequence: current.playback.frame_sequence,
+                encoding,
+            }
+        } else {
+            FrameEncodeKey::Paused {
+                revision,
+                numerator,
+                denominator: i64::from(denominator),
+                encoding,
+            }
+        };
+        if let Ok(mut cache) = self.frame_cache.lock()
+            && let Some((bytes, content_type, width, height)) = cache.get(&key)
+        {
+            return Ok(FrameReply {
+                bytes: (*bytes).clone(),
+                content_type,
+                width,
+                height,
+                frame_sequence: current.playback.frame_sequence,
+                cached: true,
+            });
+        }
         // Running playback is a live picture: seeking it to the time this request named
         // would stop the transport and freeze the page at the first still. The latest
         // published frame is what the window's texture shows too.
-        let playing = self
-            .runtime
-            .status(&borrowed)
-            .map(|snapshot| snapshot.playback.playing)
-            .unwrap_or(false);
-        if !playing {
+        let snapshot = if playing {
+            current
+        } else {
             self.runtime
                 .seek(&borrowed, time)
                 .map_err(|error| FrameError {
                     code: error.code,
                     message: error.message,
-                })?;
-        }
+                })?
+        };
         let lease = crate::viewer_texture::acquire_latest().ok_or_else(|| FrameError {
             code: "WEB_PREVIEW_NOT_READY".to_owned(),
             message: "the runtime has not published a frame at that position".to_owned(),
         })?;
         let descriptor = lease.descriptor();
-        let scaled = scale_rgba(
-            lease.pixels(),
-            descriptor.width(),
-            descriptor.height(),
-            request.max_width,
-        );
-        or_render::motion::encode_png(scaled.width, scaled.height, &scaled.pixels).map_err(
-            |error| FrameError {
-                code: error.code().to_owned(),
-                message: "the frame could not be encoded as a PNG".to_owned(),
-            },
-        )
+        let (source_width, source_height) = (descriptor.width(), descriptor.height());
+        let (scaled_bytes, content_type, width, height, quality) =
+            if let Some(preset) = request.preset {
+                let (width, height) = preset_dimensions(source_width, source_height, preset);
+                let rgb = scale_bgra_premultiplied_to_rgb(
+                    lease.pixels(),
+                    source_width,
+                    source_height,
+                    width,
+                    height,
+                );
+                (
+                    rgb,
+                    "image/jpeg",
+                    width,
+                    height,
+                    Some(preset.jpeg_quality()),
+                )
+            } else {
+                let scaled = scale_rgba(
+                    lease.pixels(),
+                    source_width,
+                    source_height,
+                    request.max_width,
+                );
+                (
+                    scaled.pixels,
+                    "image/png",
+                    scaled.width,
+                    scaled.height,
+                    None,
+                )
+            };
+        drop(lease);
+        let content_hash = scaled_content_hash(&scaled_bytes);
+        let cached_content = self
+            .frame_cache
+            .lock()
+            .ok()
+            .and_then(|mut cache| cache.get_content(encoding, width, height, content_hash));
+        let (bytes, cached) = if let Some((bytes, cached_type)) = cached_content {
+            if let Ok(mut cache) = self.frame_cache.lock() {
+                cache.put(key, Arc::clone(&bytes), cached_type, width, height);
+            }
+            (bytes, true)
+        } else {
+            let encoded = if let Some(quality) = quality {
+                or_render::encode_jpeg(width, height, &scaled_bytes, quality).map_err(|error| {
+                    FrameError {
+                        code: error.code().to_owned(),
+                        message: "the frame could not be encoded as a JPEG".to_owned(),
+                    }
+                })?
+            } else {
+                or_render::motion::encode_png(width, height, &scaled_bytes).map_err(|error| {
+                    FrameError {
+                        code: error.code().to_owned(),
+                        message: "the frame could not be encoded as a PNG".to_owned(),
+                    }
+                })?
+            };
+            let bytes = Arc::new(encoded);
+            if let Ok(mut cache) = self.frame_cache.lock() {
+                cache.put_content(
+                    encoding,
+                    width,
+                    height,
+                    content_hash,
+                    Arc::clone(&bytes),
+                    content_type,
+                );
+                cache.put(key, Arc::clone(&bytes), content_type, width, height);
+            }
+            (bytes, false)
+        };
+        Ok(FrameReply {
+            bytes: (*bytes).clone(),
+            content_type,
+            width,
+            height,
+            frame_sequence: snapshot.playback.frame_sequence,
+            cached,
+        })
     }
 }
 
@@ -1906,6 +2204,101 @@ fn preview_state_snapshot(
         frame_rate_numerator: playback.frame_rate.map(|rate| i64::from(rate.numerator())),
         frame_rate_denominator: playback.frame_rate.map(|rate| rate.denominator()),
     }
+}
+
+/// The short-side preset dimensions, preserving aspect and never upscaling.
+fn preset_dimensions(source_width: u32, source_height: u32, preset: PreviewPreset) -> (u32, u32) {
+    let short = source_width.min(source_height).max(1);
+    let target_short = preset.short_side().min(short);
+    if target_short >= short {
+        return (source_width.max(1), source_height.max(1));
+    }
+    let (short_side, long_side) = if source_width <= source_height {
+        (source_width, source_height)
+    } else {
+        (source_height, source_width)
+    };
+    let long = ((u64::from(long_side) * u64::from(target_short) * 2 + u64::from(short_side))
+        / (u64::from(short_side) * 2))
+        .max(1) as u32;
+    if source_width <= source_height {
+        (target_short, long)
+    } else {
+        (long, target_short)
+    }
+}
+
+/// Box-resamples premultiplied BGRA to tightly packed RGB for JPEG.
+///
+/// Preview frames are rendered over an opaque black background, so premultiplied
+/// channels are already the picture as seen; no alpha channel travels in JPEG.
+fn scale_bgra_premultiplied_to_rgb(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    target_width: u32,
+    target_height: u32,
+) -> Vec<u8> {
+    let target_width = target_width.clamp(1, width.max(1));
+    let target_height = target_height.clamp(1, height.max(1));
+    let row_bytes = target_width as usize * 3;
+    let mut out = vec![0u8; row_bytes * target_height as usize];
+    if target_width == width && target_height == height {
+        for (source, dest) in pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(out.chunks_exact_mut(3))
+        {
+            dest[0] = source[2];
+            dest[1] = source[1];
+            dest[2] = source[0];
+        }
+        return out;
+    }
+    let mut columns = Vec::with_capacity(target_width as usize);
+    for x in 0..target_width {
+        let start = x * width / target_width;
+        let end = (((x + 1) * width) / target_width).max(start + 1).min(width);
+        columns.push((start as usize, end as usize));
+    }
+    let mut accum = vec![0u32; target_width as usize * 3];
+    for y in 0..target_height {
+        accum.fill(0);
+        let y_start = y * height / target_height;
+        let y_end = (((y + 1) * height) / target_height)
+            .max(y_start + 1)
+            .min(height);
+        for row_index in y_start..y_end {
+            let row = &pixels[row_index as usize * width as usize * 4..];
+            let mut out_index = 0usize;
+            for &(x_start, x_end) in &columns {
+                let (mut red, mut green, mut blue) = (0u32, 0u32, 0u32);
+                for x in x_start..x_end {
+                    let index = x * 4;
+                    blue += u32::from(row[index]);
+                    green += u32::from(row[index + 1]);
+                    red += u32::from(row[index + 2]);
+                }
+                accum[out_index] += red;
+                accum[out_index + 1] += green;
+                accum[out_index + 2] += blue;
+                out_index += 3;
+            }
+        }
+        let dest = &mut out[y as usize * row_bytes..(y as usize + 1) * row_bytes];
+        let mut accum_index = 0usize;
+        let mut dest_index = 0usize;
+        for &(x_start, x_end) in &columns {
+            let count = ((x_end - x_start) as u32 * (y_end - y_start)).max(1);
+            dest[dest_index] = (accum[accum_index] / count) as u8;
+            dest[dest_index + 1] = (accum[accum_index + 1] / count) as u8;
+            dest[dest_index + 2] = (accum[accum_index + 2] / count) as u8;
+            accum_index += 3;
+            dest_index += 3;
+        }
+    }
+    out
 }
 
 struct ScaledFrame {
@@ -2113,6 +2506,7 @@ impl ProjectHostHandle {
         let relay = Arc::new(HostFrameRelay {
             runtime: Arc::clone(&self.preview_runtime),
             session: self.host.shared_handle(),
+            frame_cache: std::sync::Mutex::new(FrameEncodeCache::default()),
         });
         let imports = Arc::new(SurfaceMediaImport {
             session: self.host.shared_handle(),
@@ -3020,7 +3414,12 @@ fn web_error(code: &str, message: &str) -> ProjectBridgeError {
 
 #[cfg(test)]
 mod tests {
-    use super::{reachable_address, unpremultiply};
+    use super::{
+        FrameEncodeCache, FrameEncodeKey, FrameEncoding, preset_dimensions, reachable_address,
+        scale_bgra_premultiplied_to_rgb, scaled_content_hash, unpremultiply,
+    };
+    use or_web::PreviewPreset;
+    use std::sync::Arc;
 
     #[test]
     fn a_specific_host_is_reported_verbatim() {
@@ -3032,6 +3431,105 @@ mod tests {
         let address = reachable_address("0.0.0.0", 8737);
         assert!(address.ends_with(":8737"), "{address}");
         assert!(!address.starts_with("0.0.0.0"), "{address}");
+    }
+
+    #[test]
+    fn presets_preserve_aspect_and_never_upscale() {
+        assert_eq!(
+            preset_dimensions(1920, 1080, PreviewPreset::P144),
+            (256, 144)
+        );
+        assert_eq!(
+            preset_dimensions(1920, 1080, PreviewPreset::P360),
+            (640, 360)
+        );
+        assert_eq!(
+            preset_dimensions(1920, 1080, PreviewPreset::P720),
+            (1280, 720)
+        );
+        assert_eq!(
+            preset_dimensions(1920, 1080, PreviewPreset::P1080),
+            (1920, 1080)
+        );
+        assert_eq!(
+            preset_dimensions(1080, 1920, PreviewPreset::P720),
+            (720, 1280)
+        );
+        assert_eq!(
+            preset_dimensions(640, 360, PreviewPreset::P1080),
+            (640, 360)
+        );
+    }
+
+    #[test]
+    fn rgb_scaling_boxes_premultiplied_bgra_to_rgb() {
+        // Two pixels: (R=100,G=50,B=25) and (R=20,G=10,B=0), alpha 255.
+        let bgra = [
+            25, 50, 100, 255, 0, 10, 20, 255, 25, 50, 100, 255, 0, 10, 20, 255,
+        ];
+        let rgb = scale_bgra_premultiplied_to_rgb(&bgra, 2, 2, 1, 1);
+        assert_eq!(rgb, vec![60, 30, 12]);
+        let passthrough = scale_bgra_premultiplied_to_rgb(&bgra, 2, 2, 2, 2);
+        assert_eq!(
+            passthrough,
+            vec![100, 50, 25, 20, 10, 0, 100, 50, 25, 20, 10, 0]
+        );
+    }
+
+    #[test]
+    fn the_encode_cache_reuses_a_frame_and_evicts_old_ones() {
+        let mut cache = FrameEncodeCache::default();
+        let key = FrameEncodeKey::Playing {
+            revision: 1,
+            generation: 2,
+            frame_sequence: 3,
+            encoding: FrameEncoding::Preset(PreviewPreset::P720),
+        };
+        cache.put(key, Arc::new(vec![9, 9]), "image/jpeg", 1280, 720);
+        let (bytes, content_type, width, height) = cache.get(&key).expect("cached");
+        assert_eq!(&*bytes, &vec![9, 9]);
+        assert_eq!(content_type, "image/jpeg");
+        assert_eq!((width, height), (1280, 720));
+        for sequence in 4..20u64 {
+            cache.put(
+                FrameEncodeKey::Playing {
+                    revision: 1,
+                    generation: 2,
+                    frame_sequence: sequence,
+                    encoding: FrameEncoding::Preset(PreviewPreset::P720),
+                },
+                Arc::new(vec![1]),
+                "image/jpeg",
+                1280,
+                720,
+            );
+        }
+        assert!(cache.entries.len() <= FrameEncodeCache::CAPACITY);
+        assert!(cache.get(&key).is_none(), "the oldest frame was evicted");
+    }
+
+    #[test]
+    fn content_cache_reuses_equal_pixels_and_misses_a_change() {
+        let mut cache = FrameEncodeCache::default();
+        let encoding = FrameEncoding::Preset(PreviewPreset::P720);
+        let bytes = Arc::new(vec![1, 2, 3]);
+        let hash = scaled_content_hash(&[1, 2, 3, 4]);
+        cache.put_content(encoding, 1280, 720, hash, Arc::clone(&bytes), "image/jpeg");
+        let (got, content_type) = cache
+            .get_content(encoding, 1280, 720, hash)
+            .expect("same content hits");
+        assert_eq!(&*got, &vec![1, 2, 3]);
+        assert_eq!(content_type, "image/jpeg");
+        assert!(cache.get_content(encoding, 1280, 720, hash ^ 1).is_none());
+        assert!(
+            cache
+                .get_content(FrameEncoding::Preset(PreviewPreset::P360), 1280, 720, hash,)
+                .is_none()
+        );
+        assert_ne!(
+            scaled_content_hash(&[1, 2, 3, 4]),
+            scaled_content_hash(&[1, 2, 3, 5])
+        );
     }
 
     #[test]

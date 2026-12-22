@@ -18,6 +18,7 @@ class WebSurfaceTransport
     implements
         RemoteProjectTransport,
         RemoteBinaryTransport,
+        RemoteBinaryMetaTransport,
         RemoteUploadTransport,
         RemoteChunkUploadTransport {
   WebSurfaceTransport({this.origin = ''});
@@ -31,7 +32,11 @@ class WebSurfaceTransport
   /// every byte that is not valid UTF-8 and hand the decoder a picture that is not the
   /// one the host drew.
   @override
-  Future<Uint8List> getBytes(String path) async {
+  Future<Uint8List> getBytes(String path) async =>
+      (await getBytesWithMeta(path)).bytes;
+
+  @override
+  Future<RemoteBinaryReply> getBytesWithMeta(String path) async {
     final response = await web.window
         .fetch('$origin$path'.toJS, web.RequestInit(method: 'GET'))
         .toDart;
@@ -49,7 +54,20 @@ class WebSurfaceTransport
         'the host answered with no picture',
       );
     }
-    return bytes;
+    final headers = <String, String>{};
+    for (final name in const [
+      'content-type',
+      'x-or-preview-preset',
+      'x-or-preview-width',
+      'x-or-preview-height',
+      'x-or-preview-sequence',
+      'x-or-preview-max-fps',
+      'x-or-preview-cached',
+    ]) {
+      final value = response.headers.get(name);
+      if (value != null) headers[name] = value;
+    }
+    return RemoteBinaryReply(bytes: bytes, headers: headers);
   }
 
   @override

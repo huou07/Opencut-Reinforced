@@ -1049,9 +1049,46 @@ mod desktop {
             }
         }
 
+        /// Turns scope measurement on or off for the Scopes tool.
+        ///
+        /// Enabling while paused re-renders the frame that is already on screen
+        /// once, so opening the panel shows a reading without making the person
+        /// scrub or play first. Turning it off drops the retained reading and the
+        /// next snapshot carries none.
+        pub fn set_scopes(
+            &self,
+            host: &LiveProjectHost,
+            enabled: bool,
+        ) -> Result<PreviewSnapshot, PreviewError> {
+            let _ = self.ensure_program(host)?;
+            let (changed, playing, position) = {
+                let mut state = lock(&self.state);
+                let changed = state.scopes_enabled != enabled;
+                state.scopes_enabled = enabled;
+                if !enabled {
+                    state.scopes = None;
+                }
+                let playback = state.transport.snapshot();
+                (
+                    changed,
+                    playback.playing,
+                    playback.presented_time.unwrap_or(playback.position),
+                )
+            };
+            if enabled && changed && !playing {
+                self.seek_with_mode(host, position, RenderMode::Immediate)?;
+            }
+            Ok(self.snapshot())
+        }
+
         pub fn status(&self, host: &LiveProjectHost) -> Result<PreviewSnapshot, PreviewError> {
             self.ensure_program(host)?;
             Ok(self.snapshot())
+        }
+
+        /// The project revision the loaded program belongs to, when one is loaded.
+        pub fn program_revision(&self) -> Option<u64> {
+            lock(&self.state).key.map(|key| key.revision.value())
         }
 
         /// Forgets every track's held level.
@@ -1871,8 +1908,10 @@ mod desktop {
                 return;
             }
             let trace_render = or_render::trace::start();
-            let rendered =
-                self.render_at(&program, request.time, external_generation, &cancellation);
+            let rendered = {
+                let _decode_threads = PreviewDecodeThreadsGuard::apply();
+                self.render_at(&program, request.time, external_generation, &cancellation)
+            };
             or_render::trace::record_at("preview_render", trace_render);
             match rendered {
                 Ok(presentation) => {
@@ -1895,15 +1934,21 @@ mod desktop {
                     // not a reason to refuse it: a frame whose pixels could not be
                     // measured still presents, with the panel's previous reading
                     // cleared.
-                    let trace_scopes = or_render::trace::start();
-                    let measured = or_render::scopes::measure(
-                        presentation.width,
-                        presentation.height,
-                        &presentation.pixels,
-                    )
-                    .ok()
-                    .map(|scopes| crate::api::views::PreviewScopesView::from_scopes(&scopes));
-                    or_render::trace::record_at("preview_scopes", trace_scopes);
+                    let scopes_enabled = lock(&self.state).scopes_enabled;
+                    let measured = if scopes_enabled {
+                        let trace_scopes = or_render::trace::start();
+                        let measured = or_render::scopes::measure(
+                            presentation.width,
+                            presentation.height,
+                            &presentation.pixels,
+                        )
+                        .ok()
+                        .map(|scopes| crate::api::views::PreviewScopesView::from_scopes(&scopes));
+                        or_render::trace::record_at("preview_scopes", trace_scopes);
+                        measured
+                    } else {
+                        None
+                    };
                     let published = viewer_texture::publish_rgba_frame(
                         external_generation,
                         presentation.width,
@@ -1923,7 +1968,7 @@ mod desktop {
                                 state.height = presentation.height;
                                 state.error_code = presentation.error_code;
                                 state.error_message = presentation.error_message;
-                                state.scopes = measured.clone();
+                                state.scopes = measured;
                             }
                         }
                         Err(or_runtime::ViewerTextureError::StaleGeneration) => {}
@@ -1976,6 +2021,52 @@ mod desktop {
         program: ProgramKey,
         source: String,
         output: DecodeOutput,
+        decode_threads: Option<usize>,
+    }
+
+    thread_local! {
+        /// Preview decode-thread limit for video decoders opened on this thread.
+        ///
+        /// Export jobs run on their own worker threads and leave this `None`, so
+        /// their automatic thread count is unchanged. Preview rendering enters a
+        /// guard with a smaller budget: a frame-threaded decoder keeps one picture
+        /// per thread, and on the reference project's benchmark the automatic
+        /// sixteen threads peaked at 1.17 GB against 751 MB at eight, with the
+        /// same 30 fps mid-playback and scrub p50 48.5 ms against 33.4 ms. Four
+        /// threads saved more memory but slowed scrubbing to 53.6 ms, so eight is
+        /// the balance the shortlist keeps.
+        static VIDEO_DECODE_THREADS: std::cell::Cell<Option<usize>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    fn preview_decode_thread_count() -> usize {
+        std::env::var("OR_DECODE_THREADS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or_else(|| {
+                let ceiling = if cfg!(target_os = "android") { 4 } else { 8 };
+                std::thread::available_parallelism()
+                    .map(|count| count.get().min(ceiling))
+                    .unwrap_or(2)
+                    .max(1)
+            })
+    }
+
+    struct PreviewDecodeThreadsGuard(Option<usize>);
+
+    impl PreviewDecodeThreadsGuard {
+        fn apply() -> Self {
+            let previous = VIDEO_DECODE_THREADS
+                .with(|limit| limit.replace(Some(preview_decode_thread_count())));
+            Self(previous)
+        }
+    }
+
+    impl Drop for PreviewDecodeThreadsGuard {
+        fn drop(&mut self) {
+            VIDEO_DECODE_THREADS.with(|limit| limit.set(self.0));
+        }
     }
 
     struct VideoSessionEntry {
@@ -2031,10 +2122,12 @@ mod desktop {
             output: DecodeOutput,
             cancellation: &CancellationToken,
         ) -> Result<Option<or_media::VideoFrame>, or_media::DecodeError> {
+            let decode_threads = VIDEO_DECODE_THREADS.with(std::cell::Cell::get);
             let key = VideoSessionKey {
                 program,
                 source: source.uri().to_owned(),
                 output,
+                decode_threads,
             };
             let entry = {
                 let mut sessions = lock(&self.video_sessions);
@@ -2053,6 +2146,7 @@ mod desktop {
                     or_render::trace::count("decoder_opened", 1);
                     let trace_open = or_render::trace::start();
                     let session = media_decoder(source, self.budgets.clone())?
+                        .with_video_threading(decode_threads)
                         .open_video_session_with_output(output, cancellation)?;
                     or_render::trace::record_at("decoder_open", trace_open);
                     VideoSessionEntry { key, session }
@@ -3323,6 +3417,14 @@ mod desktop {
         /// publish time is also what makes the panel agree with the picture —
         /// a scope computed later would describe whatever frame existed then.
         scopes: Option<crate::api::views::PreviewScopesView>,
+        /// Whether a surface is currently reading scopes.
+        ///
+        /// Measuring scopes walks every pixel and splits the frame over worker
+        /// threads (3.4 ms and up to sixteen thread spawns per rendered frame on
+        /// the reference host). The Scopes tool is closed most of the time, so
+        /// the runtime measures only while the panel asks for it and carries
+        /// `None` otherwise.
+        scopes_enabled: bool,
         /// One meter per audio track, kept across blocks so the hold means
         /// something: the block that clipped is gone before the eye arrives.
         ///
@@ -3377,6 +3479,7 @@ mod desktop {
                 error_message: None,
                 audio_error: None,
                 scopes: None,
+                scopes_enabled: false,
                 track_meters: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
                 track_order: Vec::new(),
                 carries_sound: false,
@@ -3406,7 +3509,11 @@ mod desktop {
                     .error_message
                     .clone()
                     .or_else(|| self.audio_error.as_ref().map(AudioFailure::message)),
-                scopes: self.scopes.clone(),
+                scopes: if self.scopes_enabled {
+                    self.scopes.clone()
+                } else {
+                    None
+                },
                 carries_sound: self.carries_sound,
                 track_levels: {
                     let meters = lock(&self.track_meters);
