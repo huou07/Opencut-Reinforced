@@ -3646,6 +3646,31 @@ mod desktop {
         shutter: or_core::ShutterInterval,
     }
 
+    /// Applies a clip playback rate, quantizing to microseconds when a restored
+    /// or scrubbed playhead is too precise for the u32 rational denominator once
+    /// multiplied by the rate. A microsecond is far below any video frame; the
+    /// exact result is still used whenever it is representable.
+    fn apply_rate_for_preview(
+        rate: RationalRate,
+        time: RationalTime,
+    ) -> Result<RationalTime, or_core::TimeError> {
+        match rate.apply(time) {
+            Err(or_core::TimeError::ArithmeticOverflow) => {
+                let numerator = i128::from(time.numerator()) * 1_000_000;
+                let denominator = i128::from(time.denominator());
+                let rounded = if numerator >= 0 {
+                    (numerator + denominator / 2) / denominator
+                } else {
+                    (numerator - denominator / 2) / denominator
+                };
+                let micros =
+                    i64::try_from(rounded).map_err(|_| or_core::TimeError::ArithmeticOverflow)?;
+                rate.apply(RationalTime::new(micros, 1_000_000)?)
+            }
+            result => result,
+        }
+    }
+
     /// Source time for a timeline offset inside one clip.
     ///
     /// A forward clip walks its source from `source_start`; a reversed clip walks the
@@ -3688,8 +3713,8 @@ mod desktop {
             // A frozen clip shows the frame at its source start for the whole duration.
             return Ok(source_start);
         }
-        let scaled = playback_rate.apply(offset).map_err(invalid)?;
-        let span = playback_rate.apply(duration).map_err(invalid)?;
+        let scaled = apply_rate_for_preview(playback_rate, offset).map_err(invalid)?;
+        let span = apply_rate_for_preview(playback_rate, duration).map_err(invalid)?;
         let walked = if reversed {
             span.checked_sub(scaled).map_err(invalid)?
         } else {
@@ -20153,6 +20178,28 @@ mod source_time_tests {
         )
         .expect("forward mapping");
         assert_eq!(mapped, seconds(3));
+    }
+
+    #[test]
+    fn a_high_precision_playhead_maps_through_a_non_unit_rate() {
+        let playhead = RationalTime::new(1_061_073_027, 125_000_000).expect("playhead");
+        let clip_start = RationalTime::new(91, 30).expect("clip start");
+        let offset = playhead.checked_sub(clip_start).expect("offset");
+        let mapped = mapped_source_time(
+            RationalTime::new(18, 5).expect("source start"),
+            RationalTime::new(6, 1).expect("duration"),
+            RationalRate::new(53, 30).expect("rate"),
+            offset,
+            false,
+            false,
+        )
+        .expect("a fine-grained restored playhead maps instead of overflowing");
+        let seconds = mapped.numerator() as f64 / f64::from(mapped.denominator());
+        let expected = 3.6 + (1_061_073_027.0 / 125_000_000.0 - 91.0 / 30.0) * 53.0 / 30.0;
+        assert!(
+            (seconds - expected).abs() < 0.000_002,
+            "mapped {seconds}s differs from {expected}s"
+        );
     }
 
     #[test]
