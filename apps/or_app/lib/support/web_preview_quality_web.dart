@@ -104,6 +104,6 @@ Duration remotePreviewEditorUiInterval() {
     _webGlAvailable = available;
   }
   return available
-      ? const Duration(milliseconds: 16)
+      ? const Duration(milliseconds: 100)
       : const Duration(milliseconds: 250);
 }
