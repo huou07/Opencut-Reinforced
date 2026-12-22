@@ -686,7 +686,7 @@ fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
     }
 }
 
-const MEDIA_ACTIONS: [&str; 8] = [
+const MEDIA_ACTIONS: [&str; 10] = [
     "probe",
     "list",
     "add",
@@ -695,6 +695,8 @@ const MEDIA_ACTIONS: [&str; 8] = [
     "get",
     "remove",
     "clean-audio",
+    "thumbnail",
+    "waveform",
 ];
 
 fn run_media(args: &[OsString], json: bool) -> Result<String, CliError> {
@@ -713,6 +715,8 @@ fn run_media(args: &[OsString], json: bool) -> Result<String, CliError> {
         "get" => run_media_get(&args[1..], json),
         "remove" => run_media_remove(&args[1..], json),
         "clean-audio" => run_media_clean_audio(&args[1..], json),
+        "thumbnail" => run_media_artifact(&args[1..], "thumbnail", json),
+        "waveform" => run_media_artifact(&args[1..], "waveform", json),
         _ => Err(CliError::usage(
             json,
             format!(
@@ -3523,6 +3527,129 @@ fn run_media_probe(args: &[OsString], json: bool) -> Result<String, CliError> {
     }
 }
 
+/// Writes a media item's host-generated thumbnail or waveform PNG to `--out`.
+///
+/// The picture comes from the same `MediaArtifactService` the app uses (FFmpeg
+/// via the linked runtime), so an agent can inspect a clip without importing it
+/// into a project and without vision.
+fn run_media_artifact(args: &[OsString], kind: &str, json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--source", "--out", "--cache"], &[], json)?;
+    let source = required_path(&options, "--source", json)?;
+    let out = required_path(&options, "--out", json)?;
+    let item = or_core::prepare_media_import(&source)
+        .map_err(|error| CliError::media_import(error, json))?;
+    let cache_root = options
+        .optional_path("--cache")
+        .unwrap_or_else(|| std::env::temp_dir().join("or-media-artifacts"));
+    let job_config = or_core::JobManagerConfig::new(2, 32, 128).map_err(|_| {
+        CliError::operation_message(json, "the artifact job pool could not be configured")
+    })?;
+    let cache_config =
+        or_core::CacheStoreConfig::new(8 * 1024 * 1024, 256 * 1024 * 1024).map_err(|_| {
+            CliError::operation_message(json, "the artifact cache could not be configured")
+        })?;
+    let service = or_core::MediaArtifactService::new(
+        or_core::MediaArtifactServiceConfig::system_ffmpeg(cache_root, job_config, cache_config),
+    )
+    .map_err(|_| CliError::operation_message(json, "the artifact cache root is unavailable"))?;
+    let events = service.subscribe_events();
+    let (artifact_kind, request) = if kind == "thumbnail" {
+        (
+            or_core::CacheArtifactKind::Thumbnail,
+            service.request_thumbnail(&item),
+        )
+    } else {
+        (
+            or_core::CacheArtifactKind::Waveform,
+            service.request_waveform(&item),
+        )
+    };
+    let request = request.map_err(|_| {
+        CliError::operation_message(json, "the media artifact could not be requested")
+    })?;
+    let mut cache_key = request
+        .cache_key
+        .filter(|_| request.state == or_core::MediaArtifactRequestState::Ready);
+    if request.state == or_core::MediaArtifactRequestState::NotApplicable {
+        return Err(CliError::new(
+            4,
+            json,
+            "media",
+            "ARTIFACT_NOT_APPLICABLE",
+            format!(
+                "the source has no {} stream for a {kind}",
+                if kind == "thumbnail" {
+                    "video"
+                } else {
+                    "audio"
+                }
+            ),
+        ));
+    }
+    if cache_key.is_none() {
+        // Wait for the generation job's terminal event (bounded).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while std::time::Instant::now() < deadline && cache_key.is_none() {
+            match events.recv_timeout(std::time::Duration::from_millis(500)) {
+                Ok(event)
+                    if event.kind == artifact_kind
+                        && request.job_id.is_none_or(|job| job == event.job_id) =>
+                {
+                    match event.state {
+                        or_core::MediaArtifactEventState::Succeeded => {
+                            cache_key = Some(event.cache_key);
+                        }
+                        or_core::MediaArtifactEventState::Failed
+                        | or_core::MediaArtifactEventState::Cancelled => {
+                            return Err(CliError::new(
+                                4,
+                                json,
+                                "media",
+                                "ARTIFACT_FAILED",
+                                format!("the {kind} could not be generated"),
+                            ));
+                        }
+                    }
+                }
+                Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    }
+    let Some(cache_key) = cache_key else {
+        return Err(CliError::new(
+            4,
+            json,
+            "media",
+            "ARTIFACT_TIMEOUT",
+            format!("the {kind} did not finish generating"),
+        ));
+    };
+    let bytes = service
+        .read_artifact(artifact_kind, cache_key)
+        .map_err(|_| CliError::operation_message(json, "the generated artifact is unreadable"))?
+        .ok_or_else(|| CliError::operation_message(json, "the generated artifact is missing"))?;
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| CliError::io_at(error, parent, json))?;
+    }
+    std::fs::write(&out, &bytes).map_err(|error| CliError::io_at(error, &out, json))?;
+    service.shutdown();
+    if json {
+        Ok(json_string(json!({
+            "kind": kind,
+            "out": out.display().to_string(),
+            "bytes": bytes.len(),
+            "media_id": item.id(),
+        })))
+    } else {
+        Ok(format!(
+            "Wrote {kind} ({} bytes) to {}",
+            bytes.len(),
+            out.display()
+        ))
+    }
+}
+
 fn run_media_list(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(
         args,
@@ -4265,6 +4392,7 @@ const MOTION_ASSET_ACTIONS: &[&str] = &[
 
 const TIMELINE_ACTIONS: &[&str] = &[
     "tracks",
+    "overview",
     "link",
     "clips",
     "clip",
@@ -7488,7 +7616,12 @@ fn attached_summary(path: &Path, json: bool) -> Result<String, CliError> {
             .map_err(|error| CliError::ipc(error, json))?,
         json,
     )?;
-    Ok(render_summary(&result, json))
+    Ok(render_summary_with_state(
+        &result,
+        Some(description.dirty),
+        Some(description.saved_revision),
+        json,
+    ))
 }
 
 fn attached_rename(path: &Path, name: String, json: bool) -> Result<String, CliError> {
@@ -7661,17 +7794,44 @@ fn render_validate(result: &or_core::QueryResult, json: bool) -> Result<String, 
 }
 
 fn render_summary(summary: &or_core::QueryResult, json: bool) -> String {
+    render_summary_with_state(summary, None, None, json)
+}
+
+/// `project.summary` plus the live session's `dirty` flag when it is attached:
+/// this is the one call that answers "what is this project, is it saved and
+/// what changed on disk" without a second round trip.
+fn render_summary_with_state(
+    summary: &or_core::QueryResult,
+    dirty: Option<bool>,
+    saved_revision: Option<u64>,
+    json: bool,
+) -> String {
     if json {
-        json_string(serde_json::to_value(summary).expect("query result is serializable"))
-    } else {
-        format!(
-            "{}\nProject ID: {}\nProject instance ID: {}\nRevision: {}",
-            summary.summary.name,
-            summary.summary.project_id,
-            summary.summary.project_instance_id,
-            summary.summary.project_revision
-        )
+        let mut value = serde_json::to_value(summary).expect("query result is serializable");
+        if let Some(object) = value.as_object_mut() {
+            if let Some(dirty) = dirty {
+                object.insert("dirty".to_owned(), json!(dirty));
+            }
+            if let Some(saved_revision) = saved_revision {
+                object.insert("saved_revision".to_owned(), json!(saved_revision));
+            }
+        }
+        return json_string(value);
     }
+    let mut lines = vec![format!(
+        "{}\nProject ID: {}\nProject instance ID: {}\nRevision: {}",
+        summary.summary.name,
+        summary.summary.project_id,
+        summary.summary.project_instance_id,
+        summary.summary.project_revision
+    )];
+    if let Some(dirty) = dirty {
+        lines.push(format!("Dirty: {dirty}"));
+    }
+    if let Some(saved_revision) = saved_revision {
+        lines.push(format!("Saved revision: {saved_revision}"));
+    }
+    lines.join("\n")
 }
 
 fn human_description(description: &DescribeResponse) -> String {

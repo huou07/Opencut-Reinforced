@@ -276,7 +276,7 @@ pub(super) const COMMANDS: [CommandDescriptor; 41] = [
     },
 ];
 
-pub(super) const QUERIES: [QueryDescriptor; 14] = [
+pub(super) const QUERIES: [QueryDescriptor; 15] = [
     QueryDescriptor {
         id: PROJECT_SUMMARY_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -331,6 +331,10 @@ pub(super) const QUERIES: [QueryDescriptor; 14] = [
     },
     QueryDescriptor {
         id: PROJECT_VALIDATE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: TIMELINE_OVERVIEW_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
     },
 ];
@@ -2747,7 +2751,7 @@ pub struct QueryResult {
     #[serde(flatten)]
     pub summary: ProjectSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub media_page: Option<MediaListPage>,
+    pub media_page: Option<Box<MediaListPage>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_item: Option<Box<MediaItem>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2787,6 +2791,8 @@ pub struct QueryResult {
     pub timeline_clip: Option<Box<TimelineClipView>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_validate: Option<Box<ProjectValidateResult>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_overview: Option<Box<TimelineOverview>>,
 }
 
 /// One shader a project holds, with its source.
@@ -2968,6 +2974,32 @@ pub struct TimelineProblem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<TimeRange>,
     pub message: String,
+}
+
+/// The answer to `timeline.overview`: every track with its clips, the sequence
+/// settings and the markers, in one read (no per-track paging).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineOverview {
+    pub frame_rate: Option<RationalRate>,
+    pub canvas_width: Option<u32>,
+    pub canvas_height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shutter: Option<crate::ShutterInterval>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<RationalTime>,
+    pub tracks: Vec<TimelineTrackOverview>,
+    pub markers: Vec<TimelineMarkerState>,
+}
+
+/// One track and all of its clips in `timeline.overview`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineTrackOverview {
+    pub track_id: TrackId,
+    pub kind: TrackKind,
+    pub state: TrackState,
+    pub clips: Vec<TimelineClipState>,
 }
 
 /// The answer to `timeline.problems`: grouped by severity, never mixed.

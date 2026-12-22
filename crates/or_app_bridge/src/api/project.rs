@@ -5755,6 +5755,7 @@ pub(super) mod tests {
             timeline_problems: None,
             timeline_clip: None,
             project_validate: None,
+            timeline_overview: None,
         };
         let clip_id = ClipId::generate();
         let text_clip_id = ClipId::generate();
@@ -5901,6 +5902,7 @@ pub(super) mod tests {
             timeline_problems: None,
             timeline_clip: None,
             project_validate: None,
+            timeline_overview: None,
         };
         let marker_id = MarkerId::generate();
         let marker_page = TimelineMarkerPage {
@@ -5966,6 +5968,7 @@ pub(super) mod tests {
             timeline_problems: None,
             timeline_clip: None,
             project_validate: None,
+            timeline_overview: None,
         };
         let snap = TimelineSnapResult {
             raw_target_time: RationalTime::new(5, 2).unwrap(),

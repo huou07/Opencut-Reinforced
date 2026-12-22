@@ -1767,6 +1767,15 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
                 Some(("clip_id", clip_id.to_string())),
             ))
         }
+        "overview" => {
+            // The whole timeline in one read: sequence settings, every track
+            // with all of its clips, and the markers. Replaces reading each
+            // track's clip page separately.
+            let options = Options::parse(action_args, &["--project", "--attach"], &[], json)?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let result = timeline_query(&path, attached, "timeline.overview", json!({}), json)?;
+            render_timeline_overview(&result, json)
+        }
         "clip" => {
             // One clip's full state (start, duration, transform, keyframes,
             // transitions, effects) without reading a whole track page.
@@ -3746,6 +3755,53 @@ fn render_timeline_tracks(result: &QueryResult, json: bool) -> Result<String, Cl
                 track.state.solo(),
             )
         }));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Renders the whole-timeline `timeline.overview` answer.
+fn render_timeline_overview(result: &QueryResult, json: bool) -> Result<String, CliError> {
+    let overview = result.timeline_overview.as_ref().ok_or_else(|| {
+        CliError::operation_message(json, "timeline.overview returned no overview")
+    })?;
+    if json {
+        return Ok(json_string(
+            serde_json::to_value(result).expect("timeline overview result is serializable"),
+        ));
+    }
+    let mut lines = vec![format!(
+        "Timeline overview at revision {}: {} track(s), {} marker(s)",
+        result.summary.project_revision,
+        overview.tracks.len(),
+        overview.markers.len()
+    )];
+    if let Some((w, h)) = overview.canvas_width.zip(overview.canvas_height) {
+        lines.push(format!("Canvas: {w}x{h}"));
+    }
+    if let Some(rate) = overview.frame_rate {
+        lines.push(format!(
+            "Frame rate: {}/{}",
+            rate.numerator(),
+            rate.denominator()
+        ));
+    }
+    if let Some(duration) = overview.duration {
+        lines.push(format!(
+            "Duration: {}/{} s",
+            duration.numerator(),
+            duration.denominator()
+        ));
+    }
+    for track in &overview.tracks {
+        lines.push(format!(
+            "Track {} ({:?}) — {} clip(s)",
+            track.track_id,
+            track.kind,
+            track.clips.len()
+        ));
+        for clip in &track.clips {
+            lines.push(format!("  {}", clip_line(clip)));
+        }
     }
     Ok(lines.join("\n"))
 }

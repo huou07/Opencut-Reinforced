@@ -62,6 +62,7 @@ const PROJECT_SHADERS_ID: &str = "project.shaders";
 const TIMELINE_PROBLEMS_ID: &str = "timeline.problems";
 const TIMELINE_CLIP_ID: &str = "timeline.clip";
 const PROJECT_VALIDATE_ID: &str = "project.validate";
+const TIMELINE_OVERVIEW_ID: &str = "timeline.overview";
 const OPERATION_SCHEMA_VERSION: u64 = 1;
 pub const MAX_MEDIA_PAGE_SIZE: usize = 100;
 pub const MAX_TIMELINE_CLIP_PAGE_SIZE: usize = 100;
@@ -770,6 +771,7 @@ impl ProjectSession {
             timeline_problems: None,
             timeline_clip: None,
             project_validate: None,
+            timeline_overview: None,
         };
 
         if result.query_id == PROJECT_SUMMARY_ID {
@@ -777,7 +779,7 @@ impl ProjectSession {
                 return Err(OperationError::new(OperationErrorCode::InvalidArguments));
             }
         } else if result.query_id == MEDIA_LIST_ID {
-            result.media_page = Some(self.media_list(envelope.arguments)?);
+            result.media_page = Some(Box::new(self.media_list(envelope.arguments)?));
         } else if result.query_id == MEDIA_GET_ID {
             result.media_item = Some(Box::new(self.media_get(envelope.arguments)?));
         } else if result.query_id == TIMELINE_TRACKS_ID {
@@ -901,6 +903,44 @@ impl ProjectSession {
                 return Err(OperationError::new(OperationErrorCode::InvalidArguments));
             }
             result.project_validate = Some(Box::new(problems::project_validate(&self.project)));
+        } else if result.query_id == TIMELINE_OVERVIEW_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            let timeline = self.project.timeline();
+            let canvas = timeline.sequence_canvas();
+            let duration = timeline
+                .tracks()
+                .iter()
+                .flat_map(|track| track.clips().iter())
+                .filter_map(|clip| {
+                    clip.timeline_start()
+                        .checked_add(clip.timeline_duration())
+                        .ok()
+                })
+                .max();
+            result.timeline_overview = Some(Box::new(TimelineOverview {
+                frame_rate: timeline.sequence_frame_rate(),
+                canvas_width: canvas.map(|canvas| canvas.width()),
+                canvas_height: canvas.map(|canvas| canvas.height()),
+                shutter: Some(timeline.shutter()),
+                duration,
+                tracks: timeline
+                    .tracks()
+                    .iter()
+                    .map(|track| TimelineTrackOverview {
+                        track_id: track.id(),
+                        kind: track.kind(),
+                        state: track.state().clone(),
+                        clips: track.clips().iter().map(TimelineClipState::from).collect(),
+                    })
+                    .collect(),
+                markers: timeline
+                    .markers()
+                    .iter()
+                    .map(TimelineMarkerState::from)
+                    .collect(),
+            }));
         } else {
             return Err(OperationError::new(OperationErrorCode::UnknownQuery));
         }

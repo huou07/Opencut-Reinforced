@@ -1233,8 +1233,13 @@ fn attached_cli_uses_live_session_and_saves_only_on_request() {
     assert_no_token(&output, &token);
     assert_eq!(summary["name"], "Attached project");
     assert_eq!(summary["query_id"], "project.summary");
+    // An attached summary adds the live session's `dirty` flag; the project
+    // state itself must match the headless read field for field.
+    assert_eq!(summary["dirty"], Value::Bool(false));
+    let mut attached = summary.clone();
+    attached.as_object_mut().unwrap().remove("dirty");
     assert_eq!(
-        without_instance_id(summary.clone()),
+        without_instance_id(attached),
         without_instance_id(headless_summary)
     );
 
