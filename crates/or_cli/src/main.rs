@@ -874,15 +874,18 @@ back into a layer with its own picture."
 /// measured at the same time: every one of the eleven ids answered `no help for …`
 /// while its verb worked. A query id is what a planner or an MCP client is handed, so
 /// an id that answers nothing one command later is the same refusal.
-const QUERY_VERBS: [(&str, &str); 11] = [
+const QUERY_VERBS: [(&str, &str); 14] = [
     ("media.get", "media get"),
     ("media.list", "media list"),
     ("project.sequence.timeline", "timeline sequence-timeline"),
     ("project.sequences", "timeline sequences"),
     ("project.shaders", "timeline shaders"),
     ("project.summary", "project summary"),
+    ("project.validate", "project validate"),
+    ("timeline.clip", "timeline clip"),
     ("timeline.clips", "timeline clips"),
     ("timeline.markers", "timeline markers"),
+    ("timeline.problems", "timeline problems"),
     ("timeline.sequence.settings", "timeline settings"),
     ("timeline.snap", "timeline snap"),
     ("timeline.tracks", "timeline tracks"),
