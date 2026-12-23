@@ -1,16 +1,16 @@
 use crate::{
-    AudioBus, AudioSettings, AudioStreamMetadata, BlendMode, ChorusSettings, ChromaKey,
-    ClipAnimation, ClipContent, ClipId, ClipSettings, ColourWheels, CompressorSettings, CornerPin,
-    Crop, EchoSettings, EffectReference, EqSettings, KeyframeTrack, LinkId, LutReference,
-    MAX_MEDIA_FORMAT_NAME_BYTES, MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_SOURCE_URI_BYTES,
-    MAX_MEDIA_STREAMS, MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES,
-    MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem,
-    MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity, OtherStreamMetadata,
-    PitchShiftSettings, ProjectId, ProjectRevision, ProjectTimeline, RationalRate, RationalTime,
-    ReverbSettings, SequenceCanvas, SequenceId, ShaderId, ShaderReference, ShutterInterval,
-    TextFormatting, TimeRange, TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId,
-    TrackKind, TrackState, Transform, TransitionReference, VideoStreamMetadata, VisualSettings,
-    VoiceEnhanceSettings,
+    AiGenerationState, AiVideoGenerationSettings, AudioBus, AudioSettings, AudioStreamMetadata,
+    BlendMode, ChorusSettings, ChromaKey, ClipAnimation, ClipContent, ClipId, ClipSettings,
+    ColourWheels, CompressorSettings, CornerPin, Crop, EchoSettings, EffectReference, EqSettings,
+    KeyframeTrack, LinkId, LutReference, MAX_MEDIA_FORMAT_NAME_BYTES, MAX_MEDIA_FORMAT_NAMES,
+    MAX_MEDIA_SOURCE_URI_BYTES, MAX_MEDIA_STREAMS, MAX_TIMELINE_CLIPS_PER_TRACK,
+    MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask,
+    MasterBus, MediaGenerationMetadata, MediaId, MediaItem, MediaMetadata, MediaSourceRef,
+    MediaStreamMetadata, Opacity, OtherStreamMetadata, PitchShiftSettings, ProjectId,
+    ProjectRevision, ProjectTimeline, RationalRate, RationalTime, ReverbSettings, SequenceCanvas,
+    SequenceId, ShaderId, ShaderReference, ShutterInterval, TextFormatting, TimeRange,
+    TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId, TrackKind, TrackState,
+    Transform, TransitionReference, VideoStreamMetadata, VisualSettings, VoiceEnhanceSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
@@ -22,7 +22,7 @@ use std::{
 };
 
 const PROJECT_FORMAT_MARKER: &str = "opencut-reinforced-project";
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 19;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 20;
 
 /// Canonical persistent state for a project.
 ///
@@ -50,6 +50,10 @@ pub struct ProjectDocument {
     /// same reason a sequence is: a shader may be used by several clips, and copying
     /// it into each would let two clips drift apart while claiming to share one look.
     shaders: Vec<HeldShader>,
+    /// The resolution and frame rate generated videos are produced at for this
+    /// project. Absent on a project that never set one, which keeps its old
+    /// generation behaviour (and keeps an old file byte-stable until edited).
+    ai_generation: Option<AiVideoGenerationSettings>,
 }
 
 impl ProjectDocument {
@@ -63,6 +67,90 @@ impl ProjectDocument {
             timeline: ProjectTimeline::default(),
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
+        }
+    }
+
+    /// The stored generated-video settings, when this project has set them.
+    pub const fn ai_generation_settings(&self) -> Option<AiVideoGenerationSettings> {
+        self.ai_generation
+    }
+
+    /// The generated-video settings a generator should use: the stored value,
+    /// or the 1920×1080@30 default every surface already used.
+    pub fn effective_ai_generation_settings(&self) -> AiVideoGenerationSettings {
+        self.ai_generation
+            .unwrap_or_else(AiVideoGenerationSettings::default_landscape)
+    }
+
+    pub(crate) fn set_ai_generation_for_command(
+        &mut self,
+        settings: Option<AiVideoGenerationSettings>,
+        revision: ProjectRevision,
+    ) {
+        self.ai_generation = settings;
+        self.revision = revision;
+    }
+
+    /// Compares every generated media item with the project's current settings.
+    ///
+    /// A generated asset records the resolution, frame rate and configuration it
+    /// was produced with, so this names the exact assets whose bytes no longer
+    /// match the settings and carries the export-time warning when a generated
+    /// source is slower than the sequence the edit will export.
+    pub fn ai_generation_state(&self) -> AiGenerationState {
+        let settings = self.ai_generation;
+        let effective = self.effective_ai_generation_settings();
+        let sequence_rate = self.timeline.sequence_frame_rate();
+        let mut generated_assets = Vec::new();
+        let mut slow_assets = Vec::new();
+        for item in &self.media {
+            let Some(metadata) = item.generation() else {
+                continue;
+            };
+            let differences = metadata.differences_from(effective);
+            let export_needs_regeneration = sequence_rate.is_some_and(|sequence_rate| {
+                crate::rate_greater_than(sequence_rate, metadata.frame_rate)
+            });
+            if export_needs_regeneration {
+                slow_assets.push(format!(
+                    "{}×{} at {}/{}",
+                    metadata.width,
+                    metadata.height,
+                    metadata.frame_rate.numerator(),
+                    metadata.frame_rate.denominator()
+                ));
+            }
+            generated_assets.push(crate::GeneratedAssetState {
+                media_id: item.id(),
+                kind: metadata.kind,
+                source: metadata.source.clone(),
+                width: metadata.width,
+                height: metadata.height,
+                frame_rate: metadata.frame_rate,
+                settings: metadata.settings,
+                compatible: differences.is_empty(),
+                differences: differences.into_iter().map(str::to_owned).collect(),
+                export_needs_regeneration,
+            });
+        }
+        let export_warning = (!slow_assets.is_empty()).then(|| {
+            let sequence = sequence_rate
+                .map(|rate| format!("{}/{}", rate.numerator(), rate.denominator()))
+                .unwrap_or_default();
+            format!(
+                "{} generated video source(s) (e.g. {}) were rendered below the sequence's \
+                 {sequence} fps. Exporting now repeats frames; regenerate them at the sequence \
+                 frame rate to get motion at that rate.",
+                slow_assets.len(),
+                slow_assets[0]
+            )
+        });
+        AiGenerationState {
+            settings,
+            effective,
+            generated_assets,
+            export_warning,
         }
     }
 
@@ -149,6 +237,7 @@ impl ProjectDocument {
             timeline: self.timeline.clone(),
             sequences: self.sequences.clone(),
             shaders: self.shaders.clone(),
+            ai_generation: self.ai_generation,
         }
     }
 
@@ -530,6 +619,7 @@ impl ProjectDocument {
             timeline: ProjectTimeline::default(),
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         }
     }
 
@@ -543,6 +633,7 @@ impl ProjectDocument {
             timeline: ProjectTimeline::default(),
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -560,6 +651,7 @@ impl ProjectDocument {
             timeline,
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -577,6 +669,7 @@ impl ProjectDocument {
             timeline,
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -594,6 +687,7 @@ impl ProjectDocument {
             timeline,
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -611,6 +705,7 @@ impl ProjectDocument {
             timeline,
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -636,6 +731,7 @@ impl ProjectDocument {
             timeline,
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -653,6 +749,7 @@ impl ProjectDocument {
             timeline,
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -670,6 +767,7 @@ impl ProjectDocument {
             timeline,
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -690,6 +788,7 @@ impl ProjectDocument {
             timeline,
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -709,6 +808,7 @@ impl ProjectDocument {
             timeline,
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -797,6 +897,30 @@ impl ProjectDocument {
         .map_err(|_| ProjectCodecError::InvalidV19Data)
     }
 
+    /// Version 20 adds the project-level AI video generation settings and the
+    /// per-media generation metadata; both are optional, so a version 19 project
+    /// opens unchanged with neither recorded.
+    fn from_v20(project: ProjectStateV12) -> Result<Self, ProjectCodecError> {
+        if project
+            .ai_generation
+            .is_some_and(|settings| !settings.is_valid())
+        {
+            return Err(ProjectCodecError::InvalidV20Data);
+        }
+        let mut document = Self::from_v16(ProjectStateV10 {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media: project.media,
+            timeline: project.timeline,
+            sequences: project.sequences,
+            shaders: project.shaders,
+        })
+        .map_err(|_| ProjectCodecError::InvalidV20Data)?;
+        document.ai_generation = project.ai_generation;
+        Ok(document)
+    }
+
     fn from_v15(project: ProjectStateV9) -> Result<Self, ProjectCodecError> {
         let media = decode_media_library_v7(project.media, ProjectCodecError::InvalidV15Data)?;
         let timeline = project
@@ -851,6 +975,7 @@ impl ProjectDocument {
             sequences: held,
             // Version 15 has no shaders field, so a file of that version holds none.
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -868,6 +993,7 @@ impl ProjectDocument {
             timeline,
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 
@@ -888,6 +1014,7 @@ impl ProjectDocument {
             timeline,
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         })
     }
 }
@@ -924,6 +1051,11 @@ fn decode_media_library_v7(
         if let Some(asset_id) = item.asset_id {
             decoded = decoded
                 .with_asset_id(&asset_id)
+                .map_err(|_| invalid_data.clone())?;
+        }
+        if let Some(generation) = item.generation {
+            decoded = decoded
+                .with_generation(Some(generation))
                 .map_err(|_| invalid_data.clone())?;
         }
         media.push(decoded);
@@ -1113,6 +1245,10 @@ struct MediaItemV7 {
     /// reject the document as damaged rather than tell a person their build is old.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asset_id: Option<String>,
+    /// The resolution, frame rate and generation configuration OR rendered this
+    /// file with, when OR generated it. Absent in old files and in imported media.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<MediaGenerationMetadata>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1443,6 +1579,37 @@ struct ProjectFileV19 {
     format: String,
     schema_version: u32,
     project: ProjectStateV11,
+}
+
+/// Version 20 payload: version 19 plus the project-level AI video generation
+/// settings and per-generated-media generation metadata.
+///
+/// Both additions are optional and omitted when unset, so a version 19 project
+/// opens with the same bytes as before. The version moved because a version 19
+/// build carries `deny_unknown_fields` on the project state and media rows and
+/// would call a file holding either key damaged rather than newer.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectStateV12 {
+    id: ProjectId,
+    revision: ProjectRevision,
+    name: String,
+    media: Vec<MediaItemV7>,
+    timeline: ProjectTimelineV7,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sequences: Vec<HeldSequenceV1>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shaders: Vec<HeldShaderV1>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ai_generation: Option<AiVideoGenerationSettings>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV20 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV12,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2690,6 +2857,7 @@ impl From<&ProjectDocument> for ProjectFileV8 {
                         source: item.source().clone(),
                         metadata: MediaMetadataV2::from(item.metadata()),
                         asset_id: item.asset_id().map(str::to_owned),
+                        generation: None,
                     })
                     .collect(),
                 timeline: ProjectTimelineV6 {
@@ -2745,6 +2913,36 @@ impl From<&ProjectDocument> for ProjectFileV18 {
     }
 }
 
+impl From<&ProjectDocument> for ProjectFileV20 {
+    fn from(document: &ProjectDocument) -> Self {
+        let previous = ProjectFileV17::from(document);
+        Self {
+            format: previous.format,
+            schema_version: CURRENT_PROJECT_SCHEMA_VERSION,
+            project: ProjectStateV12 {
+                id: previous.project.id,
+                revision: previous.project.revision,
+                name: previous.project.name,
+                media: document
+                    .media
+                    .iter()
+                    .map(|item| MediaItemV7 {
+                        id: item.id(),
+                        source: item.source().clone(),
+                        metadata: MediaMetadataV2::from(item.metadata()),
+                        asset_id: item.asset_id().map(str::to_owned),
+                        generation: item.generation().cloned(),
+                    })
+                    .collect(),
+                timeline: previous.project.timeline,
+                sequences: previous.project.sequences,
+                shaders: previous.project.shaders,
+                ai_generation: document.ai_generation_settings(),
+            },
+        }
+    }
+}
+
 impl From<&ProjectDocument> for ProjectFileV19 {
     fn from(document: &ProjectDocument) -> Self {
         let previous = ProjectFileV17::from(document);
@@ -2774,6 +2972,7 @@ impl From<&ProjectDocument> for ProjectFileV17 {
                         source: item.source().clone(),
                         metadata: MediaMetadataV2::from(item.metadata()),
                         asset_id: item.asset_id().map(str::to_owned),
+                        generation: None,
                     })
                     .collect(),
                 timeline: ProjectTimelineV7 {
@@ -2960,6 +3159,9 @@ pub enum ProjectCodecError {
     InvalidV17Data,
     InvalidV18Data,
     InvalidV19Data,
+    /// Version 20 data is invalid: a generation setting or media generation row
+    /// is outside its bounds or fails to parse.
+    InvalidV20Data,
     /// Version 15 or later data that names something this build does not know.
     ///
     /// A project naming a value the engine has no variant for — an effect, a track
@@ -3063,6 +3265,9 @@ impl fmt::Display for ProjectCodecError {
             Self::InvalidV19Data => {
                 formatter.write_str("project schema version 19 data is invalid")
             }
+            Self::InvalidV20Data => {
+                formatter.write_str("project schema version 20 data is invalid")
+            }
             Self::InvalidV16Data => {
                 formatter.write_str("project schema version 16 data is invalid")
             }
@@ -3088,27 +3293,33 @@ pub fn encode_project(document: &ProjectDocument) -> Result<String, ProjectCodec
     // given check arrived in. A caller told "version 14 data is invalid" while writing
     // a version 16 file would be looking for a bug in a format nobody wrote — a
     // mismatch the cycle lane caught.
-    validate_media_library(&document.media, ProjectCodecError::InvalidV19Data)?;
+    validate_media_library(&document.media, ProjectCodecError::InvalidV20Data)?;
     document
         .timeline
         .validate(&document.media)
-        .map_err(|_| ProjectCodecError::InvalidV19Data)?;
+        .map_err(|_| ProjectCodecError::InvalidV20Data)?;
     document
         .validate_sequences()
-        .map_err(|_| ProjectCodecError::InvalidV19Data)?;
+        .map_err(|_| ProjectCodecError::InvalidV20Data)?;
+    if document
+        .ai_generation
+        .is_some_and(|settings| !settings.is_valid())
+    {
+        return Err(ProjectCodecError::InvalidV20Data);
+    }
     // A project may not hold two shaders under one id, and may not hold more of them
     // than the bound. Both are checked where they are WRITTEN, not only where they are
     // read: a file this build produced must be a file this build would accept.
     if document.shaders.len() > crate::MAX_HELD_SHADERS {
-        return Err(ProjectCodecError::InvalidV19Data);
+        return Err(ProjectCodecError::InvalidV20Data);
     }
     let mut shader_ids = std::collections::HashSet::with_capacity(document.shaders.len());
     for shader in &document.shaders {
         if !shader_ids.insert(shader.id) {
-            return Err(ProjectCodecError::InvalidV19Data);
+            return Err(ProjectCodecError::InvalidV20Data);
         }
     }
-    let mut encoded = serde_json::to_string_pretty(&ProjectFileV19::from(document))
+    let mut encoded = serde_json::to_string_pretty(&ProjectFileV20::from(document))
         .map_err(|_| ProjectCodecError::SerializationFailure)?;
     encoded.push('\n');
     Ok(encoded)
@@ -3300,6 +3511,15 @@ pub fn decode_project(encoded: &str) -> Result<ProjectDocument, ProjectCodecErro
             }
             ProjectDocument::from_v19(file.project)
         }
+        20 => {
+            let file: ProjectFileV20 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV20Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 20 {
+                return Err(ProjectCodecError::InvalidV20Data);
+            }
+            ProjectDocument::from_v20(file.project)
+        }
         _ => Err(ProjectCodecError::UnsupportedSchemaVersion(schema_version)),
     }
 }
@@ -3373,7 +3593,7 @@ mod tests {
         assert_ne!(damaged, encoded, "the fixture must actually be patched");
         assert_eq!(
             decode_project(&damaged),
-            Err(ProjectCodecError::InvalidV19Data),
+            Err(ProjectCodecError::InvalidV20Data),
             "a damaged current-version file must not be reported against an older version"
         );
     }
@@ -3537,8 +3757,8 @@ mod tests {
         };
         let encoded = encode_project(&document).expect("a project holding a shader");
         assert!(
-            encoded.contains(r#""schema_version": 19"#),
-            "the writer must declare the version that carries shaders"
+            encoded.contains(r#""schema_version": 20"#),
+            "the writer must declare the current version"
         );
         assert!(encoded.contains(r#""shaders""#), "{encoded}");
         let decoded = decode_project(&encoded).expect("a project with a shader opens");
@@ -3590,7 +3810,7 @@ mod tests {
         };
         assert_eq!(
             encode_project(&document).expect_err("the encoder catches nothing here"),
-            ProjectCodecError::InvalidV19Data
+            ProjectCodecError::InvalidV20Data
         );
     }
 
@@ -3603,6 +3823,7 @@ mod tests {
             timeline: ProjectTimeline::default(),
             sequences: Vec::new(),
             shaders: Vec::new(),
+            ai_generation: None,
         }
     }
 
@@ -3989,7 +4210,7 @@ mod tests {
         assert_ne!(patched, encoded, "the fixture must actually be patched");
         assert_eq!(
             decode_project(&patched),
-            Err(ProjectCodecError::InvalidV19Data)
+            Err(ProjectCodecError::InvalidV20Data)
         );
     }
 
@@ -4071,7 +4292,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_18_scene_project_opens_and_rewrites_as_version_19() {
+    fn a_version_18_scene_project_opens_and_rewrites_as_current_version() {
         let scene = crate::sunset_drive_preset().to_json();
         let media = MediaItem::scene3d(
             MediaId::from_str("55555555-5555-4555-8555-555555555555").unwrap(),
@@ -4084,7 +4305,7 @@ mod tests {
         };
         let encoded = encode_project(&document).expect("encodes as the current version");
         let mut value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 19);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         value["schema_version"] = json!(18);
         let decoded = decode_project(&value.to_string()).expect("a version 18 scene project opens");
         assert_eq!(decoded.media_items().len(), 1);
@@ -4098,13 +4319,13 @@ mod tests {
     }
 
     #[test]
-    fn a_version_20_file_is_refused_as_newer_rather_than_damaged() {
+    fn a_newer_file_is_refused_as_newer_rather_than_damaged() {
         let input = encoded_project_with_revision("0")
-            .replace("\"schema_version\":1", "\"schema_version\":20");
+            .replace("\"schema_version\":1", "\"schema_version\":21");
 
         assert_eq!(
             decode_project(&input),
-            Err(ProjectCodecError::UnsupportedSchemaVersion(20))
+            Err(ProjectCodecError::UnsupportedSchemaVersion(21))
         );
     }
 
@@ -4380,7 +4601,7 @@ mod tests {
             json!(true);
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV19Data)
+            Err(ProjectCodecError::InvalidV20Data)
         );
 
         let mut invalid = value;
@@ -4388,7 +4609,7 @@ mod tests {
             json!("x".repeat(MAX_TIMELINE_TEXT_BYTES + 1));
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV19Data)
+            Err(ProjectCodecError::InvalidV20Data)
         );
     }
 
@@ -4744,7 +4965,7 @@ mod tests {
         for case in cases {
             assert_eq!(
                 decode_project(&case.to_string()),
-                Err(ProjectCodecError::InvalidV19Data)
+                Err(ProjectCodecError::InvalidV20Data)
             );
         }
 
@@ -4755,7 +4976,7 @@ mod tests {
         ]);
         assert_eq!(
             decode_project(&out_of_order.to_string()),
-            Err(ProjectCodecError::InvalidV19Data)
+            Err(ProjectCodecError::InvalidV20Data)
         );
 
         let too_many = (0..=crate::MAX_TIMELINE_MARKERS)
@@ -4771,7 +4992,7 @@ mod tests {
         too_many_value["project"]["timeline"]["markers"] = json!(too_many);
         assert_eq!(
             decode_project(&too_many_value.to_string()),
-            Err(ProjectCodecError::InvalidV19Data)
+            Err(ProjectCodecError::InvalidV20Data)
         );
     }
 
@@ -5255,7 +5476,7 @@ mod tests {
         assert_ne!(patched, encoded, "the fixture must be patched");
         assert_eq!(
             decode_project(&patched).expect_err("a dangling reference must be refused"),
-            ProjectCodecError::InvalidV19Data
+            ProjectCodecError::InvalidV20Data
         );
     }
 
@@ -5334,7 +5555,7 @@ mod tests {
         };
         assert_eq!(
             encode_project(&document).expect_err("a cycle must be refused where it is made"),
-            ProjectCodecError::InvalidV19Data
+            ProjectCodecError::InvalidV20Data
         );
         // And the guard is the READER's too, because it is the same walk: patching a
         // valid file so the outer clip names the sequence that contains it produces a
@@ -5347,7 +5568,7 @@ mod tests {
         assert_ne!(patched, valid, "the fixture must be patched");
         assert_eq!(
             decode_project(&patched).expect_err("a cycle in a file must be refused"),
-            ProjectCodecError::InvalidV19Data
+            ProjectCodecError::InvalidV20Data
         );
     }
 

@@ -862,6 +862,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     widget.assistant?.addListener(_onAssistantChanged);
     _loadEditorSettings();
     unawaited(_loadSequenceShutter());
+    unawaited(_loadAiGeneration());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncAssistantContext();
     });
@@ -1146,6 +1147,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       // states it is re-read whenever the project moves — otherwise an undo of a
       // shutter change would leave the inspector showing the value it undid.
       unawaited(_loadSequenceShutter());
+      unawaited(_loadAiGeneration());
     }
     if (projectIdentityChanged) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1322,6 +1324,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// Zero until a settings read answers, which is the closed shutter — the state
   /// a project that never asked for one is in.
   int _sequenceShutterBasisPoints = 0;
+
+  /// The project-level AI video generation settings and generated asset status.
+  ProjectAiGenerationStatus? _aiGeneration;
 
   /// Whether this screen can write to a project at all.
   ///
@@ -1532,6 +1537,80 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       }
     } on ProjectGatewayException {
       // Left at the closed shutter: see above.
+    }
+  }
+
+  Future<void> _loadAiGeneration() async {
+    final rawGateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (rawGateway == null || session == null) return;
+    final gateway = rawGateway is ProjectAiGenerationGateway
+        ? rawGateway as ProjectAiGenerationGateway
+        : null;
+    if (gateway == null) return;
+    try {
+      final status = await gateway.aiGenerationSettings(session);
+      if (!mounted) return;
+      setState(() => _aiGeneration = status);
+      _motionLibrary.setGenerationSettings(status.settings);
+    } catch (_) {
+      // A failed read leaves the previous settings; the inspector still draws.
+    }
+  }
+
+  /// Writes the project-level AI generation settings through the validated
+  /// command path, then re-reads the status so outdated assets are re-derived.
+  Future<void> _setAiGeneration(
+    int width,
+    int height,
+    int numerator,
+    int denominator,
+  ) async {
+    final rawGateway = widget.projectGateway;
+    final session = widget.projectSession;
+    final project = widget.project;
+    if (rawGateway == null || session == null || project == null) return;
+    final gateway = rawGateway is ProjectAiGenerationGateway
+        ? rawGateway as ProjectAiGenerationGateway
+        : null;
+    if (gateway == null) return;
+    try {
+      final result = await gateway.setAiGeneration(
+        session,
+        project,
+        width: width,
+        height: height,
+        frameRateNumerator: numerator,
+        frameRateDenominator: denominator,
+      );
+      if (!mounted) return;
+      if (!result.succeeded) {
+        OrSnackBar.show(
+          context,
+          projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          ),
+        );
+        return;
+      }
+      final view = result.view;
+      if (view != null) {
+        final moved = ProjectAiGenerationSettings(
+          width: width,
+          height: height,
+          frameRateNumerator: numerator,
+          frameRateDenominator: denominator,
+        );
+        _motionLibrary.setGenerationSettings(moved);
+        widget.onProjectChanged?.call(view);
+      }
+      await _loadAiGeneration();
+    } catch (error) {
+      if (!mounted) return;
+      OrSnackBar.show(
+        context,
+        'The AI generation settings could not be changed. ${failureSentence(error)}',
+      );
     }
   }
 
@@ -3068,6 +3147,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                               onSetSequenceShutter: _canWrite
                                   ? _setSequenceShutter
                                   : null,
+                              aiGeneration: _aiGeneration,
+                              onSetAiGeneration: _canWrite
+                                  ? _setAiGeneration
+                                  : null,
                               trackCount:
                                   widget.timelineTracks?.items.length ?? 0,
                               clipCount: widget.timelineClipPages.values
@@ -3752,6 +3835,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 onSetSequenceFrameRate: widget.onSetSequenceFrameRate,
                 sequenceShutterBasisPoints: _sequenceShutterBasisPoints,
                 onSetSequenceShutter: _canWrite ? _setSequenceShutter : null,
+                aiGeneration: _aiGeneration,
+                onSetAiGeneration: _canWrite ? _setAiGeneration : null,
                 onSetReversed: widget.onSetTimelineClipReversed,
                 onSetFrozen: widget.onSetTimelineClipFrozen,
                 playhead: _previewState.value?.position,

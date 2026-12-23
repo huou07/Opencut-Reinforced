@@ -401,6 +401,20 @@ class MotionLibraryController extends ChangeNotifier {
   int _appendSequence = 0;
   bool _disposed = false;
 
+  /// The active project's AI video generation settings. The project's settings
+  /// decide the target resolution and frame rate at generation time; a render
+  /// never asks for a larger/faster source and downsamples it afterwards.
+  ProjectAiGenerationSettings _generation = const ProjectAiGenerationSettings(
+    width: 1920,
+    height: 1080,
+    frameRateNumerator: 30,
+    frameRateDenominator: 1,
+  );
+
+  void setGenerationSettings(ProjectAiGenerationSettings settings) {
+    _generation = settings;
+  }
+
   /// How many scene states the draft keeps for undo. A snapshot is a scene string,
   /// a PNG reference and its node boxes, so this is bounded in memory as well as in
   /// steps.
@@ -1680,32 +1694,40 @@ class MotionLibraryController extends ChangeNotifier {
 
   Future<MotionMaterializationView?> materializeSelected(
     String outputPath, {
-    int width = 1920,
-    int height = 1080,
+    int? width,
+    int? height,
   }) async {
     final selected = _selected;
     if (selected == null || _root.isEmpty) return null;
+    final settings = _generation;
     return _materializeAsset(
       selected.assetId,
       jsonEncode(_values),
       outputPath,
-      width,
-      height,
+      width ?? settings.width,
+      height ?? settings.height,
+      settings.frameRateNumerator,
+      settings.frameRateDenominator,
     );
   }
 
   Future<MotionMaterializationView?> materializeDrag(
     MotionAssetDragData data,
     String outputPath, {
-    int width = 1920,
-    int height = 1080,
-  }) => _materializeAsset(
-    data.assetId,
-    data.valuesJson,
-    outputPath,
-    width,
-    height,
-  );
+    int? width,
+    int? height,
+  }) {
+    final settings = _generation;
+    return _materializeAsset(
+      data.assetId,
+      data.valuesJson,
+      outputPath,
+      width ?? settings.width,
+      height ?? settings.height,
+      settings.frameRateNumerator,
+      settings.frameRateDenominator,
+    );
+  }
 
   Future<MotionMaterializationView?> _materializeAsset(
     String assetId,
@@ -1713,6 +1735,8 @@ class MotionLibraryController extends ChangeNotifier {
     String outputPath,
     int width,
     int height,
+    int frameRateNumerator,
+    int frameRateDenominator,
   ) async {
     _busy = true;
     _error = null;
@@ -1723,8 +1747,8 @@ class MotionLibraryController extends ChangeNotifier {
         assetId: assetId,
         valuesJson: valuesJson,
         outputPath: outputPath,
-        frameRateNumerator: 30,
-        frameRateDenominator: 1,
+        frameRateNumerator: frameRateNumerator,
+        frameRateDenominator: frameRateDenominator,
         width: width,
         height: height,
       );
@@ -1743,11 +1767,12 @@ class MotionLibraryController extends ChangeNotifier {
 
   Future<MotionMaterializationView?> materializeDraft(
     String outputPath, {
-    int width = 1920,
-    int height = 1080,
+    int? width,
+    int? height,
   }) async {
     final sceneJson = _draftSceneJson;
     if (sceneJson == null || _root.isEmpty) return null;
+    final settings = _generation;
     _busy = true;
     _error = null;
     _notify();
@@ -1756,10 +1781,10 @@ class MotionLibraryController extends ChangeNotifier {
         root: _root,
         sceneJson: sceneJson,
         outputPath: outputPath,
-        frameRateNumerator: 30,
-        frameRateDenominator: 1,
-        width: width,
-        height: height,
+        frameRateNumerator: settings.frameRateNumerator,
+        frameRateDenominator: settings.frameRateDenominator,
+        width: width ?? settings.width,
+        height: height ?? settings.height,
       );
       if (!_disposed && !view.succeeded) {
         _error = _refusal(view.code, view.message);

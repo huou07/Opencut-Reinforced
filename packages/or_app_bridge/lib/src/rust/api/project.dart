@@ -736,6 +736,10 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String path,
   });
 
+  /// Reads the project-level AI video generation settings and every generated
+  /// asset's compatibility with them.
+  Future<ProjectAiGenerationView> projectAiGenerationSettings();
+
   /// The credits the open project owes, from the catalogue entries its files name.
   ///
   /// A project records which catalogue asset each imported file is, and
@@ -1054,6 +1058,37 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   Future<bool> setCompositionAutoRefresh({
     required String id,
     required bool watching,
+  });
+
+  /// Records the resolution, frame rate and generation configuration a
+  /// generated video was produced with.
+  Future<ProjectActionResult> setMediaGeneration({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String mediaId,
+    required String kind,
+    String? source,
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int settingsWidth,
+    required int settingsHeight,
+    required int settingsFrameRateNumerator,
+    required int settingsFrameRateDenominator,
+  });
+
+  /// Writes the project-level resolution and frame rate generated videos are
+  /// produced at.
+  Future<ProjectActionResult> setProjectAiGeneration({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
   });
 
   /// Sets a held sequence's own canvas, frame rate or shutter.

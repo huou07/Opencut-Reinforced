@@ -1,6 +1,6 @@
 # Media Pipeline — Probe, Decode, Cache, Jobs, Encode
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-22
 
 Scope: how media enters the project, how frames and audio are produced, what is
 cached, and how bounded background work is scheduled.
@@ -36,10 +36,20 @@ use explicit overrides.
   seek, with bounded queues and exact timestamps. Video decoders open with
   FFmpeg frame threading (`thread_count = 0`, one thread per core) instead of one
   decode thread, and a decode request can ask for `DecodeOutput::Nv12` at an
-  output size: swscale then converts YUV to NV12 at the requested size and the
-  export writer consumes those planes directly, so a full-frame clip never
-  round-trips through RGBA, the GPU and a readback. Rotated sources and layered
-  compositions still decode to RGBA.
+  output size: swscale converts YUV to NV12 at the requested size, and for a
+  same-size packed-RGB frame with the default (untagged) matrix a direct BT.601
+  limited-range conversion replaces the swscale pass; the export writer consumes
+  those planes directly, so a full-frame clip never round-trips through RGBA, the
+  GPU and a readback. The scaler keeps one reusable output picture per cache key
+  (no per-frame allocation), and the packed-RGB RGBA path copies/swizzles rows
+  directly without a swscale frame. Tagged matrices, scaled/rotated sources and
+  layered compositions keep the swscale or RGBA paths. Rotated sources and layered
+  compositions still decode to RGBA. Measured on Debian 2026-12-22: FFV1 BGRA
+  1080p decode-to-NV12 4.4–4.5 → 3.3–3.4 ms per frame, decode-to-RGBA 4.4–4.5 →
+  2.4 ms; FFV1 encoder cap raised from 8 to 16 threads with identical bytes
+  (104.6–108.4 vs 98.6–98.7 fps at 300 frames; peak RSS 793 MB). Hardware decode (VA-API/QSV) was measured and rejected for
+  these workloads: the source is FFV1, which has no VA-API decoder, and software
+  decode plus the CPU/GPU copy is cheaper than a copy-back hardware surface.
 - Android probes granted SAF descriptors through the in-process FFmpeg boundary;
   a `content://` URI is never converted into a filesystem path.
 

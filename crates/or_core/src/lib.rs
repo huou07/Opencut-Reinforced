@@ -1,5 +1,6 @@
 use serde::Serialize;
 
+mod ai_generation;
 mod application;
 mod asset_catalog;
 mod audio_cleanup;
@@ -122,6 +123,12 @@ pub use otio::{
     import_otio,
 };
 
+pub use ai_generation::{
+    AI_VIDEO_FRAME_RATE_PRESETS, AI_VIDEO_RESOLUTION_PRESETS, AiGenerationState,
+    AiVideoGenerationSettings, GeneratedAssetState, MAX_AI_VIDEO_DIMENSION,
+    MAX_AI_VIDEO_RATE_DENOMINATOR, MAX_AI_VIDEO_RATE_NUMERATOR, MIN_AI_VIDEO_DIMENSION,
+    MediaGenerationKind, MediaGenerationMetadata, rate_greater_than, resolution_for_short_side,
+};
 pub use lut_library::{
     LUT_LIBRARY_SUFFIX, LutLibrary, LutLibraryError, MAX_LUT_FILE_BYTES, StoredLut,
     library_root as lut_library_root,

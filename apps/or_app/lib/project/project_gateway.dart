@@ -1055,6 +1055,155 @@ class ProjectTimelineSequenceSettings {
   final int? masterCeilingMillidecibels;
 }
 
+/// Project-level settings for AI-generated video (MotionScene and related
+/// generation paths). Separate from the sequence canvas/frame-rate and from any
+/// export profile: it decides what a generator produces at the source.
+class ProjectAiGenerationSettings {
+  const ProjectAiGenerationSettings({
+    required this.width,
+    required this.height,
+    required this.frameRateNumerator,
+    required this.frameRateDenominator,
+  });
+
+  /// Named short-side resolutions offered by the settings surfaces.
+  static const List<int> resolutionPresets = [144, 360, 720, 1080, 1440];
+
+  /// Named frame rates offered by the settings surfaces.
+  static const List<String> frameRatePresets = [
+    '24',
+    '25',
+    '30',
+    '48',
+    '50',
+    '60',
+  ];
+
+  /// Dimensions for a resolution preset while preserving an aspect ratio.
+  static (int, int) dimensionsForShortSide(
+    int shortSide,
+    int aspectWidth,
+    int aspectHeight,
+  ) {
+    int longSide(int shortValue, int numerator, int denominator) {
+      final scaled = (shortValue * numerator / denominator).round();
+      final even = ((scaled + 1) ~/ 2) * 2;
+      if (even < 16) return 16;
+      if (even > 4096) return 4096;
+      return even;
+    }
+
+    if (aspectWidth >= aspectHeight) {
+      return (longSide(shortSide, aspectWidth, aspectHeight), shortSide);
+    }
+    return (shortSide, longSide(shortSide, aspectHeight, aspectWidth));
+  }
+
+  /// The preset short side this shape matches, or null for a custom size.
+  static int? presetForShape(
+    int width,
+    int height,
+    int aspectWidth,
+    int aspectHeight,
+  ) {
+    final short = width < height ? width : height;
+    if (!resolutionPresets.contains(short)) return null;
+    final expected = dimensionsForShortSide(short, aspectWidth, aspectHeight);
+    return expected == (width, height) ? short : null;
+  }
+
+  final int width;
+  final int height;
+  final int frameRateNumerator;
+  final int frameRateDenominator;
+
+  ProjectSequenceCanvas get canvas => ProjectSequenceCanvas(width, height);
+  ProjectRationalRate get frameRate =>
+      ProjectRationalRate(frameRateNumerator, frameRateDenominator);
+  String get label =>
+      '$width × $height · $frameRateNumerator/$frameRateDenominator fps';
+
+  bool matchesSize(int otherWidth, int otherHeight, int num, int den) =>
+      width == otherWidth &&
+      height == otherHeight &&
+      frameRateNumerator == num &&
+      frameRateDenominator == den;
+}
+
+class ProjectGeneratedAsset {
+  const ProjectGeneratedAsset({
+    required this.mediaId,
+    required this.kind,
+    this.source,
+    required this.width,
+    required this.height,
+    required this.frameRateNumerator,
+    required this.frameRateDenominator,
+    required this.compatible,
+    required this.differences,
+    required this.exportNeedsRegeneration,
+  });
+
+  final String mediaId;
+  final String kind;
+  final String? source;
+  final int width;
+  final int height;
+  final int frameRateNumerator;
+  final int frameRateDenominator;
+  final bool compatible;
+  final List<String> differences;
+  final bool exportNeedsRegeneration;
+}
+
+class ProjectAiGenerationStatus {
+  const ProjectAiGenerationStatus({
+    required this.stored,
+    required this.settings,
+    required this.generatedAssets,
+    this.exportWarning,
+  });
+
+  final bool stored;
+  final ProjectAiGenerationSettings settings;
+  final List<ProjectGeneratedAsset> generatedAssets;
+  final String? exportWarning;
+
+  List<ProjectGeneratedAsset> get outdatedAssets =>
+      generatedAssets.where((asset) => !asset.compatible).toList();
+}
+
+/// The project-level settings and per-asset generation metadata, kept as its own
+/// interface so surfaces that do not need it (and their fakes) stay unchanged.
+abstract interface class ProjectAiGenerationGateway {
+  Future<ProjectAiGenerationStatus> aiGenerationSettings(
+    ProjectSessionHandle session,
+  );
+  Future<ProjectActionResult> setAiGeneration(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+  });
+  Future<ProjectActionResult> recordMediaGeneration(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required String kind,
+    String? source,
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int settingsWidth,
+    required int settingsHeight,
+    required int settingsFrameRateNumerator,
+    required int settingsFrameRateDenominator,
+  });
+}
+
 enum ProjectPreviewFrameStep { previous, next }
 
 class ProjectReadModel {

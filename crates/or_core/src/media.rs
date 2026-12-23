@@ -498,6 +498,13 @@ pub struct MediaItem {
     /// reserialises byte for byte as it did before this field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asset_id: Option<String>,
+    /// The resolution, frame rate and generation configuration when OR rendered
+    /// these bytes from a MotionScene or another generated-video path.
+    ///
+    /// Absent for imported media and for every project written before this
+    /// existed, so an old project opens unchanged and reserialises the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<crate::MediaGenerationMetadata>,
 }
 
 impl MediaItem {
@@ -512,6 +519,7 @@ impl MediaItem {
             source,
             metadata,
             asset_id: None,
+            generation: None,
         })
     }
 
@@ -546,6 +554,7 @@ impl MediaItem {
             source: MediaSourceRef::Scene3d { scene },
             metadata,
             asset_id: None,
+            generation: None,
         })
     }
 
@@ -594,6 +603,24 @@ impl MediaItem {
         self.asset_id.as_deref()
     }
 
+    /// What produced these bytes, when OR generated them.
+    pub fn generation(&self) -> Option<&crate::MediaGenerationMetadata> {
+        self.generation.as_ref()
+    }
+
+    /// Records (or clears) the generation metadata on this media item.
+    pub fn with_generation(
+        mut self,
+        generation: Option<crate::MediaGenerationMetadata>,
+    ) -> Result<Self, MediaMetadataValidationError> {
+        if generation.as_ref().is_some_and(|value| !value.is_valid()) {
+            return Err(MediaMetadataValidationError::Invalid);
+        }
+        self.generation = generation;
+        self.validate()?;
+        Ok(self)
+    }
+
     /// Whether every fact this item states is one a build can still read.
     ///
     /// `new` and `from_asset` validate, but a decoded document arrives through
@@ -620,6 +647,11 @@ impl MediaItem {
             if entry.source.bytes == 0 || entry.source.sha256.is_empty() {
                 return Err(MediaMetadataValidationError::AssetHasNoFile);
             }
+        }
+        if let Some(generation) = self.generation.as_ref()
+            && !generation.is_valid()
+        {
+            return Err(MediaMetadataValidationError::Invalid);
         }
         Ok(())
     }

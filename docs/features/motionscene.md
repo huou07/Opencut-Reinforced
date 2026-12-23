@@ -1,6 +1,6 @@
 # Feature — MotionScene (Deterministic Code-to-Video)
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-22
 
 Scope: turning source code into a short, deterministic illustration that can be
 previewed, materialised, inserted into an ordinary timeline and exported.
@@ -98,6 +98,32 @@ means: render persistent generated media, preserve source/asset provenance,
 register it through normal media commands, and use ordinary timeline clips. A
 re-render never silently replaces an existing canonical `MediaId`, and a
 timeline-referenced materialised asset is not cache-only.
+
+## Project AI video generation settings
+
+Every project carries its own AI-generated video settings in `.orproj`
+(`ai_generation`: width, height, exact rational frame rate), kept separate from
+the sequence export canvas/rate and from preview. The project settings panel and
+the illustration/materialize surfaces edit resolution presets (144p, 360p, 720p,
+1080p, 1440p or custom 16–4096), frame rate presets (24, 25, 30, 48, 50, 60 or a
+rational such as 30000/1001), and preserve the project's orientation/aspect.
+The CLI exposes the same values with `or project ai-generation` and
+`or project set-ai-generation`; `or motion materialize`, `motion publish` and
+`motion asset insert` default to them when flags are omitted.
+
+The target canvas and rate take effect during generation: the scene evaluator
+scales resolved geometry directly to the target canvas before rasterization
+(never rendering large and downscaling), and evaluates frame `i` at the exact
+rational instant `i / rate` — a 30 fps project renders one frame per instant in
+a 30 fps timeline, not every other frame of a 60 fps loop. Generated media items
+that are added by the dialog, the Motion panel or the CLI publish/insert paths
+carry `generation` metadata (actual size, rate and settings snapshot). Changing
+the project settings never rewrites existing assets: the status query names
+assets whose recorded size or rate differs, and regeneration is an explicit
+action (re-render / composition refresh, which writes atomically and keeps the
+old file on failure). When the sequence frame rate is above a generated asset's
+recorded rate, the status query and the export dialog warn that the source needs
+regenerating for true motion at that rate.
 
 ## Producers and surfaces
 

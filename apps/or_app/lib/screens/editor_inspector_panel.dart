@@ -327,6 +327,8 @@ class EditorInspectorPanel extends StatefulWidget {
     this.onSetSequenceFrameRate,
     this.sequenceShutterBasisPoints = 0,
     this.onSetSequenceShutter,
+    this.aiGeneration,
+    this.onSetAiGeneration,
     this.pickLutTable,
     required this.onUpdate,
     required this.onUpdateAudio,
@@ -372,6 +374,14 @@ class EditorInspectorPanel extends StatefulWidget {
   /// drawn — which is what keeps this row honest on a build without a picker.
   final Future<String?> Function()? pickLutTable;
   final ValueChanged<int>? onSetSequenceShutter;
+
+  /// The project-level AI video generation settings and every generated asset's
+  /// compatibility with them.
+  final ProjectAiGenerationStatus? aiGeneration;
+
+  /// Writes (width, height, frame-rate numerator, frame-rate denominator).
+  final void Function(int width, int height, int numerator, int denominator)?
+  onSetAiGeneration;
   final int trackCount;
   final int clipCount;
   final Future<ProjectReadModel?> Function(
@@ -3894,6 +3904,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
               '${widget.clipCount} clip${widget.clipCount == 1 ? '' : 's'}',
         ),
         const SizedBox(height: OrSpacing.x4),
+        _inspectorSectionLabel('AI VIDEO GENERATION'),
+        ..._aiGenerationRows(),
+        const SizedBox(height: OrSpacing.x4),
         _inspectorSectionLabel('PROJECT'),
         _inspectorFactRow('Name', project?.name ?? 'No project open'),
         _inspectorFactRow(
@@ -3917,6 +3930,348 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         ),
       ],
     );
+  }
+
+  List<Widget> _aiGenerationRows() {
+    final status = widget.aiGeneration;
+    final settings =
+        status?.settings ??
+        const ProjectAiGenerationSettings(
+          width: 1920,
+          height: 1080,
+          frameRateNumerator: 30,
+          frameRateDenominator: 1,
+        );
+    final rows = <Widget>[];
+    if (widget.onSetAiGeneration == null) {
+      rows.add(
+        _inspectorFactRow(
+          'Resolution',
+          '${settings.width} × ${settings.height}',
+        ),
+      );
+      rows.add(
+        _inspectorFactRow(
+          'Frame rate',
+          '${settings.frameRateNumerator}/${settings.frameRateDenominator} fps',
+        ),
+      );
+    } else {
+      rows.add(_aiResolutionRow(settings));
+      rows.add(_aiFrameRateRow(settings));
+    }
+    if (status != null) {
+      final outdated = status.outdatedAssets;
+      rows.add(
+        _inspectorFactRow(
+          'Generated assets',
+          '${status.generatedAssets.length}'
+              '${outdated.isEmpty ? '' : ' · ${outdated.length} outdated'}',
+        ),
+      );
+      for (final asset in outdated) {
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Text(
+              '${asset.mediaId} (${asset.width}×${asset.height}, '
+              '${asset.frameRateNumerator}/${asset.frameRateDenominator} fps) '
+              'differs in ${asset.differences.join(', ')} — regenerate to match.',
+              key: ValueKey('inspector-ai-outdated-${asset.mediaId}'),
+              style: const TextStyle(
+                color: OrColors.warning,
+                fontSize: OrType.tinySize,
+                height: 1.4,
+              ),
+            ),
+          ),
+        );
+      }
+      if (status.exportWarning != null) {
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              status.exportWarning!,
+              key: const ValueKey('inspector-ai-warning'),
+              style: const TextStyle(
+                color: OrColors.warning,
+                fontSize: OrType.tinySize,
+                height: 1.4,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    rows.add(
+      Text(
+        'These settings affect generated video only; they never change the '
+        'sequence canvas/frame rate or an export profile.',
+        style: TextStyle(
+          color: OrColors.textMuted,
+          fontSize: OrType.tinySize,
+          height: 1.4,
+        ),
+      ),
+    );
+    return rows;
+  }
+
+  Widget _aiResolutionRow(ProjectAiGenerationSettings settings) {
+    final preset = ProjectAiGenerationSettings.presetForShape(
+      settings.width,
+      settings.height,
+      settings.width,
+      settings.height,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          const SizedBox(
+            width: 88,
+            child: Text(
+              'Resolution',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          ),
+          Expanded(
+            child: PopupMenuButton<int?>(
+              key: const ValueKey('inspector-ai-resolution'),
+              tooltip: 'AI video generation resolution',
+              onSelected: (short) async {
+                final callback = widget.onSetAiGeneration;
+                if (callback == null) return;
+                if (short == null) {
+                  final dims = await _askCustomAiSize(settings);
+                  if (dims == null) return;
+                  callback(
+                    dims.$1,
+                    dims.$2,
+                    settings.frameRateNumerator,
+                    settings.frameRateDenominator,
+                  );
+                  return;
+                }
+                final dims = ProjectAiGenerationSettings.dimensionsForShortSide(
+                  short,
+                  settings.width,
+                  settings.height,
+                );
+                callback(
+                  dims.$1,
+                  dims.$2,
+                  settings.frameRateNumerator,
+                  settings.frameRateDenominator,
+                );
+              },
+              itemBuilder: (context) => [
+                for (final short
+                    in ProjectAiGenerationSettings.resolutionPresets)
+                  PopupMenuItem<int?>(value: short, child: Text('${short}p')),
+                const PopupMenuItem<int?>(value: null, child: Text('Custom…')),
+              ],
+              child: Text(
+                '${settings.width} × ${settings.height}'
+                '${preset == null ? '' : ' (${preset}p)'}',
+                style: const TextStyle(
+                  color: OrColors.selection,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _aiFrameRateRow(ProjectAiGenerationSettings settings) {
+    final rateLabel =
+        '${settings.frameRateNumerator}/${settings.frameRateDenominator} fps';
+    final preset =
+        settings.frameRateDenominator == 1 &&
+            ProjectAiGenerationSettings.frameRatePresets.contains(
+              '${settings.frameRateNumerator}',
+            )
+        ? '${settings.frameRateNumerator}'
+        : null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          const SizedBox(
+            width: 88,
+            child: Text(
+              'Frame rate',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          ),
+          Expanded(
+            child: PopupMenuButton<String?>(
+              key: const ValueKey('inspector-ai-fps'),
+              tooltip: 'AI video generation frame rate',
+              onSelected: (value) async {
+                final callback = widget.onSetAiGeneration;
+                if (callback == null) return;
+                if (value == null) {
+                  final parsed = await _askCustomAiRate(settings);
+                  if (parsed == null) return;
+                  callback(
+                    settings.width,
+                    settings.height,
+                    parsed.$1,
+                    parsed.$2,
+                  );
+                  return;
+                }
+                callback(settings.width, settings.height, int.parse(value), 1);
+              },
+              itemBuilder: (context) => [
+                for (final fps in ProjectAiGenerationSettings.frameRatePresets)
+                  PopupMenuItem<String?>(value: fps, child: Text('$fps fps')),
+                const PopupMenuItem<String?>(
+                  value: null,
+                  child: Text('Custom…'),
+                ),
+              ],
+              child: Text(
+                preset == null ? rateLabel : '$preset fps',
+                style: const TextStyle(
+                  color: OrColors.selection,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<(int, int)?> _askCustomAiSize(
+    ProjectAiGenerationSettings settings,
+  ) async {
+    final width = TextEditingController(text: '${settings.width}');
+    final height = TextEditingController(text: '${settings.height}');
+    final result = await showDialog<(int, int)>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Custom AI video size'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const ValueKey('inspector-ai-custom-width'),
+              controller: width,
+              decoration: const InputDecoration(labelText: 'Width'),
+            ),
+            TextField(
+              key: const ValueKey('inspector-ai-custom-height'),
+              controller: height,
+              decoration: const InputDecoration(labelText: 'Height'),
+            ),
+            const SizedBox(height: OrSpacing.x2),
+            const Text(
+              'Between 16 and 4096 pixels in each side.',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.metadataSize,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('inspector-ai-custom-size-apply'),
+            onPressed: () {
+              final w = int.tryParse(width.text.trim());
+              final h = int.tryParse(height.text.trim());
+              if (w == null || h == null) return;
+              if (w < 16 || h < 16 || w > 4096 || h > 4096) return;
+              Navigator.of(dialogContext).pop((w, h));
+            },
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    );
+    width.dispose();
+    height.dispose();
+    return result;
+  }
+
+  Future<(int, int)?> _askCustomAiRate(
+    ProjectAiGenerationSettings settings,
+  ) async {
+    final rate = TextEditingController(
+      text: '${settings.frameRateNumerator}/${settings.frameRateDenominator}',
+    );
+    final result = await showDialog<(int, int)>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Custom AI frame rate'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const ValueKey('inspector-ai-custom-rate'),
+              controller: rate,
+              decoration: const InputDecoration(labelText: 'fps or NUM/DEN'),
+            ),
+            const SizedBox(height: OrSpacing.x2),
+            const Text(
+              'Exact rates are accepted as NUM/DEN, e.g. 24000/1001.',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.metadataSize,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('inspector-ai-custom-rate-apply'),
+            onPressed: () {
+              final text = rate.text.trim();
+              final parts = text.split('/');
+              final numerator = int.tryParse(parts.first.trim());
+              final denominator = parts.length == 1
+                  ? 1
+                  : int.tryParse(parts[1].trim());
+              if (numerator == null ||
+                  denominator == null ||
+                  parts.length > 2 ||
+                  numerator <= 0 ||
+                  denominator <= 0) {
+                return;
+              }
+              Navigator.of(dialogContext).pop((numerator, denominator));
+            },
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    );
+    rate.dispose();
+    return result;
   }
 
   /// The sequence frame rate is a project setting, so the inspector row that

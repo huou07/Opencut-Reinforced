@@ -910,6 +910,7 @@ mod desktop {
                         .iter()
                         .map(|item| item.id().to_string())
                         .collect();
+                    let generation = session.project().effective_ai_generation_settings();
                     let submit = self.export_jobs.submit_owned(
                         owner,
                         JobPriority::Interactive,
@@ -932,6 +933,7 @@ mod desktop {
                                 &link_id,
                                 Some(&media),
                                 Some(sink),
+                                Some(generation),
                             ) {
                                 Ok(view) => {
                                     if view.rendered {

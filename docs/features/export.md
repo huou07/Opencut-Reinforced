@@ -1,6 +1,6 @@
 # Feature — Export
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-22
 
 Scope: turning a project into a playable file — profiles, job behaviour, failure
 semantics, and how an export is validated.
@@ -225,6 +225,15 @@ The table is now checked against the bridge's own source:
 that names an export out of `crates/or_app_bridge/src/preview.rs` and requires one in
 `exportRefusalSentence`. All four have sentences now, and the comment says the promise
 is held rather than asserted.
+
+## Generated assets at a higher export frame rate
+
+The export dialog reads the project's AI generation status when it opens. If the
+sequence/export frame rate is higher than the recorded frame rate of any
+generated media item, it shows a warning naming the regeneration need rather
+than letting a 30 fps source silently repeat frames to fill a 60 fps export; the
+warning is also available from the project AI-generation query and
+`or project ai-generation`. Export itself never regenerates or edits the asset.
 
 ## A failed export names the refusal, not the encoder
 

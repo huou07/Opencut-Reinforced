@@ -295,18 +295,18 @@ fn run_motion_materialize(args: &[OsString], json: bool) -> Result<String, CliEr
             "pass exactly one of --source or --scene",
         ));
     }
-    let rate = match options.value("--frame-rate") {
-        Some(value) => parse_cli_rate(
+    let explicit_rate = match options.value("--frame-rate") {
+        Some(value) => Some(parse_cli_rate(
             value
                 .to_str()
                 .ok_or_else(|| CliError::usage(json, "--frame-rate must be valid UTF-8"))?,
             "--frame-rate",
             json,
-        )?,
-        None => RationalRate::new(30, 1).expect("30/1 is a valid rate"),
+        )?),
+        None => None,
     };
-    let width = parse_positive_u32(&options, "--width", json)?.unwrap_or(1920);
-    let height = parse_positive_u32(&options, "--height", json)?.unwrap_or(1080);
+    let explicit_width = parse_positive_u32(&options, "--width", json)?;
+    let explicit_height = parse_positive_u32(&options, "--height", json)?;
     let title = options
         .value("--title")
         .map(|value| value.to_string_lossy().into_owned())
@@ -315,6 +315,10 @@ fn run_motion_materialize(args: &[OsString], json: bool) -> Result<String, CliEr
     let description = client
         .describe()
         .map_err(|error| CliError::ipc(error, json))?;
+    let defaults = attached_ai_generation_settings_from(&client, &description, json)?;
+    let rate = explicit_rate.unwrap_or(defaults.frame_rate);
+    let width = explicit_width.unwrap_or(defaults.width);
+    let height = explicit_height.unwrap_or(defaults.height);
     let request = match (source, scene) {
         (Some(source), None) => MotionMaterializeRequest::FromCode {
             project_id: description.project_id,
@@ -370,6 +374,41 @@ fn run_motion_materialize(args: &[OsString], json: bool) -> Result<String, CliEr
         response.output_path,
         response.bytes_written
     ))
+}
+
+/// Reads the project's AI video generation settings from an attached host.
+fn attached_ai_generation_settings(
+    attach: &Path,
+    json: bool,
+) -> Result<or_core::AiVideoGenerationSettings, CliError> {
+    let client = attached_client(attach, json)?;
+    let description = client
+        .describe()
+        .map_err(|error| CliError::ipc(error, json))?;
+    attached_ai_generation_settings_from(&client, &description, json)
+}
+
+fn attached_ai_generation_settings_from(
+    client: &LocalIpcClient,
+    description: &DescribeResponse,
+    json: bool,
+) -> Result<or_core::AiVideoGenerationSettings, CliError> {
+    let query = or_core::QueryEnvelope::project_ai_generation(
+        description.project_id,
+        description.project_instance_id,
+    );
+    let result = expect_remote_query(
+        client
+            .application(ApplicationRequest::Query(query))
+            .map_err(|error| CliError::ipc(error, json))?,
+        json,
+    )?;
+    result
+        .project_ai_generation
+        .map(|state| state.effective)
+        .ok_or_else(|| {
+            CliError::operation_message(json, "project.ai_generation returned no settings")
+        })
 }
 
 /// Reads a session pointer's JSON. A descriptor path read as JSON simply fails,
@@ -512,6 +551,9 @@ fn materialize_and_insert_motion(
     at: Option<&str>,
     track: Option<TrackId>,
     provenance: Value,
+    generation_kind: or_core::MediaGenerationKind,
+    generation_source: Option<String>,
+    generation_settings: or_core::AiVideoGenerationSettings,
     json: bool,
 ) -> Result<Value, CliError> {
     let client = attached_client(attach, json)?;
@@ -552,6 +594,31 @@ fn materialize_and_insert_motion(
     let (item, _) = attached_media_add(attach, output, None, json)
         .map_err(|error| error.with_context("media add"))?;
     let media_id = item.id().to_string();
+    let generation = or_core::MediaGenerationMetadata::new(
+        generation_kind,
+        generation_source,
+        width,
+        height,
+        rate,
+        generation_settings,
+    )
+    .ok_or_else(|| {
+        CliError::usage(
+            json,
+            "generated video resolution and frame rate are outside the supported bounds",
+        )
+    })?;
+    timeline_mutation(
+        attach,
+        true,
+        "media.set_generation",
+        json!({
+            "media_id": media_id,
+            "generation": generation,
+        }),
+        json,
+    )
+    .map_err(|error| error.with_context("media.set_generation"))?;
     let track_id = match track {
         Some(track_id) => track_id,
         None => first_editable_video_track(attach, &client, &description, json)
@@ -642,18 +709,29 @@ fn run_motion_publish(args: &[OsString], json: bool) -> Result<String, CliError>
             "pass exactly one of --scene or --source",
         ));
     }
-    let width = parse_positive_u32(&options, "--width", json)?.unwrap_or(1920);
-    let height = parse_positive_u32(&options, "--height", json)?.unwrap_or(1080);
-    let rate = match options.value("--frame-rate") {
-        Some(value) => parse_cli_rate(
+    let explicit_width = parse_positive_u32(&options, "--width", json)?;
+    let explicit_height = parse_positive_u32(&options, "--height", json)?;
+    let explicit_rate = match options.value("--frame-rate") {
+        Some(value) => Some(parse_cli_rate(
             value
                 .to_str()
                 .ok_or_else(|| CliError::usage(json, "--frame-rate must be valid UTF-8"))?,
             "--frame-rate",
             json,
-        )?,
-        None => RationalRate::new(30, 1).expect("30/1 is a valid rate"),
+        )?),
+        None => None,
     };
+    let defaults = attached_ai_generation_settings(&attach, json)?;
+    let width = explicit_width.unwrap_or(defaults.width);
+    let height = explicit_height.unwrap_or(defaults.height);
+    let rate = explicit_rate.unwrap_or(defaults.frame_rate);
+    let generation_settings = or_core::AiVideoGenerationSettings::new(width, height, rate)
+        .ok_or_else(|| {
+            CliError::usage(
+                json,
+                "generated video width/height must be 16..=4096 and the rate a bounded rational",
+            )
+        })?;
     let title = options
         .value("--title")
         .map(|value| value.to_string_lossy().into_owned())
@@ -836,6 +914,16 @@ fn run_motion_publish(args: &[OsString], json: bool) -> Result<String, CliError>
         at,
         track,
         provenance,
+        if source_path.is_some() {
+            or_core::MediaGenerationKind::Code
+        } else {
+            or_core::MediaGenerationKind::Scene
+        },
+        source_path
+            .as_ref()
+            .or(scene_path.as_ref())
+            .map(|path| path.display().to_string()),
+        generation_settings,
         json,
     )?;
     let mut result = result;
@@ -937,18 +1025,29 @@ fn run_motion_asset_insert(args: &[OsString], json: bool) -> Result<String, CliE
         )
     })?;
 
-    let width = parse_positive_u32(&options, "--width", json)?.unwrap_or(asset.canvas.width);
-    let height = parse_positive_u32(&options, "--height", json)?.unwrap_or(asset.canvas.height);
-    let rate = match options.value("--frame-rate") {
-        Some(value) => parse_cli_rate(
+    let explicit_width = parse_positive_u32(&options, "--width", json)?;
+    let explicit_height = parse_positive_u32(&options, "--height", json)?;
+    let explicit_rate = match options.value("--frame-rate") {
+        Some(value) => Some(parse_cli_rate(
             value
                 .to_str()
                 .ok_or_else(|| CliError::usage(json, "--frame-rate must be valid UTF-8"))?,
             "--frame-rate",
             json,
-        )?,
-        None => RationalRate::new(30, 1).expect("30/1 is a valid rate"),
+        )?),
+        None => None,
     };
+    let defaults = attached_ai_generation_settings(&attach, json)?;
+    let width = explicit_width.unwrap_or(defaults.width);
+    let height = explicit_height.unwrap_or(defaults.height);
+    let rate = explicit_rate.unwrap_or(defaults.frame_rate);
+    let generation_settings = or_core::AiVideoGenerationSettings::new(width, height, rate)
+        .ok_or_else(|| {
+            CliError::usage(
+                json,
+                "generated video width/height must be 16..=4096 and the rate a bounded rational",
+            )
+        })?;
     let output = match options.optional_path("--output") {
         Some(path) => path,
         None => default_motion_publish_output(&attach, &asset.name),
@@ -994,6 +1093,9 @@ fn run_motion_asset_insert(args: &[OsString], json: bool) -> Result<String, CliE
         at,
         track,
         provenance,
+        or_core::MediaGenerationKind::Asset,
+        Some(asset.asset_id.clone()),
+        generation_settings,
         json,
     )?;
     drop(scratch);

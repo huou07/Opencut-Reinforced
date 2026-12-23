@@ -279,7 +279,7 @@ fn compositions_refresh(
     id: &str,
     media: Option<&std::collections::HashSet<String>>,
 ) -> Result<ProjectCompositionRefreshView, ProjectBridgeError> {
-    compositions_refresh_told(project_path, id, media, None)
+    compositions_refresh_told(project_path, id, media, None, None)
 }
 
 /// The same refresh, told about each frame and given a way to be stopped.
@@ -294,6 +294,7 @@ pub(crate) fn compositions_refresh_told(
     id: &str,
     media: Option<&std::collections::HashSet<String>>,
     sink: Option<crate::api::motion::MaterializationSink<'_>>,
+    generation: Option<or_core::AiVideoGenerationSettings>,
 ) -> Result<ProjectCompositionRefreshView, ProjectBridgeError> {
     let root = project_path
         .parent()
@@ -312,7 +313,25 @@ pub(crate) fn compositions_refresh_told(
             message: format!("no composition link has the id {id}"),
         })?;
     let state = status.state.wire_name().to_owned();
-    if status.state != CompositionState::Stale {
+    let link = ledger
+        .link(id)
+        .ok_or_else(|| ProjectBridgeError {
+            code: "COMPOSITION_NOT_FOUND".to_owned(),
+            message: format!("no composition link has the id {id}"),
+        })?
+        .clone();
+    let recorded_render = link.render();
+    let render = match generation {
+        Some(settings) => or_core::CompositionRender {
+            frame_rate_numerator: settings.frame_rate.numerator(),
+            frame_rate_denominator: settings.frame_rate.denominator(),
+            width: settings.width,
+            height: settings.height,
+        },
+        None => recorded_render,
+    };
+    let render_moved = render != recorded_render;
+    if status.state != CompositionState::Stale && !render_moved {
         return Ok(ProjectCompositionRefreshView {
             id: id.to_owned(),
             rendered: false,
@@ -323,16 +342,8 @@ pub(crate) fn compositions_refresh_told(
             bytes_written: 0,
         });
     }
-    let link = ledger
-        .link(id)
-        .ok_or_else(|| ProjectBridgeError {
-            code: "COMPOSITION_NOT_FOUND".to_owned(),
-            message: format!("no composition link has the id {id}"),
-        })?
-        .clone();
     let source = link.resolved_source(root);
     let output = link.resolved_output(root);
-    let render = link.render();
     let title = source
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -393,7 +404,11 @@ pub(crate) fn compositions_refresh_told(
     let dependencies = source_dependencies(&source, link.source_kind(), &bytes);
     let digest = or_core::CompositionLink::digest_of_inputs(&bytes, render, &dependencies);
     ledger
-        .record(link.with_digest(digest).with_dependencies(dependencies))
+        .record(
+            link.with_render(render)
+                .with_digest(digest)
+                .with_dependencies(dependencies),
+        )
         .map_err(|error| ProjectBridgeError {
             code: "COMPOSITION_LEDGER_UNREADABLE".to_owned(),
             message: error.message().to_owned(),
@@ -1827,6 +1842,188 @@ impl ProjectHostHandle {
             master_gain_millidecibels: settings.master.gain_millidecibels(),
             master_ceiling_millidecibels: settings.master.ceiling_millidecibels(),
         })
+    }
+
+    /// Reads the project-level AI video generation settings and every generated
+    /// asset's compatibility with them.
+    pub fn project_ai_generation_settings(
+        &self,
+    ) -> Result<ProjectAiGenerationView, ProjectBridgeError> {
+        let described = self.host.describe().map_err(host_error)?;
+        let result = self.query(QueryEnvelope::project_ai_generation(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+        ))?;
+        let state = result
+            .project_ai_generation
+            .ok_or_else(unexpected_response_error)?;
+        Ok(ProjectAiGenerationView {
+            project_id: result.summary.project_id.to_string(),
+            project_instance_id: result.summary.project_instance_id.to_string(),
+            project_revision: result.summary.project_revision.value(),
+            stored: state.settings.is_some(),
+            width: state.effective.width,
+            height: state.effective.height,
+            frame_rate_numerator: state.effective.frame_rate.numerator(),
+            frame_rate_denominator: state.effective.frame_rate.denominator(),
+            generated_assets: state
+                .generated_assets
+                .into_iter()
+                .map(|asset| ProjectGeneratedAssetView {
+                    media_id: asset.media_id.to_string(),
+                    kind: asset.kind.wire_name().to_owned(),
+                    source: asset.source,
+                    width: asset.width,
+                    height: asset.height,
+                    frame_rate_numerator: asset.frame_rate.numerator(),
+                    frame_rate_denominator: asset.frame_rate.denominator(),
+                    compatible: asset.compatible,
+                    differences: asset.differences,
+                    export_needs_regeneration: asset.export_needs_regeneration,
+                })
+                .collect(),
+            export_warning: state.export_warning,
+        })
+    }
+
+    /// Writes the project-level resolution and frame rate generated videos are
+    /// produced at.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_project_ai_generation(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        width: u32,
+        height: u32,
+        frame_rate_numerator: u32,
+        frame_rate_denominator: u32,
+    ) -> ProjectActionResult {
+        let rate = match RationalRate::new(frame_rate_numerator, frame_rate_denominator) {
+            Ok(rate) => rate,
+            Err(error) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                    message: error.to_string(),
+                });
+            }
+        };
+        let Some(settings) = or_core::AiVideoGenerationSettings::new(width, height, rate) else {
+            return action_error(ProjectBridgeError {
+                code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                message: format!(
+                    "generated video needs a canvas between {} and {} pixels and a rate \
+                     between 1/{} and {}/1; got {width}x{height} at {frame_rate_numerator}/{frame_rate_denominator}",
+                    or_core::MIN_AI_VIDEO_DIMENSION,
+                    or_core::MAX_AI_VIDEO_DIMENSION,
+                    or_core::MAX_AI_VIDEO_RATE_DENOMINATOR,
+                    or_core::MAX_AI_VIDEO_RATE_NUMERATOR
+                ),
+            });
+        };
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::set_project_ai_generation(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    settings,
+                )
+            },
+        )
+    }
+
+    /// Records the resolution, frame rate and generation configuration a
+    /// generated video was produced with.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_media_generation(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        media_id: String,
+        kind: String,
+        source: Option<String>,
+        width: u32,
+        height: u32,
+        frame_rate_numerator: u32,
+        frame_rate_denominator: u32,
+        settings_width: u32,
+        settings_height: u32,
+        settings_frame_rate_numerator: u32,
+        settings_frame_rate_denominator: u32,
+    ) -> ProjectActionResult {
+        let media_id = match MediaId::from_str(&media_id) {
+            Ok(id) => id,
+            Err(_) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_MEDIA_ID".to_owned(),
+                    message: format!("the media id {media_id:?} is not a valid media id"),
+                });
+            }
+        };
+        let Some(kind) = or_core::MediaGenerationKind::parse(&kind) else {
+            return action_error(ProjectBridgeError {
+                code: "INVALID_GENERATION_KIND".to_owned(),
+                message: format!("unknown generation kind {kind:?}"),
+            });
+        };
+        let rate = match RationalRate::new(frame_rate_numerator, frame_rate_denominator) {
+            Ok(rate) => rate,
+            Err(error) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                    message: error.to_string(),
+                });
+            }
+        };
+        let settings_rate = match RationalRate::new(
+            settings_frame_rate_numerator,
+            settings_frame_rate_denominator,
+        ) {
+            Ok(rate) => rate,
+            Err(error) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                    message: error.to_string(),
+                });
+            }
+        };
+        let Some(settings) =
+            or_core::AiVideoGenerationSettings::new(settings_width, settings_height, settings_rate)
+        else {
+            return action_error(ProjectBridgeError {
+                code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                message: "the recorded generation settings are outside the supported bounds"
+                    .to_owned(),
+            });
+        };
+        let Some(generation) =
+            or_core::MediaGenerationMetadata::new(kind, source, width, height, rate, settings)
+        else {
+            return action_error(ProjectBridgeError {
+                code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                message: "the recorded generation metadata is outside the supported bounds"
+                    .to_owned(),
+            });
+        };
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::set_media_generation(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    media_id,
+                    Some(generation),
+                )
+            },
+        )
     }
 
     /// Writes the programme's output stage.
@@ -5744,6 +5941,7 @@ pub(super) mod tests {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_ai_generation: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
@@ -5891,6 +6089,7 @@ pub(super) mod tests {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_ai_generation: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
@@ -5957,6 +6156,7 @@ pub(super) mod tests {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_ai_generation: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,

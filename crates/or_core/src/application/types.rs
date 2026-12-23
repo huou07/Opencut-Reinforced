@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 41] = [
+pub(super) const COMMANDS: [CommandDescriptor; 43] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -60,6 +60,18 @@ pub(super) const COMMANDS: [CommandDescriptor; 41] = [
     },
     CommandDescriptor {
         id: MEDIA_RELINK_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: MEDIA_SET_GENERATION_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_AI_GENERATION_SET_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
         allowed_in_transaction: false,
@@ -276,7 +288,7 @@ pub(super) const COMMANDS: [CommandDescriptor; 41] = [
     },
 ];
 
-pub(super) const QUERIES: [QueryDescriptor; 15] = [
+pub(super) const QUERIES: [QueryDescriptor; 16] = [
     QueryDescriptor {
         id: PROJECT_SUMMARY_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -307,6 +319,10 @@ pub(super) const QUERIES: [QueryDescriptor; 15] = [
     },
     QueryDescriptor {
         id: TIMELINE_SEQUENCE_SETTINGS_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_AI_GENERATION_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
     },
     QueryDescriptor {
@@ -423,6 +439,50 @@ impl CommandEnvelope {
             project_instance_id,
             expected_project_revision,
             arguments: serde_json::json!({ "item": item }),
+        }
+    }
+
+    /// Records the resolution, frame rate and generation configuration a
+    /// generated video was produced with, or clears the record.
+    pub fn set_media_generation(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        media_id: MediaId,
+        generation: Option<crate::MediaGenerationMetadata>,
+    ) -> Self {
+        Self {
+            command_id: MEDIA_SET_GENERATION_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "media_id": media_id,
+                "generation": generation,
+            }),
+        }
+    }
+
+    /// Sets the project-level resolution and frame rate generated videos are
+    /// produced at.
+    pub fn set_project_ai_generation(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        settings: crate::AiVideoGenerationSettings,
+    ) -> Self {
+        Self {
+            command_id: PROJECT_AI_GENERATION_SET_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "width": settings.width,
+                "height": settings.height,
+                "frame_rate": settings.frame_rate,
+            }),
         }
     }
 
@@ -1471,6 +1531,19 @@ impl QueryEnvelope {
             arguments: serde_json::json!({}),
         }
     }
+
+    pub fn project_ai_generation(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_AI_GENERATION_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({}),
+        }
+    }
 }
 
 /// Serializable application representation of one canonical timeline clip.
@@ -1760,6 +1833,11 @@ pub enum ProjectChange {
     TimelineShutterChanged {
         before: crate::ShutterInterval,
         after: crate::ShutterInterval,
+    },
+    /// The project-level generated-video settings changed.
+    ProjectAiGenerationChanged {
+        before: Option<crate::AiVideoGenerationSettings>,
+        after: Option<crate::AiVideoGenerationSettings>,
     },
     TimelineMasterChanged {
         before: crate::MasterBus,
@@ -2055,6 +2133,16 @@ impl ChangeSet {
         Self::try_single(ProjectChange::TimelineShutterChanged { before, after })
     }
 
+    pub(super) fn project_ai_generation_changed(
+        before: Option<crate::AiVideoGenerationSettings>,
+        after: Option<crate::AiVideoGenerationSettings>,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::ProjectAiGenerationChanged { before, after })
+    }
+
     pub(super) fn timeline_buses_changed(
         before: Vec<crate::AudioBus>,
         after: Vec<crate::AudioBus>,
@@ -2197,6 +2285,21 @@ impl ChangeSet {
                 Ok((
                     StagedHistoryChange::SetShutter(target),
                     Self::timeline_shutter_changed(current, target)?,
+                ))
+            }
+            ProjectChange::ProjectAiGenerationChanged { before, after } => {
+                let (expected, target) = if reverse {
+                    (*after, *before)
+                } else {
+                    (*before, *after)
+                };
+                let current = project.ai_generation_settings();
+                if current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                Ok((
+                    StagedHistoryChange::SetAiGeneration(target),
+                    Self::project_ai_generation_changed(current, target)?,
                 ))
             }
             ProjectChange::TimelineBusesChanged { before, after } => {
@@ -2620,6 +2723,7 @@ pub(super) enum StagedHistoryChange {
     SetSequenceFrameRate(Option<RationalRate>),
     SetSequenceCanvas(Option<SequenceCanvas>),
     SetShutter(crate::ShutterInterval),
+    SetAiGeneration(Option<crate::AiVideoGenerationSettings>),
     SetMaster(crate::MasterBus),
     SetBuses(Vec<crate::AudioBus>),
     SetSequences(Vec<crate::HeldSequence>),
@@ -2768,6 +2872,8 @@ pub struct QueryResult {
     pub timeline_marker_page: Option<Box<TimelineMarkerPage>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline_sequence_settings: Option<Box<TimelineSequenceSettings>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_ai_generation: Option<Box<crate::AiGenerationState>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_sequences: Option<Vec<SequenceSummary>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

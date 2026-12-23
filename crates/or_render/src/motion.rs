@@ -18,8 +18,8 @@ use or_core::{
     FontIdentity, TextAlignment, TextColor, TextFormatting, TextVerticalAnchor, TextWeight,
 };
 use or_motion::{
-    MotionColor, MotionFontFamily, MotionFrame, MotionInstruction, MotionNodeKind, MotionScene,
-    MotionTextAlignment, MotionTextWeight, evaluate_scene,
+    MotionCanvas, MotionColor, MotionFontFamily, MotionFrame, MotionInstruction, MotionNodeKind,
+    MotionScene, MotionTextAlignment, MotionTextWeight, evaluate_scene_on_canvas,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -974,6 +974,36 @@ pub fn for_each_motion_frame_cancellable<F>(
     frame_rate_denominator: u32,
     images: &BTreeMap<String, MotionImage>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
+    visitor: F,
+) -> Result<u64, MotionSequenceError>
+where
+    F: FnMut(u64, &RasterizedMotionFrame) -> Result<(), MotionRasterError>,
+{
+    for_each_motion_frame_on_canvas_cancellable(
+        scene,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        scene.canvas,
+        images,
+        cancel,
+        visitor,
+    )
+}
+
+/// The same sweep rendered directly into a target canvas.
+///
+/// The scene is evaluated at its own exact rational times and scaled into the
+/// target before rasterisation, so a 1080p materialisation asked for 720p draws
+/// 720p frames instead of rendering 1080p and downscaling them. Frame timing,
+/// duration and keyframe evaluation are unchanged: only the pixels per canvas
+/// unit differ.
+pub fn for_each_motion_frame_on_canvas_cancellable<F>(
+    scene: &MotionScene,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+    canvas: MotionCanvas,
+    images: &BTreeMap<String, MotionImage>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
     mut visitor: F,
 ) -> Result<u64, MotionSequenceError>
 where
@@ -983,7 +1013,7 @@ where
     if frames == 0 {
         return Ok(0);
     }
-    let workers = raster_worker_count(frames, scene.canvas.width, scene.canvas.height);
+    let workers = raster_worker_count(frames, canvas.width, canvas.height);
     // The frame counter is the one place both sweeps pass through, so the check lives in the
     // wrapped visitor rather than in each of them: a cancel between frames, never mid-frame.
     let mut visitor = |index: u64, frame: &RasterizedMotionFrame| {
@@ -996,6 +1026,7 @@ where
         scene,
         frame_rate_numerator,
         frame_rate_denominator,
+        canvas,
         images,
         frames,
         workers,
@@ -1012,10 +1043,12 @@ where
 }
 
 /// Runs the sweep with the visitor already wrapped by the caller.
+#[allow(clippy::too_many_arguments)]
 fn run_motion_sweep<F>(
     scene: &MotionScene,
     frame_rate_numerator: u32,
     frame_rate_denominator: u32,
+    canvas: MotionCanvas,
     images: &BTreeMap<String, MotionImage>,
     frames: u64,
     workers: usize,
@@ -1029,13 +1062,14 @@ where
             scene,
             frame_rate_numerator,
             frame_rate_denominator,
+            canvas,
             images,
             frames,
             visitor,
         );
     }
 
-    let capacity = in_flight_capacity(workers, scene.canvas.width, scene.canvas.height, frames);
+    let capacity = in_flight_capacity(workers, canvas.width, canvas.height, frames);
     let (sender, receiver) = mpsc::sync_channel(capacity);
     let next = AtomicU64::new(0);
     let cancelled = AtomicBool::new(false);
@@ -1060,6 +1094,7 @@ where
                         scene,
                         frame_rate_numerator,
                         frame_rate_denominator,
+                        canvas,
                         images,
                         &mut text,
                         index,
@@ -1159,10 +1194,12 @@ fn canvas_bytes(width: u32, height: u32) -> usize {
 }
 
 /// Evaluates and rasterises one frame index with a worker-owned text engine.
+#[allow(clippy::too_many_arguments)]
 fn produce_frame(
     scene: &MotionScene,
     frame_rate_numerator: u32,
     frame_rate_denominator: u32,
+    canvas: MotionCanvas,
     images: &BTreeMap<String, MotionImage>,
     text: &mut TextRasterizer,
     index: u64,
@@ -1173,16 +1210,18 @@ fn produce_frame(
         frame_rate_denominator,
         scene.duration,
     )?;
-    let frame = evaluate_scene(scene, time)
+    let frame = evaluate_scene_on_canvas(scene, time, canvas)
         .map_err(|_| MotionSequenceError::Frame(MotionRasterError::InvalidCanvas))?;
     rasterize_with(&frame, images, text).map_err(MotionSequenceError::Frame)
 }
 
 /// The one-thread path, used for a single frame or a canvas too large to buffer.
+#[allow(clippy::too_many_arguments)]
 fn sweep_on_one_thread<F>(
     scene: &MotionScene,
     frame_rate_numerator: u32,
     frame_rate_denominator: u32,
+    canvas: MotionCanvas,
     images: &BTreeMap<String, MotionImage>,
     frames: u64,
     mut visitor: F,
@@ -1196,6 +1235,7 @@ where
             scene,
             frame_rate_numerator,
             frame_rate_denominator,
+            canvas,
             images,
             &mut text,
             index,
@@ -1950,7 +1990,7 @@ mod tests {
 
         for (index, pixels) in &produced {
             let time = frame_time(*index, 6, 1, scene.duration).unwrap();
-            let frame = evaluate_scene(&scene, time).unwrap();
+            let frame = or_motion::evaluate_scene(&scene, time).unwrap();
             let expected = rasterize_motion_frame(&frame).unwrap();
             assert_eq!(pixels.as_slice(), expected.pixels(), "frame {index}");
         }

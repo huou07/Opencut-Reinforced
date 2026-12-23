@@ -14,7 +14,8 @@ class RustProjectGateway
         ProjectGateway,
         ProjectPreviewScopesGateway,
         DetachedWebSurfaceGateway,
-        ProjectSaveAsGateway {
+        ProjectSaveAsGateway,
+        ProjectAiGenerationGateway {
   const RustProjectGateway();
 
   /// Runs one bridge call and turns the bridge's own exception into the window's.
@@ -402,6 +403,97 @@ class RustProjectGateway
       throw ProjectGatewayException(error.code, error.message);
     }
   }
+
+  @override
+  Future<ProjectAiGenerationStatus> aiGenerationSettings(
+    ProjectSessionHandle session,
+  ) async {
+    try {
+      final view = await _host(session).projectAiGenerationSettings();
+      return ProjectAiGenerationStatus(
+        stored: view.stored,
+        settings: ProjectAiGenerationSettings(
+          width: view.width,
+          height: view.height,
+          frameRateNumerator: view.frameRateNumerator,
+          frameRateDenominator: view.frameRateDenominator,
+        ),
+        generatedAssets: view.generatedAssets
+            .map(
+              (asset) => ProjectGeneratedAsset(
+                mediaId: asset.mediaId,
+                kind: asset.kind,
+                source: asset.source,
+                width: asset.width,
+                height: asset.height,
+                frameRateNumerator: asset.frameRateNumerator,
+                frameRateDenominator: asset.frameRateDenominator,
+                compatible: asset.compatible,
+                differences: asset.differences,
+                exportNeedsRegeneration: asset.exportNeedsRegeneration,
+              ),
+            )
+            .toList(),
+        exportWarning: view.exportWarning,
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectActionResult> setAiGeneration(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+  }) async => _action(
+    await _host(session).setProjectAiGeneration(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      width: width,
+      height: height,
+      frameRateNumerator: frameRateNumerator,
+      frameRateDenominator: frameRateDenominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> recordMediaGeneration(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required String kind,
+    String? source,
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int settingsWidth,
+    required int settingsHeight,
+    required int settingsFrameRateNumerator,
+    required int settingsFrameRateDenominator,
+  }) async => _action(
+    await _host(session).setMediaGeneration(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      mediaId: mediaId,
+      kind: kind,
+      source: source,
+      width: width,
+      height: height,
+      frameRateNumerator: frameRateNumerator,
+      frameRateDenominator: frameRateDenominator,
+      settingsWidth: settingsWidth,
+      settingsHeight: settingsHeight,
+      settingsFrameRateNumerator: settingsFrameRateNumerator,
+      settingsFrameRateDenominator: settingsFrameRateDenominator,
+    ),
+  );
 
   @override
   Future<ProjectActionResult> setTimelineMaster(

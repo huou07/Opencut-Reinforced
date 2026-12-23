@@ -441,29 +441,29 @@ enum FrameEncodeKey {
     },
 }
 
-struct EncodedFrame {
-    key: FrameEncodeKey,
-    bytes: Arc<Vec<u8>>,
-    content_type: &'static str,
-    width: u32,
-    height: u32,
-    last_used: u64,
+pub(crate) struct EncodedFrame {
+    pub(crate) key: FrameEncodeKey,
+    pub(crate) bytes: Arc<Vec<u8>>,
+    pub(crate) content_type: &'static str,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) last_used: u64,
 }
 
-struct EncodedContent {
-    encoding: FrameEncoding,
-    width: u32,
-    height: u32,
-    hash: u64,
-    bytes: Arc<Vec<u8>>,
-    content_type: &'static str,
-    last_used: u64,
+pub(crate) struct EncodedContent {
+    pub(crate) encoding: FrameEncoding,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) hash: u64,
+    pub(crate) bytes: Arc<Vec<u8>>,
+    pub(crate) content_type: &'static str,
+    pub(crate) last_used: u64,
 }
 
-struct FrameEncodeCache {
-    entries: Vec<EncodedFrame>,
-    content_entries: Vec<EncodedContent>,
-    clock: u64,
+pub(crate) struct FrameEncodeCache {
+    pub(crate) entries: Vec<EncodedFrame>,
+    pub(crate) content_entries: Vec<EncodedContent>,
+    pub(crate) clock: u64,
 }
 
 impl Default for FrameEncodeCache {

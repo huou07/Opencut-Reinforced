@@ -407,6 +407,10 @@ class _AppShellState extends State<AppShell> {
   ProjectSessionHandle? _activeSession;
   ProjectReadModel? _activeProject;
 
+  /// The last code-to-video request the dialog submitted, so the imported media
+  /// item can record which source produced it.
+  MotionMaterializeRequest? _lastMotionRequest;
+
   /// The open projects, in the order the person arranged them.
   ///
   /// The shell used to hold exactly one session, so opening a second project
@@ -3033,17 +3037,87 @@ class _AppShellState extends State<AppShell> {
 
   /// Turns a code file into a persistent, ordinary media item in the active project.
   Future<void> _openMotionMaterialize() async {
-    if (_activeSession == null) return;
+    final session = _activeSession;
+    if (session == null) return;
+    final rawGateway = widget.projectGateway;
+    final aiGateway = rawGateway is ProjectAiGenerationGateway
+        ? rawGateway as ProjectAiGenerationGateway
+        : null;
+    var currentSettings = const ProjectAiGenerationSettings(
+      width: 1920,
+      height: 1080,
+      frameRateNumerator: 30,
+      frameRateDenominator: 1,
+    );
+    if (aiGateway != null) {
+      try {
+        currentSettings = (await aiGateway.aiGenerationSettings(session))
+            .settings;
+      } catch (_) {
+        // The dialog still opens with the documented default.
+      }
+    }
+    if (!mounted) return;
     await showMotionMaterializeDialog(
       context: context,
       chooseSource: _pickMotionSource,
       chooseDestination: _pickMotionDestination,
+      width: currentSettings.width,
+      height: currentSettings.height,
+      frameRateNumerator: currentSettings.frameRateNumerator,
+      frameRateDenominator: currentSettings.frameRateDenominator,
       render: (request) async {
-        final outcome = await widget.projectGateway.materializeIllustration(
+        _lastMotionRequest = request;
+        if (aiGateway != null) {
+          final target = ProjectAiGenerationSettings(
+            width: request.width,
+            height: request.height,
+            frameRateNumerator: request.frameRate,
+            frameRateDenominator: request.frameRateDenominator,
+          );
+          if (!currentSettings.matchesSize(
+            target.width,
+            target.height,
+            target.frameRateNumerator,
+            target.frameRateDenominator,
+          )) {
+            final project = _activeProject;
+            if (project != null) {
+              final updated = await _runProjectActionAtSnapshot(
+                project,
+                (session, current) => aiGateway.setAiGeneration(
+                  session,
+                  current,
+                  width: target.width,
+                  height: target.height,
+                  frameRateNumerator: target.frameRateNumerator,
+                  frameRateDenominator: target.frameRateDenominator,
+                ),
+              );
+              if (updated == null) {
+                return MotionMaterializationOutcome(
+                  succeeded: false,
+                  destinationPath: request.destinationPath,
+                  frameCount: 0,
+                  width: target.width,
+                  height: target.height,
+                  frameRateNumerator: target.frameRateNumerator,
+                  frameRateDenominator: target.frameRateDenominator,
+                  bytesWritten: 0,
+                  errorCode: 'AI_GENERATION_SETTINGS_FAILED',
+                  message:
+                      'The project AI generation settings could not be saved.',
+                );
+              }
+              currentSettings = target;
+            }
+          }
+        }
+        final outcome = await rawGateway.materializeIllustration(
           sourcePath: request.sourcePath,
           destinationPath: request.destinationPath,
           frameRateNumerator: request.frameRate,
-          frameRateDenominator: 1,
+          frameRateDenominator: request.frameRateDenominator,
           width: request.width,
           height: request.height,
           title: request.title,
@@ -3102,7 +3176,22 @@ class _AppShellState extends State<AppShell> {
   Future<bool> _addMaterializedIllustrationOutcome(
     MotionMaterializationOutcome outcome,
   ) async {
-    final added = await _addMaterializedIllustration(outcome.destinationPath);
+    final request = _lastMotionRequest;
+    final added = await _addMaterializedIllustration(
+      outcome.destinationPath,
+      generationKind: 'code',
+      generationSource: request?.sourcePath,
+      generationWidth: outcome.width,
+      generationHeight: outcome.height,
+      generationFrameRateNumerator: outcome.frameRateNumerator,
+      generationFrameRateDenominator: outcome.frameRateDenominator,
+      generationSettings: ProjectAiGenerationSettings(
+        width: outcome.width,
+        height: outcome.height,
+        frameRateNumerator: outcome.frameRateNumerator,
+        frameRateDenominator: outcome.frameRateDenominator,
+      ),
+    );
     if (added) {
       _motionInsertLog.record(
         MotionInsertRecord(
@@ -3128,6 +3217,13 @@ class _AppShellState extends State<AppShell> {
   Future<bool> _addMaterializedIllustration(
     String path, {
     ProjectRationalTime? at,
+    String generationKind = 'asset',
+    String? generationSource,
+    int? generationWidth,
+    int? generationHeight,
+    int? generationFrameRateNumerator,
+    int? generationFrameRateDenominator,
+    ProjectAiGenerationSettings? generationSettings,
   }) async {
     final session = _activeSession;
     var project = _activeProject;
@@ -3159,6 +3255,52 @@ class _AppShellState extends State<AppShell> {
           'The rendered video could not be found in the media library.',
         );
         return false;
+      }
+      final mediaId = media.mediaId;
+
+      // Record what generated this asset: its actual resolution/frame rate and
+      // the generation configuration it was produced with, so a later settings
+      // change can name exactly which assets are outdated.
+      final rawGateway = widget.projectGateway;
+      final aiGateway = rawGateway is ProjectAiGenerationGateway
+          ? rawGateway as ProjectAiGenerationGateway
+          : null;
+      if (aiGateway != null) {
+        var settings = generationSettings;
+        if (settings == null) {
+          try {
+            settings = (await aiGateway.aiGenerationSettings(session)).settings;
+          } catch (_) {
+            settings = null;
+          }
+        }
+        final resolved = settings;
+        if (resolved != null && identical(session, _activeSession)) {
+          final recorded = await _runProjectActionAtSnapshot(
+            project,
+            (session, current) => aiGateway.recordMediaGeneration(
+              session,
+              current,
+              mediaId: mediaId,
+              kind: generationKind,
+              source: generationSource,
+              width: generationWidth ?? resolved.width,
+              height: generationHeight ?? resolved.height,
+              frameRateNumerator:
+                  generationFrameRateNumerator ?? resolved.frameRateNumerator,
+              frameRateDenominator:
+                  generationFrameRateDenominator ??
+                  resolved.frameRateDenominator,
+              settingsWidth: resolved.width,
+              settingsHeight: resolved.height,
+              settingsFrameRateNumerator: resolved.frameRateNumerator,
+              settingsFrameRateDenominator: resolved.frameRateDenominator,
+            ),
+          );
+          if (recorded != null && identical(session, _activeSession)) {
+            project = recorded;
+          }
+        }
       }
 
       var tracks = await widget.projectGateway.listTimelineTracks(session);
@@ -6792,6 +6934,7 @@ class _AppShellState extends State<AppShell> {
     ProjectSequenceCanvas? canvas;
     BigInt frames = BigInt.zero;
     ProjectRationalRate? frameRate;
+    String? aiGenerationWarning;
     if (session != null) {
       try {
         final sequence = await widget.projectGateway.timelineSequenceSettings(
@@ -6804,6 +6947,12 @@ class _AppShellState extends State<AppShell> {
           frames = _frameCount(end, frameRate);
         }
         credits = await widget.projectGateway.projectAssetCredits(session);
+        if (widget.projectGateway is ProjectAiGenerationGateway) {
+          final status =
+              await (widget.projectGateway as ProjectAiGenerationGateway)
+                  .aiGenerationSettings(session);
+          aiGenerationWarning = status.exportWarning;
+        }
       } catch (_) {
         // An estimate is a courtesy; a project that cannot answer it must still
         // export. Both stay at their empty values and the row is not shown.
@@ -7052,6 +7201,18 @@ class _AppShellState extends State<AppShell> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (aiGenerationWarning != null) ...[
+                        Text(
+                          aiGenerationWarning,
+                          key: const ValueKey('export-ai-regeneration-warning'),
+                          style: const TextStyle(
+                            color: OrColors.warning,
+                            fontSize: OrType.metadataSize,
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: OrSpacing.x2),
+                      ],
                       if (simple) ...[
                         const ExportDialogSection('What is this for?'),
                         for (final option in _ExportIntent.values)

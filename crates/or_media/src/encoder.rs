@@ -38,8 +38,11 @@ const VP9_MAX_THREADS: usize = 16;
 ///
 /// Slice threading is bit-exact: every slice is independent, so the file is the
 /// one a single thread produces. The cap keeps the per-thread picture buffers
-/// bounded on a 1080p timeline.
-const FFV1_MAX_THREADS: usize = 8;
+/// bounded on a 1080p timeline. Measured on the Debian host at 1920×1080, 300
+/// frames: 16 threads encoded at 104.6–108.4 fps against 98.6–98.7 at 8, with
+/// identical bytes (16 276 849); peak process RSS measured 793 MB on the 16-thread
+/// arm. Past 16 no host in the measured set gained. This used to be capped at 8.
+const FFV1_MAX_THREADS: usize = 16;
 
 /// Hardware first, then the operating system's own encoder, then software.
 ///

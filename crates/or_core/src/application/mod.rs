@@ -14,6 +14,9 @@ const HISTORY_REDO_ID: &str = "history.redo";
 const MEDIA_ADD_ID: &str = "media.add";
 const MEDIA_REMOVE_ID: &str = "media.remove";
 const MEDIA_RELINK_ID: &str = "media.relink";
+const MEDIA_SET_GENERATION_ID: &str = "media.set_generation";
+const PROJECT_AI_GENERATION_SET_ID: &str = "project.ai_generation.set";
+const PROJECT_AI_GENERATION_ID: &str = "project.ai_generation";
 const MEDIA_LIST_ID: &str = "media.list";
 const MEDIA_GET_ID: &str = "media.get";
 const TIMELINE_TRACK_ADD_ID: &str = "timeline.track.add";
@@ -634,6 +637,8 @@ impl ProjectSession {
             MEDIA_ADD_ID => self.apply_media_add(arguments)?,
             MEDIA_REMOVE_ID => self.apply_media_remove(arguments)?,
             MEDIA_RELINK_ID => self.apply_media_relink(arguments)?,
+            MEDIA_SET_GENERATION_ID => self.apply_media_set_generation(arguments)?,
+            PROJECT_AI_GENERATION_SET_ID => self.apply_project_ai_generation_set(arguments)?,
             TIMELINE_TRACK_ADD_ID => self.apply_timeline_track_add(arguments, schema_version)?,
             TIMELINE_TRACK_REMOVE_ID => self.apply_timeline_track_remove(arguments)?,
             TIMELINE_TRACK_SET_STATE_ID => self.apply_timeline_track_set_state(arguments)?,
@@ -761,6 +766,7 @@ impl ProjectSession {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_ai_generation: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
@@ -814,6 +820,11 @@ impl ProjectSession {
                 master: self.project.timeline().master().clone(),
                 buses: self.project.timeline().buses().to_vec(),
             }));
+        } else if result.query_id == PROJECT_AI_GENERATION_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.project_ai_generation = Some(Box::new(self.project.ai_generation_state()));
         } else if result.query_id == PROJECT_SEQUENCES_ID {
             if !is_empty_object(&envelope.arguments) {
                 return Err(OperationError::new(OperationErrorCode::InvalidArguments));

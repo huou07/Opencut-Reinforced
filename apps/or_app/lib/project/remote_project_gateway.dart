@@ -218,7 +218,8 @@ class RemoteProjectGateway
         WebMediaImportGateway,
         ProjectSaveAsGateway,
         LocalTtsEngineGateway,
-        HostRecentProjects {
+        HostRecentProjects,
+        ProjectAiGenerationGateway {
   RemoteProjectGateway({
     required this.transport,
     this.projectId = '',
@@ -841,6 +842,135 @@ class RemoteProjectGateway
           : null,
     );
   }
+
+  @override
+  Future<ProjectAiGenerationStatus> aiGenerationSettings(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final result = await query('project.ai_generation');
+    final state = result['project_ai_generation'];
+    if (state is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_AI_GENERATION_UNREADABLE',
+        'the host did not describe the AI generation settings',
+      );
+    }
+    _takeRevision(result);
+    final effective = state['effective'];
+    if (effective is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_AI_GENERATION_UNREADABLE',
+        'the host did not describe the AI generation settings',
+      );
+    }
+    final rate = effective['frame_rate'];
+    final rateMap = rate is Map<String, Object?>
+        ? rate
+        : const <String, Object?>{};
+    final assets = <ProjectGeneratedAsset>[];
+    final rawAssets = state['generated_assets'];
+    if (rawAssets is List) {
+      for (final raw in rawAssets) {
+        if (raw is! Map<String, Object?>) continue;
+        final assetRate = raw['frame_rate'];
+        final assetRateMap = assetRate is Map<String, Object?>
+            ? assetRate
+            : const <String, Object?>{};
+        final differences = raw['differences'];
+        assets.add(
+          ProjectGeneratedAsset(
+            mediaId: raw['media_id']?.toString() ?? '',
+            kind: raw['kind']?.toString() ?? '',
+            source: raw['source'] is String ? raw['source']! as String : null,
+            width: _integer(raw, 'width', fallback: 0),
+            height: _integer(raw, 'height', fallback: 0),
+            frameRateNumerator: _integer(
+              assetRateMap,
+              'numerator',
+              fallback: 0,
+            ),
+            frameRateDenominator: _integer(
+              assetRateMap,
+              'denominator',
+              fallback: 1,
+            ),
+            compatible: raw['compatible'] == true,
+            differences: differences is List
+                ? differences.map((value) => value.toString()).toList()
+                : const [],
+            exportNeedsRegeneration: raw['export_needs_regeneration'] == true,
+          ),
+        );
+      }
+    }
+    final warning = state['export_warning'];
+    return ProjectAiGenerationStatus(
+      stored: state['settings'] != null,
+      settings: ProjectAiGenerationSettings(
+        width: _integer(effective, 'width', fallback: 1920),
+        height: _integer(effective, 'height', fallback: 1080),
+        frameRateNumerator: _integer(rateMap, 'numerator', fallback: 30),
+        frameRateDenominator: _integer(rateMap, 'denominator', fallback: 1),
+      ),
+      generatedAssets: assets,
+      exportWarning: warning is String ? warning : null,
+    );
+  }
+
+  @override
+  Future<ProjectActionResult> setAiGeneration(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+  }) => _actionFromCommand('project.ai_generation.set', {
+    'width': width,
+    'height': height,
+    'frame_rate': {
+      'numerator': frameRateNumerator,
+      'denominator': frameRateDenominator,
+    },
+  }, session);
+
+  @override
+  Future<ProjectActionResult> recordMediaGeneration(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required String kind,
+    String? source,
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int settingsWidth,
+    required int settingsHeight,
+    required int settingsFrameRateNumerator,
+    required int settingsFrameRateDenominator,
+  }) => _actionFromCommand('media.set_generation', {
+    'media_id': mediaId,
+    'generation': {
+      'kind': kind,
+      if (source case final String value) 'source': value,
+      'width': width,
+      'height': height,
+      'frame_rate': {
+        'numerator': frameRateNumerator,
+        'denominator': frameRateDenominator,
+      },
+      'settings': {
+        'width': settingsWidth,
+        'height': settingsHeight,
+        'frame_rate': {
+          'numerator': settingsFrameRateNumerator,
+          'denominator': settingsFrameRateDenominator,
+        },
+      },
+    },
+  }, session);
 
   /// One page of the project's media library.
   ///

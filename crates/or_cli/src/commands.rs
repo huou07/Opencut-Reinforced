@@ -517,7 +517,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
     Ok(CommandOutput::Immediate(output))
 }
 
-const PROJECT_ACTIONS: [&str; 10] = [
+const PROJECT_ACTIONS: [&str; 12] = [
     "create",
     "audit",
     "receipt",
@@ -528,6 +528,8 @@ const PROJECT_ACTIONS: [&str; 10] = [
     "resolve-save",
     "export-otio",
     "import-otio",
+    "ai-generation",
+    "set-ai-generation",
 ];
 
 fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
@@ -675,6 +677,187 @@ fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
                     resolved.project_revision
                 )
             })
+        }
+        "ai-generation" => {
+            let options = Options::parse(&args[1..], &["--file", "--attach"], &[], json)?;
+            let (path, attached) = project_path(&options, json)?;
+            let result = timeline_query(&path, attached, "project.ai_generation", json!({}), json)?;
+            let state = result.project_ai_generation.as_deref().ok_or_else(|| {
+                CliError::operation_message(
+                    json,
+                    "project.ai_generation returned no generation settings",
+                )
+            })?;
+            if json {
+                return Ok(json_string(
+                    serde_json::to_value(&result).expect("query result is serializable"),
+                ));
+            }
+            let mut answer = format!(
+                "AI video generation: {}x{} at {}/{} fps{}.",
+                state.effective.width,
+                state.effective.height,
+                state.effective.frame_rate.numerator(),
+                state.effective.frame_rate.denominator(),
+                if state.settings.is_some() {
+                    ""
+                } else {
+                    " (default)"
+                }
+            );
+            if !state.generated_assets.is_empty() {
+                let outdated: Vec<&or_core::GeneratedAssetState> = state
+                    .generated_assets
+                    .iter()
+                    .filter(|asset| !asset.compatible)
+                    .collect();
+                answer.push_str(&format!(
+                    "\nGenerated assets: {} ({} outdated).",
+                    state.generated_assets.len(),
+                    outdated.len()
+                ));
+                for asset in outdated {
+                    answer.push_str(&format!(
+                        "\n  outdated {} ({}x{} at {}/{}): differs in {}",
+                        asset.media_id,
+                        asset.width,
+                        asset.height,
+                        asset.frame_rate.numerator(),
+                        asset.frame_rate.denominator(),
+                        asset.differences.join(", ")
+                    ));
+                }
+            }
+            if let Some(warning) = &state.export_warning {
+                answer.push_str(&format!("\nWarning: {warning}"));
+            }
+            Ok(answer)
+        }
+        "set-ai-generation" => {
+            let options = Options::parse(
+                &args[1..],
+                &[
+                    "--file",
+                    "--attach",
+                    "--width",
+                    "--height",
+                    "--rate",
+                    "--resolution",
+                ],
+                &[],
+                json,
+            )?;
+            let (path, attached) = project_path(&options, json)?;
+            let current =
+                timeline_query(&path, attached, "project.ai_generation", json!({}), json)?
+                    .project_ai_generation
+                    .ok_or_else(|| {
+                        CliError::operation_message(
+                            json,
+                            "project.ai_generation returned no generation settings",
+                        )
+                    })?
+                    .effective;
+            let rate = match options.value("--rate") {
+                Some(value) => parse_cli_rate(
+                    value
+                        .to_str()
+                        .ok_or_else(|| CliError::usage(json, "--rate must be valid UTF-8"))?,
+                    "--rate",
+                    json,
+                )?,
+                None => current.frame_rate,
+            };
+            let explicit_width = parse_positive_u32(&options, "--width", json)?;
+            let explicit_height = parse_positive_u32(&options, "--height", json)?;
+            let (width, height) = match (
+                options.value("--resolution"),
+                explicit_width,
+                explicit_height,
+            ) {
+                (Some(resolution), None, None) => {
+                    let text = resolution
+                        .to_str()
+                        .ok_or_else(|| CliError::usage(json, "--resolution must be valid UTF-8"))?;
+                    let short = text
+                        .trim()
+                        .strip_suffix('p')
+                        .unwrap_or(text.trim())
+                        .parse::<u32>()
+                        .map_err(|_| {
+                            CliError::usage(
+                                json,
+                                "--resolution must be one of 144p, 360p, 720p, 1080p, 1440p",
+                            )
+                        })?;
+                    let settings = timeline_query(
+                        &path,
+                        attached,
+                        "timeline.sequence.settings",
+                        json!({}),
+                        json,
+                    )?;
+                    let (aspect_width, aspect_height) = settings
+                        .timeline_sequence_settings
+                        .and_then(|settings| settings.sequence_canvas)
+                        .map(|canvas| (canvas.width(), canvas.height()))
+                        .unwrap_or((1920, 1080));
+                    or_core::resolution_for_short_side(short, aspect_width, aspect_height)
+                        .ok_or_else(|| {
+                            CliError::usage(
+                                json,
+                                "--resolution must be one of 144p, 360p, 720p, 1080p, 1440p",
+                            )
+                        })?
+                }
+                (None, Some(width), Some(height)) => (width, height),
+                (Some(_), _, _) => {
+                    return Err(CliError::usage(
+                        json,
+                        "--resolution cannot be combined with --width or --height",
+                    ));
+                }
+                _ => {
+                    return Err(CliError::usage(
+                        json,
+                        "pass --resolution 144p|360p|720p|1080p|1440p or both --width and --height",
+                    ));
+                }
+            };
+            let settings = or_core::AiVideoGenerationSettings::new(width, height, rate)
+                .ok_or_else(|| {
+                    CliError::usage(
+                        json,
+                        "--width and --height must be 16..=4096 and --rate a bounded rational",
+                    )
+                })?;
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "project.ai_generation.set",
+                json!({
+                    "width": settings.width,
+                    "height": settings.height,
+                    "frame_rate": settings.frame_rate,
+                }),
+                json,
+            )?;
+            if json {
+                return Ok(json_string(json!({"command": result})));
+            }
+            Ok(format!(
+                "{} AI video generation to {}x{} at {}/{} fps at revision {}.",
+                if result.changed {
+                    "Updated"
+                } else {
+                    "No change to"
+                },
+                settings.width,
+                settings.height,
+                settings.frame_rate.numerator(),
+                settings.frame_rate.denominator(),
+                result.after_revision
+            ))
         }
         _ => Err(CliError::usage(
             json,

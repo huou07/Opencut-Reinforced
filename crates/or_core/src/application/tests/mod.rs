@@ -31,6 +31,7 @@ const MARKER_A: &str = "11111111-1111-4111-8111-111111111111";
 const MARKER_B: &str = "33333333-3333-4333-8333-333333333333";
 const MARKER_C: &str = "55555555-5555-4555-8555-555555555555";
 
+mod ai_generation;
 mod clips;
 mod ducking;
 mod history;

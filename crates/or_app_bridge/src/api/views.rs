@@ -356,6 +356,40 @@ pub struct SequenceCanvasView {
     pub height: u32,
 }
 
+/// The project-level AI video generation settings, plus every generated asset's
+/// compatibility with them.
+#[derive(Clone, Debug)]
+pub struct ProjectAiGenerationView {
+    pub project_id: String,
+    pub project_instance_id: String,
+    pub project_revision: u64,
+    /// Whether the project file stores an explicit value (false means the 1920×
+    /// 1080 @ 30 default every surface already used).
+    pub stored: bool,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate_numerator: u32,
+    pub frame_rate_denominator: u32,
+    pub generated_assets: Vec<ProjectGeneratedAssetView>,
+    /// A sentence shown at export when regenerating a slower source is needed
+    /// for true motion at the sequence frame rate.
+    pub export_warning: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectGeneratedAssetView {
+    pub media_id: String,
+    pub kind: String,
+    pub source: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate_numerator: u32,
+    pub frame_rate_denominator: u32,
+    pub compatible: bool,
+    pub differences: Vec<String>,
+    pub export_needs_regeneration: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PreviewFrameStepView {
     Previous,

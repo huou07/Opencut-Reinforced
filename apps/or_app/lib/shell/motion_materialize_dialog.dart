@@ -15,6 +15,7 @@ class MotionMaterializeRequest {
     required this.sourcePath,
     required this.destinationPath,
     required this.frameRate,
+    this.frameRateDenominator = 1,
     required this.width,
     required this.height,
     required this.title,
@@ -23,6 +24,7 @@ class MotionMaterializeRequest {
   final String sourcePath;
   final String destinationPath;
   final int frameRate;
+  final int frameRateDenominator;
   final int width;
   final int height;
   final String title;
@@ -44,6 +46,10 @@ Future<void> showMotionMaterializeDialog({
   render,
   required Future<bool> Function(MotionMaterializationOutcome outcome)
   addToTimeline,
+  int width = 1920,
+  int height = 1080,
+  int frameRateNumerator = 30,
+  int frameRateDenominator = 1,
 }) {
   return showDialog<void>(
     context: context,
@@ -52,6 +58,10 @@ Future<void> showMotionMaterializeDialog({
       chooseDestination: chooseDestination,
       render: render,
       addToTimeline: addToTimeline,
+      initialWidth: width,
+      initialHeight: height,
+      initialFrameRateNumerator: frameRateNumerator,
+      initialFrameRateDenominator: frameRateDenominator,
     ),
   );
 }
@@ -62,6 +72,10 @@ class _MotionMaterializeDialog extends StatefulWidget {
     required this.chooseDestination,
     required this.render,
     required this.addToTimeline,
+    required this.initialWidth,
+    required this.initialHeight,
+    required this.initialFrameRateNumerator,
+    required this.initialFrameRateDenominator,
   });
 
   final Future<String?> Function() chooseSource;
@@ -70,6 +84,10 @@ class _MotionMaterializeDialog extends StatefulWidget {
   render;
   final Future<bool> Function(MotionMaterializationOutcome outcome)
   addToTimeline;
+  final int initialWidth;
+  final int initialHeight;
+  final int initialFrameRateNumerator;
+  final int initialFrameRateDenominator;
 
   @override
   State<_MotionMaterializeDialog> createState() =>
@@ -81,10 +99,18 @@ class _MotionMaterializeDialogState extends State<_MotionMaterializeDialog> {
     text: 'Illustration',
   );
   late final TextEditingController _frameRate = TextEditingController(
-    text: '10',
+    text: widget.initialFrameRateDenominator == 1
+        ? '${widget.initialFrameRateNumerator}'
+        : '${widget.initialFrameRateNumerator}/${widget.initialFrameRateDenominator}',
   );
-  late final TextEditingController _width = TextEditingController(text: '640');
-  late final TextEditingController _height = TextEditingController(text: '360');
+  late final TextEditingController _width = TextEditingController(
+    text: '${widget.initialWidth}',
+  );
+  late final TextEditingController _height = TextEditingController(
+    text: '${widget.initialHeight}',
+  );
+  late final int _aspectWidth = widget.initialWidth;
+  late final int _aspectHeight = widget.initialHeight;
 
   bool _busy = false;
   String? _status;
@@ -106,6 +132,47 @@ class _MotionMaterializeDialogState extends State<_MotionMaterializeDialog> {
     final value = int.tryParse(controller.text.trim());
     if (value == null || value <= 0) return null;
     return value;
+  }
+
+  (int, int)? _rate() {
+    final text = _frameRate.text.trim();
+    if (text.contains('/')) {
+      final parts = text.split('/');
+      if (parts.length != 2) return null;
+      final numerator = int.tryParse(parts[0].trim());
+      final denominator = int.tryParse(parts[1].trim());
+      if (numerator == null ||
+          denominator == null ||
+          numerator <= 0 ||
+          denominator <= 0) {
+        return null;
+      }
+      return (numerator, denominator);
+    }
+    final value = int.tryParse(text);
+    if (value == null || value <= 0) return null;
+    return (value, 1);
+  }
+
+  int? _matchingResolution() {
+    final width = _positive(_width);
+    final height = _positive(_height);
+    if (width == null || height == null) return null;
+    return ProjectAiGenerationSettings.presetForShape(
+      width,
+      height,
+      _aspectWidth,
+      _aspectHeight,
+    );
+  }
+
+  String? _matchingFrameRate() {
+    final parsed = _rate();
+    if (parsed == null || parsed.$2 != 1) return null;
+    final label = '${parsed.$1}';
+    return ProjectAiGenerationSettings.frameRatePresets.contains(label)
+        ? label
+        : null;
   }
 
   Future<void> _chooseSource() async {
@@ -177,23 +244,25 @@ class _MotionMaterializeDialogState extends State<_MotionMaterializeDialog> {
       });
       return;
     }
-    final frameRate = _positive(_frameRate);
     final width = _positive(_width);
     final height = _positive(_height);
-    if (frameRate == null || width == null || height == null) {
+    final parsedRate = _rate();
+    if (parsedRate == null || width == null || height == null) {
       setState(() {
         _failed = true;
-        _status = 'Frame rate, width and height must be positive numbers.';
+        _status = 'Frame rate (whole or NUM/DEN), width and height must be positive numbers.';
       });
       return;
     }
-    if (width > 4096 || height > 4096) {
+    if (width < 16 || height < 16 || width > 4096 || height > 4096) {
       setState(() {
         _failed = true;
-        _status = 'The canvas is bounded at 4096 by 4096.';
+        _status = 'The canvas must be between 16 and 4096 pixels in each side.';
       });
       return;
     }
+    final frameRate = parsedRate.$1;
+    final frameRateDenominator = parsedRate.$2;
     setState(() {
       _busy = true;
       _failed = false;
@@ -206,6 +275,7 @@ class _MotionMaterializeDialogState extends State<_MotionMaterializeDialog> {
           sourcePath: source,
           destinationPath: destination,
           frameRate: frameRate,
+          frameRateDenominator: frameRateDenominator,
           width: width,
           height: height,
           title: _title.text.trim(),
@@ -312,19 +382,93 @@ class _MotionMaterializeDialogState extends State<_MotionMaterializeDialog> {
             Row(
               children: [
                 Expanded(
-                  child: _field(
-                    'motion-materialize-frame-rate',
-                    'Frames/second',
-                    _frameRate,
+                  child: DropdownButtonFormField<int?>(
+                    key: const ValueKey('motion-materialize-resolution-preset'),
+                    initialValue: _matchingResolution(),
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Resolution'),
+                    items: [
+                      for (final short
+                          in ProjectAiGenerationSettings.resolutionPresets)
+                        DropdownMenuItem<int?>(
+                          value: short,
+                          child: Text('${short}p'),
+                        ),
+                      const DropdownMenuItem<int?>(
+                        value: null,
+                        child: Text('Custom'),
+                      ),
+                    ],
+                    onChanged: _busy
+                        ? null
+                        : (short) {
+                            if (short == null) return;
+                            final dims =
+                                ProjectAiGenerationSettings.dimensionsForShortSide(
+                                  short,
+                                  _aspectWidth,
+                                  _aspectHeight,
+                                );
+                            setState(() {
+                              _width.text = '${dims.$1}';
+                              _height.text = '${dims.$2}';
+                            });
+                          },
                   ),
                 ),
                 const SizedBox(width: OrSpacing.x2),
                 Expanded(
-                  child: _field('motion-materialize-width', 'Width', _width),
+                  child: DropdownButtonFormField<String?>(
+                    key: const ValueKey('motion-materialize-frame-rate-preset'),
+                    initialValue: _matchingFrameRate(),
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'FPS'),
+                    items: [
+                      for (final fps
+                          in ProjectAiGenerationSettings.frameRatePresets)
+                        DropdownMenuItem<String?>(value: fps, child: Text(fps)),
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('Custom'),
+                      ),
+                    ],
+                    onChanged: _busy
+                        ? null
+                        : (fps) {
+                            if (fps == null) return;
+                            setState(() => _frameRate.text = fps);
+                          },
+                  ),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: _field(
+                    'motion-materialize-frame-rate',
+                    'Frames/second (or NUM/DEN)',
+                    _frameRate,
+                    onChanged: (_) => setState(() {}),
+                  ),
                 ),
                 const SizedBox(width: OrSpacing.x2),
                 Expanded(
-                  child: _field('motion-materialize-height', 'Height', _height),
+                  child: _field(
+                    'motion-materialize-width',
+                    'Width',
+                    _width,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(width: OrSpacing.x2),
+                Expanded(
+                  child: _field(
+                    'motion-materialize-height',
+                    'Height',
+                    _height,
+                    onChanged: (_) => setState(() {}),
+                  ),
                 ),
               ],
             ),
@@ -419,13 +563,19 @@ class _MotionMaterializeDialogState extends State<_MotionMaterializeDialog> {
     );
   }
 
-  Widget _field(String key, String label, TextEditingController controller) {
+  Widget _field(
+    String key,
+    String label,
+    TextEditingController controller, {
+    ValueChanged<String>? onChanged,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: OrSpacing.x2),
       child: TextField(
         key: ValueKey(key),
         controller: controller,
         enabled: !_busy,
+        onChanged: onChanged,
         decoration: InputDecoration(labelText: label),
       ),
     );

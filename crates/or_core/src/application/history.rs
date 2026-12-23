@@ -100,6 +100,10 @@ impl ProjectSession {
                 self.project
                     .set_shutter_for_command(shutter, after_revision);
             }
+            StagedHistoryChange::SetAiGeneration(settings) => {
+                self.project
+                    .set_ai_generation_for_command(settings, after_revision);
+            }
             StagedHistoryChange::SetMaster(master) => {
                 self.project.set_master_for_command(master, after_revision);
             }

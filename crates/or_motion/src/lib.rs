@@ -2976,6 +2976,89 @@ pub fn evaluate_scene(
     })
 }
 
+/// Evaluates a scene at one exact time into a target canvas.
+///
+/// The scene's own canvas is its authored coordinate space. When a project asks
+/// for a different output resolution, the instructions are scaled into the target
+/// canvas BEFORE rasterisation so the frame is drawn at its final size once —
+/// never rendered larger and downscaled afterwards. Motion, keyframe timing and
+/// the camera are evaluated first and scaled afterwards, so scaling changes only
+/// the pixels per unit and not the animation.
+pub fn evaluate_scene_on_canvas(
+    scene: &MotionScene,
+    time: RationalTime,
+    canvas: MotionCanvas,
+) -> Result<MotionFrame, MotionEvaluationError> {
+    let mut frame = evaluate_scene(scene, time)?;
+    scale_motion_frame_to_canvas(&mut frame, canvas);
+    Ok(frame)
+}
+
+/// Scales an evaluated frame's geometry from its current canvas to `canvas`.
+pub fn scale_motion_frame_to_canvas(frame: &mut MotionFrame, canvas: MotionCanvas) {
+    if frame.canvas == canvas || frame.canvas.width == 0 || frame.canvas.height == 0 {
+        return;
+    }
+    let scale_x = f64::from(canvas.width) / f64::from(frame.canvas.width);
+    let scale_y = f64::from(canvas.height) / f64::from(frame.canvas.height);
+    let uniform = (scale_x * scale_y).sqrt();
+    let map = |point: MotionPoint| MotionPoint {
+        x: point.x * scale_x,
+        y: point.y * scale_y,
+    };
+    for instruction in &mut frame.instructions {
+        instruction.position = map(instruction.position);
+        instruction.end = instruction.end.map(map);
+        if let Some(size) = &mut instruction.size {
+            size.width *= scale_x;
+            size.height *= scale_y;
+        }
+        if let Some(font_size) = &mut instruction.font_size {
+            *font_size *= scale_y;
+        }
+        instruction.stroke_width *= uniform;
+        if let Some(letter_spacing) = &mut instruction.letter_spacing {
+            *letter_spacing *= scale_x;
+        }
+        if let Some(radius) = &mut instruction.corner_radius {
+            *radius *= uniform;
+        }
+        if let Some(path) = &mut instruction.path {
+            for segment in &mut path.segments {
+                match segment {
+                    MotionPathSegment::MoveTo { x, y } | MotionPathSegment::LineTo { x, y } => {
+                        *x *= scale_x;
+                        *y *= scale_y;
+                    }
+                    MotionPathSegment::QuadTo { cx, cy, x, y } => {
+                        *cx *= scale_x;
+                        *cy *= scale_y;
+                        *x *= scale_x;
+                        *y *= scale_y;
+                    }
+                    MotionPathSegment::CubicTo {
+                        c1x,
+                        c1y,
+                        c2x,
+                        c2y,
+                        x,
+                        y,
+                    } => {
+                        *c1x *= scale_x;
+                        *c1y *= scale_y;
+                        *c2x *= scale_x;
+                        *c2y *= scale_y;
+                        *x *= scale_x;
+                        *y *= scale_y;
+                    }
+                    MotionPathSegment::Close => {}
+                }
+            }
+        }
+    }
+    frame.canvas = canvas;
+}
+
 /// The sentence a malformed easing curve is refused with. One string, so the
 /// animation, a keyframe's segment and the camera cannot drift apart in wording.
 const EASING_CURVE_RULE: &str =

@@ -13750,7 +13750,8 @@ pub mod trace;
 pub use motion::{
     DecodedPng, InkExtent, MAX_MOTION_CANVAS_PIXELS, MAX_MOTION_FRAMES, MotionRasterError,
     MotionSequenceError, RasterizedMotionFrame, decode_png, encode_jpeg, encode_png,
-    for_each_motion_frame, for_each_motion_frame_cancellable, for_each_motion_frame_with_images,
+    for_each_motion_frame, for_each_motion_frame_cancellable,
+    for_each_motion_frame_on_canvas_cancellable, for_each_motion_frame_with_images,
     motion_frame_count, rasterize_motion_frame, rasterize_motion_frame_with_images,
     rasterize_motion_frame_with_ink, rasterize_motion_frame_with_text,
 };

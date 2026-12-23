@@ -73,6 +73,18 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 allowed_in_transaction: false,
             },
             CommandDescriptor {
+                id: "media.set_generation",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "project.ai_generation.set",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
                 id: "timeline.track.add",
                 schema_version: 2,
                 mutates_project: true,
@@ -320,6 +332,10 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 schema_version: 1,
             },
             QueryDescriptor {
+                id: "project.ai_generation",
+                schema_version: 1,
+            },
+            QueryDescriptor {
                 id: "project.sequences",
                 schema_version: 1,
             },
@@ -355,7 +371,7 @@ fn catalogs_are_exact_unique_and_deterministic() {
     // this project, each time needing the same edit and each time telling nobody
     // anything the equality above had not already said. What actually needs guarding
     // is that the list above and the catalog agree, which the comparison does.
-    assert_eq!(QUERIES.len(), 15);
+    assert_eq!(QUERIES.len(), 16);
 }
 
 #[test]

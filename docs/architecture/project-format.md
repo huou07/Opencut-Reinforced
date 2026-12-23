@@ -1,6 +1,6 @@
 # `.orproj` Project Format
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-22
 
 Type: reference contract for the on-disk project file, for contributors and for
 tooling that reads or validates it.
@@ -50,7 +50,7 @@ UTF-8 JSON:
 ```json
 {
   "format": "opencut-reinforced-project",
-  "schema_version": 19,
+  "schema_version": 20,
   "project": {
     "id": "01234567-89ab-4def-8123-456789abcdef",
     "revision": 0,
@@ -62,7 +62,7 @@ UTF-8 JSON:
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | string | Always `opencut-reinforced-project` |
-| `schema_version` | integer | Document layout version; current **19** |
+| `schema_version` | integer | Document layout version; current **20** |
 | `project` | object | Project identity and revision |
 
 The authoritative constant is `CURRENT_PROJECT_SCHEMA_VERSION` in
@@ -92,6 +92,7 @@ commit that changes it.
 | 17 | A layer can name a held shader; the payload shape is version 16's, and the version records the new clip field so a version 16 build refuses the file instead of calling it damaged |
 | 18 | Live 3D scene media sources (`MediaSourceRef::Scene3d`): a media item whose source is a validated `or.scene3d/1` document stored in the project. Its model references are relative paths copied beside the project |
 | 19 | Optional `background_removal` on a clip's visual settings: model id, edge shift and feather, absent when unused. The payload is version 18's plus that optional field; the bump prevents a version 18 build from silently dropping the matte |
+| 20 | Optional project-level `ai_generation` settings (`width`, `height`, exact rational `frame_rate`) and optional `generation` metadata on a media item (`kind`, optional `source`, actual `width`/`height`/`frame_rate`, and the `settings` snapshot used). Payload is version 19's plus those optional fields; absent fields open unchanged and keep the effective default 1920×1080 at 30/1 fps |
 
 The codec and migration tests are the authority; if this table and those tests
 disagree, the tests are right.
@@ -106,17 +107,27 @@ project on the host, not just a fixture. From here on, editing `DurableClipSetti
 is a domain change that the mirror's drift lane will refuse until somebody decides
 which of the two they meant.
 
-### Live 3D scene media (v18) and background removal (v19)
+### Live 3D scene media (v18), background removal (v19) and AI generation settings (v20)
 
 A scene media item's source is the whole `or.scene3d/1` JSON document, bounded to
 1 MiB and validated on read; it is rendered natively by `or_render`, never as a
 baked clip. Relative model paths stay beside the project directory (the scene's
 `3d add`/`3d update` commands copy dependencies there), and a missing model is a
-render-time refusal, not an unreadable project. A version-18 scene project opens and rewrites as version 19 with background
-removal absent; a version-20 file is refused as newer rather than being parsed
-as 19. Background removal is an optional clip visual setting (`model_id`,
-`edge_shift_basis_points`, `feather_basis_points`) and is covered by the same
-version-19 refusal rules.
+render-time refusal, not an unreadable project. Background removal is an optional clip visual setting (`model_id`,
+`edge_shift_basis_points`, `feather_basis_points`).
+
+Version 20 adds optional project `ai_generation` settings (`width`, `height`,
+exact rational `frame_rate`; width and height are 16–4096) and optional `generation`
+metadata on a media item (`kind`, optional `source`, the actual `width`, `height`
+and `frame_rate`, and the `settings` snapshot used for the generation). A
+version-18 or version-19 project opens and rewrites as version 20 with both
+fields absent, keeps the effective default 1920×1080 at 30/1 fps, and does not
+re-render or alter any existing generated asset. A version-21 file is refused as
+newer rather than parsed as 20. The project settings are independent of the
+sequence export canvas/rate and of preview settings: changing one never edits
+another. Media generation metadata is only written by an explicit import/generation
+path, is validated on decode, and never changes a timeline clip, keyframe or media
+link.
 
 ## Invariants a reader must preserve
 
