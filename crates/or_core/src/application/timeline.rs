@@ -3705,10 +3705,12 @@ pub(super) fn timeline_change_sets(
         ChangeSet {
             changes: result_changes,
             ripple_history_guard: None,
+            portable_history: None,
         },
         ChangeSet {
             changes: history_changes,
             ripple_history_guard: None,
+            portable_history: None,
         },
     ))
 }

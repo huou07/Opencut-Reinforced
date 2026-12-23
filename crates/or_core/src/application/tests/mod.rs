@@ -39,6 +39,7 @@ mod linking;
 mod markers;
 mod media;
 mod plan;
+mod portable;
 mod project;
 mod queries;
 mod recut;

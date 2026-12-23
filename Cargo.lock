@@ -2230,6 +2230,7 @@ dependencies = [
 name = "or_cli"
 version = "0.1.32"
 dependencies = [
+ "base64",
  "or_ai",
  "or_app_bridge",
  "or_audio",
@@ -2247,6 +2248,8 @@ dependencies = [
 name = "or_core"
 version = "0.1.32"
 dependencies = [
+ "base64",
+ "flate2",
  "or_scratch",
  "rusqlite",
  "serde",

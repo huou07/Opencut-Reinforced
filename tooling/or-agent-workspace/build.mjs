@@ -10,7 +10,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const BUNDLE_VERSION = 22;
+export const BUNDLE_VERSION = 23;
 
 /// A content digest of the framework files, independent of the hand-kept
 /// version number. The installed manifest compares it, so editing a guide

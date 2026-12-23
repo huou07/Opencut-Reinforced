@@ -98,7 +98,7 @@ fn ai_generation_settings_round_trip_through_command_query_history_and_file() {
 
 #[test]
 fn a_never_configured_project_reports_the_legacy_defaults_without_writing_a_key() {
-    let mut session = fixed_session();
+    let session = fixed_session();
     let query = session
         .execute_query(QueryEnvelope::project_ai_generation(
             session.project_id(),

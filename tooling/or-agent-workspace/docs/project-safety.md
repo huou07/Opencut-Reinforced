@@ -15,7 +15,11 @@ let the app apply the command.
 ## Reading state
 
 `tools/or project summary --attach project.json --json` returns the project name,
-its ids and the live revision. The save state is a different read:
+its ids and the live revision. Before editing, read `tools/or project context
+--attach project.json --json` (see [project-context.md](project-context.md));
+your manual notes and bundled sources live inside the project and are preserved
+through normal saves. Edit packaged sources with `project source write` and
+project history with `project session import`, never by editing `.orproj`. The save state is a different read:
 `tools/or session describe --attach project.json --json` returns `dirty` beside
 the same revision, and the human form prints `Dirty: true|false`. `timeline`
 queries, `media list` and `media probe` are reads: they never mutate. A rename is

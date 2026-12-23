@@ -1,7 +1,7 @@
 # Specification — Installed agent workspace
 
 Status: READY
-Last reviewed: 2026-12-05
+Last reviewed: 2026-12-22
 
 Scope: the workspace the assistant opens by default — its index, guides, skills and
 tools, how the app installs and versions it, how it binds to the open project, and
@@ -96,6 +96,10 @@ could corrupt a project file.
   user-invocable workspace command list.
 - **R16** No rendered production content and no container metadata ship in the
   bundle.
+- **R17** The index MUST route every new session to `docs/project-context.md`,
+  and that guide MUST require reading the project Agent Context before editing,
+  then querying bundled sources or project sessions when relevant. It is the one
+  guide for the portable bundle, source write/extract and session import.
 
 ## Data model and invariants
 

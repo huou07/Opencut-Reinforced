@@ -5423,6 +5423,9 @@ pub(crate) fn operation_error_code(code: OperationErrorCode) -> &'static str {
         }
         OperationErrorCode::ShaderNotFound => "SHADER_NOT_FOUND",
         OperationErrorCode::ShaderInUse => "SHADER_IN_USE",
+        OperationErrorCode::PortableDataInvalid => "PORTABLE_DATA_INVALID",
+        OperationErrorCode::AuthoringSourceNotFound => "AUTHORING_SOURCE_NOT_FOUND",
+        OperationErrorCode::AssistantSessionNotFound => "ASSISTANT_SESSION_NOT_FOUND",
     }
 }
 
@@ -5942,6 +5945,7 @@ pub(super) mod tests {
             timeline_marker_page: None,
             timeline_sequence_settings: None,
             project_ai_generation: None,
+            portable: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
@@ -6090,6 +6094,7 @@ pub(super) mod tests {
             timeline_marker_page: None,
             timeline_sequence_settings: None,
             project_ai_generation: None,
+            portable: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
@@ -6157,6 +6162,7 @@ pub(super) mod tests {
             timeline_marker_page: None,
             timeline_sequence_settings: None,
             project_ai_generation: None,
+            portable: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,

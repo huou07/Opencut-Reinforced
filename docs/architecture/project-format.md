@@ -50,7 +50,7 @@ UTF-8 JSON:
 ```json
 {
   "format": "opencut-reinforced-project",
-  "schema_version": 20,
+  "schema_version": 21,
   "project": {
     "id": "01234567-89ab-4def-8123-456789abcdef",
     "revision": 0,
@@ -62,7 +62,7 @@ UTF-8 JSON:
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | string | Always `opencut-reinforced-project` |
-| `schema_version` | integer | Document layout version; current **20** |
+| `schema_version` | integer | Document layout version; current **21** |
 | `project` | object | Project identity and revision |
 
 The authoritative constant is `CURRENT_PROJECT_SCHEMA_VERSION` in
@@ -93,6 +93,7 @@ commit that changes it.
 | 18 | Live 3D scene media sources (`MediaSourceRef::Scene3d`): a media item whose source is a validated `or.scene3d/1` document stored in the project. Its model references are relative paths copied beside the project |
 | 19 | Optional `background_removal` on a clip's visual settings: model id, edge shift and feather, absent when unused. The payload is version 18's plus that optional field; the bump prevents a version 18 build from silently dropping the matte |
 | 20 | Optional project-level `ai_generation` settings (`width`, `height`, exact rational `frame_rate`) and optional `generation` metadata on a media item (`kind`, optional `source`, actual `width`/`height`/`frame_rate`, and the `settings` snapshot used). Payload is version 19's plus those optional fields; absent fields open unchanged and keep the effective default 1920×1080 at 30/1 fps |
+| 21 | Optional portable project metadata: `agent_context` (structured data + Markdown + preserved manual notes + source hash), `authoring_bundle` (compressed content-addressed source blobs, manifest, relationships, missing dependencies, unbundled media), and the compressed neutral `assistant_sessions` archive. Payload is version 20's plus those optional fields; versions 1–20 open unchanged and are synced at the file boundary when opened or saved |
 
 The codec and migration tests are the authority; if this table and those tests
 disagree, the tests are right.
@@ -107,7 +108,7 @@ project on the host, not just a fixture. From here on, editing `DurableClipSetti
 is a domain change that the mirror's drift lane will refuse until somebody decides
 which of the two they meant.
 
-### Live 3D scene media (v18), background removal (v19) and AI generation settings (v20)
+### Live 3D scene media (v18), background removal (v19), AI generation settings (v20) and portable context (v21)
 
 A scene media item's source is the whole `or.scene3d/1` JSON document, bounded to
 1 MiB and validated on read; it is rendered natively by `or_render`, never as a
@@ -122,12 +123,51 @@ metadata on a media item (`kind`, optional `source`, the actual `width`, `height
 and `frame_rate`, and the `settings` snapshot used for the generation). A
 version-18 or version-19 project opens and rewrites as version 20 with both
 fields absent, keeps the effective default 1920×1080 at 30/1 fps, and does not
-re-render or alter any existing generated asset. A version-21 file is refused as
-newer rather than parsed as 20. The project settings are independent of the
-sequence export canvas/rate and of preview settings: changing one never edits
-another. Media generation metadata is only written by an explicit import/generation
-path, is validated on decode, and never changes a timeline clip, keyframe or media
-link.
+re-render or alter any existing generated asset. The project settings are
+independent of the sequence export canvas/rate and of preview settings: changing
+one never edits another. Media generation metadata is only written by an explicit
+import/generation path, is validated on decode, and never changes a timeline clip,
+keyframe or media link.
+
+Version 21 adds three optional durable fields, all absent from older files:
+
+- `agent_context`: `{format, schema_version, generated_revision, source_hash,
+  manual_notes, data, markdown}`. `data` is the structured project outline
+  (scenes, clips, sources, shaders, session summaries, open items, unbundled
+  media); `markdown` is the same answer for a person/agent. `manual_notes` is
+  authored text preserved across every regeneration. `source_hash` is SHA-256 of
+  the project/source/session/notes view so a stale context is detectable; the
+  generation itself never calls a model or network.
+- `authoring_bundle`: `{format, schema_version, manifest, blobs}`. `blobs` is a
+  map of SHA-256 content digest to `{compression:"zlib+base64", data, bytes}`;
+  duplicate source bytes share one blob. `manifest` holds sorted sources
+  (`motion_scene`, `script`, `scene3d`, `model`, `dependency`, `shader`,
+  `animation`) with portable `sources/...` paths, relationships to media/clips,
+  missing dependencies (with reasons) and unbundled external media
+  (`bundled:false`), plus a `content_hash`. It packages MotionScene/script/code
+  sources and their image/code dependencies, Scene3D documents and referenced
+  models, shaders, animation/keyframe/curve definitions, and relationships to
+  generated media and timeline clips. Render media is not duplicated. Every blob
+  is bounded, compressed and digest-checked; a corrupt or missing blob is an
+  integrity failure in `verify`. Lists are bounded; `MAX_PROJECT_FILE_BYTES`
+  still bounds the complete `.orproj`.
+- `assistant_sessions`: `{format, schema_version, compression, digest, bytes,
+  data}` containing the neutral `ProjectAssistantSession` list compressed with
+  zlib+base64. Sessions carry user/assistant/tool/decision/change/note/error/
+  work-item entries, open items and related media/source/clip ids; hidden
+  reasoning roles are skipped, obvious credentials are redacted, and no harness
+  credentials or environment are stored. The archive digest is checked on
+  decode.
+
+A version-22 file is refused as newer rather than parsed as 21. A version-20 or
+older project opens with neither context nor bundle; the file session computes
+context and bundle in memory on open (without bumping the revision) and writes
+them on the next save. Opening or saving never rewrites timeline content, clips,
+keyframes or media identity. The context and bundle are generated metadata: a
+revision mismatch check compares user content ignoring these fields, so opening a
+synced old file is not dirty. Bundle paths are relative/portable and never record
+the creating machine's absolute paths; files are not executed when packaged,
+read or extracted.
 
 ## Invariants a reader must preserve
 

@@ -1,6 +1,6 @@
 # Feature — Agent Workspace
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-22
 
 Scope: the workspace the assistant opens by default, its `AGENTS.md` index,
 guides, skills and tools, and how the app installs and binds it to the open
@@ -136,6 +136,16 @@ missing from a line again.
   --json`) and prefers that sibling copy when the saved path cannot start; an
   unpackaged run still falls back to a checkout `target/{debug,release}/or`, so
   the assistant keeps working after the `.app` is moved out of the repository.
+
+The installed index routes a new session to `docs/project-context.md` before
+editing: read `or project context --attach project.json --json` (and
+`project outline`), then query `project source ...` / `project session ...` as
+needed. `docs/project-context.md` is the one guide for Agent Context, the
+portable source bundle, and project Assistant history; the guide explains the
+manual-note preservation rule, source write/regeneration flow, extraction (never
+executed), and `bundle verify`. The source tree is
+`tooling/or-agent-workspace/docs/project-context.md`; the pinned bundle version
+is 23.
 
 ## Workspace choice
 

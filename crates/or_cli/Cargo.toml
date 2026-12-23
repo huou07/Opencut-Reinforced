@@ -10,6 +10,7 @@ name = "or"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.23.1"
 or_core = { path = "../or_core" }
 or_tools = { path = "../or_tools" }
 or_motion = { path = "../or_motion" }

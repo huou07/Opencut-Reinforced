@@ -47,6 +47,7 @@ test('the bundle carries the index, guides, skills and tools', async () => {
     'docs/media-and-import.md',
     'docs/motion-scenes.md',
     'docs/project-safety.md',
+    'docs/project-context.md',
     'docs/script-and-voice.md',
     'docs/audio-prep.md',
     'docs/troubleshooting.md',

@@ -104,6 +104,14 @@ impl ProjectSession {
                 self.project
                     .set_ai_generation_for_command(settings, after_revision);
             }
+            StagedHistoryChange::SetPortableState(state) => {
+                self.project.set_portable_history_fields_for_command(
+                    state.agent_context,
+                    state.authoring_bundle,
+                    state.assistant_sessions,
+                    after_revision,
+                );
+            }
             StagedHistoryChange::SetMaster(master) => {
                 self.project.set_master_for_command(master, after_revision);
             }

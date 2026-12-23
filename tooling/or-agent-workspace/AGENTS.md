@@ -25,6 +25,9 @@ a handbook.
 - **Workspace and bounds** — layout, runtime files, working folders, workspace modes, app-only operations.
   When: first task here, or before touching a runtime file, the project folder or a credential.
   Path: `docs/workspace.md`
+- **Project context and authored sources** — Agent Context, portable source bundle, source extraction/editing and project Assistant sessions.
+  When: first thing in a new session before editing any project, or when finding the source, history or integrity behind a generated asset.
+  Path: `docs/project-context.md`
 - **CLI-first operation** — read and mutation order, tool surface, failure policy.
   When: choosing how to read or change the project.
   Path: `docs/cli-first.md`

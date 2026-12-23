@@ -1,7 +1,7 @@
 # Specification — Project lifecycle
 
 Status: READY
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-22
 
 Scope: create, open, save, recover, close and relink — the contract that decides
 whether the user's work survives. Project-file structure is in
@@ -109,6 +109,28 @@ silently destroy it.
   mean `EIO` and `EPIPE` on Linux, where waiting cannot free them and the message
   would blame a program that is not there.
 
+- **R-PC1 (portable context)** Each project file MUST optionally hold a
+  generated Agent Context (structured data + Markdown + preserved manual notes);
+  old projects open unchanged and acquire it on the file boundary. Context MUST
+  be derived only from project/source/session data, MUST track the source hash /
+  revision, MUST refresh after project changes and MUST NOT rely on a model or
+  network. Manual notes MUST survive regeneration.
+- **R-PC2 (authoring bundle)** Packaged sources MUST use stable ids and portable
+  relative paths, compressed+deduplicated content-addressed blobs and SHA-256
+  checksums. The bundle MUST include MotionScene/scripts and dependencies,
+  Scene3D documents/models, shaders and animation/keyframe/curve definitions and
+  MUST record source→generated-media→clip relationships. Existing renders MUST
+  NOT be duplicated automatically. Missing dependencies and unbundled external
+  media MUST be explicit in the manifest/CLI; corruption MUST be detectable.
+- **R-PC3 (sessions)** Project-scoped Assistant sessions MUST be stored compressed
+  in a neutral, OR-owned format without provider credentials, environment
+  secrets, hidden model reasoning or assumptions that a provider session can be
+  resumed. Importing the same id MUST preserve existing history unless an
+  explicit replace is requested.
+- **R-PC4 (safety)** Packaging/context/session data MUST preserve project
+  content, timeline links, keyframes and media identity; source writes MUST NOT
+  auto-regenerate media; opening/extracting MUST NOT execute scripts; file
+  writes MUST remain atomic through the existing storage boundary.
 ## Data model and invariants
 
 - The document is a versioned envelope carrying project identity, instance

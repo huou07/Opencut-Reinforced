@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 43] = [
+pub(super) const COMMANDS: [CommandDescriptor; 48] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -72,6 +72,36 @@ pub(super) const COMMANDS: [CommandDescriptor; 43] = [
     },
     CommandDescriptor {
         id: PROJECT_AI_GENERATION_SET_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_AGENT_CONTEXT_NOTES_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_AGENT_CONTEXT_REFRESH_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_ASSISTANT_SESSION_UPSERT_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_ASSISTANT_SESSION_REMOVE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_AUTHORING_SOURCE_WRITE_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
         allowed_in_transaction: false,
@@ -288,7 +318,7 @@ pub(super) const COMMANDS: [CommandDescriptor; 43] = [
     },
 ];
 
-pub(super) const QUERIES: [QueryDescriptor; 16] = [
+pub(super) const QUERIES: [QueryDescriptor; 21] = [
     QueryDescriptor {
         id: PROJECT_SUMMARY_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -323,6 +353,26 @@ pub(super) const QUERIES: [QueryDescriptor; 16] = [
     },
     QueryDescriptor {
         id: PROJECT_AI_GENERATION_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_AGENT_CONTEXT_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_AUTHORING_BUNDLE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_AUTHORING_SOURCE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_ASSISTANT_SESSIONS_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_BUNDLE_VERIFY_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
     },
     QueryDescriptor {
@@ -460,6 +510,95 @@ impl CommandEnvelope {
             arguments: serde_json::json!({
                 "media_id": media_id,
                 "generation": generation,
+            }),
+        }
+    }
+
+    pub fn set_agent_context_notes(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        mode: &str,
+        text: Option<&str>,
+    ) -> Self {
+        Self {
+            command_id: PROJECT_AGENT_CONTEXT_NOTES_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "mode": mode,
+                "text": text,
+            }),
+        }
+    }
+
+    pub fn refresh_agent_context(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+    ) -> Self {
+        Self {
+            command_id: PROJECT_AGENT_CONTEXT_REFRESH_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({}),
+        }
+    }
+
+    pub fn upsert_assistant_session(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        session: crate::ProjectAssistantSession,
+    ) -> Self {
+        Self {
+            command_id: PROJECT_ASSISTANT_SESSION_UPSERT_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "session": session }),
+        }
+    }
+
+    pub fn remove_assistant_session(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        session_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            command_id: PROJECT_ASSISTANT_SESSION_REMOVE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "session_id": session_id.into() }),
+        }
+    }
+
+    pub fn write_authoring_source(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        source_id: Option<&str>,
+        path: Option<&str>,
+        bytes_base64: String,
+    ) -> Self {
+        Self {
+            command_id: PROJECT_AUTHORING_SOURCE_WRITE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "source_id": source_id,
+                "path": path,
+                "content_base64": bytes_base64,
             }),
         }
     }
@@ -1544,6 +1683,81 @@ impl QueryEnvelope {
             arguments: serde_json::json!({}),
         }
     }
+
+    pub fn project_agent_context(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_AGENT_CONTEXT_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({}),
+        }
+    }
+
+    pub fn project_authoring_bundle(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_AUTHORING_BUNDLE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({}),
+        }
+    }
+
+    pub fn project_authoring_source(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        source_id: Option<&str>,
+        path: Option<&str>,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_AUTHORING_SOURCE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({
+                "source_id": source_id,
+                "path": path,
+            }),
+        }
+    }
+
+    pub fn project_assistant_sessions(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        session_id: Option<&str>,
+        query: Option<&str>,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_ASSISTANT_SESSIONS_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({
+                "session_id": session_id,
+                "query": query,
+            }),
+        }
+    }
+
+    pub fn project_bundle_verify(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_BUNDLE_VERIFY_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({}),
+        }
+    }
 }
 
 /// Serializable application representation of one canonical timeline clip.
@@ -1839,6 +2053,12 @@ pub enum ProjectChange {
         before: Option<crate::AiVideoGenerationSettings>,
         after: Option<crate::AiVideoGenerationSettings>,
     },
+    /// The portable agent context, authoring source bundle or Assistant
+    /// session archive changed. `scope` names which surface caused the edit.
+    PortableDataChanged {
+        scope: String,
+        summary: String,
+    },
     TimelineMasterChanged {
         before: crate::MasterBus,
         after: crate::MasterBus,
@@ -2051,6 +2271,21 @@ pub struct ChangeSet {
     pub(super) changes: Vec<ProjectChange>,
     #[serde(skip)]
     pub(super) ripple_history_guard: Option<RippleHistoryGuard>,
+    #[serde(skip)]
+    pub(super) portable_history: Option<PortableHistoryDelta>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct PortableHistoryState {
+    pub(super) agent_context: Option<crate::ProjectAgentContext>,
+    pub(super) authoring_bundle: Option<crate::AuthoringBundle>,
+    pub(super) assistant_sessions: Vec<crate::ProjectAssistantSession>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct PortableHistoryDelta {
+    pub(super) before: PortableHistoryState,
+    pub(super) after: PortableHistoryState,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2079,6 +2314,7 @@ impl ChangeSet {
                     after: after.to_owned(),
                 }],
                 ripple_history_guard: None,
+                portable_history: None,
             }
         }
     }
@@ -2141,6 +2377,34 @@ impl ChangeSet {
             return Ok(Self::default());
         }
         Self::try_single(ProjectChange::ProjectAiGenerationChanged { before, after })
+    }
+
+    pub(super) fn portable_data_changed(
+        scope: &str,
+        summary: String,
+        before: PortableHistoryState,
+        after: PortableHistoryState,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        let mut change_set = Self::try_single(ProjectChange::PortableDataChanged {
+            scope: scope.to_owned(),
+            summary,
+        })?;
+        change_set.portable_history = Some(PortableHistoryDelta { before, after });
+        Ok(change_set)
+    }
+
+    pub(super) fn portable_changed_summary(scope: &str, summary: &str) -> Self {
+        Self {
+            changes: vec![ProjectChange::PortableDataChanged {
+                scope: scope.to_owned(),
+                summary: summary.to_owned(),
+            }],
+            ripple_history_guard: None,
+            portable_history: None,
+        }
     }
 
     pub(super) fn timeline_buses_changed(
@@ -2300,6 +2564,29 @@ impl ChangeSet {
                 Ok((
                     StagedHistoryChange::SetAiGeneration(target),
                     Self::project_ai_generation_changed(current, target)?,
+                ))
+            }
+            ProjectChange::PortableDataChanged { scope, summary } => {
+                let delta = self
+                    .portable_history
+                    .as_ref()
+                    .ok_or_else(|| OperationError::new(OperationErrorCode::HistoryConflict))?;
+                let (expected, target) = if reverse {
+                    (&delta.after, &delta.before)
+                } else {
+                    (&delta.before, &delta.after)
+                };
+                let current = PortableHistoryState {
+                    agent_context: project.agent_context().cloned(),
+                    authoring_bundle: project.authoring_bundle().cloned(),
+                    assistant_sessions: project.assistant_sessions().to_vec(),
+                };
+                if &current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                Ok((
+                    StagedHistoryChange::SetPortableState(target.clone()),
+                    Self::portable_changed_summary(scope, summary),
                 ))
             }
             ProjectChange::TimelineBusesChanged { before, after } => {
@@ -2685,6 +2972,7 @@ impl ChangeSet {
         Ok(Self {
             changes,
             ripple_history_guard: None,
+            portable_history: None,
         })
     }
 
@@ -2692,6 +2980,7 @@ impl ChangeSet {
         Self {
             changes: vec![ProjectChange::MediaAdded { item, index }],
             ripple_history_guard: None,
+            portable_history: None,
         }
     }
 
@@ -2699,6 +2988,7 @@ impl ChangeSet {
         Self {
             changes: vec![ProjectChange::MediaRemoved { item, index }],
             ripple_history_guard: None,
+            portable_history: None,
         }
     }
 
@@ -2724,6 +3014,7 @@ pub(super) enum StagedHistoryChange {
     SetSequenceCanvas(Option<SequenceCanvas>),
     SetShutter(crate::ShutterInterval),
     SetAiGeneration(Option<crate::AiVideoGenerationSettings>),
+    SetPortableState(PortableHistoryState),
     SetMaster(crate::MasterBus),
     SetBuses(Vec<crate::AudioBus>),
     SetSequences(Vec<crate::HeldSequence>),
@@ -2875,6 +3166,8 @@ pub struct QueryResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_ai_generation: Option<Box<crate::AiGenerationState>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portable: Option<Box<PortableQueryResult>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_sequences: Option<Vec<SequenceSummary>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sequence_timeline: Option<Box<SequenceTimelineView>>,
@@ -2899,6 +3192,72 @@ pub struct QueryResult {
     pub project_validate: Option<Box<ProjectValidateResult>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline_overview: Option<Box<TimelineOverview>>,
+}
+
+/// Portable project context, authoring bundle, source and session query answers.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortableQueryResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_context: Option<crate::ProjectAgentContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_in_sync: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<crate::AuthoringBundleSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authoring_source: Option<crate::AuthoringSourceContent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_sessions: Option<AssistantSessionsView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_verification: Option<crate::BundleVerification>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssistantSessionSummaryView {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<u64>,
+    pub entry_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_items: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_media_ids: Vec<MediaId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_source_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_clip_ids: Vec<ClipId>,
+}
+
+impl From<&crate::ProjectAssistantSession> for AssistantSessionSummaryView {
+    fn from(session: &crate::ProjectAssistantSession) -> Self {
+        Self {
+            id: session.id.clone(),
+            title: session.title.clone(),
+            created_at: session.created_at,
+            updated_at: session.updated_at,
+            entry_count: session.entries.len() as u32,
+            open_items: crate::portable::assistant_session_open_items(session),
+            related_media_ids: session.related_media_ids.clone(),
+            related_source_ids: session.related_source_ids.clone(),
+            related_clip_ids: session.related_clip_ids.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssistantSessionsView {
+    pub total: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub summaries: Vec<AssistantSessionSummaryView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<crate::ProjectAssistantSession>,
 }
 
 /// One shader a project holds, with its source.
@@ -3308,6 +3667,12 @@ pub enum OperationErrorCode {
     /// recording is refused, correctly, with a sentence that described none of the four numbers
     /// involved. Found by building a 2000-clip project against a half-second fixture.
     TimelineSourceRangeOutsideMedia,
+    /// Portable context, bundle or session validation failed.
+    PortableDataInvalid,
+    /// A named authoring source is not in the bundle.
+    AuthoringSourceNotFound,
+    /// A named project Assistant session is not stored.
+    AssistantSessionNotFound,
     /// No voice clip on the selected track overlaps the music clip.
     TimelineNothingToDuck,
     /// A compound clip names a sequence the document does not hold.
@@ -3480,6 +3845,15 @@ impl fmt::Display for OperationError {
             }
             OperationErrorCode::TimelineSourceRangeOutsideMedia => {
                 "a clip cannot use more of its source than the source has"
+            }
+            OperationErrorCode::PortableDataInvalid => {
+                "the project's portable authoring data is invalid"
+            }
+            OperationErrorCode::AuthoringSourceNotFound => {
+                "no authoring source with that id or path is stored in the project"
+            }
+            OperationErrorCode::AssistantSessionNotFound => {
+                "no project Assistant session with that id is stored"
             }
         };
 

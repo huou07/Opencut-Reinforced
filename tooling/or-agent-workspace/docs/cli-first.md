@@ -16,6 +16,7 @@ page limits are bounded — pass `--offset` while the result says there is more.
 
 | Need | Surface |
 |---|---|
+| Agent Context, scene outline, bundled sources, project sessions | `tools/or project context`, `project outline`, `project source list\|read`, `project session list\|read` |
 | Project state, tracks, clips, markers, media | `tools/or project summary`, `session describe`, `timeline ...`, `media list` |
 | Any timeline or library mutation | `tools/or ... --attach project.json` (desktop; a served web session uses `project.web.json`) |
 | Clip transforms, effects, audio, speed, canvas, shutter, group moves | `tools/or timeline set-clip-visual\|set-clip-audio\|set-clip-playback`, `set-canvas`, `set-shutter`, `move-clips` |
@@ -40,9 +41,10 @@ it, and `tools/or <id> --help` answers that verb's own usage line.
 ## Order of work
 
 1. Confirm the pointer: `tools/or project summary --attach project.json --json`.
-2. Read the smallest state the task needs (tracks, clips, media, scene layout).
-3. Apply one mutation and read the result.
-4. Save once at the end with `project save`, unless the user asked to review.
+2. Read `tools/or project context --attach project.json --json` (and `project outline --json` when scenes matter) before editing; then read the source assets or project sessions the task needs.
+3. Read the smallest additional state the task needs (tracks, clips, media, scene layout).
+4. Apply one mutation and read the result.
+5. Save once at the end with `project save`, unless the user asked to review.
 
 Do not write blind: every mutation needs real ids and times from a read in this
 session. Do not chain mutations whose inputs depend on the previous result in one

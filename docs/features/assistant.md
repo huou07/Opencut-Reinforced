@@ -1,6 +1,6 @@
 # Feature — Assistant Panel
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-22
 
 Scope: the in-editor AI panel, its connection to a local DeepSeek Harness over
 ACP, the `or` CLI surface and MCP fallback that edit the open project, and the
@@ -264,8 +264,12 @@ them. Android has no assistant: the desktop process boundary is explicit.
 ## Gaps
 
 - No Android assistant; the served Web page reaches the host's Assistant, not a harness started in the browser.
-- No persistent conversation history across an app/host restart; native sessions
-  and the Web host's retained transcripts are process-scoped.
+- No automatic persistent native harness session across an app/host restart
+  remains; native sessions and the Web host's retained transcripts stay
+  process-scoped. Project-scoped neutral history is packaged separately inside
+  the project file through `or project session import` (merge-by-default,
+  redacted credentials, no hidden reasoning), and survives copying the project
+  to another machine; it does not assume a provider session can be resumed.
 - No image/audio prompt attachments.
 - No review-before-apply diff for edits; permissions and undo are the safety net.
 - The agent can call `undo`, but there is no grouped "revert this turn".

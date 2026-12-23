@@ -166,7 +166,8 @@ impl ProjectFileSession {
     ) -> Result<Self, ProjectFileSessionError> {
         let project_path = path.as_ref().to_path_buf();
         check_recovery(&project_path)?;
-        let project = ProjectDocument::new(name);
+        let mut project = ProjectDocument::new(name);
+        let _ = crate::portable::sync_portable_data(&mut project, &project_path);
         create_project_file_new(&project_path, &project).map_err(storage_error)?;
 
         Ok(Self {
@@ -181,15 +182,20 @@ impl ProjectFileSession {
     /// Loads a project without applying or discarding any recovery checkpoint.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ProjectFileSessionError> {
         let project_path = path.as_ref().to_path_buf();
-        let project = load_project_file(&project_path).map_err(storage_error)?;
+        let disk_project = load_project_file(&project_path).map_err(storage_error)?;
         check_recovery(&project_path)?;
+        let mut live_project = disk_project.clone();
+        // An old project that has no context yet gets one on open, and a project
+        // whose local source files are available gets a fresh bundle. A sync
+        // failure never makes an otherwise readable project unopenable.
+        let _ = crate::portable::sync_portable_data(&mut live_project, &project_path);
 
         Ok(Self {
             project_path,
-            last_saved_project: project.clone(),
+            last_saved_project: disk_project,
             last_autosaved_project: None,
             last_salvage_copy: None,
-            session: ProjectSession::open(project),
+            session: ProjectSession::open(live_project),
         })
     }
 
@@ -474,13 +480,21 @@ impl ProjectFileSession {
             ));
         }
 
-        let current_project = self.session.project();
+        if let Err(error) = self.session.sync_portable_for_storage(&self.project_path) {
+            return Err(ProjectFileSessionError {
+                code: ProjectFileSessionErrorCode::StorageFailure,
+                detail: error.to_string(),
+                disk_revision: None,
+                base_revision: None,
+            });
+        }
+        let current_project = self.session.project().clone();
         match inspect_project_recovery(&self.project_path)
             .map_err(|error| recovery_error(&error.to_string()))?
         {
             RecoveryInspection::None | RecoveryInspection::Stale(_) => {}
             RecoveryInspection::Candidate(candidate)
-                if candidate.recovery_project() == current_project
+                if candidate.recovery_project() == &current_project
                     || self.last_autosaved_project.as_ref()
                         == Some(candidate.recovery_project()) => {}
             RecoveryInspection::Candidate(_) | RecoveryInspection::Conflict { .. } => {
@@ -489,7 +503,7 @@ impl ProjectFileSession {
                 ));
             }
         }
-        self.write_canonical(current_project)?;
+        self.write_canonical(&current_project)?;
         self.last_saved_project = current_project.clone();
         if let Some(autosaved) = self.last_autosaved_project.take() {
             self.discard_superseded_checkpoint(&autosaved);
@@ -656,10 +670,7 @@ impl ProjectFileSession {
 /// disk apart from that counter. Every question about the person's work — is this
 /// saved, may this close, is there anything to autosave — is about the content.
 fn holds_same_content(left: &ProjectDocument, right: &ProjectDocument) -> bool {
-    left.id() == right.id()
-        && left.name() == right.name()
-        && left.media_items() == right.media_items()
-        && left.timeline() == right.timeline()
+    left.same_user_content(right)
 }
 
 fn check_recovery(path: &Path) -> Result<(), ProjectFileSessionError> {

@@ -24,6 +24,7 @@ mod media_helpers;
 mod media_import;
 mod media_probe;
 mod otio;
+mod portable;
 mod project;
 mod project_document;
 mod project_file_session;
@@ -43,11 +44,12 @@ mod workspace;
 mod workspace_session;
 
 pub use application::{
-    ApplicationRequest, ApplicationResponse, CURRENT_TRANSACTION_SCHEMA_VERSION, ChangeSet,
-    CommandCall, CommandDescriptor, CommandEnvelope, CommandResult, ExportPerformance,
-    ExportProfile, ExportQuality, ExportRequest, ExportResponse, LegacyTimelineClipState,
-    MAX_MEDIA_PAGE_SIZE, MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MediaListPage,
-    MotionMaterializeRequest, MotionMaterializeResponse, OperationError, OperationErrorCode,
+    ApplicationRequest, ApplicationResponse, AssistantSessionSummaryView, AssistantSessionsView,
+    CURRENT_TRANSACTION_SCHEMA_VERSION, ChangeSet, CommandCall, CommandDescriptor, CommandEnvelope,
+    CommandResult, ExportPerformance, ExportProfile, ExportQuality, ExportRequest, ExportResponse,
+    LegacyTimelineClipState, MAX_MEDIA_PAGE_SIZE, MAX_TIMELINE_CLIP_PAGE_SIZE,
+    MAX_TIMELINE_MARKER_PAGE_SIZE, MediaListPage, MotionMaterializeRequest,
+    MotionMaterializeResponse, OperationError, OperationErrorCode, PortableQueryResult,
     ProjectChange, ProjectSession, ProjectSummary, QueryDescriptor, QueryEnvelope, QueryResult,
     SEQUENCE_EDIT_COMMANDS, SequenceSummary, SequenceTimelineView, SequenceTrackView,
     ShaderSummary, TimelineClipPage, TimelineClipPageV2, TimelineClipState, TimelineEditMode,
@@ -164,6 +166,24 @@ pub use media_import::{
 pub use media_probe::{
     InProcessProbe, MediaProbeError, MediaProbeErrorCode, in_process_probe_installed,
     install_in_process_probe, parse_media_probe_output, probe_media_file,
+};
+pub use portable::{
+    AUTHORING_BUNDLE_FORMAT, AgentContextClip, AgentContextClipImportance, AgentContextData,
+    AgentContextRenderOnlyMedia, AgentContextScene, AgentContextSessionSummary, AgentContextShader,
+    AgentContextSource, AuthoringBundle, AuthoringBundleSummary, AuthoringSourceContent,
+    BundleBlob, BundleExternalMedia, BundleIssue, BundleManifest, BundleMissingDependency,
+    BundleRelationRole, BundleRelationship, BundleSourceEntry, BundleSourceKind,
+    BundleVerification, CURRENT_AGENT_CONTEXT_SCHEMA_VERSION,
+    CURRENT_AUTHORING_BUNDLE_SCHEMA_VERSION, CURRENT_PROJECT_SESSION_ARCHIVE_SCHEMA_VERSION,
+    MAX_AGENT_CONTEXT_MARKDOWN_BYTES, MAX_AGENT_NOTES_BYTES, MAX_ASSISTANT_SESSION_ENTRIES,
+    MAX_ASSISTANT_SESSIONS, MAX_BUNDLE_PATH_BYTES, MAX_BUNDLE_SOURCE_BYTES, MAX_BUNDLE_SOURCES,
+    MAX_BUNDLE_TOTAL_SOURCE_BYTES, PROJECT_AGENT_CONTEXT_FORMAT, PROJECT_SESSION_ARCHIVE_FORMAT,
+    PortableError, PortableSyncReport, ProjectAgentContext, ProjectAssistantEntry,
+    ProjectAssistantRole, ProjectAssistantSession, ProjectSessionArchive, build_bundle_summary,
+    build_context, current_context_source_hash, is_safe_bundle_path, portable_relative_path,
+    read_authoring_source, redact_sensitive_text, refresh_context_data, sanitize_assistant_session,
+    session_role_from_cli, source_kind_from_cli, sync_portable_data, verify_bundle,
+    write_authoring_source,
 };
 pub use project::{
     ProjectId, ProjectInstanceId, ProjectRevision, ProjectRevisionOverflow, UuidV4ParseError,

@@ -1,6 +1,6 @@
 # Feature — Project Lifecycle
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-22
 
 Scope: create, open, save, reopen, recover, relink and recent-project behaviour
 from the user's point of view, and the invariants that make it safe.
@@ -62,6 +62,56 @@ leaves a recovery checkpoint that the user can inspect, apply or discard.
   and the host's active project is restored on reload. Two surfaces that choose the
   same canonical project path edit the same live host handle, while different
   projects stay separate host sessions.
+
+## Portable context and authored sources (schema 21)
+
+A project file carries the working context needed to continue editing on another
+machine, alongside the timeline and media library:
+
+- **Agent Context** — auto-generated structured outline plus a readable Markdown
+  summary inside `.orproj`: project/timeline facts, scene order and clips, visible
+  text/caption excerpts, source→asset→clip map, keyframes/curves/effects/shaders,
+  session summaries, open items and unbundled media. Authored `manual_notes` are
+  preserved. It updates automatically after commands and on open/save; it never
+  calls a model or network and never invents a purpose absent from the project.
+- **Authoring bundle** — compressed, content-addressed (SHA-256 deduplicated)
+  source blobs plus a manifest: MotionScene/code-to-video scripts and their
+  dependencies, Scene3D documents and model files, shaders, keyframe/curve/
+  animation definitions. It records precise source→generated-media→clip links
+  and stable source ids, uses portable `sources/...` paths, and refuses to
+  silently pretend a project is complete: external media and missing dependencies
+  are listed with reasons and reported by `bundle verify`. Render media is not
+  duplicated. Scripts are never executed on open, packaging or extraction.
+- **Project Assistant sessions** — a compressed, neutral archive of project-scoped
+  conversation entries (prompts, assistant answers, tool calls, decisions,
+  changes, open work), with hidden reasoning skipped and obvious credentials
+  redacted. Importing into an existing id merges history by default; `--replace`
+  is deliberate. Provider session ids and machine environment are never assumed
+  or stored.
+
+CLI: `or project context`, `context-note`, `context-sync`, `outline`, `source
+list|read|write|extract|sync`, `session list|read|import|remove` and `bundle
+verify`, each with structured `--json`. Source write validates and updates the
+bundled bytes, mirrors an available origin file, and updates project-owned data
+(Scene3D media, held shader) while never auto-regenerating media; regeneration
+stays deliberate.
+
+Measured on real projects, release CLI, Debian (2026-12-22): the 98-clip
+`Cinematic Showcase Assistant Run 2` project (544,273 B, 6 Scene3D media,
+`/tmp/real-portable`-style copy) opened + synced + saved in 80 ms cold / 38 ms
+warm, context read 21 ms, bundle verify 17 ms, and final file 2,320,653 B (4.26×,
+mostly the 1.50 MB model dependency and 189 KB animation source, compressed and
+deduplicated); user content compared equal in JSON was unchanged. The
+`One final showcase` project (59 media, 9 3D scenes, 14.3 MB of GLB models) grew
+from 428,635 B to 5,113,850 B and synced in 397 ms first-run (model blobs reused
+on warm saves), with no media/video content changed. A real MotionScene source
+(`fx-sweep.ormotion.json`) was edited through `project source write` and
+regenerated through `composition refresh`; its output media file changed while
+its timeline clips kept the same media id/source link. Importing a real
+80-entry Assistant transcript into a project session compressed its archive to
+about 10 KB. The installed Agent workspace routes every new session to
+`docs/project-context.md`, which requires reading Agent Context before editing
+and then querying sources/session history as needed.
 
 ## Implemented
 

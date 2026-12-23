@@ -85,6 +85,36 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 allowed_in_transaction: false,
             },
             CommandDescriptor {
+                id: "project.agent_context.notes",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "project.agent_context.refresh",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "project.assistant_session.upsert",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "project.assistant_session.remove",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "project.authoring_source.write",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
                 id: "timeline.track.add",
                 schema_version: 2,
                 mutates_project: true,
@@ -336,6 +366,26 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 schema_version: 1,
             },
             QueryDescriptor {
+                id: "project.agent_context",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.authoring_bundle",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.authoring_source",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.assistant_sessions",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.bundle_verify",
+                schema_version: 1,
+            },
+            QueryDescriptor {
                 id: "project.sequences",
                 schema_version: 1,
             },
@@ -371,7 +421,7 @@ fn catalogs_are_exact_unique_and_deterministic() {
     // this project, each time needing the same edit and each time telling nobody
     // anything the equality above had not already said. What actually needs guarding
     // is that the list above and the catalog agree, which the comparison does.
-    assert_eq!(QUERIES.len(), 16);
+    assert_eq!(QUERIES.len(), 21);
 }
 
 #[test]

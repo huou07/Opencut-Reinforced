@@ -36,6 +36,7 @@ use std::{
 pub(super) mod beats;
 pub(super) mod matte;
 pub(super) mod motion;
+pub(super) mod portable;
 pub(super) mod scene3d;
 pub(super) mod timeline;
 
@@ -517,7 +518,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
     Ok(CommandOutput::Immediate(output))
 }
 
-const PROJECT_ACTIONS: [&str; 12] = [
+const PROJECT_ACTIONS: [&str; 19] = [
     "create",
     "audit",
     "receipt",
@@ -530,6 +531,13 @@ const PROJECT_ACTIONS: [&str; 12] = [
     "import-otio",
     "ai-generation",
     "set-ai-generation",
+    "context",
+    "context-note",
+    "context-sync",
+    "outline",
+    "source",
+    "session",
+    "bundle",
 ];
 
 fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
@@ -859,6 +867,13 @@ fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
                 result.after_revision
             ))
         }
+        "context" => portable::run_project_context(&args[1..], json),
+        "context-note" => portable::run_project_context_note(&args[1..], json),
+        "context-sync" => portable::run_project_context_sync(&args[1..], json),
+        "outline" => portable::run_project_outline(&args[1..], json),
+        "source" => portable::run_project_source(&args[1..], json),
+        "session" => portable::run_project_session(&args[1..], json),
+        "bundle" => portable::run_project_bundle(&args[1..], json),
         _ => Err(CliError::usage(
             json,
             format!(

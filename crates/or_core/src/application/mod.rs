@@ -17,6 +17,16 @@ const MEDIA_RELINK_ID: &str = "media.relink";
 const MEDIA_SET_GENERATION_ID: &str = "media.set_generation";
 const PROJECT_AI_GENERATION_SET_ID: &str = "project.ai_generation.set";
 const PROJECT_AI_GENERATION_ID: &str = "project.ai_generation";
+const PROJECT_AGENT_CONTEXT_ID: &str = "project.agent_context";
+const PROJECT_AGENT_CONTEXT_NOTES_ID: &str = "project.agent_context.notes";
+const PROJECT_AGENT_CONTEXT_REFRESH_ID: &str = "project.agent_context.refresh";
+const PROJECT_AUTHORING_BUNDLE_ID: &str = "project.authoring_bundle";
+const PROJECT_AUTHORING_SOURCE_ID: &str = "project.authoring_source";
+const PROJECT_AUTHORING_SOURCE_WRITE_ID: &str = "project.authoring_source.write";
+const PROJECT_ASSISTANT_SESSIONS_ID: &str = "project.assistant_sessions";
+const PROJECT_ASSISTANT_SESSION_UPSERT_ID: &str = "project.assistant_session.upsert";
+const PROJECT_ASSISTANT_SESSION_REMOVE_ID: &str = "project.assistant_session.remove";
+const PROJECT_BUNDLE_VERIFY_ID: &str = "project.bundle_verify";
 const MEDIA_LIST_ID: &str = "media.list";
 const MEDIA_GET_ID: &str = "media.get";
 const TIMELINE_TRACK_ADD_ID: &str = "timeline.track.add";
@@ -72,6 +82,7 @@ pub const MAX_TIMELINE_CLIP_PAGE_SIZE: usize = 100;
 pub const MAX_TIMELINE_MARKER_PAGE_SIZE: usize = 100;
 pub const CURRENT_TRANSACTION_SCHEMA_VERSION: u64 = 1;
 
+mod context;
 mod history;
 mod media;
 mod problems;
@@ -521,6 +532,21 @@ impl ProjectSession {
         &self.project
     }
 
+    /// Rebuilds the portable context and authoring bundle for storage without
+    /// touching history or the project revision. Called by the file boundary on
+    /// open and save; the revision tracks user edits, not automatic metadata.
+    pub(crate) fn sync_portable_for_storage(
+        &mut self,
+        project_path: &std::path::Path,
+    ) -> Result<crate::PortableSyncReport, crate::PortableError> {
+        crate::portable::sync_portable_data(&mut self.project, project_path)
+    }
+
+    /// Rebuilds only the generated Agent Context in memory (no filesystem scan).
+    pub(crate) fn refresh_portable_context(&mut self) -> Result<bool, crate::PortableError> {
+        crate::portable::refresh_context_data(&mut self.project)
+    }
+
     /// Dispatches a supported application operation through the existing semantic paths.
     pub fn handle_application_request(
         &mut self,
@@ -592,6 +618,11 @@ impl ProjectSession {
         let before_revision = self.project_revision();
         let change_set =
             self.dispatch_command(command_id.as_str(), schema_version, envelope.arguments)?;
+        if !change_set.is_empty()
+            && let Err(error) = self.refresh_portable_context()
+        {
+            return Err(OperationError::new(portable_error_code(&error)));
+        }
 
         let after_revision = self.project_revision();
         Ok(CommandResult {
@@ -639,6 +670,15 @@ impl ProjectSession {
             MEDIA_RELINK_ID => self.apply_media_relink(arguments)?,
             MEDIA_SET_GENERATION_ID => self.apply_media_set_generation(arguments)?,
             PROJECT_AI_GENERATION_SET_ID => self.apply_project_ai_generation_set(arguments)?,
+            PROJECT_AGENT_CONTEXT_NOTES_ID => self.apply_agent_context_notes(arguments)?,
+            PROJECT_AGENT_CONTEXT_REFRESH_ID => self.apply_agent_context_refresh(arguments)?,
+            PROJECT_ASSISTANT_SESSION_UPSERT_ID => {
+                self.apply_assistant_session_upsert(arguments)?
+            }
+            PROJECT_ASSISTANT_SESSION_REMOVE_ID => {
+                self.apply_assistant_session_remove(arguments)?
+            }
+            PROJECT_AUTHORING_SOURCE_WRITE_ID => self.apply_authoring_source_write(arguments)?,
             TIMELINE_TRACK_ADD_ID => self.apply_timeline_track_add(arguments, schema_version)?,
             TIMELINE_TRACK_REMOVE_ID => self.apply_timeline_track_remove(arguments)?,
             TIMELINE_TRACK_SET_STATE_ID => self.apply_timeline_track_set_state(arguments)?,
@@ -709,6 +749,11 @@ impl ProjectSession {
         let before_revision = self.project_revision();
         let command_count = envelope.commands.len();
         let (after_revision, change_set) = self.apply_forward_commands(&envelope.commands)?;
+        if !change_set.is_empty()
+            && let Err(error) = self.refresh_portable_context()
+        {
+            return Err(OperationError::new(portable_error_code(&error)));
+        }
         Ok(TransactionResult {
             schema_version: CURRENT_TRANSACTION_SCHEMA_VERSION,
             project_id: self.project_id(),
@@ -767,6 +812,7 @@ impl ProjectSession {
             timeline_marker_page: None,
             timeline_sequence_settings: None,
             project_ai_generation: None,
+            portable: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
@@ -825,6 +871,25 @@ impl ProjectSession {
                 return Err(OperationError::new(OperationErrorCode::InvalidArguments));
             }
             result.project_ai_generation = Some(Box::new(self.project.ai_generation_state()));
+        } else if result.query_id == PROJECT_AGENT_CONTEXT_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.portable = Some(Box::new(self.query_agent_context()?));
+        } else if result.query_id == PROJECT_AUTHORING_BUNDLE_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.portable = Some(Box::new(self.query_authoring_bundle()));
+        } else if result.query_id == PROJECT_AUTHORING_SOURCE_ID {
+            result.portable = Some(Box::new(self.query_authoring_source(envelope.arguments)?));
+        } else if result.query_id == PROJECT_ASSISTANT_SESSIONS_ID {
+            result.portable = Some(Box::new(self.query_assistant_sessions(envelope.arguments)?));
+        } else if result.query_id == PROJECT_BUNDLE_VERIFY_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.portable = Some(Box::new(self.query_bundle_verify()));
         } else if result.query_id == PROJECT_SEQUENCES_ID {
             if !is_empty_object(&envelope.arguments) {
                 return Err(OperationError::new(OperationErrorCode::InvalidArguments));
@@ -1138,6 +1203,17 @@ pub(super) fn parse_empty_arguments(arguments: Value) -> Result<(), OperationErr
     serde_json::from_value::<EmptyArguments>(arguments)
         .map(|_| ())
         .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))
+}
+
+pub(super) fn portable_error_code(error: &crate::PortableError) -> OperationErrorCode {
+    match error {
+        crate::PortableError::InvalidSession
+        | crate::PortableError::SessionTooLarge
+        | crate::PortableError::TooManySessions
+        | crate::PortableError::ArchiveUnreadable => OperationErrorCode::PortableDataInvalid,
+        crate::PortableError::MissingBlob(_) => OperationErrorCode::AuthoringSourceNotFound,
+        _ => OperationErrorCode::PortableDataInvalid,
+    }
 }
 
 #[cfg(test)]
