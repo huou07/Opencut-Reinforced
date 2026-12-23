@@ -89,16 +89,53 @@ served web page are clients of the same host. Run model queries/installs as
 host CLI actions, never by fetching files yourself.
 
 - **Live 3D scenes**: `tools/or 3d scaffold --preset sunset-drive --output
-  scenes/SCENE.or3d [--car-model PATH.glb]`; edit the JSON scene source (camera
-  keyframes, lights, environment, car/objects, `.glb` model references relative
-  to the scene); `tools/or 3d validate --file SCENE.or3d`; render a real preview
-  frame with `tools/or 3d preview --file SCENE.or3d --out preview.png --time-ms N
-  [--model-dir DIR]`; add a live scene clip with `tools/or 3d add --attach
-  project.json --file SCENE.or3d` or update an existing linked scene with
-  `tools/or 3d update --attach project.json --id MEDIA_ID --file SCENE.or3d`.
-  The scene stays editable in the project; preview and export use the same
-  native wgpu renderer. Do not pre-render a video outside OR and add it in place
-  of the live scene.
+  scenes/SCENE.or3d [--car-model PATH.glb]` writes the editable
+  `or.scene3d/1` document. Author with structured verbs, not by guessing:
+  `tools/or 3d object-list --file SCENE.or3d --json`, `object-add --id ID
+  --kind KIND [--geometry JSON|PATH] [--material JSON|PATH] [--position X,Y,Z]
+  [--rotation X,Y,Z] [--scale N|X,Y,Z] [--color R,G,B] [--parent ID]
+  [--repeat-count N --repeat-step X,Y,Z]`, `object-update`, `object-remove`,
+  `material-set`, `camera-set`. An object may carry parametric `geometry`
+  (`box` with bevel, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `lathe`,
+  `extrude` with bevel, `loft`, `sweep`, `mesh`, `repeat`), a PBR `material`
+  (base color, alpha/alpha_mode, metallic, roughness, emissive, double_sided,
+  unlit, texture paths, normal_scale, uv_scale), `children` for a hierarchy,
+  `visible`, and `repeat`.
+  Import existing models with `tools/or 3d import --file SCENE.or3d (--model
+  PATH | --url URL | --asset NAME) [--id ID] [--parent ID] [--position X,Y,Z]
+  [--rotation X,Y,Z] [--scale N|X,Y,Z] [--scene-index N] [--author TEXT]
+  [--license TEXT] [--source-url URL] [--attribution TEXT]` — it copies the
+  model and its external dependencies beside the scene and rewrites paths.
+  `--asset NAME` reuses a model already in the user asset library and records
+  the library id, author, origin, licence and attribution on the object's
+  `source` metadata, so provenance travels with the scene. Supported import
+  formats: glb/gltf (node matrix/TRS hierarchy, TRS animation sampled at scene
+  time, PBR materials, textures including external/data, baseColor/ORM/normal/
+  emissive/occlusion maps, alpha opaque/mask/blend, doubleSided, vertex colour,
+  triangles/strip/fan), obj+mtl, stl, and ply (faces and vertex colours; a
+  point-only PLY is drawn as small markers). Skinning (bind pose only), morph
+  targets, Draco/meshopt compression, morph-weight animation and a second UV
+  set are not supported and are reported as warnings; missing textures,
+  buffers, models and unsupported extensions are reported by `inspect-model`
+  and `validate` instead of being dropped silently.
+  Check before judging: `tools/or 3d validate --file SCENE.or3d --json` must
+  report `complete: true` and no `dependency_issues`; `inspect-model --model
+  PATH --json` reports bounds, counts, animation and warnings. Render real
+  frames with `tools/or 3d preview --file SCENE.or3d --out preview.png
+  [--time-ms N] [--camera X,Y,Z --target X,Y,Z --fov N]` and check several
+  angles with `tools/or 3d render-views --file SCENE.or3d --out-dir DIR
+  [--views front,back,left,right,top,bottom,iso]`; inspect the PNGs when the
+  model has image input, and state honestly when it does not. Limits are
+  generous safety bounds: 8 MiB scene JSON, 4096 objects, 1024 camera
+  keyframes, 32 nesting levels, 10 000 repeats, 1 M vertices / 3 M indices per
+  mesh and 512 MiB per model file.
+  Add a live scene clip with `tools/or 3d add --attach project.json --file
+  SCENE.or3d` or update an existing linked scene with `tools/or 3d update
+  --attach project.json --id MEDIA_ID --file SCENE.or3d`. The scene stays
+  editable in the project (source document + bundled models/dependencies/
+  textures in the authoring bundle); preview and export use the same native
+  wgpu renderer. Do not pre-render a video outside OR and add it in place of
+  the live scene.
 - **Background removal / alpha matting**: `tools/or matte models` lists the
   model store and installed state; a model is installed into the host store
   with `tools/or matte install --model u2netp|isnet-general --file PATH.onnx`

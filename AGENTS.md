@@ -1,6 +1,6 @@
 # Opencut Reinforced — Agent Guide
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-23
 
 OR is a local-first video editor with one Rust-owned project core shared by the
 Flutter UI, the `or` CLI and agents. It is **GPL-3.0-or-later from commit

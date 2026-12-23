@@ -219,10 +219,14 @@ pub use render_snapshot::{
     snapshot_sidecar_path,
 };
 pub use scene3d::{
-    CameraKeyframe, CameraPose, MAX_SCENE3D_BYTES, MAX_SCENE3D_DURATION_MS, MAX_SCENE3D_HEIGHT,
-    MAX_SCENE3D_KEYFRAMES, MAX_SCENE3D_OBJECTS, MAX_SCENE3D_WIDTH, SCENE3D_FORMAT, Scene3dDocument,
-    Scene3dError, SceneCamera, SceneEasing, SceneEnvironment, SceneMotion, SceneObject,
-    SceneObjectKind, SceneTransform, prepare_scene_for_project, sunset_drive_preset,
+    CameraKeyframe, CameraPose, LoftSection, MAX_SCENE3D_BYTES, MAX_SCENE3D_DEPTH,
+    MAX_SCENE3D_DURATION_MS, MAX_SCENE3D_HEIGHT, MAX_SCENE3D_KEYFRAMES, MAX_SCENE3D_MESH_INDICES,
+    MAX_SCENE3D_MESH_VERTICES, MAX_SCENE3D_OBJECTS, MAX_SCENE3D_REPEAT, MAX_SCENE3D_WIDTH,
+    SCENE3D_FORMAT, SUPPORTED_MODEL_EXTENSIONS, Scene3dDocument, Scene3dError, SceneAlphaMode,
+    SceneAssetSource, SceneCamera, SceneDependencyIssue, SceneEasing, SceneEnvironment,
+    SceneGeometry, SceneMaterial, SceneMotion, SceneObject, SceneObjectKind, SceneProjection,
+    SceneRepeat, SceneTransform, check_scene_dependencies, import_model_into_scene,
+    prepare_scene_for_project, sanitize_dependency_uri, sunset_drive_preset,
 };
 pub use subtitle_io::{
     CaptionExportError, CaptionFileFormat, CaptionImportError, CaptionImportPlan, ImportedCaption,

@@ -7,6 +7,63 @@ packages (`dev-<sha>`) are debug builds produced from `main`, expire after a
 short window, and are not production installers. Nothing below is a stability
 or compatibility promise.
 
+## 2026-12-23 — 3D authoring, model interoperability and renderer fixes
+
+### Added
+
+- **Parametric 3D authoring.** `or.scene3d/1` objects now carry parametric
+  `SceneGeometry` (bevelled box, sphere, cylinder, cone, torus, capsule, lathe,
+  extrude with bevel, loft, sweep, direct indexed mesh, repeat), full PBR
+  `SceneMaterial` (alpha opaque/mask/blend, double-sided, unlit, emissive,
+  base-colour/ORM/normal/emissive textures, normal and UV scale), `children`
+  hierarchy, `visible`, linear `repeat`, orthographic cameras and asset
+  provenance metadata.
+- **Model interoperability.** Native importers for glTF/GLB (hierarchy, node
+  matrix/TRS, TRS animation, PBR materials, external/data textures, alpha,
+  double-sided, vertex colour, strip/fan), OBJ/MTL, STL and PLY (faces, vertex
+  colour and point-cloud markers); import from local path, URL or the user
+  asset library with dependency copying and URI rewriting.
+- **Assistant workflow verbs.** `or 3d object-list|add|update|remove`,
+  `material-set`, `camera-set`, `import`, `inspect-model` and `render-views`
+  with structured JSON, geometry stats, dependency diagnostics and multi-angle
+  real previews. Agent workspace guide, CLI help and authoring bundle updated.
+- **Geometry and scene tools.** Shared parametric construction, smooth
+  normals/UVs, screen-space normal mapping, sRGB/linear texture split,
+  bounds-fitted shadows, a reusable geometry stats/bounds API and benchmark and
+  showcase lanes.
+
+### Fixed
+
+- **Inverted winding and flat normals** on sphere, cylinder, cone and car glass
+  geometry; the cylinder/cone normal-midpoint bug that inverted half of every
+  ring is gone (verified by signed-volume and normal tests).
+- **Non-uniform and mirrored scale normals** now use the inverse transpose, and
+  mirrored meshes keep outward winding.
+- **glTF import was silently lossy.** Node `matrix`, external image URIs,
+  data URIs, primitive strip/fan modes, vertex colour, emissive colour/strength,
+  normal/emissive/occlusion textures, `alphaMode`, `doubleSided` and TRS
+  animation now load; previously the red-hue "recolor" heuristic corrupted
+  materials and was removed. Missing textures, buffers, models, nodes and
+  unsupported extensions (Draco, skinning bind-pose, morph targets, TEXCOORD_1,
+  sparse accessors) are reported instead of dropped quietly.
+- **Animated models were cached at one time**; scene caching now treats models
+  with animation as time-dependent and renders distinct frames.
+- **Portable projects drop model dependencies** (glTF buffers/images, OBJ
+  MTL/textures, nested model objects and scene material textures); they are now
+  copied, rewritten and packaged in the authoring bundle, and missing
+  dependencies refuse import rather than passing silently.
+- **3D preview colour pipeline** now uploads base-colour/emissive as sRGB and
+  ORM/normal/occlusion as linear, with alpha blending/masking and double-sided
+  pipelines.
+
+### Limits
+
+- Skinning is rendered in bind pose; morph targets, Draco/meshopt compression,
+  morph-weight animation, unsupported glTF extensions, OBJ smoothing groups and
+  secondary UV sets are not supported and are reported as warnings. URL import
+  needs `curl` on the host. Debug-build benchmark numbers on this host are
+  recorded in the session report (integrated Intel UHD 770, Vulkan).
+
 ## 2026-12-20 — Web UI parity and canonical OR branding
 
 ### Changed

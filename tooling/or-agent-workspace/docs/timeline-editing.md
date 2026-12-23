@@ -141,24 +141,39 @@ Units are the model's own, not seconds or pixels:
 Author a native editable 3D scene and place it as a live timeline clip; preview
 and export use OR's own wgpu renderer, not a pre-rendered substitute.
 
-1. `tools/or 3d scaffold --preset sunset-drive --output scenes/scene.or3d
-   [--car-model PATH.glb]` — writes the scene document and copies a referenced
-   `.glb` beside it when supplied.
-2. Edit the scene JSON source: camera keyframes (`position`, `target`,
-   `fov_degrees`, `easing`), sunset sky/sun/fog environment, car/road/scenery
-   or `.glb` model objects and animation. `tools/or 3d validate --file
-   scenes/scene.or3d --json` must pass.
-3. `tools/or 3d preview --file scenes/scene.or3d --out preview.png --time-ms N
-   [--model-dir DIR] --json` renders a real frame for visual inspection.
-4. `tools/or 3d add --attach project.json --file scenes/scene.or3d` adds the
+1. Plan the object, its parts, proportions, style and shot before writing
+   geometry; a multi-part subject needs its important components as separate
+   objects/children, not one arbitrary mesh.
+2. Start with `tools/or 3d scaffold --preset sunset-drive --output
+   scenes/scene.or3d [--car-model PATH.glb]`, or author from scratch with
+   `object-add`: parametric `--geometry` (`box|sphere|cylinder|cone|torus|
+   capsule|lathe|extrude|loft|sweep|mesh|repeat`, with JSON or file specs),
+   `--material`, `--parent` for hierarchy, and per-object transform/colour.
+   Import an external model with `tools/or 3d import --file scenes/scene.or3d
+   --model PATH` (glb/gltf/obj/stl/ply; dependencies are copied beside the
+   scene). Edit parts with `object-update`, `object-remove`, `material-set`
+   (PBR + alpha blend/mask + texture paths) and `camera-set` (perspective or
+   orthographic, keyframes, easing), or edit the JSON source directly.
+3. `tools/or 3d validate --file scenes/scene.or3d --json` must pass with
+   `complete: true` and no `dependency_issues`; `tools/or 3d inspect-model
+   --model PATH --json` reports what an imported file kept and every warning
+   (unsupported extension, missing texture, skinning/morph/Draco skipped).
+4. Render and actually look before finalising: `tools/or 3d preview --file
+   scenes/scene.or3d --out preview.png --time-ms N [--camera X,Y,Z --target
+   X,Y,Z --fov N] --json` and `tools/or 3d render-views --file
+   scenes/scene.or3d --out-dir DIR --views front,side,top,iso --json` produce
+   real PNGs. Check silhouette, proportions, required parts, colours and
+   missing geometry; fix the scene and re-render before adding it. When the
+   model cannot read images, say so and rely on validation/structural checks.
+5. `tools/or 3d add --attach project.json --file scenes/scene.or3d` adds the
    scene to the media library and (through the app) as a live clip; on the CLI
    insert it like any video media with `timeline insert-clip` using its media
    id and duration. `tools/or 3d update --attach project.json --id MEDIA_ID
    --file scenes/scene.or3d` edits the linked scene source; every clip that
    uses it re-renders from the same source.
-5. The scene JSON and its referenced model/texture files live with the project;
-   keep model paths relative and inside the scene folder. Do not bake a scene
-   to video outside OR and present that as the live 3D clip.
+6. The scene JSON and its referenced model/texture dependencies live with the
+   project; keep model paths relative and inside the scene folder. Do not bake
+   a scene to video outside OR and present that as the live 3D clip.
 
 ## Export and subtitle files
 

@@ -140,8 +140,13 @@ commands through the IPC boundary.
 ## 3D scenes, matting and beats from chat (2026-12-19)
 
 The Assistant reaches the same host capabilities as the app: `or 3d` scaffolds,
-validates, previews and adds/updates live `or.scene3d/1` media and clips; model
-`or 3d`/timeline edits stay ordinary project state; `or timeline set-clip-visual
+authors (`object-list|add|update|remove`, `material-set`, `camera-set`,
+parametric geometry and hierarchy via structured JSON), imports models
+(`import`, glb/gltf/obj/stl/ply with dependency copying; `inspect-model` reports
+what was kept and every missing dependency/unsupported extension), validates,
+renders multi-angle previews (`render-views`) and adds/updates live
+`or.scene3d/1` media and clips; model `or 3d`/timeline edits stay ordinary
+project state; `or timeline set-clip-visual
 --background-removal u2netp|isnet-general` applies genuine alpha matting (not a
 chroma key) with host-installed verified models, and `or timeline detect-beats`
 runs Beat This! (or the BananaV comparison) on real audio and writes timeline

@@ -1416,6 +1416,67 @@ fn gltf_dependency_paths(bytes: &[u8]) -> Vec<String> {
     paths
 }
 
+/// External files referenced by an imported model: glTF sidecars, or an OBJ's
+/// material libraries and the texture maps those libraries name.
+fn model_dependency_paths(model_path: &Path, model_name: &str, bytes: &[u8]) -> Vec<String> {
+    if model_name.ends_with(".gltf") {
+        return gltf_dependency_paths(bytes);
+    }
+    if !model_name.ends_with(".obj") {
+        return Vec::new();
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Vec::new();
+    };
+    let parent = model_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut paths: Vec<String> = Vec::new();
+    let mut push = |candidate: &str| {
+        if let Some(clean) = sanitize_relative_ref(candidate)
+            && !paths.contains(&clean)
+        {
+            paths.push(clean);
+        }
+    };
+    for line in text.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("mtllib ") else {
+            continue;
+        };
+        let mtl_name = rest.trim();
+        push(mtl_name);
+        let mtl_path = parent.join(mtl_name);
+        let Ok(mtl_text) = std::fs::read_to_string(&mtl_path) else {
+            continue;
+        };
+        let mtl_dir = mtl_path
+            .parent()
+            .and_then(|dir| dir.strip_prefix(parent).ok())
+            .unwrap_or_else(|| Path::new(""));
+        for mtl_line in mtl_text.lines() {
+            let line = mtl_line.trim_start();
+            for keyword in [
+                "map_Kd", "map_Ka", "map_Ks", "map_Ns", "map_d", "map_Bump", "map_Pr", "map_Pm",
+                "bump", "norm", "map_Ke",
+            ] {
+                if let Some(rest) = line.strip_prefix(keyword)
+                    && rest.starts_with(char::is_whitespace)
+                {
+                    let file = rest.trim().split_whitespace().last().unwrap_or("");
+                    if !file.is_empty() {
+                        let combined = mtl_dir.join(file);
+                        let candidate = combined.to_string_lossy().replace('\\', "/");
+                        if sanitize_relative_ref(&candidate).is_some() {
+                            push(&candidate);
+                        } else {
+                            push(file);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    paths
+}
+
 // ---------------------------------------------------------------------------
 // Bundle builder
 // ---------------------------------------------------------------------------
@@ -1826,7 +1887,7 @@ fn collect_bundle(
                     Ok(value) => value,
                     Err(_) => continue,
                 };
-                for object in &document3d.objects {
+                for (object, _) in document3d.walk() {
                     let Some(model) = object.model.as_deref() else {
                         continue;
                     };
@@ -1856,14 +1917,15 @@ fn collect_bundle(
                                 )
                                 .is_some()
                             {
-                                // A `.gltf` can name sidecar buffers or images.
-                                if clean_model.ends_with(".gltf")
-                                    && let Some(entry) = builder
-                                        .sources
-                                        .get(&format!("model:{clean_model}"))
-                                        .map(|draft| draft.bytes.clone())
+                                // A `.gltf` or `.obj` can name sidecar files.
+                                if let Some(entry) = builder
+                                    .sources
+                                    .get(&format!("model:{clean_model}"))
+                                    .map(|draft| draft.bytes.clone())
                                 {
-                                    for dependency in gltf_dependency_paths(&entry) {
+                                    for dependency in
+                                        model_dependency_paths(&model_path, &clean_model, &entry)
+                                    {
                                         let dependency_path = project_dir
                                             .join(&clean_model)
                                             .parent()
@@ -1938,6 +2000,53 @@ fn collect_bundle(
                                     Some(BundleSourceKind::Model),
                                 );
                             }
+                        }
+                    }
+                }
+                for (object, _) in document3d.walk() {
+                    let Some(material) = &object.material else {
+                        continue;
+                    };
+                    for texture in [
+                        material.base_color_texture.as_deref(),
+                        material.metallic_roughness_texture.as_deref(),
+                        material.normal_texture.as_deref(),
+                        material.emissive_texture.as_deref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        let Some(clean_texture) = sanitize_relative_ref(texture) else {
+                            builder.add_missing(
+                                Some(source_id.clone()),
+                                Some(media_id),
+                                texture.to_owned(),
+                                "scene_texture",
+                                "the texture path is not portable",
+                            );
+                            continue;
+                        };
+                        let texture_path = project_dir.join(&clean_texture);
+                        let preferred = format!("sources/textures/{clean_texture}");
+                        let key = format!("texture:{clean_texture}");
+                        match read_bounded_source(&texture_path) {
+                            Ok(bytes) => {
+                                builder.add_source(
+                                    key,
+                                    BundleSourceKind::Dependency,
+                                    &preferred,
+                                    bytes,
+                                    Some(BundleRelationRole::Dependency),
+                                    Some(media_id),
+                                );
+                            }
+                            Err(reason) => builder.add_missing(
+                                Some(source_id.clone()),
+                                Some(media_id),
+                                clean_texture,
+                                "scene_texture",
+                                &reason,
+                            ),
                         }
                     }
                 }
