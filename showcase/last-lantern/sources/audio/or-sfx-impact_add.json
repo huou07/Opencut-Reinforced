@@ -1,0 +1,87 @@
+{
+  "command": {
+    "after_revision": 9,
+    "before_revision": 8,
+    "change_set": {
+      "changes": [
+        {
+          "index": 6,
+          "item": {
+            "asset_id": "or-sfx-impact",
+            "id": "ced3a78b-a007-471f-b4bc-f1db060f4954",
+            "metadata": {
+              "duration": {
+                "denominator": 2,
+                "numerator": 1
+              },
+              "file_size_bytes": 48044,
+              "format_names": [
+                "wav"
+              ],
+              "streams": [
+                {
+                  "kind": "audio",
+                  "metadata": {
+                    "channel_layout": null,
+                    "channels": 1,
+                    "codec_name": "pcm_s16le",
+                    "duration": {
+                      "denominator": 2,
+                      "numerator": 1
+                    },
+                    "index": 0,
+                    "sample_rate": 48000
+                  }
+                }
+              ]
+            },
+            "source": {
+              "kind": "local_file",
+              "uri": "file:///home/huou07/Projects/OR/showcase/last-lantern/media/ced3a78b-a007-471f-b4bc-f1db060f4954_or-sfx-impact.wav"
+            }
+          },
+          "kind": "media_added"
+        }
+      ]
+    },
+    "changed": true,
+    "command_id": "media.add",
+    "project_id": "4d68529f-f4aa-48f5-963d-f6a9f038e2fe",
+    "project_instance_id": "0c29a08a-d6c7-43d1-8f81-ddc2a8b9770d",
+    "schema_version": 1
+  },
+  "media": {
+    "asset_id": "or-sfx-impact",
+    "id": "ced3a78b-a007-471f-b4bc-f1db060f4954",
+    "metadata": {
+      "duration": {
+        "denominator": 2,
+        "numerator": 1
+      },
+      "file_size_bytes": 48044,
+      "format_names": [
+        "wav"
+      ],
+      "streams": [
+        {
+          "kind": "audio",
+          "metadata": {
+            "channel_layout": null,
+            "channels": 1,
+            "codec_name": "pcm_s16le",
+            "duration": {
+              "denominator": 2,
+              "numerator": 1
+            },
+            "index": 0,
+            "sample_rate": 48000
+          }
+        }
+      ]
+    },
+    "source": {
+      "kind": "local_file",
+      "uri": "file:///home/huou07/Projects/OR/showcase/last-lantern/media/ced3a78b-a007-471f-b4bc-f1db060f4954_or-sfx-impact.wav"
+    }
+  }
+}

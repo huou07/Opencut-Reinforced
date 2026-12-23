@@ -78,10 +78,6 @@ impl AiVideoGenerationSettings {
             && self.frame_rate.numerator() <= MAX_AI_VIDEO_RATE_NUMERATOR
             && self.frame_rate.denominator() <= MAX_AI_VIDEO_RATE_DENOMINATOR
     }
-
-    pub fn frame_rate_parts(self) -> (u32, u32) {
-        (self.frame_rate.numerator(), self.frame_rate.denominator())
-    }
 }
 
 impl Default for AiVideoGenerationSettings {

@@ -22,6 +22,7 @@ use std::{
     error::Error,
     fmt,
     num::NonZeroU32,
+    path::Path,
 };
 
 const PROJECT_FORMAT_MARKER: &str = "opencut-reinforced-project";
@@ -310,6 +311,55 @@ impl ProjectDocument {
 
     pub fn media_items(&self) -> &[MediaItem] {
         &self.media
+    }
+
+    /// Resolves project-relative media sources against the folder holding the
+    /// `.orproj`. Called when a file is read so every live surface and decoder
+    /// sees ordinary absolute `FileUri` references.
+    pub(crate) fn resolve_project_media_sources(
+        &mut self,
+        project_dir: &Path,
+    ) -> Result<(), crate::MediaMetadataValidationError> {
+        let mut updates = Vec::new();
+        for (index, item) in self.media.iter().enumerate() {
+            if !matches!(item.source(), MediaSourceRef::ProjectFile { .. }) {
+                continue;
+            }
+            let path = item
+                .source()
+                .resolve_path(project_dir)
+                .ok_or(crate::MediaMetadataValidationError::Invalid)?;
+            let source = MediaSourceRef::from_file_path(&path)
+                .map_err(|_| crate::MediaMetadataValidationError::Invalid)?;
+            updates.push((index, source));
+        }
+        for (index, source) in updates {
+            let item = self.media[index].clone().with_source(source)?;
+            self.media[index] = item;
+        }
+        Ok(())
+    }
+
+    /// A copy whose project-owned audio sources are written as relative
+    /// `project_file` references, so the saved `.orproj` names no absolute
+    /// machine path.
+    pub(crate) fn project_media_for_storage(
+        &self,
+        project_dir: &Path,
+    ) -> Result<Self, crate::MediaMetadataValidationError> {
+        let mut stored = self.clone();
+        for item in &mut stored.media {
+            if !matches!(item.source(), MediaSourceRef::FileUri { .. }) {
+                continue;
+            }
+            let Some(relative) = item.project_audio_relative_path(project_dir) else {
+                continue;
+            };
+            let source = MediaSourceRef::project_file(relative)
+                .map_err(|_| crate::MediaMetadataValidationError::Invalid)?;
+            *item = item.clone().with_source(source)?;
+        }
+        Ok(stored)
     }
 
     pub fn timeline(&self) -> &ProjectTimeline {
@@ -1282,6 +1332,11 @@ fn decode_media_library_v7(
                 .with_generation(Some(generation))
                 .map_err(|_| invalid_data.clone())?;
         }
+        if let Some(credit) = item.credit {
+            decoded = decoded
+                .with_credit(Some(credit))
+                .map_err(|_| invalid_data.clone())?;
+        }
         media.push(decoded);
     }
     validate_media_library(&media, invalid_data)?;
@@ -1473,6 +1528,9 @@ struct MediaItemV7 {
     /// file with, when OR generated it. Absent in old files and in imported media.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     generation: Option<MediaGenerationMetadata>,
+    /// Source/author/licence/attribution when the catalogue does not hold it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credit: Option<crate::MediaCredit>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -3115,6 +3173,7 @@ impl From<&ProjectDocument> for ProjectFileV8 {
                         metadata: MediaMetadataV2::from(item.metadata()),
                         asset_id: item.asset_id().map(str::to_owned),
                         generation: None,
+                        credit: item.credit().cloned(),
                     })
                     .collect(),
                 timeline: ProjectTimelineV6 {
@@ -3189,6 +3248,7 @@ impl From<&ProjectDocument> for ProjectFileV20 {
                         metadata: MediaMetadataV2::from(item.metadata()),
                         asset_id: item.asset_id().map(str::to_owned),
                         generation: item.generation().cloned(),
+                        credit: item.credit().cloned(),
                     })
                     .collect(),
                 timeline: previous.project.timeline,
@@ -3255,6 +3315,7 @@ impl From<&ProjectDocument> for ProjectFileV17 {
                         metadata: MediaMetadataV2::from(item.metadata()),
                         asset_id: item.asset_id().map(str::to_owned),
                         generation: None,
+                        credit: item.credit().cloned(),
                     })
                     .collect(),
                 timeline: ProjectTimelineV7 {

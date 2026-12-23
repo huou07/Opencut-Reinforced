@@ -1,0 +1,159 @@
+{
+  "columns": 4,
+  "contact_sheet": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/contact-sheet.png",
+  "file": "/home/huou07/Projects/OR/showcase/last-lantern/sources/scene.or3d",
+  "frames": [
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/01_harbor_tilt_start.png",
+      "render_ms": 1104,
+      "sample": "start",
+      "shot_id": "harbor_tilt",
+      "time_ms": 70
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/01_harbor_tilt_mid.png",
+      "render_ms": 180,
+      "sample": "mid",
+      "shot_id": "harbor_tilt",
+      "time_ms": 1750
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/01_harbor_tilt_end.png",
+      "render_ms": 178,
+      "sample": "end",
+      "shot_id": "harbor_tilt",
+      "time_ms": 3430
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/02_boat_track_start.png",
+      "render_ms": 178,
+      "sample": "start",
+      "shot_id": "boat_track",
+      "time_ms": 3590
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/02_boat_track_mid.png",
+      "render_ms": 178,
+      "sample": "mid",
+      "shot_id": "boat_track",
+      "time_ms": 5750
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/02_boat_track_end.png",
+      "render_ms": 178,
+      "sample": "end",
+      "shot_id": "boat_track",
+      "time_ms": 7910
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/03_lantern_dolly_start.png",
+      "render_ms": 178,
+      "sample": "start",
+      "shot_id": "lantern_dolly",
+      "time_ms": 8080
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/03_lantern_dolly_mid.png",
+      "render_ms": 181,
+      "sample": "mid",
+      "shot_id": "lantern_dolly",
+      "time_ms": 10000
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/03_lantern_dolly_end.png",
+      "render_ms": 180,
+      "sample": "end",
+      "shot_id": "lantern_dolly",
+      "time_ms": 11920
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/04_beacon_orbit_start.png",
+      "render_ms": 180,
+      "sample": "start",
+      "shot_id": "beacon_orbit",
+      "time_ms": 12070
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/04_beacon_orbit_mid.png",
+      "render_ms": 179,
+      "sample": "mid",
+      "shot_id": "beacon_orbit",
+      "time_ms": 13750
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/04_beacon_orbit_end.png",
+      "render_ms": 178,
+      "sample": "end",
+      "shot_id": "beacon_orbit",
+      "time_ms": 15430
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/05_arrival_crane_start.png",
+      "render_ms": 179,
+      "sample": "start",
+      "shot_id": "arrival_crane",
+      "time_ms": 15580
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/05_arrival_crane_mid.png",
+      "render_ms": 179,
+      "sample": "mid",
+      "shot_id": "arrival_crane",
+      "time_ms": 17500
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/05_arrival_crane_end.png",
+      "render_ms": 180,
+      "sample": "end",
+      "shot_id": "arrival_crane",
+      "time_ms": 19420
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/06_keeper_pan_start.png",
+      "render_ms": 179,
+      "sample": "start",
+      "shot_id": "keeper_pan",
+      "time_ms": 19540
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/06_keeper_pan_mid.png",
+      "render_ms": 180,
+      "sample": "mid",
+      "shot_id": "keeper_pan",
+      "time_ms": 20500
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/06_keeper_pan_end.png",
+      "render_ms": 180,
+      "sample": "end",
+      "shot_id": "keeper_pan",
+      "time_ms": 21460
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/07_night_wide_start.png",
+      "render_ms": 182,
+      "sample": "start",
+      "shot_id": "night_wide",
+      "time_ms": 21550
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/07_night_wide_mid.png",
+      "render_ms": 180,
+      "sample": "mid",
+      "shot_id": "night_wide",
+      "time_ms": 22750
+    },
+    {
+      "path": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames/07_night_wide_end.png",
+      "render_ms": 179,
+      "sample": "end",
+      "shot_id": "night_wide",
+      "time_ms": 23950
+    }
+  ],
+  "height": 270,
+  "out_dir": "/home/huou07/Projects/OR/showcase/last-lantern/previews/iteration5/frames",
+  "render_ms": 5245,
+  "samples": 3,
+  "width": 480
+}

@@ -1,0 +1,161 @@
+{
+  "id": "shore",
+  "kind": "group",
+  "transform": { "position": [0, 0, 0] },
+  "children": [
+    {
+      "id": "shore_land",
+      "kind": "box",
+      "geometry": { "type": "box", "size": [52, 2.3, 11] },
+      "transform": { "position": [-4, 0.35, -21] },
+      "material": { "base_color": [0.045, 0.06, 0.055], "roughness": 0.95 }
+    },
+    {
+      "id": "shore_hill_left",
+      "kind": "sphere",
+      "geometry": { "type": "sphere", "radius": 1, "rings": 12, "sectors": 20 },
+      "transform": { "position": [-13, 1.0, -25], "scale": [14, 4, 8] },
+      "material": { "base_color": [0.035, 0.05, 0.045], "roughness": 0.95 }
+    },
+    {
+      "id": "shore_hill_right",
+      "kind": "sphere",
+      "geometry": { "type": "sphere", "radius": 1, "rings": 12, "sectors": 20 },
+      "transform": { "position": [22, 0.5, -24], "scale": [10, 3, 7] },
+      "material": { "base_color": [0.04, 0.05, 0.05], "roughness": 0.95 }
+    },
+    {
+      "id": "house_a",
+      "kind": "group",
+      "transform": { "position": [-11, 1.5, -17.2] },
+      "children": [
+        {
+          "id": "house_a_walls",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [3.2, 2.6, 2.6], "bevel": 0.04 },
+          "transform": { "position": [0, 1.3, 0] },
+          "material": { "base_color": [0.24, 0.20, 0.17], "roughness": 0.9 }
+        },
+        {
+          "id": "house_a_roof",
+          "kind": "cone",
+          "geometry": { "type": "cone", "radius": 2.25, "height": 1.35, "segments": 4 },
+          "transform": { "position": [0, 3.275, 0], "rotation": [0, 45, 0] },
+          "material": { "base_color": [0.27, 0.075, 0.055], "roughness": 0.8 }
+        },
+        {
+          "id": "house_a_window_1",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [0.55, 0.65, 0.06] },
+          "transform": { "position": [-0.75, 1.45, 1.32] },
+          "material": { "base_color": [1.0, 0.66, 0.28], "emissive": [1.0, 0.55, 0.18], "emissive_strength": 3.2, "roughness": 0.4 }
+        },
+        {
+          "id": "house_a_window_2",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [0.55, 0.65, 0.06] },
+          "transform": { "position": [0.75, 1.45, 1.32] },
+          "material": { "base_color": [1.0, 0.66, 0.28], "emissive": [1.0, 0.55, 0.18], "emissive_strength": 3.2, "roughness": 0.4 }
+        },
+        {
+          "id": "house_a_chimney",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [0.42, 1.05, 0.42] },
+          "transform": { "position": [0.95, 3.2, -0.25] },
+          "material": { "base_color": [0.14, 0.11, 0.10], "roughness": 0.9 }
+        }
+      ]
+    },
+    {
+      "id": "house_b",
+      "kind": "group",
+      "transform": { "position": [-6.4, 1.5, -16.4] },
+      "children": [
+        {
+          "id": "house_b_walls",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [2.5, 2.05, 2.2], "bevel": 0.04 },
+          "transform": { "position": [0, 1.025, 0] },
+          "material": { "base_color": [0.20, 0.19, 0.18], "roughness": 0.9 }
+        },
+        {
+          "id": "house_b_roof",
+          "kind": "cone",
+          "geometry": { "type": "cone", "radius": 1.85, "height": 1.1, "segments": 4 },
+          "transform": { "position": [0, 2.6, 0], "rotation": [0, 45, 0] },
+          "material": { "base_color": [0.22, 0.07, 0.06], "roughness": 0.8 }
+        },
+        {
+          "id": "house_b_window",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [0.62, 0.55, 0.06] },
+          "transform": { "position": [-0.25, 1.15, 1.12] },
+          "material": { "base_color": [1.0, 0.66, 0.28], "emissive": [1.0, 0.55, 0.18], "emissive_strength": 3.0, "roughness": 0.4 }
+        }
+      ]
+    },
+    {
+      "id": "house_c",
+      "kind": "group",
+      "transform": { "position": [-17.0, 1.5, -19.0] },
+      "children": [
+        {
+          "id": "house_c_walls",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [3.8, 2.2, 2.8], "bevel": 0.04 },
+          "transform": { "position": [0, 1.1, 0] },
+          "material": { "base_color": [0.18, 0.17, 0.16], "roughness": 0.9 }
+        },
+        {
+          "id": "house_c_roof",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [4.1, 0.25, 3.1], "bevel": 0.03 },
+          "transform": { "position": [0, 2.3, 0] },
+          "material": { "base_color": [0.20, 0.07, 0.06], "roughness": 0.8 }
+        },
+        {
+          "id": "house_c_window_1",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [0.5, 0.5, 0.06] },
+          "transform": { "position": [-1.0, 1.2, 1.42] },
+          "material": { "base_color": [1.0, 0.66, 0.28], "emissive": [1.0, 0.55, 0.18], "emissive_strength": 2.6, "roughness": 0.4 }
+        },
+        {
+          "id": "house_c_window_2",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [0.5, 0.5, 0.06] },
+          "transform": { "position": [0.9, 1.2, 1.42] },
+          "material": { "base_color": [1.0, 0.66, 0.28], "emissive": [1.0, 0.55, 0.18], "emissive_strength": 2.6, "roughness": 0.4 }
+        }
+      ]
+    },
+    {
+      "id": "shore_pines",
+      "kind": "group",
+      "transform": { "position": [0, 0, 0] },
+      "children": [
+        {
+          "id": "pine_1",
+          "kind": "cone",
+          "geometry": { "type": "cone", "radius": 0.65, "height": 2.8, "segments": 7 },
+          "transform": { "position": [-14.5, 2.2, -15.8] },
+          "material": { "base_color": [0.025, 0.085, 0.055], "roughness": 0.95 }
+        },
+        {
+          "id": "pine_2",
+          "kind": "cone",
+          "geometry": { "type": "cone", "radius": 0.55, "height": 2.35, "segments": 7 },
+          "transform": { "position": [-13.4, 2.0, -16.5] },
+          "material": { "base_color": [0.022, 0.075, 0.05], "roughness": 0.95 }
+        },
+        {
+          "id": "pine_3",
+          "kind": "cone",
+          "geometry": { "type": "cone", "radius": 0.7, "height": 2.55, "segments": 7 },
+          "transform": { "position": [4.5, 1.9, -18.5] },
+          "material": { "base_color": [0.025, 0.08, 0.052], "roughness": 0.95 }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "sea",
+  "kind": "box",
+  "geometry": { "type": "box", "size": [110, 0.2, 90] },
+  "transform": { "position": [-2, -0.1, -8] },
+  "material": {
+    "base_color": [0.025, 0.085, 0.16],
+    "metallic": 0.35,
+    "roughness": 0.18
+  },
+  "role": "sea"
+}

@@ -1,0 +1,18 @@
+{
+  "destination": "/home/huou07/Projects/OR/showcase/last-lantern/last-lantern.mp4",
+  "job": {
+    "detail": "Encoding with libx264 (software).",
+    "failure_code": null,
+    "failure_message": null,
+    "id": "51df54b0-dd4a-4f85-bead-feb05a848528",
+    "kind": "export",
+    "owner": "389d89a1-d793-4411-8a5d-e0bd5e7e0ef2",
+    "priority": "interactive",
+    "progress": {
+      "completed": 720,
+      "total": 720
+    },
+    "sequence": 0,
+    "state": "succeeded"
+  }
+}

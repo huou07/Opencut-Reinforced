@@ -17,6 +17,7 @@ const TEMP_FILE_ATTEMPTS: usize = 8;
 
 /// Reads and validates a bounded `.orproj` document.
 pub fn load_project_file(path: impl AsRef<Path>) -> Result<ProjectDocument, ProjectStorageError> {
+    let path = path.as_ref();
     let file = File::open(path).map_err(ProjectStorageError::Io)?;
     if file.metadata().map_err(ProjectStorageError::Io)?.len() > MAX_PROJECT_FILE_BYTES {
         return Err(ProjectStorageError::TooLarge {
@@ -35,7 +36,23 @@ pub fn load_project_file(path: impl AsRef<Path>) -> Result<ProjectDocument, Proj
     }
 
     let encoded = std::str::from_utf8(&bytes).map_err(|_| ProjectStorageError::InvalidUtf8)?;
-    decode_project(encoded).map_err(ProjectStorageError::Codec)
+    let mut document = decode_project(encoded).map_err(ProjectStorageError::Codec)?;
+    let project_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    document
+        .resolve_project_media_sources(project_dir)
+        .map_err(|_| ProjectStorageError::Codec(ProjectCodecError::InvalidV21Data))?;
+    Ok(document)
+}
+
+fn encode_project_for_storage(
+    path: &Path,
+    document: &ProjectDocument,
+) -> Result<String, ProjectStorageError> {
+    let project_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let stored = document
+        .project_media_for_storage(project_dir)
+        .map_err(|_| ProjectStorageError::Codec(ProjectCodecError::InvalidV21Data))?;
+    encode_project(&stored).map_err(ProjectStorageError::Codec)
 }
 
 /// Writes canonical project state using a same-directory temporary file and atomic replace.
@@ -47,7 +64,8 @@ pub fn save_project_file_atomic(
     path: impl AsRef<Path>,
     document: &ProjectDocument,
 ) -> Result<(), ProjectStorageError> {
-    let encoded = encode_project(document).map_err(ProjectStorageError::Codec)?;
+    let path = path.as_ref();
+    let encoded = encode_project_for_storage(path, document)?;
     if encoded.len() as u64 > MAX_PROJECT_FILE_BYTES {
         return Err(ProjectStorageError::TooLarge {
             max_bytes: MAX_PROJECT_FILE_BYTES,
@@ -65,7 +83,7 @@ pub(crate) fn create_project_file_new(
     path: &Path,
     document: &ProjectDocument,
 ) -> Result<(), ProjectStorageError> {
-    let encoded = encode_project(document).map_err(ProjectStorageError::Codec)?;
+    let encoded = encode_project_for_storage(path, document)?;
     if encoded.len() as u64 > MAX_PROJECT_FILE_BYTES {
         return Err(ProjectStorageError::TooLarge {
             max_bytes: MAX_PROJECT_FILE_BYTES,

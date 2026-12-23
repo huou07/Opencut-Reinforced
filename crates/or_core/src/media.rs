@@ -3,12 +3,19 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{SeqAccess, Visitor},
 };
-use std::{fmt, num::NonZeroU32, path::Path, str::FromStr};
+use std::{
+    fmt,
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+    str::FromStr,
+};
 use url::Url;
 use uuid::{Uuid, Version};
 
 const MAX_DECIMAL_FRACTION_DIGITS: usize = 9;
 pub const MAX_MEDIA_SOURCE_URI_BYTES: usize = 8192;
+pub const MAX_PROJECT_MEDIA_PATH_BYTES: usize = 1024;
+pub const MAX_MEDIA_CREDIT_TEXT_BYTES: usize = 1024;
 pub const MAX_MEDIA_FORMAT_NAMES: usize = 32;
 pub const MAX_MEDIA_FORMAT_NAME_BYTES: usize = 256;
 pub const MAX_MEDIA_STREAMS: usize = 4096;
@@ -213,15 +220,53 @@ pub enum MediaSourceRef {
     AndroidSafDocumentUri {
         uri: AndroidSafDocumentUri,
     },
+    /// A media file copied into the project directory, named by a safe
+    /// project-relative path (`media/<file>`). Unlike `FileUri`, this reference
+    /// survives moving the `.orproj` to another folder or machine.
+    #[serde(rename = "project_file")]
+    ProjectFile {
+        uri: String,
+    },
     /// A live 3D scene document saved in the project (no external media file).
     Scene3d {
         scene: String,
     },
 }
 
+/// Whether `path` is a safe project-relative media path.
+///
+/// Only files under the project's own `media/` folder qualify: the path must be
+/// relative, use `/`, carry no empty, `.` or `..` segment, no control character
+/// and no characters Windows refuses in a file name.
+pub fn is_valid_project_media_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_PROJECT_MEDIA_PATH_BYTES
+        && path.starts_with("media/")
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control)
+        && path.split('/').all(|segment| {
+            !segment.is_empty()
+                && !segment.starts_with('.')
+                && !segment.contains([':', '*', '?', '"', '<', '>', '|'])
+                && segment.trim() == segment
+        })
+}
+
 impl MediaSourceRef {
     pub fn local_file(uri: impl AsRef<str>) -> Result<Self, MediaSourceUriError> {
         MediaSourceUri::parse(uri).map(|uri| Self::FileUri { uri })
+    }
+
+    /// Builds a project-owned media reference from a safe project-relative path.
+    pub fn project_file(path: impl AsRef<str>) -> Result<Self, MediaSourceUriError> {
+        let path = path.as_ref();
+        if !is_valid_project_media_path(path) {
+            return Err(MediaSourceUriError::Invalid);
+        }
+        Ok(Self::ProjectFile {
+            uri: path.to_owned(),
+        })
     }
 
     /// Builds a local media reference from a native absolute path.
@@ -256,16 +301,39 @@ impl MediaSourceRef {
         match self {
             Self::FileUri { uri } => uri.as_str(),
             Self::AndroidSafDocumentUri { uri } => uri.as_str(),
+            Self::ProjectFile { uri } => uri.as_str(),
             Self::Scene3d { .. } => "or-scene3d://",
+        }
+    }
+
+    pub fn project_relative_path(&self) -> Option<&str> {
+        match self {
+            Self::ProjectFile { uri } => Some(uri.as_str()),
+            _ => None,
         }
     }
 
     pub fn to_file_path(&self) -> Result<std::path::PathBuf, MediaSourceUriError> {
         match self {
             Self::FileUri { uri } => uri.to_file_path(),
-            Self::AndroidSafDocumentUri { .. } | Self::Scene3d { .. } => {
-                Err(MediaSourceUriError::NotLocalFile)
+            Self::AndroidSafDocumentUri { .. }
+            | Self::ProjectFile { .. }
+            | Self::Scene3d { .. } => Err(MediaSourceUriError::NotLocalFile),
+        }
+    }
+
+    /// Resolves this reference against the directory holding the project file.
+    ///
+    /// A `FileUri` is already absolute; a `ProjectFile` becomes
+    /// `<project_dir>/<relative path>`. Non-file sources have no path.
+    pub fn resolve_path(&self, project_dir: &Path) -> Option<std::path::PathBuf> {
+        match self {
+            Self::FileUri { uri } => uri.to_file_path().ok(),
+            Self::ProjectFile { uri } if is_valid_project_media_path(uri) => {
+                let project_dir = absolute_project_dir(project_dir);
+                Some(project_dir.join(uri))
             }
+            _ => None,
         }
     }
 
@@ -288,9 +356,48 @@ impl MediaSourceRef {
                 // A `file:` URI this platform cannot parse as a path is still a
                 // file this host cannot see, and saying so is the honest answer.
                 .unwrap_or(false),
+            Self::ProjectFile { .. } => false,
             Self::AndroidSafDocumentUri { .. } | Self::Scene3d { .. } => true,
         }
     }
+}
+
+pub(crate) fn absolute_project_dir(project_dir: &Path) -> PathBuf {
+    std::fs::canonicalize(project_dir).unwrap_or_else(|_| {
+        if project_dir.is_absolute() {
+            project_dir.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join(project_dir)
+        }
+    })
+}
+
+/// Returns the project-relative `media/...` path when `path` lives inside the
+/// project's own media folder.
+pub fn project_relative_media_path(path: &Path, project_dir: &Path) -> Option<String> {
+    let dir = absolute_project_dir(project_dir);
+    let relative = match std::fs::canonicalize(path) {
+        Ok(canonical) => canonical.strip_prefix(&dir).ok()?.to_path_buf(),
+        Err(_) => {
+            let absolute = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                std::env::current_dir().ok()?.join(path)
+            };
+            absolute.strip_prefix(&dir).ok()?.to_path_buf()
+        }
+    };
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        let std::path::Component::Normal(part) = component else {
+            return None;
+        };
+        parts.push(part.to_str()?);
+    }
+    let relative = parts.join("/");
+    is_valid_project_media_path(&relative).then_some(relative)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -479,6 +586,42 @@ impl fmt::Display for MediaSourceUriError {
 
 impl std::error::Error for MediaSourceUriError {}
 
+/// Source, author, licence and attribution recorded for an imported media file.
+///
+/// Most media items name a catalogue asset through `asset_id`; a file produced
+/// outside the catalogue (for example a locally synthesised music bed) has no
+/// catalogue entry, so the credit travels with the media item instead.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaCredit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<String>,
+}
+
+impl MediaCredit {
+    pub fn is_valid(&self) -> bool {
+        [
+            self.url.as_deref(),
+            self.author.as_deref(),
+            self.license.as_deref(),
+            self.attribution.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|value| {
+            !value.trim().is_empty()
+                && value.len() <= MAX_MEDIA_CREDIT_TEXT_BYTES
+                && !value.chars().any(char::is_control)
+        })
+    }
+}
+
 /// One persistent item in the project's ordered media library.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -505,6 +648,9 @@ pub struct MediaItem {
     /// existed, so an old project opens unchanged and reserialises the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     generation: Option<crate::MediaGenerationMetadata>,
+    /// Credit for a file whose provenance is not held by the catalogue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credit: Option<MediaCredit>,
 }
 
 impl MediaItem {
@@ -520,6 +666,7 @@ impl MediaItem {
             metadata,
             asset_id: None,
             generation: None,
+            credit: None,
         })
     }
 
@@ -555,6 +702,7 @@ impl MediaItem {
             metadata,
             asset_id: None,
             generation: None,
+            credit: None,
         })
     }
 
@@ -566,6 +714,45 @@ impl MediaItem {
     pub fn with_asset_id(mut self, asset_id: &str) -> Result<Self, MediaMetadataValidationError> {
         self.asset_id = Some(asset_id.to_owned());
         self.validate()?;
+        Ok(self)
+    }
+
+    /// The same item with another source reference, validated like an import.
+    pub fn with_source(
+        mut self,
+        source: MediaSourceRef,
+    ) -> Result<Self, MediaMetadataValidationError> {
+        self.source = source;
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Records (or clears) source/author/licence/attribution for the bytes.
+    pub fn with_credit(
+        mut self,
+        credit: Option<MediaCredit>,
+    ) -> Result<Self, MediaMetadataValidationError> {
+        if credit.as_ref().is_some_and(|value| !value.is_valid()) {
+            return Err(MediaMetadataValidationError::Invalid);
+        }
+        self.credit = credit;
+        self.validate()?;
+        Ok(self)
+    }
+
+    pub fn credit(&self) -> Option<&MediaCredit> {
+        self.credit.as_ref()
+    }
+
+    /// Keeps the credit of the item this one replaces when none is restated.
+    pub fn inheriting_credit_of(
+        mut self,
+        prior: &Self,
+    ) -> Result<Self, MediaMetadataValidationError> {
+        if self.credit.is_none() {
+            self.credit.clone_from(&prior.credit);
+            self.validate()?;
+        }
         Ok(self)
     }
 
@@ -603,6 +790,31 @@ impl MediaItem {
         self.asset_id.as_deref()
     }
 
+    /// Project-relative `media/...` path when this is an audio item stored in
+    /// (or already pointing into) the project's own media folder.
+    pub fn project_audio_relative_path(&self, project_dir: &Path) -> Option<String> {
+        if !self.metadata.is_audio_only() {
+            return None;
+        }
+        match &self.source {
+            MediaSourceRef::ProjectFile { uri } => {
+                is_valid_project_media_path(uri).then(|| uri.clone())
+            }
+            MediaSourceRef::FileUri { .. } => {
+                let path = self.source.to_file_path().ok()?;
+                project_relative_media_path(&path, project_dir)
+            }
+            MediaSourceRef::AndroidSafDocumentUri { .. } | MediaSourceRef::Scene3d { .. } => None,
+        }
+    }
+
+    /// The relative path and actual file for project-owned audio.
+    pub fn project_audio_file(&self, project_dir: &Path) -> Option<(String, PathBuf)> {
+        let relative = self.project_audio_relative_path(project_dir)?;
+        let path = absolute_project_dir(project_dir).join(&relative);
+        Some((relative, path))
+    }
+
     /// What produced these bytes, when OR generated them.
     pub fn generation(&self) -> Option<&crate::MediaGenerationMetadata> {
         self.generation.as_ref()
@@ -629,8 +841,19 @@ impl MediaItem {
     /// nobody can look up is a line a person cannot check.
     pub fn validate(&self) -> Result<(), MediaMetadataValidationError> {
         self.metadata.validate()?;
-        if let MediaSourceRef::Scene3d { scene } = &self.source
-            && crate::Scene3dDocument::parse(scene).is_err()
+        match &self.source {
+            MediaSourceRef::Scene3d { scene } if crate::Scene3dDocument::parse(scene).is_err() => {
+                return Err(MediaMetadataValidationError::Invalid);
+            }
+            MediaSourceRef::ProjectFile { uri } if !is_valid_project_media_path(uri) => {
+                return Err(MediaMetadataValidationError::Invalid);
+            }
+            _ => {}
+        }
+        if self
+            .credit
+            .as_ref()
+            .is_some_and(|credit| !credit.is_valid())
         {
             return Err(MediaMetadataValidationError::Invalid);
         }
@@ -706,6 +929,24 @@ impl MediaMetadata {
 
     pub fn streams(&self) -> &[MediaStreamMetadata] {
         &self.streams
+    }
+
+    pub fn has_audio(&self) -> bool {
+        self.streams
+            .iter()
+            .any(|stream| matches!(stream, MediaStreamMetadata::Audio(_)))
+    }
+
+    pub fn has_video(&self) -> bool {
+        self.streams
+            .iter()
+            .any(|stream| matches!(stream, MediaStreamMetadata::Video(_)))
+    }
+
+    /// Audio without a picture: the media kind the project can store in its
+    /// own `media/` folder without duplicating a video source.
+    pub fn is_audio_only(&self) -> bool {
+        self.has_audio() && !self.has_video()
     }
 
     pub fn validate(&self) -> Result<(), MediaMetadataValidationError> {
@@ -1679,5 +1920,37 @@ mod tests {
             "x".repeat(MAX_MEDIA_FORMAT_NAME_BYTES + 1)
         );
         assert!(serde_json::from_str::<MediaMetadata>(&invalid_wire).is_err());
+    }
+
+    #[test]
+    fn project_file_references_are_safe_relative_media_paths() {
+        let source = MediaSourceRef::project_file("media/tone.wav").expect("valid path");
+        assert_eq!(source.project_relative_path(), Some("media/tone.wav"));
+        assert_eq!(source.uri(), "media/tone.wav");
+        assert!(
+            source.to_file_path().is_err(),
+            "a relative path needs the project folder"
+        );
+        let root = std::env::temp_dir().join("or-project-file-reference");
+        assert_eq!(
+            source.resolve_path(&root),
+            Some(root.join("media/tone.wav"))
+        );
+
+        for invalid in [
+            "",
+            "/media/tone.wav",
+            "media/../tone.wav",
+            "media/./tone.wav",
+            "media\\tone.wav",
+            "other/tone.wav",
+            "media/",
+            "media/a:b.wav",
+        ] {
+            assert!(
+                MediaSourceRef::project_file(invalid).is_err(),
+                "{invalid:?} must not be a project media path"
+            );
+        }
     }
 }

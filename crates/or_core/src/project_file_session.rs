@@ -1,7 +1,7 @@
 use crate::project_storage::create_project_file_new;
 use crate::project_storage::{DESTINATION_OUTLAST, DESTINATION_OUTLAST_BACKOFF};
 use crate::{
-    ApplicationRequest, ApplicationResponse, CommandEnvelope, CommandResult, MediaId,
+    ApplicationRequest, ApplicationResponse, CommandEnvelope, CommandResult, MediaCredit, MediaId,
     MediaImportError, MediaItem, MediaMetadataValidationError, OperationError, OperationErrorCode,
     ProjectDocument, ProjectSession, ProjectStorageError, RecoveryInspection,
     discard_project_recovery, inspect_project_recovery, load_project_file, prepare_media_import,
@@ -350,6 +350,14 @@ impl ProjectFileSession {
         &mut self,
         request: ApplicationRequest,
     ) -> ApplicationResponse {
+        let request = match self.prepare_project_media_request(request) {
+            Ok(request) => request,
+            Err(_) => {
+                return ApplicationResponse::Error(OperationError::new(
+                    OperationErrorCode::MediaStorageFailure,
+                ));
+            }
+        };
         let is_summary = matches!(
             &request,
             ApplicationRequest::Query(envelope) if envelope.query_id == "project.summary"
@@ -364,6 +372,33 @@ impl ProjectFileSession {
             return ApplicationResponse::Query(result);
         }
         response
+    }
+
+    fn prepare_project_media_request(
+        &self,
+        request: ApplicationRequest,
+    ) -> Result<ApplicationRequest, MediaImportError> {
+        let mut command = match request {
+            ApplicationRequest::Command(command) => command,
+            other => return Ok(other),
+        };
+        if !matches!(command.command_id.as_str(), "media.add" | "media.relink") {
+            return Ok(ApplicationRequest::Command(command));
+        }
+        let Some(item_value) = command.arguments.get("item").cloned() else {
+            return Ok(ApplicationRequest::Command(command));
+        };
+        let Ok(item) = serde_json::from_value::<MediaItem>(item_value) else {
+            return Ok(ApplicationRequest::Command(command));
+        };
+        let project_dir = self.project_path.parent().unwrap_or_else(|| Path::new("."));
+        let stored = crate::media_import::store_audio_in_project(&item, project_dir)?;
+        if stored != item {
+            command.arguments["item"] = serde_json::to_value(&stored).map_err(|_| {
+                MediaImportError::InvalidMetadata(MediaMetadataValidationError::Invalid)
+            })?;
+        }
+        Ok(ApplicationRequest::Command(command))
     }
 
     /// Prepares an external source, then adds it through the normal command path.
@@ -386,17 +421,37 @@ impl ProjectFileSession {
         path: impl AsRef<Path>,
         asset_id: Option<&str>,
     ) -> Result<(MediaItem, CommandResult), ProjectFileMediaImportError> {
+        self.import_media_recording_with_credit(path, asset_id, None)
+    }
+
+    /// The same import, recording non-catalogue credit fields on the item.
+    pub fn import_media_recording_with_credit(
+        &mut self,
+        path: impl AsRef<Path>,
+        asset_id: Option<&str>,
+        credit: Option<MediaCredit>,
+    ) -> Result<(MediaItem, CommandResult), ProjectFileMediaImportError> {
         let project_id = self.session.project_id();
         let project_instance_id = self.session.project_instance_id();
         let expected_revision = self.session.project_revision();
         let prepared = prepare_media_import(path.as_ref())
             .map_err(ProjectFileMediaImportError::Preparation)?;
-        let item = match asset_id {
+        let mut item = match asset_id {
             Some(asset_id) => prepared.with_asset_id(asset_id).map_err(|error| {
                 ProjectFileMediaImportError::Preparation(MediaImportError::UnusableAsset(error))
             })?,
             None => prepared,
         };
+        if let Some(credit) = credit {
+            item = item.with_credit(Some(credit)).map_err(|error| {
+                ProjectFileMediaImportError::Preparation(MediaImportError::InvalidMetadata(error))
+            })?;
+        }
+        let project_dir = self.project_path.parent().unwrap_or_else(|| Path::new("."));
+        // Audio becomes project-owned bytes inside `media/`; the source is then
+        // relative on save and packaged by the authoring bundle.
+        let item = crate::media_import::store_audio_in_project(&item, project_dir)
+            .map_err(ProjectFileMediaImportError::Preparation)?;
         let command = CommandEnvelope::add_media(
             project_id,
             project_instance_id,
@@ -430,6 +485,17 @@ impl ProjectFileSession {
         path: impl AsRef<Path>,
         asset_id: Option<&str>,
     ) -> Result<(MediaItem, CommandResult), ProjectFileMediaRelinkError> {
+        self.relink_media_recording_with_credit(media_id, path, asset_id, None)
+    }
+
+    /// The same relink, restating credit when the caller supplies it.
+    pub fn relink_media_recording_with_credit(
+        &mut self,
+        media_id: MediaId,
+        path: impl AsRef<Path>,
+        asset_id: Option<&str>,
+        credit: Option<MediaCredit>,
+    ) -> Result<(MediaItem, CommandResult), ProjectFileMediaRelinkError> {
         if !self
             .session
             .project()
@@ -456,12 +522,20 @@ impl ProjectFileSession {
                 OperationErrorCode::InvalidArguments,
             ))
         })?;
-        let item = match asset_id {
+        let mut item = match asset_id {
             Some(asset_id) => item.with_asset_id(asset_id).map_err(|error| {
                 ProjectFileMediaRelinkError::Preparation(MediaImportError::UnusableAsset(error))
             })?,
             None => item,
         };
+        if let Some(credit) = credit {
+            item = item.with_credit(Some(credit)).map_err(|error| {
+                ProjectFileMediaRelinkError::Preparation(MediaImportError::InvalidMetadata(error))
+            })?;
+        }
+        let project_dir = self.project_path.parent().unwrap_or_else(|| Path::new("."));
+        let item = crate::media_import::store_audio_in_project(&item, project_dir)
+            .map_err(ProjectFileMediaRelinkError::Preparation)?;
         let result = self
             .session
             .execute_command(CommandEnvelope::relink_media(

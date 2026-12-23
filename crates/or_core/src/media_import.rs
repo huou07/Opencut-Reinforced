@@ -2,7 +2,11 @@ use crate::{
     MediaId, MediaItem, MediaMetadataValidationError, MediaProbeError, MediaSourceRef,
     MediaSourceUri, MediaSourceUriError, parse_media_probe_output, probe_media_file,
 };
-use std::{error::Error, fmt, fs, io, path::Path};
+use std::{
+    error::Error,
+    fmt, fs, io,
+    path::{Path, PathBuf},
+};
 
 /// A failure while preparing, but not yet adding, one local media source.
 #[derive(Debug)]
@@ -141,6 +145,153 @@ impl Error for MediaImportError {
             | Self::Vector { .. } => None,
         }
     }
+}
+
+/// Copies an audio-only import into the project's own `media/` folder and
+/// returns the same item pointing at that copy.
+///
+/// Audio imported through `media add` (or any API that routes through the
+/// project session) becomes project-owned bytes: the saved `.orproj` names a
+/// relative `project_file`, the authoring bundle carries the audio source, and
+/// moving the project to another folder restores it. Non-audio media keeps its
+/// existing external-source behaviour.
+pub fn store_audio_in_project(
+    item: &MediaItem,
+    project_dir: &Path,
+) -> Result<MediaItem, MediaImportError> {
+    if !item.metadata().is_audio_only() {
+        return Ok(item.clone());
+    }
+    let source_path =
+        match item.source() {
+            MediaSourceRef::FileUri { .. } => item
+                .source()
+                .to_file_path()
+                .map_err(MediaImportError::InvalidSourceUri)?,
+            MediaSourceRef::ProjectFile { .. } => {
+                let relative = item.source().project_relative_path().ok_or(
+                    MediaImportError::InvalidSourceUri(MediaSourceUriError::Invalid),
+                )?;
+                if crate::media::is_valid_project_media_path(relative) {
+                    return Ok(item.clone());
+                }
+                return Err(MediaImportError::InvalidSourceUri(
+                    MediaSourceUriError::Invalid,
+                ));
+            }
+            _ => return Ok(item.clone()),
+        };
+    if !source_path.exists() {
+        return Err(MediaImportError::SourceNotFound);
+    }
+    if !source_path.is_file() {
+        return Err(MediaImportError::SourceUnavailable);
+    }
+    if item.project_audio_relative_path(project_dir).is_some() {
+        return Ok(item.clone());
+    }
+
+    let project_dir = crate::media::absolute_project_dir(project_dir);
+    let media_dir = project_dir.join("media");
+    fs::create_dir_all(&media_dir).map_err(|_| MediaImportError::SourceUnavailable)?;
+    let (target, target_abs) = allocate_audio_target(&media_dir, item.id(), &source_path)?;
+    copy_new_file(&source_path, &target)?;
+    let source =
+        MediaSourceRef::from_file_path(&target_abs).map_err(MediaImportError::InvalidSourceUri)?;
+    item.clone()
+        .with_source(source)
+        .map_err(MediaImportError::InvalidMetadata)
+}
+
+fn sanitized_audio_file_name(source: &Path) -> String {
+    let stem: String = source
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("audio")
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    let extension: String = source
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(16)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let stem = if stem.trim_matches('_').is_empty() {
+        "audio".to_owned()
+    } else {
+        stem
+    };
+    if extension.is_empty() {
+        stem
+    } else {
+        format!("{stem}.{extension}")
+    }
+}
+
+fn allocate_audio_target(
+    media_dir: &Path,
+    media_id: MediaId,
+    source: &Path,
+) -> Result<(PathBuf, PathBuf), MediaImportError> {
+    let file_name = sanitized_audio_file_name(source);
+    let (stem, extension) = match file_name.rsplit_once('.') {
+        Some((stem, extension)) => (stem.to_owned(), format!(".{extension}")),
+        None => (file_name, String::new()),
+    };
+    let base = format!("{media_id}_{stem}");
+    for attempt in 0..1_000u32 {
+        let name = if attempt == 0 {
+            format!("{base}{extension}")
+        } else {
+            format!("{base}-{}{extension}", attempt + 1)
+        };
+        let candidate = media_dir.join(&name);
+        if !candidate.exists() {
+            let absolute = fs::canonicalize(media_dir)
+                .unwrap_or_else(|_| media_dir.to_path_buf())
+                .join(&name);
+            return Ok((candidate, absolute));
+        }
+    }
+    Err(MediaImportError::SourceUnavailable)
+}
+
+fn copy_new_file(source: &Path, destination: &Path) -> Result<(), MediaImportError> {
+    let mut input = fs::File::open(source).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => MediaImportError::SourceNotFound,
+        _ => MediaImportError::SourceUnavailable,
+    })?;
+    let mut output = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(MediaImportError::SourceUnavailable);
+        }
+        Err(_) => return Err(MediaImportError::SourceUnavailable),
+    };
+    if io::copy(&mut input, &mut output).is_err() {
+        let _ = fs::remove_file(destination);
+        return Err(MediaImportError::SourceUnavailable);
+    }
+    if output.sync_all().is_err() {
+        let _ = fs::remove_file(destination);
+        return Err(MediaImportError::SourceUnavailable);
+    }
+    Ok(())
 }
 
 /// Probes and validates one local file, returning a candidate library item.

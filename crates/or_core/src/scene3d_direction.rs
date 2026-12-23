@@ -542,43 +542,23 @@ fn sample_times(start_ms: u64, end_ms: u64, sample_ms: u64) -> Vec<u64> {
     times
 }
 
-/// Add one planned shot and expand its camera move into ordinary camera
-/// keyframes. New shots append after the last planned shot so cut boundaries
-/// remain unambiguous; existing camera samples inside the shot range are
-/// replaced while the preceding shot's end key is preserved.
-pub fn add_shot_direction(
-    scene: &mut Scene3dDocument,
-    direction: &ShotDirection,
-) -> Result<ShotAddReport, DirectionError> {
-    let shot = &direction.shot;
-    if shot.start_ms >= shot.end_ms || shot.end_ms > scene.duration_ms {
-        return Err(DirectionError::InvalidRange);
-    }
-    if scene.find_object(&direction.subject).is_none() {
-        return Err(DirectionError::MissingSubject(direction.subject.clone()));
-    }
-    if let Some(last) = scene.shots.last() {
-        if shot.start_ms < last.end_ms {
-            return Err(if shot.start_ms < last.start_ms {
-                DirectionError::OutOfOrder
-            } else {
-                DirectionError::Overlap
-            });
-        }
-    }
-    let mut new_shot = shot.clone();
+fn prepare_shot(direction: &ShotDirection) -> SceneShot {
+    let mut new_shot = direction.shot.clone();
     if new_shot.focus.is_empty() {
         new_shot.focus.push(direction.subject.clone());
     }
     if new_shot.camera_motion.is_none() {
         new_shot.camera_motion = Some(direction.move_kind.as_str().to_owned());
     }
+    new_shot
+}
+
+fn generate_shot_keyframes(
+    scene: &Scene3dDocument,
+    direction: &ShotDirection,
+    new_shot: &SceneShot,
+) -> Result<Vec<CameraKeyframe>, DirectionError> {
     let times = sample_times(new_shot.start_ms, new_shot.end_ms, direction.sample_ms);
-    if scene.camera.keyframes.len() + times.len() > MAX_SCENE3D_KEYFRAMES {
-        return Err(DirectionError::InvalidDirection(format!(
-            "the shot would exceed the {MAX_SCENE3D_KEYFRAMES}-key camera limit"
-        )));
-    }
     let start_ms = new_shot.start_ms;
     let end_ms = new_shot.end_ms;
     let subject_mid = object_world_pose(
@@ -721,6 +701,57 @@ pub fn add_shot_direction(
             easing: SceneEasing::Linear,
         });
     }
+    Ok(generated)
+}
+
+fn shot_report(direction: &ShotDirection, new_shot: &SceneShot, keyframes: usize) -> ShotAddReport {
+    ShotAddReport {
+        shot_id: new_shot.id.clone(),
+        start_ms: new_shot.start_ms,
+        end_ms: new_shot.end_ms,
+        subject: direction.subject.clone(),
+        move_kind: direction.move_kind.as_str().to_owned(),
+        space: direction.space.as_str().to_owned(),
+        focus: new_shot.focus.clone(),
+        keyframes,
+    }
+}
+
+/// Add one planned shot and expand its camera move into ordinary camera
+/// keyframes. New shots append after the last planned shot so cut boundaries
+/// remain unambiguous; existing camera samples inside the shot range are
+/// replaced while the preceding shot's end key is preserved.
+pub fn add_shot_direction(
+    scene: &mut Scene3dDocument,
+    direction: &ShotDirection,
+) -> Result<ShotAddReport, DirectionError> {
+    let shot = &direction.shot;
+    if shot.start_ms >= shot.end_ms || shot.end_ms > scene.duration_ms {
+        return Err(DirectionError::InvalidRange);
+    }
+    if scene.find_object(&direction.subject).is_none() {
+        return Err(DirectionError::MissingSubject(direction.subject.clone()));
+    }
+    if let Some(last) = scene.shots.last() {
+        if shot.start_ms < last.end_ms {
+            return Err(if shot.start_ms < last.start_ms {
+                DirectionError::OutOfOrder
+            } else {
+                DirectionError::Overlap
+            });
+        }
+    }
+    let new_shot = prepare_shot(direction);
+    let times = sample_times(new_shot.start_ms, new_shot.end_ms, direction.sample_ms);
+    if scene.camera.keyframes.len() + times.len() > MAX_SCENE3D_KEYFRAMES {
+        return Err(DirectionError::InvalidDirection(format!(
+            "the shot would exceed the {MAX_SCENE3D_KEYFRAMES}-key camera limit"
+        )));
+    }
+    let generated = generate_shot_keyframes(scene, direction, &new_shot)?;
+    let generated_count = generated.len();
+    let start_ms = new_shot.start_ms;
+    let end_ms = new_shot.end_ms;
     let mut kept: Vec<CameraKeyframe> = scene
         .camera
         .keyframes
@@ -738,18 +769,85 @@ pub fn add_shot_direction(
     scene.shots.push(new_shot.clone());
     scene.shots.sort_by_key(|entry| entry.start_ms);
     scene.validate().map_err(DirectionError::Scene)?;
-    Ok(ShotAddReport {
-        shot_id: new_shot.id,
-        start_ms: new_shot.start_ms,
-        end_ms: new_shot.end_ms,
-        subject: direction.subject.clone(),
-        move_kind: direction.move_kind.as_str().to_owned(),
-        space: direction.space.as_str().to_owned(),
-        focus: new_shot.focus,
-        keyframes: new_shot.end_ms.saturating_sub(new_shot.start_ms) as usize
-            / direction.sample_ms.max(20) as usize
-            + 1,
-    })
+    Ok(shot_report(direction, &new_shot, generated_count))
+}
+
+/// Replaces an existing planned shot's metadata, timing and camera movement
+/// without disturbing the cuts at its boundaries.
+///
+/// The replacement must stay inside the gap between its neighbours. Its old
+/// camera samples are removed while the preceding shot's end key and the next
+/// shot's start key are preserved, so `shot-update` is the iteration verb for a
+/// framing/movement fix instead of rebuilding the whole scene.
+pub fn update_shot_direction(
+    scene: &mut Scene3dDocument,
+    direction: &ShotDirection,
+) -> Result<ShotAddReport, DirectionError> {
+    let index = scene
+        .shots
+        .iter()
+        .position(|shot| shot.id == direction.shot.id)
+        .ok_or_else(|| {
+            DirectionError::InvalidDirection(format!(
+                "shot `{}` does not exist; use shot-add to create it",
+                direction.shot.id
+            ))
+        })?;
+    let new_shot = prepare_shot(direction);
+    if new_shot.start_ms >= new_shot.end_ms || new_shot.end_ms > scene.duration_ms {
+        return Err(DirectionError::InvalidRange);
+    }
+    if scene.find_object(&direction.subject).is_none() {
+        return Err(DirectionError::MissingSubject(direction.subject.clone()));
+    }
+    if index > 0 && new_shot.start_ms < scene.shots[index - 1].end_ms {
+        return Err(DirectionError::Overlap);
+    }
+    if index + 1 < scene.shots.len() && new_shot.end_ms > scene.shots[index + 1].start_ms {
+        return Err(DirectionError::Overlap);
+    }
+    let old_start = scene.shots[index].start_ms;
+    let old_end = scene.shots[index].end_ms;
+    let prev_adjacent = index > 0 && scene.shots[index - 1].end_ms == old_start;
+    let next_adjacent = index + 1 < scene.shots.len() && scene.shots[index + 1].start_ms == old_end;
+
+    let mut kept: Vec<(CameraKeyframe, u8)> = Vec::new();
+    let keys = &scene.camera.keyframes;
+    let mut cursor = 0usize;
+    while cursor < keys.len() {
+        let at_ms = keys[cursor].at_ms;
+        let mut end = cursor + 1;
+        while end < keys.len() && keys[end].at_ms == at_ms {
+            end += 1;
+        }
+        let group = &keys[cursor..end];
+        if at_ms < old_start || at_ms > old_end {
+            kept.extend(group.iter().cloned().map(|key| (key, 1)));
+        } else if at_ms == old_start && prev_adjacent && old_start != old_end {
+            kept.push((group[0].clone(), 0));
+        } else if at_ms == old_end && next_adjacent {
+            kept.push((group[group.len() - 1].clone(), 2));
+        }
+        cursor = end;
+    }
+
+    let generated = generate_shot_keyframes(scene, direction, &new_shot)?;
+    let generated_count = generated.len();
+    if kept.len() + generated_count > MAX_SCENE3D_KEYFRAMES {
+        return Err(DirectionError::InvalidDirection(format!(
+            "the shot would exceed the {MAX_SCENE3D_KEYFRAMES}-key camera limit"
+        )));
+    }
+    let mut merged: Vec<(CameraKeyframe, u8)> = kept;
+    merged.extend(generated.into_iter().map(|key| (key, 1)));
+    merged.sort_by_key(|(key, order)| (key.at_ms, *order));
+
+    let mut working = scene.clone();
+    working.camera.keyframes = merged.into_iter().map(|(key, _)| key).collect();
+    working.shots[index] = new_shot.clone();
+    working.validate().map_err(DirectionError::Scene)?;
+    *scene = working;
+    Ok(shot_report(direction, &new_shot, generated_count))
 }
 
 #[cfg(test)]
@@ -961,6 +1059,71 @@ mod tests {
         assert_eq!(first.position, [0.0, 2.0, 10.0]);
         assert_eq!(last.position, [0.0, 2.0, 10.0]);
         assert!((last.target[1] - 3.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn updating_a_shot_changes_its_move_and_keeps_the_next_cut_key() {
+        let mut scene = directed_scene();
+        let direction = |id: &str, start_ms, end_ms, move_kind, fov| ShotDirection {
+            shot: SceneShot {
+                id: id.to_owned(),
+                title: id.to_owned(),
+                start_ms,
+                end_ms,
+                purpose: "test".to_owned(),
+                description: None,
+                camera_motion: None,
+                focus: vec!["car".to_owned()],
+            },
+            move_kind,
+            subject: "car".to_owned(),
+            space: OffsetSpace::World,
+            offset: [0.0, 1.5, 6.0],
+            offset_end: None,
+            target_offset: [0.0, 0.8, 0.0],
+            orbit_radius: 8.0,
+            orbit_height: 3.0,
+            orbit_start_degrees: 0.0,
+            orbit_end_degrees: 90.0,
+            position: None,
+            target_height_start: None,
+            target_height_end: None,
+            fov_degrees: Some(fov),
+            sample_ms: 500,
+        };
+        add_shot_direction(
+            &mut scene,
+            &direction("one", 0, 2_000, ShotMove::Tracking, 42.0),
+        )
+        .unwrap();
+        add_shot_direction(
+            &mut scene,
+            &direction("two", 2_000, 4_000, ShotMove::Wide, 50.0),
+        )
+        .unwrap();
+        let report = update_shot_direction(
+            &mut scene,
+            &direction("one", 0, 2_000, ShotMove::Tracking, 34.0),
+        )
+        .unwrap();
+        assert_eq!(report.shot_id, "one");
+        assert_eq!(report.keyframes, 5);
+        assert_eq!(scene.shots.len(), 2);
+        assert_eq!(scene.shots[0].id, "one");
+        assert_eq!(scene.shots[1].id, "two");
+        assert!((scene.camera_at(1_000.0).fov_degrees - 34.0).abs() < 1e-3);
+        // The second shot's start key at the cut is still the one a hard cut lands on.
+        assert!((scene.camera_at(2_000.0).fov_degrees - 50.0).abs() < 1e-3);
+        assert!(
+            scene
+                .camera
+                .keyframes
+                .iter()
+                .filter(|key| key.at_ms == 2_000)
+                .count()
+                >= 2,
+            "the first shot's end key and the next shot's start key both survive"
+        );
     }
 
     #[test]

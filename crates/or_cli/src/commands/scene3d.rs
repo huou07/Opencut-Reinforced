@@ -1,11 +1,12 @@
 use super::*;
 
-const SCENE3D_ACTIONS: [&str; 21] = [
+const SCENE3D_ACTIONS: [&str; 24] = [
     "scaffold",
     "validate",
     "inspect",
     "preview",
     "shot-add",
+    "shot-update",
     "shot-list",
     "preview-sheet",
     "review",
@@ -16,6 +17,8 @@ const SCENE3D_ACTIONS: [&str; 21] = [
     "object-remove",
     "object-list",
     "material-set",
+    "animation-set",
+    "environment-set",
     "camera-set",
     "import",
     "inspect-model",
@@ -704,7 +707,17 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
         "scaffold" => {
             let options = Options::parse(
                 action_args,
-                &["--preset", "--output", "--car-model"],
+                &[
+                    "--preset",
+                    "--output",
+                    "--car-model",
+                    "--name",
+                    "--width",
+                    "--height",
+                    "--fps",
+                    "--duration-ms",
+                    "--brief",
+                ],
                 &[],
                 json,
             )?;
@@ -712,14 +725,51 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                 .value("--preset")
                 .and_then(|v| v.to_str())
                 .unwrap_or("sunset-drive");
-            if preset != "sunset-drive" {
+            if preset != "sunset-drive" && preset != "empty" {
                 return Err(CliError::usage(
                     json,
-                    "unknown 3D scene preset; expected sunset-drive",
+                    "unknown 3D scene preset; expected sunset-drive or empty",
                 ));
             }
             let output = required_path(&options, "--output", json)?;
-            let mut document = or_core::sunset_drive_preset();
+            let mut document = if preset == "empty" {
+                let name = options
+                    .optional_text("--name")
+                    .unwrap_or("Untitled scene")
+                    .to_owned();
+                let width = match options.value("--width") {
+                    Some(value) => parse_u32(value, "--width", json)?,
+                    None => 1920,
+                };
+                let height = match options.value("--height") {
+                    Some(value) => parse_u32(value, "--height", json)?,
+                    None => 1080,
+                };
+                let fps = match options.value("--fps") {
+                    Some(value) => parse_u32(value, "--fps", json)?,
+                    None => 30,
+                };
+                let duration_ms = match options.value("--duration-ms") {
+                    Some(value) => parse_u64_value(
+                        value.to_str().ok_or_else(|| {
+                            CliError::usage(json, "--duration-ms must be an integer")
+                        })?,
+                        "--duration-ms",
+                        json,
+                    )?,
+                    None => 30_000,
+                };
+                let mut scene = or_core::empty_scene(name, width, height, fps, duration_ms);
+                if let Some(brief) = options.optional_text("--brief") {
+                    scene.brief = Some(brief.to_owned());
+                }
+                scene
+                    .validate()
+                    .map_err(|error| scene3d_error(error, json))?;
+                scene
+            } else {
+                or_core::sunset_drive_preset()
+            };
             if let Some(model_path) = options.optional_path("--car-model") {
                 let scene_dir = output.parent().unwrap_or_else(|| Path::new("."));
                 let file_name = or_core::import_model_into_scene(&model_path, scene_dir)
@@ -1303,6 +1353,129 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                 Ok(format!("Updated material of {id} in {}", file.display()))
             }
         }
+        "animation-set" => {
+            let options = Options::parse(
+                action_args,
+                &["--file", "--id", "--keyframes"],
+                &["--clear"],
+                json,
+            )?;
+            let file = required_path(&options, "--file", json)?;
+            let id = required_name(&options, "--id", json)?;
+            let mut root = load_scene_value(&file, json)?;
+            let keyframes = if options.flag("--clear") {
+                None
+            } else {
+                let raw = options.value("--keyframes").ok_or_else(|| {
+                    CliError::usage(json, "animation-set needs --keyframes or --clear")
+                })?;
+                let value = read_json_arg(raw, "--keyframes", json)?;
+                let animation = match value {
+                    Value::Array(keys) => json!({"keyframes": keys}),
+                    Value::Object(map) if map.get("keyframes").is_some_and(Value::is_array) => {
+                        Value::Object(map)
+                    }
+                    _ => {
+                        return Err(CliError::usage(
+                            json,
+                            "--keyframes must be a keyframe array or {\"keyframes\": [...]}",
+                        ));
+                    }
+                };
+                Some(animation)
+            };
+            let count = keyframes
+                .as_ref()
+                .and_then(|animation| animation.get("keyframes"))
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0);
+            {
+                let objects = root_objects(&mut root);
+                let Some(object) = find_object_mut(objects, &id) else {
+                    return Err(CliError::usage(
+                        json,
+                        format!("object '{id}' does not exist"),
+                    ));
+                };
+                match keyframes {
+                    Some(animation) => {
+                        ensure_object(object).insert("animation".to_owned(), animation);
+                    }
+                    None => {
+                        if let Some(map) = object.as_object_mut() {
+                            map.remove("animation");
+                        }
+                    }
+                }
+            }
+            save_scene_value(&file, root, json)?;
+            if json {
+                Ok(json_string(json!({
+                    "file": file.display().to_string(),
+                    "updated": id,
+                    "keyframes": count,
+                })))
+            } else {
+                Ok(format!(
+                    "Set {count} animation keyframe(s) on {id} in {}",
+                    file.display()
+                ))
+            }
+        }
+        "environment-set" => {
+            let options = Options::parse(
+                action_args,
+                &["--file", "--spec", "--keyframes"],
+                &["--clear-keyframes"],
+                json,
+            )?;
+            let file = required_path(&options, "--file", json)?;
+            let mut root = load_scene_value(&file, json)?;
+            {
+                let environment = ensure_child_object(&mut root, "environment");
+                if let Some(raw) = options.value("--spec") {
+                    let patch = read_json_arg(raw, "--spec", json)?;
+                    merge_json(environment, patch);
+                }
+                if options.flag("--clear-keyframes") {
+                    if let Some(map) = environment.as_object_mut() {
+                        map.remove("keyframes");
+                    }
+                } else if let Some(raw) = options.value("--keyframes") {
+                    let value = read_json_arg(raw, "--keyframes", json)?;
+                    let keys = match value {
+                        Value::Array(keys) => Value::Array(keys),
+                        Value::Object(mut map)
+                            if map.get("keyframes").is_some_and(Value::is_array) =>
+                        {
+                            map.remove("keyframes").unwrap_or(Value::Array(Vec::new()))
+                        }
+                        _ => {
+                            return Err(CliError::usage(
+                                json,
+                                "--keyframes must be a keyframe array or {\"keyframes\": [...]}",
+                            ));
+                        }
+                    };
+                    ensure_object(environment).insert("keyframes".to_owned(), keys);
+                }
+            }
+            let document = save_scene_value(&file, root, json)?;
+            if json {
+                Ok(json_string(json!({
+                    "file": file.display().to_string(),
+                    "updated": "environment",
+                    "keyframes": document.environment.keyframes.len(),
+                })))
+            } else {
+                Ok(format!(
+                    "Updated environment ({} keyframe(s)) in {}",
+                    document.environment.keyframes.len(),
+                    file.display()
+                ))
+            }
+        }
         "camera-set" => {
             let options = Options::parse(
                 action_args,
@@ -1872,7 +2045,8 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                 Ok(out)
             }
         }
-        "shot-add" => run_shot_add(action_args, json),
+        "shot-add" => run_shot_add(action_args, false, json),
+        "shot-update" => run_shot_add(action_args, true, json),
         "shot-list" => run_shot_list(action_args, json),
         "preview-sheet" => run_preview_sheet(action_args, json),
         "review" => run_scene_review(action_args, json),
@@ -2049,7 +2223,7 @@ fn shot_entry_json(
     })
 }
 
-fn run_shot_add(args: &[OsString], json: bool) -> Result<String, CliError> {
+fn run_shot_add(args: &[OsString], replace: bool, json: bool) -> Result<String, CliError> {
     let options = Options::parse(
         args,
         &[
@@ -2181,11 +2355,15 @@ fn run_shot_add(args: &[OsString], json: bool) -> Result<String, CliError> {
         fov_degrees,
         sample_ms,
     };
-    let report =
-        or_core::add_shot_direction(&mut document, &direction).map_err(|error| match error {
-            or_core::DirectionError::Scene(error) => scene3d_error(error, json),
-            other => CliError::new(4, json, "scene3d", "INVALID_DIRECTION", other.to_string()),
-        })?;
+    let result = if replace {
+        or_core::update_shot_direction(&mut document, &direction)
+    } else {
+        or_core::add_shot_direction(&mut document, &direction)
+    };
+    let report = result.map_err(|error| match error {
+        or_core::DirectionError::Scene(error) => scene3d_error(error, json),
+        other => CliError::new(4, json, "scene3d", "INVALID_DIRECTION", other.to_string()),
+    })?;
     std::fs::write(&file, document.to_json_compact())
         .map_err(|error| CliError::io_at(error, &file, json))?;
     let metrics = document
@@ -2194,14 +2372,17 @@ fn run_shot_add(args: &[OsString], json: bool) -> Result<String, CliError> {
         .find(|shot| shot.id == report.shot_id)
         .map(|shot| or_core::shot_camera_metrics(&document, shot));
     if json {
-        Ok(json_string(json!({
+        let key = if replace { "updated" } else { "added" };
+        let mut value = json!({
             "file": file.display().to_string(),
-            "added": report,
             "camera": metrics.as_ref().map(shot_camera_json),
-        })))
+        });
+        value[key] = json!(report);
+        Ok(json_string(value))
     } else {
         Ok(format!(
-            "Directed shot `{}` ({}–{} ms, {}, {} keyframes); {} total shot(s)",
+            "{} shot `{}` ({}–{} ms, {}, {} keyframes); {} total shot(s)",
+            if replace { "Updated" } else { "Directed" },
             report.shot_id,
             report.start_ms,
             report.end_ms,

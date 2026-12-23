@@ -97,6 +97,7 @@ impl ProjectSession {
         let item = arguments
             .item
             .inheriting_asset_of(&before)
+            .and_then(|item| item.inheriting_credit_of(&before))
             .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
         if before == item && !arguments.force {
             return Ok(ChangeSet::default());

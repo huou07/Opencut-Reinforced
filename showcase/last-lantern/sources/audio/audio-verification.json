@@ -1,0 +1,183 @@
+{
+  "video": "/home/huou07/Projects/OR/showcase/last-lantern/last-lantern.mp4",
+  "audio_duration_s": 24.0,
+  "per_second_rms_db": [
+    {
+      "t": 0,
+      "rms_db": -23.86
+    },
+    {
+      "t": 1,
+      "rms_db": -14.74
+    },
+    {
+      "t": 2,
+      "rms_db": -14.64
+    },
+    {
+      "t": 3,
+      "rms_db": -16.37
+    },
+    {
+      "t": 4,
+      "rms_db": -15.28
+    },
+    {
+      "t": 5,
+      "rms_db": -14.85
+    },
+    {
+      "t": 6,
+      "rms_db": -14.88
+    },
+    {
+      "t": 7,
+      "rms_db": -15.67
+    },
+    {
+      "t": 8,
+      "rms_db": -14.7
+    },
+    {
+      "t": 9,
+      "rms_db": -13.96
+    },
+    {
+      "t": 10,
+      "rms_db": -14.78
+    },
+    {
+      "t": 11,
+      "rms_db": -15.79
+    },
+    {
+      "t": 12,
+      "rms_db": -14.72
+    },
+    {
+      "t": 13,
+      "rms_db": -15.08
+    },
+    {
+      "t": 14,
+      "rms_db": -15.46
+    },
+    {
+      "t": 15,
+      "rms_db": -16.15
+    },
+    {
+      "t": 16,
+      "rms_db": -14.84
+    },
+    {
+      "t": 17,
+      "rms_db": -14.39
+    },
+    {
+      "t": 18,
+      "rms_db": -14.77
+    },
+    {
+      "t": 19,
+      "rms_db": -15.81
+    },
+    {
+      "t": 20,
+      "rms_db": -14.96
+    },
+    {
+      "t": 21,
+      "rms_db": -14.28
+    },
+    {
+      "t": 22,
+      "rms_db": -17.57
+    },
+    {
+      "t": 23,
+      "rms_db": -33.93
+    }
+  ],
+  "fade_windows_db": {
+    "start_0.0_0.3": -45.58,
+    "start_0.5_1.0": -20.97,
+    "middle_12.0_12.5": -14.95,
+    "end_23.0_23.5": -31.22,
+    "end_23.8_24.0": -58.46
+  },
+  "sfx_sync": [
+    {
+      "sfx": "or-sfx-whoosh.wav",
+      "expected_ms": 3300,
+      "detected_ms": 3300.0,
+      "lag_ms": 0.0,
+      "coefficient": 0.269,
+      "event_rms_db": -16.81,
+      "pre_window_db": -15.61
+    },
+    {
+      "sfx": "or-sfx-whoosh.wav",
+      "expected_ms": 7800,
+      "detected_ms": 7800.0,
+      "lag_ms": 0.0,
+      "coefficient": 0.222,
+      "event_rms_db": -14.67,
+      "pre_window_db": -18.77
+    },
+    {
+      "sfx": "or-sfx-chime.wav",
+      "expected_ms": 9500,
+      "detected_ms": 9500.0,
+      "lag_ms": 0.0,
+      "coefficient": 0.257,
+      "event_rms_db": -13.82,
+      "pre_window_db": -14.6
+    },
+    {
+      "sfx": "or-sfx-riser.wav",
+      "expected_ms": 11400,
+      "detected_ms": 11400.0,
+      "lag_ms": 0.0,
+      "coefficient": 0.32,
+      "event_rms_db": -15.37,
+      "pre_window_db": -14.81
+    },
+    {
+      "sfx": "or-sfx-whoosh.wav",
+      "expected_ms": 15400,
+      "detected_ms": 15400.0,
+      "lag_ms": 0.0,
+      "coefficient": 0.222,
+      "event_rms_db": -15.95,
+      "pre_window_db": -16.86
+    },
+    {
+      "sfx": "or-sfx-impact.wav",
+      "expected_ms": 17700,
+      "detected_ms": 17700.0,
+      "lag_ms": 0.0,
+      "coefficient": 0.348,
+      "event_rms_db": -13.89,
+      "pre_window_db": -14.55
+    },
+    {
+      "sfx": "or-sfx-whoosh.wav",
+      "expected_ms": 19400,
+      "detected_ms": 19400.0,
+      "lag_ms": 0.0,
+      "coefficient": 0.217,
+      "event_rms_db": -15.13,
+      "pre_window_db": -18.03
+    },
+    {
+      "sfx": "or-sfx-impact.wav",
+      "expected_ms": 21400,
+      "detected_ms": 21400.46,
+      "lag_ms": 0.46,
+      "coefficient": 0.316,
+      "event_rms_db": -14.05,
+      "pre_window_db": -14.38
+    }
+  ]
+}

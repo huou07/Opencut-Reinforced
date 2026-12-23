@@ -1,0 +1,87 @@
+{
+  "command": {
+    "after_revision": 6,
+    "before_revision": 5,
+    "change_set": {
+      "changes": [
+        {
+          "index": 3,
+          "item": {
+            "asset_id": "or-sfx-whoosh",
+            "id": "2b6ceab5-429f-439b-8b80-b104fe059f68",
+            "metadata": {
+              "duration": {
+                "denominator": 10,
+                "numerator": 7
+              },
+              "file_size_bytes": 67244,
+              "format_names": [
+                "wav"
+              ],
+              "streams": [
+                {
+                  "kind": "audio",
+                  "metadata": {
+                    "channel_layout": null,
+                    "channels": 1,
+                    "codec_name": "pcm_s16le",
+                    "duration": {
+                      "denominator": 10,
+                      "numerator": 7
+                    },
+                    "index": 0,
+                    "sample_rate": 48000
+                  }
+                }
+              ]
+            },
+            "source": {
+              "kind": "local_file",
+              "uri": "file:///home/huou07/Projects/OR/showcase/last-lantern/media/2b6ceab5-429f-439b-8b80-b104fe059f68_or-sfx-whoosh.wav"
+            }
+          },
+          "kind": "media_added"
+        }
+      ]
+    },
+    "changed": true,
+    "command_id": "media.add",
+    "project_id": "4d68529f-f4aa-48f5-963d-f6a9f038e2fe",
+    "project_instance_id": "a55670c7-1733-4ea1-914f-3c0d5e210b84",
+    "schema_version": 1
+  },
+  "media": {
+    "asset_id": "or-sfx-whoosh",
+    "id": "2b6ceab5-429f-439b-8b80-b104fe059f68",
+    "metadata": {
+      "duration": {
+        "denominator": 10,
+        "numerator": 7
+      },
+      "file_size_bytes": 67244,
+      "format_names": [
+        "wav"
+      ],
+      "streams": [
+        {
+          "kind": "audio",
+          "metadata": {
+            "channel_layout": null,
+            "channels": 1,
+            "codec_name": "pcm_s16le",
+            "duration": {
+              "denominator": 10,
+              "numerator": 7
+            },
+            "index": 0,
+            "sample_rate": 48000
+          }
+        }
+      ]
+    },
+    "source": {
+      "kind": "local_file",
+      "uri": "file:///home/huou07/Projects/OR/showcase/last-lantern/media/2b6ceab5-429f-439b-8b80-b104fe059f68_or-sfx-whoosh.wav"
+    }
+  }
+}

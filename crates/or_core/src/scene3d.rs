@@ -964,23 +964,6 @@ impl Scene3dDocument {
         walk(&mut self.objects, id)
     }
 
-    /// Remove an object by id from the top level or any child list.
-    pub fn remove_object(&mut self, id: &str) -> bool {
-        fn walk(objects: &mut Vec<SceneObject>, id: &str) -> bool {
-            if let Some(index) = objects.iter().position(|object| object.id == id) {
-                objects.remove(index);
-                return true;
-            }
-            for object in objects.iter_mut() {
-                if walk(&mut object.children, id) {
-                    return true;
-                }
-            }
-            false
-        }
-        walk(&mut self.objects, id)
-    }
-
     /// Every object in depth-first order with its depth.
     pub fn walk(&self) -> Vec<(&SceneObject, usize)> {
         fn walk<'a>(
@@ -2116,6 +2099,57 @@ pub fn sunset_drive_preset() -> Scene3dDocument {
                 params(&[("trees", 36.0), ("buildings", 10.0), ("seed", 7.0)]),
             ),
         ],
+        brief: None,
+        shots: Vec::new(),
+    }
+}
+
+/// A blank scene with neutral daylight, one camera keyframe and no objects.
+///
+/// This is the starting point for a scene authored from a brief: an Assistant
+/// adds its own subjects and shots instead of deleting the preset car and track.
+pub fn empty_scene(
+    name: impl Into<String>,
+    width: u32,
+    height: u32,
+    fps: u32,
+    duration_ms: u64,
+) -> Scene3dDocument {
+    Scene3dDocument {
+        format: SCENE3D_FORMAT.to_owned(),
+        name: name.into(),
+        width,
+        height,
+        fps,
+        duration_ms,
+        environment: SceneEnvironment {
+            sky_top: [0.08, 0.15, 0.30],
+            sky_horizon: [0.56, 0.48, 0.40],
+            ground_color: [0.12, 0.10, 0.09],
+            sun_direction: [-0.42, 0.55, 0.36],
+            sun_color: [1.0, 0.88, 0.72],
+            sun_intensity: 2.6,
+            ambient_intensity: 0.34,
+            fog_color: [0.50, 0.50, 0.55],
+            fog_density: 0.0008,
+            exposure: 1.0,
+            keyframes: Vec::new(),
+        },
+        camera: SceneCamera {
+            fov_degrees: 45.0,
+            near: 0.1,
+            far: 2000.0,
+            projection: SceneProjection::Perspective,
+            ortho_height: 6.0,
+            keyframes: vec![CameraKeyframe {
+                at_ms: 0,
+                position: [0.0, 2.0, 8.0],
+                target: [0.0, 1.0, 0.0],
+                fov_degrees: Some(45.0),
+                easing: SceneEasing::Linear,
+            }],
+        },
+        objects: Vec::new(),
         brief: None,
         shots: Vec::new(),
     }

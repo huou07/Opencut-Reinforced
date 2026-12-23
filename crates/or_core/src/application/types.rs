@@ -534,21 +534,6 @@ impl CommandEnvelope {
         }
     }
 
-    pub fn refresh_agent_context(
-        project_id: ProjectId,
-        project_instance_id: ProjectInstanceId,
-        expected_project_revision: ProjectRevision,
-    ) -> Self {
-        Self {
-            command_id: PROJECT_AGENT_CONTEXT_REFRESH_ID.to_owned(),
-            schema_version: OPERATION_SCHEMA_VERSION,
-            project_id,
-            project_instance_id,
-            expected_project_revision,
-            arguments: serde_json::json!({}),
-        }
-    }
-
     pub fn upsert_assistant_session(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
@@ -562,22 +547,6 @@ impl CommandEnvelope {
             project_instance_id,
             expected_project_revision,
             arguments: serde_json::json!({ "session": session }),
-        }
-    }
-
-    pub fn remove_assistant_session(
-        project_id: ProjectId,
-        project_instance_id: ProjectInstanceId,
-        expected_project_revision: ProjectRevision,
-        session_id: impl Into<String>,
-    ) -> Self {
-        Self {
-            command_id: PROJECT_ASSISTANT_SESSION_REMOVE_ID.to_owned(),
-            schema_version: OPERATION_SCHEMA_VERSION,
-            project_id,
-            project_instance_id,
-            expected_project_revision,
-            arguments: serde_json::json!({ "session_id": session_id.into() }),
         }
     }
 
@@ -1697,37 +1666,6 @@ impl QueryEnvelope {
         }
     }
 
-    pub fn project_authoring_bundle(
-        project_id: ProjectId,
-        project_instance_id: ProjectInstanceId,
-    ) -> Self {
-        Self {
-            query_id: PROJECT_AUTHORING_BUNDLE_ID.to_owned(),
-            schema_version: OPERATION_SCHEMA_VERSION,
-            project_id,
-            project_instance_id,
-            arguments: serde_json::json!({}),
-        }
-    }
-
-    pub fn project_authoring_source(
-        project_id: ProjectId,
-        project_instance_id: ProjectInstanceId,
-        source_id: Option<&str>,
-        path: Option<&str>,
-    ) -> Self {
-        Self {
-            query_id: PROJECT_AUTHORING_SOURCE_ID.to_owned(),
-            schema_version: OPERATION_SCHEMA_VERSION,
-            project_id,
-            project_instance_id,
-            arguments: serde_json::json!({
-                "source_id": source_id,
-                "path": path,
-            }),
-        }
-    }
-
     pub fn project_assistant_sessions(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
@@ -1743,19 +1681,6 @@ impl QueryEnvelope {
                 "session_id": session_id,
                 "query": query,
             }),
-        }
-    }
-
-    pub fn project_bundle_verify(
-        project_id: ProjectId,
-        project_instance_id: ProjectInstanceId,
-    ) -> Self {
-        Self {
-            query_id: PROJECT_BUNDLE_VERIFY_ID.to_owned(),
-            schema_version: OPERATION_SCHEMA_VERSION,
-            project_id,
-            project_instance_id,
-            arguments: serde_json::json!({}),
         }
     }
 }
@@ -3582,6 +3507,8 @@ pub enum OperationErrorCode {
     MediaSourceAlreadyExists,
     MediaNotFound,
     MediaInUse,
+    /// Project-owned audio could not be copied into the project's `media/` folder.
+    MediaStorageFailure,
     TimelineTrackIdAlreadyExists,
     TimelineTrackNotFound,
     /// A bus a track names is not in the project, or a bus set would leave a
@@ -3755,6 +3682,9 @@ impl fmt::Display for OperationError {
             OperationErrorCode::MediaNotFound => "media item was not found in the project",
             OperationErrorCode::MediaInUse => {
                 "media item is referenced by one or more timeline clips"
+            }
+            OperationErrorCode::MediaStorageFailure => {
+                "project-owned audio could not be stored in the project folder"
             }
             OperationErrorCode::TimelineTrackIdAlreadyExists => {
                 "timeline track ID already exists in the project"

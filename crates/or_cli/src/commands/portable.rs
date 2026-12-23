@@ -783,6 +783,18 @@ pub(super) fn run_project_source(args: &[OsString], json: bool) -> Result<String
             })?;
             let mut files = Vec::new();
             let mut total = 0u64;
+            let model_paths: Vec<String> = bundle
+                .manifest
+                .sources
+                .iter()
+                .filter(|source| source.kind == or_core::BundleSourceKind::Model)
+                .filter_map(|source| {
+                    source
+                        .path
+                        .strip_prefix("sources/models/")
+                        .map(str::to_owned)
+                })
+                .collect();
             for source in &bundle.manifest.sources {
                 if !or_core::is_safe_bundle_path(&source.path) {
                     return Err(CliError::operation_message(
@@ -790,7 +802,32 @@ pub(super) fn run_project_source(args: &[OsString], json: bool) -> Result<String
                         format!("the bundle source path is unsafe: {}", source.path),
                     ));
                 }
-                let output = destination.join(&source.path);
+                // Model dependencies are packaged beneath the model's bundle
+                // name (`sources/models/model.gltf/textures/...`) to keep a
+                // stable key in the manifest. On disk the model is a FILE, so
+                // extracting them beside it is what preserves the glTF's own
+                // relative references and avoids colliding with that file.
+                let output = if source.kind == or_core::BundleSourceKind::Dependency
+                    && let Some(rest) = source.path.strip_prefix("sources/models/")
+                {
+                    model_paths
+                        .iter()
+                        .filter_map(|model| {
+                            rest.strip_prefix(&format!("{model}/"))
+                                .map(|dependency| (model, dependency))
+                        })
+                        .max_by_key(|(model, _)| model.len())
+                        .map(|(model, dependency)| {
+                            let parent = Path::new(model).parent().unwrap_or_else(|| Path::new(""));
+                            destination
+                                .join("sources/models")
+                                .join(parent)
+                                .join(dependency)
+                        })
+                        .unwrap_or_else(|| destination.join(&source.path))
+                } else {
+                    destination.join(&source.path)
+                };
                 if output.exists() && !force {
                     return Err(CliError::usage(
                         json,

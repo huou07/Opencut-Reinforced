@@ -591,7 +591,7 @@ fn materialize_and_insert_motion(
         ));
     }
 
-    let (item, _) = attached_media_add(attach, output, None, json)
+    let (item, _) = attached_media_add(attach, output, None, None, json)
         .map_err(|error| error.with_context("media add"))?;
     let media_id = item.id().to_string();
     let generation = or_core::MediaGenerationMetadata::new(
@@ -721,21 +721,27 @@ fn run_motion_publish(args: &[OsString], json: bool) -> Result<String, CliError>
         )?),
         None => None,
     };
-    let defaults = attached_ai_generation_settings(&attach, json)?;
-    let width = explicit_width.unwrap_or(defaults.width);
-    let height = explicit_height.unwrap_or(defaults.height);
-    let rate = explicit_rate.unwrap_or(defaults.frame_rate);
-    let generation_settings = or_core::AiVideoGenerationSettings::new(width, height, rate)
-        .ok_or_else(|| {
+    // Reading the attach endpoint is a runtime question. An authored scene that
+    // cannot be drawn is refused at the authoring gate BEFORE any endpoint is
+    // contacted; only a scene that passes (or a code scene that needs the
+    // project's generation defaults) resolves these settings.
+    let resolve_generation = || -> Result<or_core::AiVideoGenerationSettings, CliError> {
+        let defaults = attached_ai_generation_settings(&attach, json)?;
+        let width = explicit_width.unwrap_or(defaults.width);
+        let height = explicit_height.unwrap_or(defaults.height);
+        let rate = explicit_rate.unwrap_or(defaults.frame_rate);
+        or_core::AiVideoGenerationSettings::new(width, height, rate).ok_or_else(|| {
             CliError::usage(
                 json,
                 "generated video width/height must be 16..=4096 and the rate a bounded rational",
             )
-        })?;
+        })
+    };
     let title = options
         .value("--title")
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let generation_settings: Option<or_core::AiVideoGenerationSettings>;
     let (scene, original_path, source_language) = match (&scene_path, &source_path) {
         (Some(path), None) => {
             let bytes = std::fs::read(path).map_err(|error| {
@@ -743,9 +749,32 @@ fn run_motion_publish(args: &[OsString], json: bool) -> Result<String, CliError>
             })?;
             let scene = or_motion::parse_motion_scene(&bytes)
                 .map_err(|error| CliError::motion(error, json))?;
+            let mut validation = or_motion::validate_scene(&scene);
+            crate::renderable::with_unrenderable_text(&scene, &mut validation);
+            if !validation.ok {
+                return Err(CliError::new(
+                    5,
+                    json,
+                    "motion_scene",
+                    "MOTION_SCENE_INVALID",
+                    format!(
+                        "the scene does not validate: {}",
+                        validation
+                            .errors
+                            .iter()
+                            .map(|error| error.code.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                ));
+            }
+            generation_settings = Some(resolve_generation()?);
             (scene, Some(path.clone()), None)
         }
         (None, Some(path)) => {
+            let settings = resolve_generation()?;
+            let width = settings.width;
+            let height = settings.height;
             let bytes = std::fs::read(path).map_err(|error| {
                 CliError::usage(json, format!("the source could not be read: {error}"))
             })?;
@@ -763,10 +792,12 @@ fn run_motion_publish(args: &[OsString], json: bool) -> Result<String, CliError>
             };
             let scene = or_motion::scene_from_source(&bytes, language, &scene_options)
                 .map_err(|error| CliError::code_scene(error, json))?;
+            generation_settings = Some(settings);
             (scene, None, Some(language))
         }
         _ => unreachable!("exactly one input was required above"),
     };
+    let generation_settings = generation_settings.expect("generation settings resolved above");
     let mut validation = or_motion::validate_scene(&scene);
     crate::renderable::with_unrenderable_text(&scene, &mut validation);
     if !validation.ok {
@@ -907,9 +938,9 @@ fn run_motion_publish(args: &[OsString], json: bool) -> Result<String, CliError>
     let result = materialize_and_insert_motion(
         &attach,
         &scene_file,
-        width,
-        height,
-        rate,
+        generation_settings.width,
+        generation_settings.height,
+        generation_settings.frame_rate,
         &output,
         at,
         track,

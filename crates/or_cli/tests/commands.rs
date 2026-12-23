@@ -287,6 +287,37 @@ fn json(args: &[&str]) -> Value {
     serde_json::from_slice(&output.stdout).expect("valid JSON output")
 }
 
+/// Every project-owned media file a saved `.orproj` names, relative to its folder.
+fn project_media_files(project: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let value: Value =
+        serde_json::from_str(&std::fs::read_to_string(project).expect("read project"))
+            .expect("project JSON");
+    value["project"]["media"]
+        .as_array()
+        .expect("media array")
+        .iter()
+        .filter_map(|item| {
+            if item["source"]["kind"] != "project_file" {
+                return None;
+            }
+            let relative = item["source"]["uri"].as_str()?;
+            Some(project.parent().expect("project parent").join(relative))
+        })
+        .collect()
+}
+
+/// The project-owned copy whose stored name ends with `suffix`.
+fn project_media_file_for(project: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    project_media_files(project)
+        .into_iter()
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(suffix))
+        })
+        .unwrap_or_else(|| panic!("no project-owned media file ending in {suffix}"))
+}
+
 #[test]
 fn version_has_human_and_json_output() {
     let human = spawn(&["version"]);
@@ -1308,11 +1339,19 @@ fn a_media_missing_report_names_each_gone_source_and_its_candidates() {
         "a project whose sources are all present has no missing entries: {present}"
     );
 
-    // The folder moves: the old path is gone and the file is somewhere new, which
-    // is the ordinary way a source goes missing.
+    // The project-owned copy goes missing (for example a project folder copied
+    // without its media), and a replacement of that exact stored name is in a
+    // new folder.
+    let stored = project_media_file_for(&project, "or-sfx-tick.wav");
+    let stored_name = stored
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("stored file name")
+        .to_owned();
     let moved_to = directory.0.join("moved-here");
     std::fs::create_dir_all(&moved_to).expect("the moved folder");
-    std::fs::copy(&sound, moved_to.join("or-sfx-tick.wav")).expect("copy the sound");
+    std::fs::copy(&stored, moved_to.join(&stored_name)).expect("copy the sound");
+    std::fs::remove_file(&stored).expect("remove the project copy");
     std::fs::remove_file(&sound).expect("remove the original");
     let moved_text = moved_to.to_str().expect("utf-8 path");
 
@@ -1333,10 +1372,10 @@ fn a_media_missing_report_names_each_gone_source_and_its_candidates() {
     assert!(
         entry["source_uri"]
             .as_str()
-            .is_some_and(|uri| uri.ends_with("or-sfx-tick.wav")),
+            .is_some_and(|uri| uri.ends_with(&stored_name)),
         "the report names the URI the project stored: {report}"
     );
-    assert_eq!(entry["file_name"], "or-sfx-tick.wav");
+    assert_eq!(entry["file_name"], stored_name);
     let candidates = entry["candidates"].as_array().expect("a candidates array");
     assert_eq!(
         candidates.len(),
@@ -1346,24 +1385,17 @@ fn a_media_missing_report_names_each_gone_source_and_its_candidates() {
     assert!(
         candidates[0]
             .as_str()
-            .is_some_and(|c| c.ends_with("or-sfx-tick.wav")),
+            .is_some_and(|c| c.ends_with(&stored_name)),
         "the candidate is the file that went missing, by name: {report}"
     );
 
     // A report is a read: the project must not have moved.
-    let listed = json(&["media", "list", "--project", project_text, "--json"]);
-    let still_missing = listed["media_page"]["items"]
-        .as_array()
-        .expect("items")
-        .iter()
-        .filter(|item| {
-            !item["source"]["uri"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("moved-here")
-        })
-        .count();
-    assert_eq!(still_missing, 1, "the report must not relink anything");
+    let after_report = json(&["media", "missing", "--project", project_text, "--json"]);
+    assert_eq!(
+        after_report["missing"].as_array().map(Vec::len),
+        Some(1),
+        "the report must not relink anything: {after_report}"
+    );
 }
 
 /// A moved folder is one command, and an ambiguous name is refused rather than guessed.
@@ -1407,11 +1439,19 @@ fn relinking_a_folder_applies_one_match_and_refuses_two() {
         "or-sfx-tick",
     ]);
 
-    // The folder moves, with one file of that name in the new place.
+    // The project-owned media goes missing, with one file of that exact stored
+    // name waiting in a new place.
+    let stored = project_media_file_for(&project, "or-sfx-tick.wav");
+    let stored_name = stored
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("stored name")
+        .to_owned();
     let moved = directory.0.join("new-home");
     std::fs::create_dir_all(&moved).expect("the new folder");
-    std::fs::copy(&sound, moved.join("or-sfx-tick.wav")).expect("copy the sound");
-    std::fs::remove_file(&sound).expect("remove the original");
+    std::fs::copy(&stored, moved.join(&stored_name)).expect("copy the sound");
+    std::fs::remove_file(&stored).expect("remove the project copy");
+    let _ = std::fs::remove_file(&sound);
 
     let applied = json(&[
         "media",
@@ -1434,44 +1474,26 @@ fn relinking_a_folder_applies_one_match_and_refuses_two() {
         "nothing is missing once the folder is applied: {after}"
     );
 
-    // Now the same name exists twice, and the project is broken again. A guessed
-    // relink would be worse than a refusal, so the command must refuse this one.
-    let sound_text = sound.to_str().expect("utf-8 path");
-    run(&[
-        "assets",
-        "render",
-        "--id",
-        "or-sfx-tick",
-        "--out",
-        sound_text,
-    ]);
-    run(
-        &[
-            "media",
-            "relink",
-            "--project",
-            project_text,
-            "--id",
-            json(&["media", "list", "--project", project_text, "--json"])["media_page"]["items"][0]
-                ["id"]
-                .as_str()
-                .expect("a media id"),
-            "--source",
-            sound_text,
-        ],
-    );
-    std::fs::remove_file(&sound).expect("remove it again");
+    // Now the same name exists twice, and the project is broken again. A
+    // guessed relink would be worse than a refusal, so the command must refuse.
+    let current = project_media_file_for(&project, "or-sfx-tick.wav");
+    let current_name = current
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("current stored name")
+        .to_owned();
+    std::fs::remove_file(&current).expect("break the project source again");
     let ambiguous = directory.0.join("two-copies");
     std::fs::create_dir_all(ambiguous.join("a")).expect("folder a");
     std::fs::create_dir_all(ambiguous.join("b")).expect("folder b");
     std::fs::copy(
-        moved.join("or-sfx-tick.wav"),
-        ambiguous.join("a").join("or-sfx-tick.wav"),
+        moved.join(&stored_name),
+        ambiguous.join("a").join(&current_name),
     )
     .expect("first copy");
     std::fs::copy(
-        moved.join("or-sfx-tick.wav"),
-        ambiguous.join("b").join("or-sfx-tick.wav"),
+        moved.join(&stored_name),
+        ambiguous.join("b").join(&current_name),
     )
     .expect("second copy");
 
@@ -1560,11 +1582,19 @@ fn a_batch_relink_restates_a_credit_whose_bytes_are_another_entry() {
     );
     assert_eq!(before["asset_ids"][0], "or-sfx-tick");
 
-    // The folder offers CLICK's bytes under the TICK's name.
+    // The project's tick copy goes missing, and the replacement folder offers
+    // CLICK's bytes under the TICK's stored name.
+    let stored = project_media_file_for(&project, "or-sfx-tick.wav");
+    let stored_name = stored
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("stored name")
+        .to_owned();
     let replaced = directory.0.join("replaced");
     std::fs::create_dir_all(&replaced).expect("the replacement folder");
-    std::fs::copy(&click, replaced.join("or-sfx-tick.wav")).expect("copy the other sound");
-    std::fs::remove_file(&tick).expect("remove the original");
+    std::fs::copy(&click, replaced.join(&stored_name)).expect("copy the other sound");
+    std::fs::remove_file(&stored).expect("remove the project copy");
+    let _ = std::fs::remove_file(&tick);
     let applied = json(&[
         "media",
         "relink",
@@ -1666,26 +1696,26 @@ fn a_batch_relinks_every_source_not_only_the_first() {
         "--name",
         "Batch",
     ]);
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../or_media/tests/fixtures/tiny_h264_aac.mp4");
     let mut originals = Vec::new();
-    for asset in ["or-sfx-tick", "or-sfx-click"] {
-        let rendered = directory.0.join(format!("{asset}.wav"));
-        let rendered_text = rendered.to_str().expect("utf-8 path");
-        run(&["assets", "render", "--id", asset, "--out", rendered_text]);
+    for name in ["first.mp4", "second.mp4"] {
+        let original = directory.0.join(name);
+        std::fs::copy(&fixture, &original).expect("copy the video fixture");
+        let original_text = original.to_str().expect("utf-8 path");
         run(&[
             "media",
             "add",
             "--project",
             project_text,
             "--source",
-            rendered_text,
-            "--asset",
-            asset,
+            original_text,
         ]);
-        originals.push(rendered);
+        originals.push(original);
     }
 
-    // Both files move into ONE new folder, which is the whole point: a person
-    // renames the folder and everything under it comes back with one command.
+    // Both external videos go missing, and replacements carrying their names
+    // live in ONE new folder: one batch command brings both back.
     let moved = directory.0.join("after-the-move");
     std::fs::create_dir_all(&moved).expect("the new folder");
     for original in &originals {
@@ -1767,7 +1797,8 @@ fn a_bounded_candidate_search_does_not_claim_the_file_is_absent() {
         "--asset",
         "or-sfx-tick",
     ]);
-    std::fs::remove_file(&sound).expect("remove the source");
+    let stored = project_media_file_for(&project, "or-sfx-tick.wav");
+    std::fs::remove_file(&stored).expect("remove the project copy");
 
     // A folder with more entries than the bound, and none of them named what the
     // project wants: the walk cannot finish, so the answer must not be "absent".
@@ -1963,25 +1994,18 @@ fn a_media_line_says_when_its_source_is_gone() {
         "--name",
         "Missing source",
     ]);
-    let sound = directory.0.join("or-sfx-tick.wav");
-    let sound_text = sound.to_str().expect("utf-8 path");
-    run(&[
-        "assets",
-        "render",
-        "--id",
-        "or-sfx-tick",
-        "--out",
-        sound_text,
-    ]);
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../or_media/tests/fixtures/tiny_h264_aac.mp4");
+    let clip = directory.0.join("clip.mp4");
+    std::fs::copy(&fixture, &clip).expect("copy the video fixture");
+    let clip_text = clip.to_str().expect("utf-8 path");
     run(&[
         "media",
         "add",
         "--project",
         project_text,
         "--source",
-        sound_text,
-        "--asset",
-        "or-sfx-tick",
+        clip_text,
     ]);
     let present = run(&["media", "list", "--project", project_text]);
     let present_text = String::from_utf8_lossy(&present.stdout).into_owned();
@@ -1989,7 +2013,7 @@ fn a_media_line_says_when_its_source_is_gone() {
     // `file:///C:/Users/...` on Windows against `C:\Users\...` — so the file NAME
     // is what both forms share, and it is also the part a person reads.
     assert!(
-        present_text.contains("or-sfx-tick.wav"),
+        present_text.contains("clip.mp4"),
         "the source must be on the line: {present_text}"
     );
     assert!(
@@ -1997,8 +2021,8 @@ fn a_media_line_says_when_its_source_is_gone() {
         "a source that is there must not be called missing: {present_text}"
     );
 
-    // The file moves, which is what makes a source missing in the first place.
-    std::fs::remove_file(&sound).expect("remove the rendered sound");
+    // An ordinary external video source is deleted from disk.
+    std::fs::remove_file(&clip).expect("remove the video source");
     let absent = run(&["media", "list", "--project", project_text]);
     let absent_text = String::from_utf8_lossy(&absent.stdout).into_owned();
     assert!(
@@ -3449,12 +3473,16 @@ fn a_move_keeps_the_credit_a_relink_does_not_restate() {
         "--json",
     ]);
     assert_eq!(after["media_item"]["asset_id"], "or-sfx-tick");
+    let relinked_uri = after["media_item"]["source"]["uri"]
+        .as_str()
+        .expect("the relinked source URI");
     assert!(
-        after["media_item"]["source"]["uri"]
-            .as_str()
-            .unwrap()
-            .contains("moved"),
-        "the path is what a relink changes: {after}"
+        relinked_uri.contains("/media/") || relinked_uri.contains("\\media\\"),
+        "the replacement is copied into the project's own media folder: {after}"
+    );
+    assert!(
+        !relinked_uri.contains("moved"),
+        "the project does not keep the external source path: {after}"
     );
     let owed = run(&["assets", "credits", "--project", project_text]);
     assert_eq!(
@@ -7700,4 +7728,349 @@ fn every_catalog_id_answers_help_with_the_line_its_verb_prints() {
             "{id} must answer with `{verb}`, got:\n{stdout}"
         );
     }
+}
+
+/// Audio added to a project is project-owned, bundled, carried as relative
+/// `.orproj` data, and restored when only the `.orproj` is copied elsewhere.
+#[test]
+fn audio_add_is_project_owned_and_a_copied_project_restores_it() {
+    let directory = AuditScratch::new("audio-portable");
+    let project = directory.0.join("audio.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Portable audio",
+    ]);
+    let sound = directory.0.join("tone.wav");
+    write_audit_wav(&sound, 1);
+    let sound_text = sound.to_str().expect("utf-8 path");
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        sound_text,
+        "--author",
+        "Test Author",
+        "--license",
+        "CC0-1.0",
+        "--source-url",
+        "https://example.test/tone.wav",
+        "--attribution",
+        "Test tone",
+    ]);
+
+    let raw: Value =
+        serde_json::from_str(&std::fs::read_to_string(&project).expect("read project"))
+            .expect("project JSON");
+    assert_eq!(raw["project"]["media"][0]["source"]["kind"], "project_file");
+    let relative = raw["project"]["media"][0]["source"]["uri"]
+        .as_str()
+        .expect("relative media uri");
+    assert!(
+        relative.starts_with("media/"),
+        "relative media path: {relative}"
+    );
+    let stored = project_media_file_for(&project, "tone.wav");
+    assert!(stored.is_file(), "the audio copy is in the project folder");
+    assert_eq!(
+        raw["project"]["media"][0]["credit"]["author"],
+        "Test Author"
+    );
+
+    // The verified bundle carries the audio itself and marks nothing external.
+    let verified = json(&[
+        "project",
+        "bundle",
+        "verify",
+        "--file",
+        project_text,
+        "--json",
+    ]);
+    assert_eq!(verified["integrity_ok"], true, "{verified}");
+    assert_eq!(verified["portable_complete"], true, "{verified}");
+    assert_eq!(verified["external_media_count"], 0, "{verified}");
+    assert_eq!(verified["missing_dependency_count"], 0, "{verified}");
+
+    // Only the .orproj travels to a fresh folder. The original WAV is deleted
+    // too, so restoring the audio can only come from the project's own bundle.
+    let copied_dir = directory.0.join("copied");
+    std::fs::create_dir_all(&copied_dir).expect("copied folder");
+    let copied = copied_dir.join("audio.orproj");
+    std::fs::copy(&project, &copied).expect("copy only the project file");
+    std::fs::remove_file(&sound).expect("remove original source");
+    std::fs::remove_file(&stored).expect("remove original project copy");
+    assert!(
+        !copied_dir.join("media").exists(),
+        "the copy starts with no external media folder"
+    );
+    let copied_text = copied.to_str().expect("utf-8 path");
+    run(&["media", "list", "--project", copied_text]);
+    let restored = project_media_file_for(&copied, "tone.wav");
+    assert!(restored.is_file(), "opening restores the bundled audio");
+    let listed = json(&["media", "list", "--project", copied_text, "--json"]);
+    let item = &listed["media_page"]["items"][0];
+    assert_eq!(item["credit"]["author"], "Test Author", "{listed}");
+    assert_eq!(item["credit"]["license"], "CC0-1.0", "{listed}");
+    assert_eq!(
+        item["credit"]["url"], "https://example.test/tone.wav",
+        "{listed}"
+    );
+    let validated = json(&["project", "validate", "--file", copied_text, "--json"]);
+    assert_eq!(validated["project_validate"]["ok"], true, "{validated}");
+    let verified = json(&[
+        "project",
+        "bundle",
+        "verify",
+        "--file",
+        copied_text,
+        "--json",
+    ]);
+    assert_eq!(verified["portable_complete"], true, "{verified}");
+    assert_eq!(verified["external_media_count"], 0, "{verified}");
+}
+
+/// The Assistant authoring loop starts from a blank scene, edits animation and
+/// environment through CLI verbs, and a shot can be revised in place.
+#[test]
+fn a_blank_scene_can_be_animated_environed_and_a_shot_updated() {
+    let directory = AuditScratch::new("3d-authoring");
+    let scene = directory.0.join("scene.or3d");
+    let scene_text = scene.to_str().expect("utf-8 path");
+    let scaffold = json(&[
+        "3d",
+        "scaffold",
+        "--preset",
+        "empty",
+        "--output",
+        scene_text,
+        "--name",
+        "Authoring loop",
+        "--duration-ms",
+        "4000",
+        "--brief",
+        "a test brief",
+        "--json",
+    ]);
+    assert_eq!(
+        scaffold["scene"]["objects"].as_array().map(Vec::len),
+        Some(0)
+    );
+    assert_eq!(scaffold["scene"]["brief"], "a test brief");
+
+    run(&[
+        "3d",
+        "object-add",
+        "--file",
+        scene_text,
+        "--id",
+        "hero",
+        "--kind",
+        "sphere",
+        "--position",
+        "0,1,0",
+        "--color",
+        "0.9,0.3,0.1",
+    ]);
+    let animated = json(&[
+        "3d",
+        "animation-set",
+        "--file",
+        scene_text,
+        "--id",
+        "hero",
+        "--keyframes",
+        "[{\"at_ms\":0,\"position\":[0,1,0],\"easing\":\"linear\"},{\"at_ms\":4000,\"position\":[0,1,4],\"easing\":\"linear\"}]",
+        "--json",
+    ]);
+    assert_eq!(animated["keyframes"], 2, "{animated}");
+    let environment = json(&[
+        "3d",
+        "environment-set",
+        "--file",
+        scene_text,
+        "--spec",
+        "{\"sun_intensity\":3.0}",
+        "--keyframes",
+        "[{\"at_ms\":0,\"sun_intensity\":3.0,\"easing\":\"linear\"},{\"at_ms\":4000,\"sun_intensity\":1.0,\"easing\":\"linear\"}]",
+        "--json",
+    ]);
+    assert_eq!(environment["keyframes"], 2, "{environment}");
+    run(&[
+        "3d",
+        "shot-add",
+        "--file",
+        scene_text,
+        "--id",
+        "one",
+        "--purpose",
+        "follow",
+        "--start-ms",
+        "0",
+        "--end-ms",
+        "2000",
+        "--move",
+        "tracking",
+        "--subject",
+        "hero",
+        "--offset",
+        "0,1.5,-6",
+        "--fov",
+        "44",
+    ]);
+    run(&[
+        "3d",
+        "shot-add",
+        "--file",
+        scene_text,
+        "--id",
+        "two",
+        "--purpose",
+        "wide",
+        "--start-ms",
+        "2000",
+        "--end-ms",
+        "4000",
+        "--move",
+        "wide",
+        "--subject",
+        "hero",
+        "--offset",
+        "6,3,8",
+        "--fov",
+        "50",
+    ]);
+    let updated = json(&[
+        "3d",
+        "shot-update",
+        "--file",
+        scene_text,
+        "--id",
+        "one",
+        "--purpose",
+        "follow closer",
+        "--start-ms",
+        "0",
+        "--end-ms",
+        "2000",
+        "--move",
+        "tracking",
+        "--subject",
+        "hero",
+        "--offset",
+        "1.0,1.2,-4.5",
+        "--fov",
+        "38",
+        "--json",
+    ]);
+    assert_eq!(updated["updated"]["shot_id"], "one", "{updated}");
+    let listed = json(&["3d", "shot-list", "--file", scene_text, "--json"]);
+    let shots = listed["shots"].as_array().expect("shots");
+    assert_eq!(shots.len(), 2, "{listed}");
+    assert_eq!(shots[0]["id"], "one");
+    assert_eq!(shots[1]["id"], "two");
+    assert_eq!(shots[0]["camera"]["fov_min"], 38.0, "{listed}");
+    assert_eq!(
+        shots[0]["camera"]["middle"]["fov_degrees"], 38.0,
+        "{listed}"
+    );
+    assert_eq!(listed["gaps"].as_array().map(Vec::len), Some(0), "{listed}");
+    assert_eq!(listed["cuts"].as_array().map(Vec::len), Some(1), "{listed}");
+}
+
+/// Extracting a bundle with an imported model keeps the glTF's dependencies beside
+/// the model instead of trying to create a directory with the model file's name.
+#[test]
+fn source_extract_places_model_dependencies_beside_the_model_file() {
+    let directory = AuditScratch::new("extract-model");
+    let source = directory.0.join("source");
+    std::fs::create_dir_all(&source).expect("source folder");
+    let mut binary = Vec::new();
+    for value in [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        binary.extend_from_slice(&value.to_le_bytes());
+    }
+    for index in [0_u16, 1, 2] {
+        binary.extend_from_slice(&index.to_le_bytes());
+    }
+    std::fs::write(source.join("mesh.bin"), &binary).expect("write mesh");
+    let gltf = serde_json::json!({
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "buffers": [{"uri": "mesh.bin", "byteLength": binary.len()}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 6, "target": 34963}
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+            {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"}
+        ]
+    });
+    std::fs::write(source.join("tiny.gltf"), gltf.to_string()).expect("write gltf");
+
+    let scene = directory.0.join("scene.or3d");
+    let scene_text = scene.to_str().expect("utf-8 path");
+    run(&[
+        "3d",
+        "scaffold",
+        "--preset",
+        "empty",
+        "--output",
+        scene_text,
+        "--duration-ms",
+        "2000",
+    ]);
+    run(&[
+        "3d",
+        "import",
+        "--file",
+        scene_text,
+        "--model",
+        source.join("tiny.gltf").to_str().expect("utf-8 path"),
+        "--id",
+        "tiny",
+    ]);
+    let project = directory.0.join("model.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Model",
+    ]);
+    run(&["3d", "add", "--project", project_text, "--file", scene_text]);
+    let extracted = directory.0.join("extracted");
+    let report = json(&[
+        "project",
+        "source",
+        "extract",
+        "--file",
+        project_text,
+        "--to",
+        extracted.to_str().expect("utf-8 path"),
+        "--json",
+    ]);
+    assert_eq!(report["count"], 3, "{report}");
+    assert!(
+        extracted.join("sources/models/tiny.gltf").is_file(),
+        "the model itself is a file"
+    );
+    assert!(
+        extracted.join("sources/models/mesh.bin").is_file(),
+        "the model dependency lands beside it: {report}"
+    );
+    assert!(
+        !extracted.join("sources/models/tiny.gltf/mesh.bin").exists(),
+        "the model file is not turned into a folder"
+    );
 }

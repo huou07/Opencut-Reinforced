@@ -30,6 +30,11 @@ const REVIEWED: &[(&str, &str)] = &[
          from the panic hook; the operator or OS temp cleanup removes it",
     ),
     (
+        "crates/or_cli/src/commands/scene3d.rs",
+        "staged downloaded or user-asset model bytes for `3d import`; the staging folder is \
+         removed after the model is copied into the scene and on copy failure",
+    ),
+    (
         "crates/or_core/src/audio_cleanup.rs",
         "a decoded WAV beside ffmpeg's statistics pass, removed on every return including \
          the timeout and the spawn failure",
@@ -43,6 +48,17 @@ const REVIEWED: &[(&str, &str)] = &[
         "crates/or_media/src/encoder.rs",
         "the muxer probe: it opens a real output to learn whether this build can write the \
          container, and removes the file it wrote in the same function",
+    ),
+    (
+        "crates/or_render/src/scene3d_import.rs",
+        "persistent Blender conversion cache under or-scene3d-converter-cache; converted \
+         outputs are reused by later imports while temporary outputs and logs are removed \
+         in the function, and the cache is left to OS temp cleanup",
+    ),
+    (
+        "crates/or_render/src/scene3d_usd.rs",
+        "persistent USDZ extraction cache under or-scene3d-usdz-cache, keyed by archive \
+         hash and reused by later renders; OS temp cleanup removes it",
     ),
     (
         "crates/or_scratch/src/lib.rs",

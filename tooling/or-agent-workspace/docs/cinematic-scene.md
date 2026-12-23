@@ -41,22 +41,33 @@ scene JSON `brief` field) and each shot's `purpose`, `title`, `focus` and
   packaging copies scene material textures and model dependencies. If no
   suitable asset exists, author one with the parametric geometry/material verbs
   instead of adding a new importer or external app.
-- Audio remains timeline media: import it through `tools/or media add`, add an
-  audio track and place the clip. Keep the fact that timeline audio is external
-  media in mind when checking Authoring Bundle portability.
+- Audio is timeline media and now portable: `tools/or media add --project|--attach
+  ... --source PATH` copies audio-only files into the project's `media/` folder,
+  stores a relative `project_file` source in the `.orproj`, and packages the
+  audio source in the Authoring Bundle (restored automatically when a copied
+  `.orproj` is opened). Pass `--author --license --source-url --attribution` for
+  non-catalogue audio, or `--asset ASSET_ID` for a built-in sound. Add audio
+  tracks and clips with `timeline add-track` / `insert-clip`, set gain, pan and
+  fades with `timeline set-clip-audio`, and check `project bundle verify` reports
+  `portable_complete: true`, `external_media_count: 0`.
 
 ## 3. Compose and animate the scene
 
-Use `tools/or 3d scaffold`, `object-add`, `object-update`, `object-remove`,
-`material-set`, `camera-set`, `validate`, `inspect` and `diff`. Objects can be
-grouped and keyframed with the scene JSON (`animation.keyframes`); object
-keyframes interpolate position, rotation (Euler degrees) and scale. Parent/child
+Start from a blank scene with `tools/or 3d scaffold --preset empty --output
+SCENE.or3d --name NAME --width 1920 --height 1080 --fps 30 --duration-ms N
+[--brief TEXT]`, or use `--preset sunset-drive` as a starter. Use
+`object-add`, `object-update`, `object-remove`, `material-set`, `animation-set`,
+`environment-set`, `camera-set`, `validate`, `inspect` and `diff`. Objects can be
+grouped and keyframed with the scene JSON (`animation.keyframes`) or directly
+through `animation-set --id ID --keyframes JSON|PATH`; object keyframes
+interpolate position, rotation (Euler degrees) and scale. Parent/child
 hierarchies are the right way to animate joints, wheels, arms and camera rigs.
 
-Set environment keyframes on `environment.keyframes` to animate sun direction,
-sun intensity/colour, ambient, sky, ground, fog and exposure across the scene.
-Aim for a readable progression (for example golden hour → sunset → blue hour)
-rather than a static filter.
+Set environment keyframes with `environment-set --spec JSON|PATH --keyframes
+JSON|PATH` (the scene JSON keys are `environment` and `environment.keyframes`).
+Animate sun direction, sun intensity/colour, ambient, sky, ground, fog and
+exposure across the scene. Aim for a readable progression (for example golden
+hour → sunset → blue hour) rather than a static filter.
 
 ## 4. Direct shots and cameras
 
@@ -91,9 +102,11 @@ own yaw frame; `--space world` uses world `[x, y, z]`. `--target-offset` shifts
 the aim point relative to the subject origin. New shots must start at or after
 the previous shot's end (no overlaps); the previous end key is preserved as a
 hard cut. `tools/or 3d shot-list --file SCENE.or3d --json` shows declared or
-camera-derived shots, coverage gaps, cut jumps and camera paths. To revise a
-shot after adding it, edit the scene source/camera keyframes or rebuild the
-scene and re-run `shot-add`; do not layer an overlapping shot.
+camera-derived shots, coverage gaps, cut jumps and camera paths. To revise an
+existing shot without rebuilding the scene, run `tools/or 3d shot-update` with
+the same flags and id: it replaces that shot's metadata, timing and camera
+keyframes while keeping its neighbours' cut keys. Do not layer an overlapping
+`shot-add`.
 
 ## 5. Preview and review from real images
 
@@ -119,8 +132,11 @@ scene and re-run `shot-add`; do not layer an overlapping shot.
   records per-shot camera/environment/preview/framing data and the continuity
   cut table for iteration decisions.
 
-Iterate: adjust camera/move/framing/lighting/animation in the source, rebuild or
-edit the scene, re-run `preview-sheet` and `review`, and compare the images. Only
+Iterate: adjust camera/move/framing/lighting/animation through `shot-update`,
+`animation-set`, `environment-set` or object edits, re-run `preview-sheet` and
+`review`, and compare the images. A clean `review` is only the technical gate;
+look at the frames (face/lantern visibility, clipped edges, silhouettes, glow
+size, focus near an edge are all things the metrics warn about at most). Only
 after errors are gone and the images hold up should you render.
 
 ## 6. Package the project and render
@@ -133,17 +149,24 @@ after errors are gone and the images hold up should you render.
    editing notes in Agent Context: `tools/or project context-note --append ...`
    and `tools/or project context-sync`.
 3. Check `tools/or project validate`, `tools/or project bundle verify`, and
-   `tools/or timeline problems`. Scene JSON, models, dependencies and textures
-   are inside the project/authoring bundle; do not rely on temporary paths.
+   `tools/or timeline problems`. Scene JSON, models, dependencies, textures and
+   project-owned audio are inside the project/authoring bundle; a project with
+   audio can still report `portable_complete: true` and `external_media_count:
+   0`. Do not rely on temporary paths.
 4. Export through the running host: `tools/or export start --attach
    project.json --destination ABS_PATH.mp4 --profile mp4 --quality quality
    --json` (or `session serve` + `export start --attach descriptor.json`).
-   Verify the finished file with `ffprobe` (duration, frame count, size,
-   resolution) and extract a few frames from the encoded video; a successful
-   export command alone is not proof of image or continuity quality.
-5. Re-open/extract the project source and confirm the scene still validates and
-   previews. The desktop/web **3D → Scene** panel edits individual objects,
-   camera, environment and raw JSON, so the result stays editable later.
+   Verify the finished file with `ffprobe` (codec, resolution, FPS, frame count,
+   duration, audio stream and sample rate) and extract a few frames from the
+   encoded video; a successful export command alone is not proof of image,
+   continuity or audio quality. For a film with sound, also check that the mix is
+   non-silent, fades at the ends, and that SFX/clips align with their intended
+   times (waveform/energy windows or correlation against the SFX sources).
+5. Copy only the `.orproj` to a fresh folder, open it there (`media list` or a
+   session), and verify the bundle restores the audio, models, textures and
+   dependencies; render/validate from the copy. The desktop/web **3D → Scene**
+   panel edits individual objects, camera, environment and raw JSON, so the
+   result stays editable later.
 
 ## Boundaries
 
@@ -152,6 +175,7 @@ after errors are gone and the images hold up should you render.
   this workflow does not need.
 - `review` is a deterministic guard for framing, exposure, coverage, motion and
   lighting continuity, not an aesthetic judge; look at the previews.
-- Timeline audio and other ordinary media remain external media relative to the
-  authoring bundle; scene models, dependencies, textures and scene3d source are
-  packaged.
+- Audio-only imports become project-owned media and are packaged in the
+  authoring bundle; ordinary video/image sources remain external media relative
+  to the bundle and must be relinked if they move. Scene models, dependencies,
+  textures and scene3d source are packaged.

@@ -35,6 +35,9 @@ imports.
    `sample_rate`/`channels`.
 2. Import it: `media add --source PATH --json`. Import proves a decode of the
    first video frame, so a successful add is stronger evidence than a probe.
+   Audio-only files are copied into the project's `media/` folder and packaged
+   in the Authoring Bundle; record non-catalogue credit with `--source-url`,
+   `--author`, `--license` and `--attribution`.
 3. Only then describe the result to the user. If import fails, report the code
    and the fix; do not retry the same file with a different claim.
 
@@ -95,7 +98,10 @@ host CLI actions, never by fetching files yourself.
   --kind KIND [--geometry JSON|PATH] [--material JSON|PATH] [--role TEXT]
   [--position X,Y,Z] [--rotation X,Y,Z] [--scale N|X,Y,Z] [--color R,G,B]
   [--parent ID] [--repeat-count N --repeat-step X,Y,Z]`, `object-update`,
-  `object-remove`, `material-set`, `camera-set`. An object may carry
+  `object-remove`, `material-set`, `animation-set`, `environment-set`,
+  `camera-set`. Build a fresh scene from `3d scaffold --preset empty --output
+  SCENE.or3d --name NAME --duration-ms N --brief TEXT` (or the sunset-drive
+  starter). An object may carry
   parametric `geometry` (`box` with bevel, `sphere`, `cylinder`, `cone`,
   `torus`, `capsule`, `lathe`, `extrude` with bevel, `loft`, `sweep`, `mesh`,
   `repeat`, `transform`, `boolean` union/difference/intersection, `subdivide`),
@@ -112,7 +118,9 @@ host CLI actions, never by fetching files yourself.
   [--target-offset X,Y,Z] [--radius N --height N --angle-start DEG --angle-end
   DEG] [--position X,Y,Z] [--target-height-start N --target-height-end N]
   [--fov N] [--sample-ms N] [--brief TEXT] --json` stores the shot and expands
-  its camera move into keyframes; `shot-list` inspects the plan/cuts;
+  its camera move into keyframes; `shot-update` with the same id/flags revises
+  an existing shot in place while keeping its neighbours' cuts; `shot-list`
+  inspects the plan/cuts;
   `preview-sheet` renders storyboard frames and a labelled contact sheet;
   `review` renders previews and reports exposure/contrast, focus framing,
   coverage, motion and cut continuity plus optional manifest validation. Read

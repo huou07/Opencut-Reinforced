@@ -777,12 +777,31 @@ mod credit_tests {
                 action.error_code,
                 action.message
             );
+            // Audio is copied into the project's own media folder, so the source
+            // that can go missing is that project-owned copy.
+            let suffix = format!("tone-{index}.wav");
+            let page = host
+                .list_media_page(0, 10, None)
+                .expect("the library answers");
+            let view = page
+                .items
+                .iter()
+                .find(|item| item.source_uri.ends_with(&suffix))
+                .expect("the imported media is in the library");
+            let stored = or_core::MediaSourceRef::local_file(&view.source_uri)
+                .expect("stored source uri")
+                .to_file_path()
+                .expect("stored source path");
+            assert!(
+                stored.is_file(),
+                "audio is copied into the project: {stored:?}"
+            );
             hosts.push((
-                file.file_name().unwrap().to_string_lossy().into_owned(),
-                file.to_string_lossy().into_owned(),
+                stored.file_name().unwrap().to_string_lossy().into_owned(),
+                stored.to_string_lossy().into_owned(),
             ));
         }
-        // Both files leave together, the way a moved folder takes them.
+        // Both project-owned copies leave together, the way a moved folder takes them.
         let moved = directory.root().join("moved");
         std::fs::create_dir_all(&moved).unwrap();
         for (_, path) in &hosts {
@@ -854,13 +873,31 @@ mod credit_tests {
             "the import must run: {}",
             imported.message
         );
+        let page = host
+            .list_media_page(0, 10, None)
+            .expect("the library answers");
+        let imported_view = page
+            .items
+            .iter()
+            .find(|item| item.source_uri.ends_with("tone.wav"))
+            .expect("the imported media is in the library");
+        let stored = or_core::MediaSourceRef::local_file(&imported_view.source_uri)
+            .expect("stored source uri")
+            .to_file_path()
+            .expect("stored source path");
+        assert!(
+            stored.is_file(),
+            "audio is copied into the project: {stored:?}"
+        );
+        let stored_name = stored.file_name().expect("stored file name").to_owned();
 
-        // The folder offers CLICK's bytes under the source's own name.
+        // The folder offers CLICK's bytes under the project copy's own name.
         let replaced = directory.root().join("replaced");
         std::fs::create_dir_all(&replaced).unwrap();
-        let offered = replaced.join("tone.wav");
+        let offered = replaced.join(&stored_name);
         std::fs::write(&offered, tick_bytes(&click)).unwrap();
-        std::fs::remove_file(&tick_file).unwrap();
+        std::fs::remove_file(&stored).unwrap();
+        let _ = std::fs::remove_file(&tick_file);
 
         let current = host.project_view().unwrap();
         let view = host.relink_missing_media(

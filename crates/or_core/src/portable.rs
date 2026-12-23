@@ -8,7 +8,7 @@
 
 use crate::composition_link::{COMPOSITION_LEDGER_FILE, CompositionSourceKind, load_ledger};
 use crate::digest::sha256_hex;
-use crate::media::{MediaSourceRef, source_file_name};
+use crate::media::{MediaSourceRef, is_valid_project_media_path, source_file_name};
 use crate::{
     AiVideoGenerationSettings, ClipContent, ClipId, ClipSettings, MediaGenerationKind, MediaId,
     MediaItem, ProjectDocument, ProjectId, ProjectRevision, RationalRate, RationalTime,
@@ -142,6 +142,9 @@ pub enum BundleSourceKind {
     Script,
     Scene3d,
     Model,
+    /// A project-owned audio/media file copied into `media/` and packaged inside
+    /// the authoring bundle.
+    Media,
     Dependency,
     Shader,
     Animation,
@@ -154,6 +157,7 @@ impl BundleSourceKind {
             Self::Script => "script",
             Self::Scene3d => "scene3d",
             Self::Model => "model",
+            Self::Media => "media",
             Self::Dependency => "dependency",
             Self::Shader => "shader",
             Self::Animation => "animation",
@@ -166,6 +170,7 @@ impl BundleSourceKind {
             "script" | "code" => Some(Self::Script),
             "scene3d" | "3d" => Some(Self::Scene3d),
             "model" => Some(Self::Model),
+            "media" | "audio" | "sound" => Some(Self::Media),
             "dependency" => Some(Self::Dependency),
             "shader" => Some(Self::Shader),
             "animation" | "curves" => Some(Self::Animation),
@@ -1866,6 +1871,33 @@ fn collect_bundle(
     for item in document.media_items() {
         let media_id = item.id();
         let clip_ids = clips.get(&media_id).cloned().unwrap_or_default();
+        if let Some((relative, source_path)) = item.project_audio_file(project_dir) {
+            let source_id = format!("media:{media_id}");
+            let preferred = format!("sources/{relative}");
+            match read_bounded_source(&source_path) {
+                Ok(bytes) => {
+                    let _ = builder.add_source(
+                        source_id,
+                        BundleSourceKind::Media,
+                        &preferred,
+                        bytes,
+                        Some(BundleRelationRole::Dependency),
+                        Some(media_id),
+                    );
+                }
+                Err(reason) => {
+                    preserve_old_or_missing(
+                        &mut builder,
+                        media_id,
+                        BundleSourceKind::Media,
+                        &source_id,
+                        &relative,
+                        &reason,
+                    );
+                }
+            }
+            continue;
+        }
         match item.source() {
             MediaSourceRef::Scene3d { scene } => {
                 let source_id = format!("scene3d:{media_id}");
@@ -2136,6 +2168,10 @@ fn collect_bundle(
                 }
                 let _ = clip_ids;
             }
+            MediaSourceRef::ProjectFile { .. } => {
+                // Handled above by `project_audio_file`; a non-audio or invalid
+                // project_file is already rejected by MediaItem validation.
+            }
         }
     }
 
@@ -2318,6 +2354,13 @@ fn collect_bundle(
     // External media manifest: everything the project names but does not embed.
     for item in document.media_items() {
         if matches!(item.source(), MediaSourceRef::Scene3d { .. }) {
+            continue;
+        }
+        // Project-owned audio is packaged as a Media source above, including
+        // when its bytes are missing and recorded as a missing dependency.
+        if item.project_audio_relative_path(project_dir).is_some()
+            || matches!(item.source(), MediaSourceRef::ProjectFile { .. })
+        {
             continue;
         }
         let media_id = item.id();
@@ -2543,7 +2586,8 @@ fn source_hash(
         let bytes = serde_json::to_vec(sessions).map_err(|_| PortableError::InvalidField)?;
         sha256_hex(&bytes)
     };
-    let payload = document.portable_source_payload()?;
+    let mut payload = document.portable_source_payload()?;
+    normalize_bundle_media_payload(&mut payload, bundle);
     let value = serde_json::json!({
         "project": payload,
         "manual_notes": manual_notes,
@@ -2552,6 +2596,58 @@ fn source_hash(
     });
     let bytes = serde_json::to_vec(&value).map_err(|_| PortableError::InvalidField)?;
     Ok(sha256_hex(&bytes))
+}
+
+/// Project-owned media is hashed by its relative `project_file` name, never by
+/// the machine-specific path a live session resolved it to. Otherwise moving a
+/// project changes its Agent Context hash even though every source moved with it.
+fn normalize_bundle_media_payload(
+    payload: &mut serde_json::Value,
+    bundle: Option<&AuthoringBundle>,
+) {
+    let Some(bundle) = bundle else {
+        return;
+    };
+    let mut media_paths: HashMap<String, String> = HashMap::new();
+    for relation in &bundle.manifest.relationships {
+        let Some(media_id) = relation.media_id else {
+            continue;
+        };
+        let Some(entry) = bundle
+            .manifest
+            .sources
+            .iter()
+            .find(|source| source.id == relation.source_id)
+        else {
+            continue;
+        };
+        if entry.kind != BundleSourceKind::Media {
+            continue;
+        }
+        if let Some(relative) = entry.path.strip_prefix("sources/")
+            && is_valid_project_media_path(relative)
+        {
+            media_paths.insert(media_id.to_string(), relative.to_owned());
+        }
+    }
+    let Some(media) = payload
+        .get_mut("media")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for item in media {
+        let Some(id) = item.get("id").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let Some(relative) = media_paths.get(id) else {
+            continue;
+        };
+        item["source"] = serde_json::json!({
+            "kind": "project_file",
+            "uri": relative,
+        });
+    }
 }
 
 pub fn current_context_source_hash(document: &ProjectDocument) -> Result<String, PortableError> {
@@ -3379,6 +3475,19 @@ pub(crate) fn restore_portable_models(document: &ProjectDocument, project_path: 
     model_paths.sort_by_key(|path| std::cmp::Reverse(path.len()));
     let mut restored = 0usize;
     for source in &bundle.manifest.sources {
+        if source.kind == BundleSourceKind::Media {
+            let Some(relative) = source.path.strip_prefix("sources/") else {
+                continue;
+            };
+            if let Some(clean) = sanitize_relative_ref(relative)
+                && clean.starts_with("media/")
+                && let Ok(bytes) = bundle.source_bytes(source)
+                && write_missing(&clean, &bytes)
+            {
+                restored += 1;
+            }
+            continue;
+        }
         if source.kind != BundleSourceKind::Dependency {
             continue;
         }

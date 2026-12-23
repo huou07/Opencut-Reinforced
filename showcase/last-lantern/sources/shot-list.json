@@ -1,0 +1,443 @@
+{
+  "cuts": [
+    3500,
+    8000,
+    12000,
+    15500,
+    19500,
+    21500
+  ],
+  "duration_ms": 24000,
+  "file": "showcase/last-lantern/sources/scene.or3d",
+  "gaps": [],
+  "scene": "The Last Lantern",
+  "shots": [
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 40.0,
+          "position": [
+            -13.470000267028809,
+            1.5549999475479126,
+            8.899999618530273
+          ],
+          "target": [
+            -13.470000267028809,
+            0.9050000309944153,
+            2.4000000953674316
+          ]
+        },
+        "fov_max": 50.0,
+        "fov_min": 40.0,
+        "middle": {
+          "fov_degrees": 50.0,
+          "position": [
+            -9.5,
+            6.199999809265137,
+            20.5
+          ],
+          "target": [
+            -4.0,
+            3.75,
+            0.0
+          ]
+        },
+        "position_path_m": 13.110947608947754,
+        "start": {
+          "fov_degrees": 50.0,
+          "position": [
+            -9.5,
+            6.199999809265137,
+            20.5
+          ],
+          "target": [
+            -4.0,
+            1.0,
+            0.0
+          ]
+        },
+        "target_path_m": 16.41682243347168
+      },
+      "camera_jump_from_previous_m": 0.0,
+      "camera_motion": "tilt",
+      "cut_from_previous": false,
+      "description": null,
+      "duration_ms": 3500,
+      "end_ms": 3500,
+      "focus": [
+        "lighthouse_tower",
+        "boat"
+      ],
+      "id": "harbor_tilt",
+      "purpose": "Establish the harbor, incoming ferry, pier and lighthouse under a low warm sun",
+      "start_ms": 0,
+      "title": "Harbor at sunset"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 35.0,
+          "position": [
+            1.7999999523162842,
+            2.240000009536743,
+            0.15000009536743164
+          ],
+          "target": [
+            0.15000000596046448,
+            2.5399999618530273,
+            -2.680000066757202
+          ]
+        },
+        "fov_max": 40.0,
+        "fov_min": 35.0,
+        "middle": {
+          "fov_degrees": 40.0,
+          "position": [
+            -12.165000915527344,
+            1.5575000047683716,
+            8.899999618530273
+          ],
+          "target": [
+            -12.165000915527344,
+            0.9075000286102295,
+            2.4000000953674316
+          ]
+        },
+        "position_path_m": 18.0021915435791,
+        "start": {
+          "fov_degrees": 40.0,
+          "position": [
+            -13.470000267028809,
+            1.5549999475479126,
+            8.899999618530273
+          ],
+          "target": [
+            -13.470000267028809,
+            0.9050000309944153,
+            2.4000000953674316
+          ]
+        },
+        "target_path_m": 14.840383529663086
+      },
+      "camera_jump_from_previous_m": 13.110947608947754,
+      "camera_motion": "tracking",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 4500,
+      "end_ms": 8000,
+      "focus": [
+        "boat"
+      ],
+      "id": "boat_track",
+      "purpose": "Low side tracking beside the ferry as it crosses the harbor toward the pier",
+      "start_ms": 3500,
+      "title": "Ferry approaches"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 48.0,
+          "position": [
+            20.316858291625977,
+            5.800000190734863,
+            4.377704620361328
+          ],
+          "target": [
+            12.0,
+            6.400000095367432,
+            -7.5
+          ]
+        },
+        "fov_max": 48.0,
+        "fov_min": 35.0,
+        "middle": {
+          "fov_degrees": 35.0,
+          "position": [
+            1.4249999523162842,
+            2.2799999713897705,
+            -0.1499999761581421
+          ],
+          "target": [
+            0.15000000596046448,
+            2.5399999618530273,
+            -2.680000066757202
+          ]
+        },
+        "position_path_m": 21.053422927856445,
+        "start": {
+          "fov_degrees": 35.0,
+          "position": [
+            1.7999999523162842,
+            2.240000009536743,
+            0.15000009536743164
+          ],
+          "target": [
+            0.15000000596046448,
+            2.5399999618530273,
+            -2.680000066757202
+          ]
+        },
+        "target_path_m": 13.362428665161133
+      },
+      "camera_jump_from_previous_m": 15.404601097106934,
+      "camera_motion": "dolly",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 4000,
+      "end_ms": 12000,
+      "focus": [
+        "keeper",
+        "lantern_model"
+      ],
+      "id": "lantern_dolly",
+      "purpose": "Push in on the keeper as he lifts and lights the brass hurricane lantern",
+      "start_ms": 8000,
+      "title": "The keeper lights the lantern"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 46.0,
+          "position": [
+            -10.699999809265137,
+            1.649999976158142,
+            7.800000190734863
+          ],
+          "target": [
+            -5.600000381469727,
+            1.3499999046325684,
+            2.200000047683716
+          ]
+        },
+        "fov_max": 48.0,
+        "fov_min": 46.0,
+        "middle": {
+          "fov_degrees": 48.0,
+          "position": [
+            13.26335620880127,
+            5.800000190734863,
+            6.940624237060547
+          ],
+          "target": [
+            12.0,
+            6.400000095367432,
+            -7.5
+          ]
+        },
+        "position_path_m": 32.29785919189453,
+        "start": {
+          "fov_degrees": 48.0,
+          "position": [
+            20.316858291625977,
+            5.800000190734863,
+            4.377704620361328
+          ],
+          "target": [
+            12.0,
+            6.400000095367432,
+            -7.5
+          ]
+        },
+        "target_path_m": 20.720823287963867
+      },
+      "camera_jump_from_previous_m": 20.164831161499023,
+      "camera_motion": "orbit",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 3500,
+      "end_ms": 15500,
+      "focus": [
+        "lighthouse_tower"
+      ],
+      "id": "beacon_orbit",
+      "purpose": "Orbit the lighthouse as dusk deepens and the beacon sweeps over the water",
+      "start_ms": 12000,
+      "title": "Beacon wakes"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 34.0,
+          "position": [
+            -4.5,
+            2.700000047683716,
+            4.800000190734863
+          ],
+          "target": [
+            -1.6666818857192993,
+            2.5399999618530273,
+            1.4253299236297607
+          ]
+        },
+        "fov_max": 46.0,
+        "fov_min": 34.0,
+        "middle": {
+          "fov_degrees": 46.0,
+          "position": [
+            -7.801271438598633,
+            2.9485273361206055,
+            9.350000381469727
+          ],
+          "target": [
+            -3.7012717723846436,
+            1.348527193069458,
+            2.200000047683716
+          ]
+        },
+        "position_path_m": 12.237225532531738,
+        "start": {
+          "fov_degrees": 46.0,
+          "position": [
+            -10.699999809265137,
+            1.649999976158142,
+            7.800000190734863
+          ],
+          "target": [
+            -5.600000381469727,
+            1.3499999046325684,
+            2.200000047683716
+          ]
+        },
+        "target_path_m": 4.436308860778809
+      },
+      "camera_jump_from_previous_m": 17.22316551208496,
+      "camera_motion": "crane",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 4000,
+      "end_ms": 19500,
+      "focus": [
+        "boat",
+        "keeper"
+      ],
+      "id": "arrival_crane",
+      "purpose": "Crane up as the ferry docks and the keeper reaches the pier edge and waves",
+      "start_ms": 15500,
+      "title": "Arrival and wave"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 48.0,
+          "position": [
+            0.0,
+            5.800000190734863,
+            14.5
+          ],
+          "target": [
+            1.5,
+            3.0,
+            0.0
+          ]
+        },
+        "fov_max": 48.0,
+        "fov_min": 34.0,
+        "middle": {
+          "fov_degrees": 34.0,
+          "position": [
+            -4.5,
+            2.700000047683716,
+            4.800000190734863
+          ],
+          "target": [
+            -1.6947059631347656,
+            2.5399999618530273,
+            1.4711765050888062
+          ]
+        },
+        "position_path_m": 11.133283615112305,
+        "start": {
+          "fov_degrees": 34.0,
+          "position": [
+            -4.5,
+            2.700000047683716,
+            4.800000190734863
+          ],
+          "target": [
+            -1.6666818857192993,
+            2.5399999618530273,
+            1.4253299236297607
+          ]
+        },
+        "target_path_m": 3.7154407501220703
+      },
+      "camera_jump_from_previous_m": 6.667553901672363,
+      "camera_motion": "pan",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 2000,
+      "end_ms": 21500,
+      "focus": [
+        "keeper",
+        "lantern_model"
+      ],
+      "id": "keeper_pan",
+      "purpose": "Fixed left camera panning with the keeper at the edge as he waves to the ferry",
+      "start_ms": 19500,
+      "title": "Keeper at the pier edge"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 48.0,
+          "position": [
+            0.0,
+            5.800000190734863,
+            14.5
+          ],
+          "target": [
+            1.5,
+            3.0,
+            0.0
+          ]
+        },
+        "fov_max": 48.0,
+        "fov_min": 48.0,
+        "middle": {
+          "fov_degrees": 48.0,
+          "position": [
+            0.0,
+            5.800000190734863,
+            14.5
+          ],
+          "target": [
+            1.5,
+            3.0,
+            0.0
+          ]
+        },
+        "position_path_m": 0.0,
+        "start": {
+          "fov_degrees": 48.0,
+          "position": [
+            0.0,
+            5.800000190734863,
+            14.5
+          ],
+          "target": [
+            1.5,
+            3.0,
+            0.0
+          ]
+        },
+        "target_path_m": 0.0
+      },
+      "camera_jump_from_previous_m": 11.133283615112305,
+      "camera_motion": "wide",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 2500,
+      "end_ms": 24000,
+      "focus": [
+        "lighthouse_tower",
+        "boat",
+        "keeper"
+      ],
+      "id": "night_wide",
+      "purpose": "Wide blue-hour final: sweeping lighthouse beam, glowing lantern, docked ferry, warm windows and stars",
+      "start_ms": 21500,
+      "title": "Blue hour harbor"
+    }
+  ],
+  "shots_declared": true
+}

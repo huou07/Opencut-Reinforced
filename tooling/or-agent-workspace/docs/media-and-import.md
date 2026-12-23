@@ -19,6 +19,10 @@ the whole home directory.
    more items.
 2. `tools/or media add --attach project.json --source PATH --json` — import an
    **absolute** path. The result carries the new media id and its metadata.
+   Audio-only files are copied into the project's `media/` folder and saved as
+   relative `project_file` sources; pass `[--source-url URL] [--author TEXT]
+   [--license TEXT] [--attribution TEXT]` to record non-catalogue credit. Other
+   media kinds keep their source path.
 3. Place it with `timeline insert-clip` (see
    [timeline-editing.md](timeline-editing.md)); use the duration from this result.
 4. `tools/or project save --attach project.json --json` after the edit, unless the
@@ -31,8 +35,8 @@ the whole home directory.
 | `media probe --file PATH` | Read one file's metadata without a project or an app session. |
 | `media list [--offset N] [--limit N]` | Read the library page by page. |
 | `media get --id MEDIA_ID` | Read one item by id with its source path, duration, dimensions and audio details. |
-| `media add --source PATH` | Import one absolute path; returns the new media id and metadata. |
-| `media relink --id MEDIA_ID --source PATH` | Point an existing item at a new source under the same `MediaId`; undoable, and timeline references survive. |
+| `media add --source PATH` | Import one absolute path; returns the new media id and metadata. Audio becomes project-owned; `--source-url/--author/--license/--attribution` record credit. |
+| `media relink --id MEDIA_ID --source PATH` | Point an existing item at a new source under the same `MediaId`; undoable, and timeline references survive. Audio replacements are copied into the project and keep credit unless `--asset` or credit flags restate it. |
 | `media remove --id MEDIA_ID` | Remove a library entry; refused while a clip references it. |
 | `media clean-audio --source PATH --out PATH [--noise-floor-db N] [--reduction N]` | Noise reduction that reads one file and writes another. Nothing in the project changes until the result is imported; see [audio-prep.md](audio-prep.md). |
 
@@ -49,8 +53,11 @@ the whole home directory.
   one to expect on Apple silicon for AV1. See
   [capability-and-setup.md](capability-and-setup.md) for the codes and the fix to
   give the user.
-- A file must exist and be readable when `media add` runs; the library records a
-  source path, not a copy.
+- A file must exist and be readable when `media add` runs. Audio-only files are
+  copied into the project's `media/` folder, stored as a relative `project_file`
+  and packaged in the Authoring Bundle, so a copied `.orproj` restores them on
+  open. Video, image and other media keep an external source path; the library
+  records that path, not a copy.
 - Importing the same path twice is allowed; use the id the new call returns.
 - An unsupported file is reported as unsupported, not corrupt. A probe that the
   packaged `ffprobe` cannot complete falls back to the libavformat the app links,
@@ -62,9 +69,12 @@ the whole home directory.
   relative to the project is not automatically correct.
 - Files the agent downloaded or wrote live under `work/`; keep them there and pass
   that absolute path.
-- Do not move or delete a source file after importing it. If it moves, relink it
-  with `media relink`; do not import it again unless the user wants a second copy.
-- `media remove` removes a library entry, not the file on disk.
+- Audio is copied on import, so moving or deleting the original WAV/MP3/FLAC after
+  `media add` does not break the project. Non-audio sources must stay in place: if
+  one moves, relink it with `media relink`; do not import it again unless the user
+  wants a second copy.
+- `media remove` removes a library entry; it does not delete a project-owned media
+  file or an external source file.
 
 ## Reading metadata
 

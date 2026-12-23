@@ -3926,10 +3926,45 @@ fn with_missing_path_hint(mut error: CliError, path: &Path, flag: &str, json: bo
     error
 }
 
+fn media_credit_from_options(
+    options: &Options,
+    json: bool,
+) -> Result<Option<or_core::MediaCredit>, CliError> {
+    let credit = or_core::MediaCredit {
+        url: options.optional_text("--source-url").map(str::to_owned),
+        author: options.optional_text("--author").map(str::to_owned),
+        license: options.optional_text("--license").map(str::to_owned),
+        attribution: options.optional_text("--attribution").map(str::to_owned),
+    };
+    if credit.url.is_none()
+        && credit.author.is_none()
+        && credit.license.is_none()
+        && credit.attribution.is_none()
+    {
+        return Ok(None);
+    }
+    if !credit.is_valid() {
+        return Err(CliError::usage(
+            json,
+            "media credit fields must be non-empty text up to 1024 bytes",
+        ));
+    }
+    Ok(Some(credit))
+}
+
 fn run_media_add(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(
         args,
-        &["--project", "--attach", "--source", "--asset"],
+        &[
+            "--project",
+            "--attach",
+            "--source",
+            "--asset",
+            "--source-url",
+            "--author",
+            "--license",
+            "--attribution",
+        ],
         &[],
         json,
     )?;
@@ -3949,10 +3984,11 @@ fn run_media_add(args: &[OsString], json: bool) -> Result<String, CliError> {
     let asset_id = options
         .value("--asset")
         .map(|value| value.to_string_lossy().into_owned());
+    let credit = media_credit_from_options(&options, json)?;
     let (item, result) = if attached {
-        attached_media_add(&path, &source, asset_id.as_deref(), json)?
+        attached_media_add(&path, &source, asset_id.as_deref(), credit.as_ref(), json)?
     } else {
-        headless_media_add(&path, &source, asset_id.as_deref(), json)?
+        headless_media_add(&path, &source, asset_id.as_deref(), credit.as_ref(), json)?
     };
     Ok(render_media_add(&item, &result, attached, json))
 }
@@ -3980,6 +4016,10 @@ fn run_media_relink(args: &[OsString], json: bool) -> Result<String, CliError> {
             "--id",
             "--source",
             "--asset",
+            "--source-url",
+            "--author",
+            "--license",
+            "--attribution",
             "--all-from",
         ],
         &[],
@@ -4020,10 +4060,25 @@ fn run_media_relink(args: &[OsString], json: bool) -> Result<String, CliError> {
     let asset_id = options
         .value("--asset")
         .map(|value| value.to_string_lossy().into_owned());
+    let credit = media_credit_from_options(&options, json)?;
     let (item, result) = if attached {
-        attached_media_relink(&path, id, &source, asset_id.as_deref(), json)?
+        attached_media_relink(
+            &path,
+            id,
+            &source,
+            asset_id.as_deref(),
+            credit.as_ref(),
+            json,
+        )?
     } else {
-        headless_media_relink(&path, id, &source, asset_id.as_deref(), json)?
+        headless_media_relink(
+            &path,
+            id,
+            &source,
+            asset_id.as_deref(),
+            credit.as_ref(),
+            json,
+        )?
     };
     Ok(render_media_relink(&item, &result, attached, json))
 }
@@ -4083,7 +4138,8 @@ fn relink_every_missing_source(
                 let restated = std::fs::read(&source)
                     .ok()
                     .and_then(|bytes| or_core::catalogue_entry_for_bytes(&bytes));
-                match headless_media_relink(project_path, item.id(), &source, restated, json) {
+                match headless_media_relink(project_path, item.id(), &source, restated, None, json)
+                {
                     Ok(_) => relinked.push(json!({
                         "media_id": item.id(),
                         "source": source.to_string_lossy(),
@@ -5824,12 +5880,13 @@ fn headless_media_add(
     project_path: &Path,
     source_path: &Path,
     asset_id: Option<&str>,
+    credit: Option<&or_core::MediaCredit>,
     json: bool,
 ) -> Result<(MediaItem, CommandResult), CliError> {
     let mut session =
         ProjectFileSession::open(project_path).map_err(|error| CliError::file(error, json))?;
     let (item, result) = session
-        .import_media_recording(source_path, asset_id)
+        .import_media_recording_with_credit(source_path, asset_id, credit.cloned())
         .map_err(|error| match error {
             ProjectFileMediaImportError::Preparation(error) => CliError::media_import(error, json),
             ProjectFileMediaImportError::Operation(error) => CliError::operation(error, json),
@@ -5842,10 +5899,31 @@ fn headless_media_add(
     Ok((item, result))
 }
 
+fn attached_media_get(
+    client: &LocalIpcClient,
+    description: &or_ipc::DescribeResponse,
+    media_id: MediaId,
+    json: bool,
+) -> Result<Option<MediaItem>, CliError> {
+    let query = QueryEnvelope::media_get(
+        description.project_id,
+        description.project_instance_id,
+        media_id,
+    );
+    let result = expect_remote_query(
+        client
+            .application(ApplicationRequest::Query(query))
+            .map_err(|error| CliError::ipc(error, json))?,
+        json,
+    )?;
+    Ok(result.media_item.map(|item| *item))
+}
+
 fn attached_media_add(
     descriptor_path: &Path,
     source_path: &Path,
     asset_id: Option<&str>,
+    credit: Option<&or_core::MediaCredit>,
     json: bool,
 ) -> Result<(MediaItem, CommandResult), CliError> {
     let client = attached_client(descriptor_path, json)?;
@@ -5859,12 +5937,17 @@ fn attached_media_add(
     // The asset id is recorded through the same `media.add` command a plain import
     // uses, because it is part of the item rather than an action beside it: an
     // import and a credit that arrive separately can disagree.
-    let item = match asset_id {
+    let mut item = match asset_id {
         Some(asset_id) => prepared.with_asset_id(asset_id).map_err(|error| {
             CliError::media_import(or_core::MediaImportError::UnusableAsset(error), json)
         })?,
         None => prepared,
     };
+    if let Some(credit) = credit {
+        item = item.with_credit(Some(credit.clone())).map_err(|error| {
+            CliError::media_import(or_core::MediaImportError::InvalidMetadata(error), json)
+        })?;
+    }
     let request = command_request(
         "media.add",
         description.project_id,
@@ -5879,7 +5962,13 @@ fn attached_media_add(
             .map_err(|error| CliError::ipc(error, json))?,
         json,
     )?;
-    Ok((item, result))
+    // The host copies audio into the project and answers with the stored item;
+    // read it back so the command reports the real project-owned source.
+    let stored = attached_media_get(&client, &description, item.id(), json)
+        .ok()
+        .flatten()
+        .unwrap_or(item);
+    Ok((stored, result))
 }
 
 fn headless_media_relink(
@@ -5887,12 +5976,13 @@ fn headless_media_relink(
     media_id: MediaId,
     source_path: &Path,
     asset_id: Option<&str>,
+    credit: Option<&or_core::MediaCredit>,
     json: bool,
 ) -> Result<(MediaItem, CommandResult), CliError> {
     let mut session =
         ProjectFileSession::open(project_path).map_err(|error| CliError::file(error, json))?;
     let (item, result) = session
-        .relink_media_recording(media_id, source_path, asset_id)
+        .relink_media_recording_with_credit(media_id, source_path, asset_id, credit.cloned())
         .map_err(|error| match error {
             ProjectFileMediaRelinkError::Preparation(error) => CliError::media_import(error, json),
             ProjectFileMediaRelinkError::Operation(error) => CliError::operation(error, json),
@@ -5910,25 +6000,15 @@ fn attached_media_relink(
     media_id: MediaId,
     source_path: &Path,
     asset_id: Option<&str>,
+    credit: Option<&or_core::MediaCredit>,
     json: bool,
 ) -> Result<(MediaItem, CommandResult), CliError> {
     let client = attached_client(descriptor_path, json)?;
     let description = client
         .describe()
         .map_err(|error| CliError::ipc(error, json))?;
-    let query = QueryEnvelope::media_get(
-        description.project_id,
-        description.project_instance_id,
-        media_id,
-    );
-    let existing = expect_remote_query(
-        client
-            .application(ApplicationRequest::Query(query))
-            .map_err(|error| CliError::ipc(error, json))?,
-        json,
-    )?
-    .media_item
-    .ok_or_else(|| CliError::operation_message(json, "media.get returned no media item"))?;
+    let existing = attached_media_get(&client, &description, media_id, json)?
+        .ok_or_else(|| CliError::operation_message(json, "media.get returned no media item"))?;
     let prepared =
         prepare_media_import(source_path).map_err(|error| CliError::media_import(error, json))?;
     let item = MediaItem::new(
@@ -5937,12 +6017,17 @@ fn attached_media_relink(
         prepared.metadata().clone(),
     )
     .map_err(|error| CliError::operation_message(json, error.to_string()))?;
-    let item = match asset_id {
+    let mut item = match asset_id {
         Some(asset_id) => item.with_asset_id(asset_id).map_err(|error| {
             CliError::media_import(or_core::MediaImportError::UnusableAsset(error), json)
         })?,
         None => item,
     };
+    if let Some(credit) = credit {
+        item = item.with_credit(Some(credit.clone())).map_err(|error| {
+            CliError::media_import(or_core::MediaImportError::InvalidMetadata(error), json)
+        })?;
+    }
     let request = command_request(
         "media.relink",
         description.project_id,
@@ -5957,7 +6042,11 @@ fn attached_media_relink(
             .map_err(|error| CliError::ipc(error, json))?,
         json,
     )?;
-    Ok((item, result))
+    let stored = attached_media_get(&client, &description, item.id(), json)
+        .ok()
+        .flatten()
+        .unwrap_or(item);
+    Ok((stored, result))
 }
 
 fn headless_media_remove(

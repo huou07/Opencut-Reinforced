@@ -139,12 +139,13 @@ pub use lut_library::{
 };
 pub use media::{
     AndroidSafDocumentUri, AudioStreamMetadata, MAX_MEDIA_CHANNEL_LAYOUT_BYTES,
-    MAX_MEDIA_CODEC_NAME_BYTES, MAX_MEDIA_CODEC_TYPE_BYTES, MAX_MEDIA_FORMAT_NAME_BYTES,
-    MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_PIXEL_FORMAT_BYTES, MAX_MEDIA_SOURCE_URI_BYTES,
-    MAX_MEDIA_STREAMS, MediaId, MediaItem, MediaMetadata, MediaMetadataValidationError,
-    MediaSourceRef, MediaSourceUri, MediaSourceUriError, MediaStreamMetadata, MissingSourceMatch,
-    NameSearch, OtherStreamMetadata, VideoStreamMetadata, match_missing_source, source_file_name,
-    source_matches_query,
+    MAX_MEDIA_CODEC_NAME_BYTES, MAX_MEDIA_CODEC_TYPE_BYTES, MAX_MEDIA_CREDIT_TEXT_BYTES,
+    MAX_MEDIA_FORMAT_NAME_BYTES, MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_PIXEL_FORMAT_BYTES,
+    MAX_MEDIA_SOURCE_URI_BYTES, MAX_MEDIA_STREAMS, MAX_PROJECT_MEDIA_PATH_BYTES, MediaCredit,
+    MediaId, MediaItem, MediaMetadata, MediaMetadataValidationError, MediaSourceRef,
+    MediaSourceUri, MediaSourceUriError, MediaStreamMetadata, MissingSourceMatch, NameSearch,
+    OtherStreamMetadata, VideoStreamMetadata, is_valid_project_media_path, match_missing_source,
+    project_relative_media_path, source_file_name, source_matches_query,
 };
 pub use media_artifacts::{
     InProcessArtifacts, MediaArtifactErrorCode, MediaArtifactEvent, MediaArtifactEventState,
@@ -228,13 +229,14 @@ pub use scene3d::{
     SCENE3D_FORMAT, SUPPORTED_MODEL_EXTENSIONS, Scene3dDocument, Scene3dError, SceneAlphaMode,
     SceneAssetSource, SceneCamera, SceneDependencyIssue, SceneEasing, SceneEnvironment,
     SceneGeometry, SceneMaterial, SceneMotion, SceneObject, SceneObjectKind, SceneProjection,
-    SceneRepeat, SceneShot, SceneTransform, check_scene_dependencies, import_model_into_scene,
-    prepare_scene_for_project, sanitize_dependency_uri, sunset_drive_preset,
+    SceneRepeat, SceneShot, SceneTransform, check_scene_dependencies, empty_scene,
+    import_model_into_scene, prepare_scene_for_project, sanitize_dependency_uri,
+    sunset_drive_preset,
 };
 pub use scene3d_direction::{
     DirectionError, OffsetSpace, ProjectedPoint, ShotAddReport, ShotCameraMetrics, ShotDirection,
     ShotMove, WorldPose, add_shot_direction, camera_cut_times, effective_shots, object_world_pose,
-    project_point, shot_camera_metrics,
+    project_point, shot_camera_metrics, update_shot_direction,
 };
 pub use scene3d_manifest::{
     BoundsRequirement, COMPONENT_MANIFEST_FORMAT, ComponentManifest, ComponentMatcher,

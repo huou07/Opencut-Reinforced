@@ -1,0 +1,84 @@
+{
+  "id": "waves",
+  "kind": "group",
+  "transform": { "position": [0, 0, 0] },
+  "children": [
+    {
+      "id": "wave_01",
+      "kind": "box",
+      "geometry": { "type": "box", "size": [3.4, 0.02, 0.09] },
+      "transform": { "position": [-9.0, 0.02, 7.5], "rotation": [0, 8, 0] },
+      "material": { "base_color": [0.35, 0.58, 0.72], "alpha": 0.28, "alpha_mode": "blend", "roughness": 0.2, "metallic": 0.2 },
+      "animation": { "keyframes": [
+        { "at_ms": 0, "position": [-9.0, 0.02, 7.5], "easing": "linear" },
+        { "at_ms": 24000, "position": [-4.8, 0.02, 7.5], "easing": "linear" }
+      ] }
+    },
+    {
+      "id": "wave_02",
+      "kind": "box",
+      "geometry": { "type": "box", "size": [4.2, 0.02, 0.10] },
+      "transform": { "position": [4.0, 0.02, 11.0], "rotation": [0, -10, 0] },
+      "material": { "base_color": [0.32, 0.55, 0.70], "alpha": 0.25, "alpha_mode": "blend", "roughness": 0.22, "metallic": 0.2 },
+      "animation": { "keyframes": [
+        { "at_ms": 0, "position": [4.0, 0.02, 11.0], "easing": "linear" },
+        { "at_ms": 24000, "position": [8.4, 0.02, 11.0], "easing": "linear" }
+      ] }
+    },
+    {
+      "id": "wave_03",
+      "kind": "box",
+      "geometry": { "type": "box", "size": [2.6, 0.02, 0.08] },
+      "transform": { "position": [-4.0, 0.025, 4.4], "rotation": [0, 5, 0] },
+      "material": { "base_color": [0.40, 0.62, 0.75], "alpha": 0.24, "alpha_mode": "blend", "roughness": 0.2, "metallic": 0.2 },
+      "animation": { "keyframes": [
+        { "at_ms": 0, "position": [-4.0, 0.025, 4.4], "easing": "linear" },
+        { "at_ms": 24000, "position": [0.7, 0.025, 4.4], "easing": "linear" }
+      ] }
+    },
+    {
+      "id": "wave_04",
+      "kind": "box",
+      "geometry": { "type": "box", "size": [3.8, 0.02, 0.09] },
+      "transform": { "position": [7.0, 0.02, 6.6], "rotation": [0, -6, 0] },
+      "material": { "base_color": [0.35, 0.58, 0.72], "alpha": 0.26, "alpha_mode": "blend", "roughness": 0.2, "metallic": 0.2 },
+      "animation": { "keyframes": [
+        { "at_ms": 0, "position": [7.0, 0.02, 6.6], "easing": "linear" },
+        { "at_ms": 24000, "position": [3.2, 0.02, 6.6], "easing": "linear" }
+      ] }
+    },
+    {
+      "id": "wave_05",
+      "kind": "box",
+      "geometry": { "type": "box", "size": [3.0, 0.02, 0.08] },
+      "transform": { "position": [-12.0, 0.02, 10.2], "rotation": [0, 12, 0] },
+      "material": { "base_color": [0.30, 0.52, 0.68], "alpha": 0.22, "alpha_mode": "blend", "roughness": 0.24, "metallic": 0.2 },
+      "animation": { "keyframes": [
+        { "at_ms": 0, "position": [-12.0, 0.02, 10.2], "easing": "linear" },
+        { "at_ms": 24000, "position": [-8.0, 0.02, 10.2], "easing": "linear" }
+      ] }
+    },
+    {
+      "id": "wave_06",
+      "kind": "box",
+      "geometry": { "type": "box", "size": [3.5, 0.02, 0.09] },
+      "transform": { "position": [1.5, 0.025, 14.0], "rotation": [0, -4, 0] },
+      "material": { "base_color": [0.34, 0.56, 0.71], "alpha": 0.22, "alpha_mode": "blend", "roughness": 0.22, "metallic": 0.2 },
+      "animation": { "keyframes": [
+        { "at_ms": 0, "position": [1.5, 0.025, 14.0], "easing": "linear" },
+        { "at_ms": 24000, "position": [5.8, 0.025, 14.0], "easing": "linear" }
+      ] }
+    },
+    {
+      "id": "wave_07",
+      "kind": "box",
+      "geometry": { "type": "box", "size": [2.8, 0.02, 0.08] },
+      "transform": { "position": [-4.6, 0.02, 17.5], "rotation": [0, 10, 0] },
+      "material": { "base_color": [0.30, 0.52, 0.68], "alpha": 0.20, "alpha_mode": "blend", "roughness": 0.24, "metallic": 0.2 },
+      "animation": { "keyframes": [
+        { "at_ms": 0, "position": [-4.6, 0.02, 17.5], "easing": "linear" },
+        { "at_ms": 24000, "position": [-8.4, 0.02, 17.5], "easing": "linear" }
+      ] }
+    }
+  ]
+}
