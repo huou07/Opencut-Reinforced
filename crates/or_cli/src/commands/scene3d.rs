@@ -1,10 +1,14 @@
 use super::*;
 
-const SCENE3D_ACTIONS: [&str; 17] = [
+const SCENE3D_ACTIONS: [&str; 21] = [
     "scaffold",
     "validate",
     "inspect",
     "preview",
+    "shot-add",
+    "shot-list",
+    "preview-sheet",
+    "review",
     "add",
     "update",
     "object-add",
@@ -652,6 +656,16 @@ fn scene_diff_report(before: &or_core::Scene3dDocument, after: &or_core::Scene3d
             "environment",
             serde_json::to_value(&before.environment).unwrap_or(Value::Null),
             serde_json::to_value(&after.environment).unwrap_or(Value::Null),
+        ),
+        (
+            "brief",
+            serde_json::to_value(&before.brief).unwrap_or(Value::Null),
+            serde_json::to_value(&after.brief).unwrap_or(Value::Null),
+        ),
+        (
+            "shots",
+            serde_json::to_value(&before.shots).unwrap_or(Value::Null),
+            serde_json::to_value(&after.shots).unwrap_or(Value::Null),
         ),
     ];
     for (field, before_value, after_value) in pairs {
@@ -1858,6 +1872,10 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                 Ok(out)
             }
         }
+        "shot-add" => run_shot_add(action_args, json),
+        "shot-list" => run_shot_list(action_args, json),
+        "preview-sheet" => run_preview_sheet(action_args, json),
+        "review" => run_scene_review(action_args, json),
         "add" | "update" => {
             let options = Options::parse(
                 action_args,
@@ -1927,5 +1945,1350 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                 join_actions(&SCENE3D_ACTIONS)
             ),
         )),
+    }
+}
+
+fn parse_u64_value(raw: &str, flag: &str, json: bool) -> Result<u64, CliError> {
+    raw.trim()
+        .parse::<u64>()
+        .map_err(|_| CliError::usage(json, format!("{flag} must be a non-negative integer")))
+}
+
+fn optional_scene_ms(
+    options: &Options,
+    ms_flag: &str,
+    seconds_flag: &str,
+    json: bool,
+) -> Result<Option<u64>, CliError> {
+    if let Some(raw) = options.optional_text(ms_flag) {
+        return parse_u64_value(raw, ms_flag, json).map(Some);
+    }
+    if let Some(raw) = options.optional_text(seconds_flag) {
+        let seconds = parse_f32(raw, seconds_flag, json)?;
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err(CliError::usage(
+                json,
+                format!("{seconds_flag} must be a non-negative number of seconds"),
+            ));
+        }
+        return Ok(Some((seconds * 1000.0).round() as u64));
+    }
+    Ok(None)
+}
+
+fn optional_vec3_flag(
+    options: &Options,
+    flag: &str,
+    json: bool,
+) -> Result<Option<[f32; 3]>, CliError> {
+    options
+        .optional_text(flag)
+        .map(|raw| parse_vec3(raw, flag, json))
+        .transpose()
+}
+
+fn optional_f32_flag(options: &Options, flag: &str, json: bool) -> Result<Option<f32>, CliError> {
+    options
+        .optional_text(flag)
+        .map(|raw| parse_f32(raw, flag, json))
+        .transpose()
+}
+
+fn shot_key(camera: &or_core::CameraPose) -> Value {
+    json!({
+        "position": camera.position,
+        "target": camera.target,
+        "fov_degrees": camera.fov_degrees,
+    })
+}
+
+fn shot_camera_json(metrics: &or_core::ShotCameraMetrics) -> Value {
+    json!({
+        "start": shot_key(&metrics.start),
+        "middle": shot_key(&metrics.middle),
+        "end": shot_key(&metrics.end),
+        "position_path_m": metrics.position_path,
+        "target_path_m": metrics.target_path,
+        "fov_min": metrics.fov_min,
+        "fov_max": metrics.fov_max,
+    })
+}
+
+fn shot_entry_json(
+    document: &or_core::Scene3dDocument,
+    shot: &or_core::SceneShot,
+    previous_end: Option<u64>,
+) -> Value {
+    let metrics = or_core::shot_camera_metrics(document, shot);
+    let cut_from_previous = previous_end.is_some_and(|end| end == shot.start_ms);
+    let camera_jump = if cut_from_previous {
+        let before = document.camera_at((shot.start_ms as f64 - 1.0).max(0.0));
+        let after = document.camera_at(shot.start_ms as f64);
+        let delta = [
+            after.position[0] - before.position[0],
+            after.position[1] - before.position[1],
+            after.position[2] - before.position[2],
+        ];
+        (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt()
+    } else {
+        0.0
+    };
+    json!({
+        "id": shot.id,
+        "title": shot.title,
+        "start_ms": shot.start_ms,
+        "end_ms": shot.end_ms,
+        "duration_ms": shot.end_ms - shot.start_ms,
+        "purpose": shot.purpose,
+        "description": shot.description,
+        "camera_motion": shot.camera_motion,
+        "focus": shot.focus,
+        "camera": shot_camera_json(&metrics),
+        "cut_from_previous": cut_from_previous,
+        "camera_jump_from_previous_m": camera_jump,
+    })
+}
+
+fn run_shot_add(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(
+        args,
+        &[
+            "--file",
+            "--id",
+            "--title",
+            "--purpose",
+            "--description",
+            "--start-ms",
+            "--start",
+            "--end-ms",
+            "--end",
+            "--move",
+            "--subject",
+            "--space",
+            "--offset",
+            "--offset-end",
+            "--target-offset",
+            "--radius",
+            "--height",
+            "--angle-start",
+            "--angle-end",
+            "--position",
+            "--target-height-start",
+            "--target-height-end",
+            "--fov",
+            "--sample-ms",
+            "--focus",
+            "--brief",
+        ],
+        &[],
+        json,
+    )?;
+    let file = required_path(&options, "--file", json)?;
+    let text = read_scene(&file, json)?;
+    let mut document =
+        or_core::Scene3dDocument::parse(&text).map_err(|error| scene3d_error(error, json))?;
+    let id = required_name(&options, "--id", json)?;
+    let title = options
+        .optional_text("--title")
+        .map(str::to_owned)
+        .unwrap_or_else(|| id.clone());
+    let purpose = required_name(&options, "--purpose", json)?;
+    let start_ms = optional_scene_ms(&options, "--start-ms", "--start", json)?
+        .ok_or_else(|| CliError::usage(json, "--start-ms (or --start SECONDS) is required"))?;
+    let end_ms = optional_scene_ms(&options, "--end-ms", "--end", json)?
+        .ok_or_else(|| CliError::usage(json, "--end-ms (or --end SECONDS) is required"))?;
+    let move_raw = required_name(&options, "--move", json)?;
+    let move_kind = or_core::ShotMove::parse(&move_raw).ok_or_else(|| {
+        CliError::usage(
+            json,
+            "--move must be static, tracking, dolly, orbit, crane, pan, tilt, close_up or wide",
+        )
+    })?;
+    let subject = required_name(&options, "--subject", json)?;
+    let space = match options.optional_text("--space") {
+        Some(raw) => or_core::OffsetSpace::parse(raw)
+            .ok_or_else(|| CliError::usage(json, "--space must be subject or world"))?,
+        None => or_core::OffsetSpace::Subject,
+    };
+    let offset = optional_vec3_flag(&options, "--offset", json)?.unwrap_or(match move_kind {
+        or_core::ShotMove::CloseUp => [1.0, 0.4, 2.4],
+        or_core::ShotMove::Wide | or_core::ShotMove::Static => [6.0, 4.0, 9.0],
+        or_core::ShotMove::Tracking => [0.0, 1.6, -7.0],
+        or_core::ShotMove::Dolly
+        | or_core::ShotMove::Crane
+        | or_core::ShotMove::Pan
+        | or_core::ShotMove::Tilt
+        | or_core::ShotMove::Orbit => [0.0, 2.0, 8.0],
+    });
+    let offset_end = optional_vec3_flag(&options, "--offset-end", json)?;
+    let target_offset =
+        optional_vec3_flag(&options, "--target-offset", json)?.unwrap_or([0.0, 0.8, 0.0]);
+    let orbit_radius = optional_f32_flag(&options, "--radius", json)?.unwrap_or(8.0);
+    let orbit_height = optional_f32_flag(&options, "--height", json)?.unwrap_or(3.0);
+    let orbit_start_degrees = optional_f32_flag(&options, "--angle-start", json)?.unwrap_or(0.0);
+    let orbit_end_degrees = optional_f32_flag(&options, "--angle-end", json)?.unwrap_or(90.0);
+    let position = optional_vec3_flag(&options, "--position", json)?;
+    let target_height_start = optional_f32_flag(&options, "--target-height-start", json)?;
+    let target_height_end = optional_f32_flag(&options, "--target-height-end", json)?;
+    let fov_degrees = optional_f32_flag(&options, "--fov", json)?.or(match move_kind {
+        or_core::ShotMove::CloseUp => Some(30.0),
+        or_core::ShotMove::Wide => Some(55.0),
+        _ => None,
+    });
+    let sample_ms = match options.optional_text("--sample-ms") {
+        Some(raw) => parse_u64_value(raw, "--sample-ms", json)?,
+        None => 200,
+    };
+    let focus: Vec<String> = options
+        .optional_text("--focus")
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let description = options.optional_text("--description").map(str::to_owned);
+    if let Some(brief) = options.optional_text("--brief") {
+        document.brief = Some(brief.to_owned());
+    }
+    let shot = or_core::SceneShot {
+        id,
+        title,
+        start_ms,
+        end_ms,
+        purpose,
+        description,
+        camera_motion: None,
+        focus,
+    };
+    let direction = or_core::ShotDirection {
+        shot,
+        move_kind,
+        subject,
+        space,
+        offset,
+        offset_end,
+        target_offset,
+        orbit_radius,
+        orbit_height,
+        orbit_start_degrees,
+        orbit_end_degrees,
+        position,
+        target_height_start,
+        target_height_end,
+        fov_degrees,
+        sample_ms,
+    };
+    let report =
+        or_core::add_shot_direction(&mut document, &direction).map_err(|error| match error {
+            or_core::DirectionError::Scene(error) => scene3d_error(error, json),
+            other => CliError::new(4, json, "scene3d", "INVALID_DIRECTION", other.to_string()),
+        })?;
+    std::fs::write(&file, document.to_json_compact())
+        .map_err(|error| CliError::io_at(error, &file, json))?;
+    let metrics = document
+        .shots
+        .iter()
+        .find(|shot| shot.id == report.shot_id)
+        .map(|shot| or_core::shot_camera_metrics(&document, shot));
+    if json {
+        Ok(json_string(json!({
+            "file": file.display().to_string(),
+            "added": report,
+            "camera": metrics.as_ref().map(shot_camera_json),
+        })))
+    } else {
+        Ok(format!(
+            "Directed shot `{}` ({}–{} ms, {}, {} keyframes); {} total shot(s)",
+            report.shot_id,
+            report.start_ms,
+            report.end_ms,
+            report.move_kind,
+            report.keyframes,
+            document.shots.len()
+        ))
+    }
+}
+
+fn run_shot_list(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--file"], &[], json)?;
+    let file = required_path(&options, "--file", json)?;
+    let text = read_scene(&file, json)?;
+    let document =
+        or_core::Scene3dDocument::parse(&text).map_err(|error| scene3d_error(error, json))?;
+    let declared = !document.shots.is_empty();
+    let shots = or_core::effective_shots(&document);
+    let mut entries = Vec::new();
+    let mut previous_end = None;
+    let mut gaps = Vec::new();
+    for shot in &shots {
+        if let Some(end) = previous_end
+            && shot.start_ms > end
+        {
+            gaps.push(json!({"from_ms": end, "to_ms": shot.start_ms}));
+        }
+        entries.push(shot_entry_json(&document, shot, previous_end));
+        previous_end = Some(shot.end_ms);
+    }
+    if shots.first().is_some_and(|shot| shot.start_ms > 0) {
+        gaps.insert(
+            0,
+            json!({"from_ms": 0, "to_ms": shots.first().map(|shot| shot.start_ms).unwrap_or(0)}),
+        );
+    }
+    if shots
+        .last()
+        .is_some_and(|shot| shot.end_ms < document.duration_ms)
+    {
+        gaps.push(json!({
+            "from_ms": shots.last().map(|shot| shot.end_ms).unwrap_or(0),
+            "to_ms": document.duration_ms
+        }));
+    }
+    let report = json!({
+        "file": file.display().to_string(),
+        "scene": document.name,
+        "duration_ms": document.duration_ms,
+        "shots_declared": declared,
+        "shots": entries,
+        "gaps": gaps,
+        "cuts": or_core::camera_cut_times(&document),
+    });
+    if json {
+        Ok(json_string(report))
+    } else {
+        let mut out = format!(
+            "{} — {} shot(s){}",
+            document.name,
+            shots.len(),
+            if declared {
+                ""
+            } else {
+                " (derived from camera cuts)"
+            }
+        );
+        for (index, entry) in report["shots"].as_array().into_iter().flatten().enumerate() {
+            out.push_str(&format!(
+                "\n  {:02} {} [{}–{} ms] {} · {}",
+                index + 1,
+                entry["id"].as_str().unwrap_or("?"),
+                entry["start_ms"],
+                entry["end_ms"],
+                entry["title"].as_str().unwrap_or(""),
+                entry["camera_motion"].as_str().unwrap_or("custom")
+            ));
+        }
+        for gap in &gaps {
+            out.push_str(&format!("\n  gap: {}–{} ms", gap["from_ms"], gap["to_ms"]));
+        }
+        Ok(out)
+    }
+}
+
+fn safe_file_part(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "shot".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+fn run_preview_sheet(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(
+        args,
+        &[
+            "--file",
+            "--out-dir",
+            "--shot",
+            "--width",
+            "--height",
+            "--samples",
+            "--columns",
+            "--model-dir",
+        ],
+        &[],
+        json,
+    )?;
+    let file = required_path(&options, "--file", json)?;
+    let out_dir = required_path(&options, "--out-dir", json)?;
+    let text = read_scene(&file, json)?;
+    let document =
+        or_core::Scene3dDocument::parse(&text).map_err(|error| scene3d_error(error, json))?;
+    let width = options
+        .value("--width")
+        .map(|value| parse_u32(value, "--width", json))
+        .transpose()?
+        .unwrap_or(480);
+    let height = options
+        .value("--height")
+        .map(|value| parse_u32(value, "--height", json))
+        .transpose()?
+        .unwrap_or(270);
+    if width == 0 || height == 0 || width > 3840 || height > 2160 {
+        return Err(CliError::usage(
+            json,
+            "preview-sheet width/height must be between 1 and 3840×2160",
+        ));
+    }
+    let samples = match options.optional_text("--samples") {
+        Some(raw) => parse_u64_value(raw, "--samples", json)?,
+        None => 1,
+    };
+    if !matches!(samples, 1 | 3) {
+        return Err(CliError::usage(json, "--samples must be 1 or 3"));
+    }
+    let shots = or_core::effective_shots(&document);
+    let selected: Vec<(usize, or_core::SceneShot)> =
+        if let Some(id) = options.optional_text("--shot") {
+            shots
+                .iter()
+                .enumerate()
+                .filter(|(_, shot)| shot.id == id)
+                .map(|(index, shot)| (index, shot.clone()))
+                .collect()
+        } else {
+            shots
+                .iter()
+                .enumerate()
+                .map(|(index, shot)| (index, shot.clone()))
+                .collect()
+        };
+    if selected.is_empty() {
+        return Err(CliError::usage(
+            json,
+            options
+                .optional_text("--shot")
+                .map(|id| format!("no shot with id `{id}`"))
+                .unwrap_or_else(|| "the scene has no shots".to_owned()),
+        ));
+    }
+    let model_dir = options
+        .optional_path("--model-dir")
+        .or_else(|| file.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    std::fs::create_dir_all(&out_dir).map_err(|error| CliError::io_at(error, &out_dir, json))?;
+    let started = Instant::now();
+    let renderer = or_render::RenderDevice::shared()
+        .map_err(|message| CliError::new(4, json, "scene3d", "RENDER_UNAVAILABLE", message))?;
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
+    let mut frame_entries: Vec<Value> = Vec::new();
+    for (index, shot) in &selected {
+        let span = shot.end_ms.saturating_sub(shot.start_ms);
+        let inset = (span / 50).max(1);
+        let times: Vec<(u64, &str)> = match samples {
+            1 => vec![(shot.start_ms + span / 2, "mid")],
+            _ => vec![
+                (shot.start_ms + inset.min(span / 4), "start"),
+                (shot.start_ms + span / 2, "mid"),
+                (shot.end_ms.saturating_sub(inset.min(span / 4)), "end"),
+            ],
+        };
+        for (time_ms, label) in times {
+            let frame_started = Instant::now();
+            let pixels = renderer
+                .render_scene3d(
+                    &text,
+                    time_ms as f64 / 1000.0,
+                    width,
+                    height,
+                    Some(&model_dir),
+                )
+                .map_err(|error| {
+                    CliError::new(4, json, "scene3d", "RENDER_FAILED", error.to_string())
+                })?;
+            let png = or_render::encode_png(width, height, &pixels).map_err(|error| {
+                CliError::new(4, json, "scene3d", "PNG_FAILED", format!("{error:?}"))
+            })?;
+            let filename = format!(
+                "{:02}_{}_{}.png",
+                index + 1,
+                safe_file_part(&shot.id),
+                label
+            );
+            let path = out_dir.join(filename);
+            std::fs::write(&path, &png).map_err(|error| CliError::io_at(error, &path, json))?;
+            let sheet_label = format!("{} {} {}MS", shot.id, label, time_ms);
+            frames.push(png);
+            labels.push(sheet_label);
+            frame_entries.push(json!({
+                "shot_id": shot.id,
+                "sample": label,
+                "time_ms": time_ms,
+                "path": path.display().to_string(),
+                "render_ms": frame_started.elapsed().as_millis() as u64,
+            }));
+        }
+    }
+    let columns = options
+        .value("--columns")
+        .map(|value| parse_u32(value, "--columns", json))
+        .transpose()?
+        .unwrap_or_else(|| (frames.len() as u32).clamp(1, 4));
+    let sheet = or_render::compose_contact_sheet_png(&frames, columns, width, height, &labels)
+        .map_err(|error| CliError::new(4, json, "scene3d", "CONTACT_SHEET_FAILED", error))?;
+    let sheet_path = out_dir.join("contact-sheet.png");
+    std::fs::write(&sheet_path, sheet)
+        .map_err(|error| CliError::io_at(error, &sheet_path, json))?;
+    if json {
+        Ok(json_string(json!({
+            "file": file.display().to_string(),
+            "out_dir": out_dir.display().to_string(),
+            "contact_sheet": sheet_path.display().to_string(),
+            "width": width,
+            "height": height,
+            "samples": samples,
+            "columns": columns,
+            "frames": frame_entries,
+            "render_ms": started.elapsed().as_millis() as u64,
+        })))
+    } else {
+        Ok(format!(
+            "Rendered {} storyboard frame(s) at {width}×{height} -> {} (contact sheet: {})",
+            frame_entries.len(),
+            out_dir.display(),
+            sheet_path.display()
+        ))
+    }
+}
+
+fn push_review_issue(
+    issues: &mut Vec<Value>,
+    code: &str,
+    severity: &str,
+    shot_id: Option<&str>,
+    object_id: Option<&str>,
+    time_ms: Option<f64>,
+    message: impl Into<String>,
+) {
+    let mut issue = serde_json::Map::new();
+    issue.insert("code".to_owned(), json!(code));
+    issue.insert("severity".to_owned(), json!(severity));
+    issue.insert("message".to_owned(), json!(message.into()));
+    if let Some(shot_id) = shot_id {
+        issue.insert("shot_id".to_owned(), json!(shot_id));
+    }
+    if let Some(object_id) = object_id {
+        issue.insert("object_id".to_owned(), json!(object_id));
+    }
+    if let Some(time_ms) = time_ms {
+        issue.insert("time_ms".to_owned(), json!(time_ms));
+    }
+    issues.push(Value::Object(issue));
+}
+
+fn review_sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn review_dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn review_len(v: [f32; 3]) -> f32 {
+    review_dot(v, v).sqrt()
+}
+
+fn review_normalize(v: [f32; 3]) -> [f32; 3] {
+    let length = review_len(v);
+    if length > 1e-6 {
+        [v[0] / length, v[1] / length, v[2] / length]
+    } else {
+        [0.0, 1.0, 0.0]
+    }
+}
+
+fn review_rotate_y(v: [f32; 3], radians: f32) -> [f32; 3] {
+    let (s, c) = radians.sin_cos();
+    [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c]
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct FocusFrame {
+    in_frame: bool,
+    coverage: f32,
+    center: Option<[f32; 2]>,
+    depth: Option<f32>,
+    has_bounds: bool,
+}
+
+fn focus_frame_metrics(
+    document: &or_core::Scene3dDocument,
+    facts: &[or_core::SceneObjectFacts],
+    focus_id: &str,
+    time_ms: f64,
+    aspect: f32,
+) -> FocusFrame {
+    let camera = document.camera_at(time_ms);
+    let subtree: Vec<&or_core::SceneObjectFacts> = facts
+        .iter()
+        .filter(|fact| {
+            fact.id == focus_id || fact.ancestors.iter().any(|ancestor| ancestor == focus_id)
+        })
+        .collect();
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut depth_sum = 0.0f32;
+    let mut depth_count = 0usize;
+    let mut centers = Vec::new();
+    let mut any_bounds = false;
+    for fact in &subtree {
+        let (Some(bounds_min), Some(bounds_max)) = (fact.bounds_min, fact.bounds_max) else {
+            continue;
+        };
+        let Some(pose0) = or_core::object_world_pose(document, &fact.id, 0.0) else {
+            continue;
+        };
+        let Some(pose_t) = or_core::object_world_pose(document, &fact.id, time_ms) else {
+            continue;
+        };
+        any_bounds = true;
+        let delta_yaw = (pose_t.yaw_degrees - pose0.yaw_degrees).to_radians();
+        let transform_point = |point: [f32; 3]| {
+            let relative = review_sub(point, pose0.position);
+            let rotated = review_rotate_y(relative, delta_yaw);
+            [
+                pose_t.position[0] + rotated[0],
+                pose_t.position[1] + rotated[1],
+                pose_t.position[2] + rotated[2],
+            ]
+        };
+        for corner in 0..8u8 {
+            let point = [
+                if corner & 1 == 0 {
+                    bounds_min[0]
+                } else {
+                    bounds_max[0]
+                },
+                if corner & 2 == 0 {
+                    bounds_min[1]
+                } else {
+                    bounds_max[1]
+                },
+                if corner & 4 == 0 {
+                    bounds_min[2]
+                } else {
+                    bounds_max[2]
+                },
+            ];
+            if let Some(projected) = or_core::project_point(&camera, aspect, transform_point(point))
+            {
+                min_x = min_x.min(projected.ndc_x);
+                max_x = max_x.max(projected.ndc_x);
+                min_y = min_y.min(projected.ndc_y);
+                max_y = max_y.max(projected.ndc_y);
+                depth_sum += projected.depth;
+                depth_count += 1;
+            }
+        }
+        let center_world = transform_point([
+            (bounds_min[0] + bounds_max[0]) * 0.5,
+            (bounds_min[1] + bounds_max[1]) * 0.5,
+            (bounds_min[2] + bounds_max[2]) * 0.5,
+        ]);
+        if let Some(projected) = or_core::project_point(&camera, aspect, center_world) {
+            centers.push([projected.ndc_x, projected.ndc_y]);
+        }
+    }
+    if depth_count == 0 {
+        // No readable geometry bounds (or all behind the camera): fall back to
+        // the object origin so a missing/behind subject is still reported.
+        let center = or_core::object_world_pose(document, focus_id, time_ms)
+            .and_then(|pose| or_core::project_point(&camera, aspect, pose.position));
+        return FocusFrame {
+            in_frame: center
+                .as_ref()
+                .is_some_and(|point| point.ndc_x.abs() <= 1.05 && point.ndc_y.abs() <= 1.05),
+            coverage: 0.0,
+            center: center.map(|point| [point.ndc_x, point.ndc_y]),
+            depth: center.map(|point| point.depth),
+            has_bounds: false,
+        };
+    }
+    let clipped_w = (max_x.min(1.0) - min_x.max(-1.0)).max(0.0);
+    let clipped_h = (max_y.min(1.0) - min_y.max(-1.0)).max(0.0);
+    let coverage = clipped_w * clipped_h / 4.0;
+    let center = if !centers.is_empty() {
+        let sum_x: f32 = centers.iter().map(|point| point[0]).sum();
+        let sum_y: f32 = centers.iter().map(|point| point[1]).sum();
+        Some([sum_x / centers.len() as f32, sum_y / centers.len() as f32])
+    } else if min_x.is_finite() {
+        Some([(min_x + max_x) * 0.5, (min_y + max_y) * 0.5])
+    } else {
+        None
+    };
+    FocusFrame {
+        in_frame: center.is_some_and(|point| point[0].abs() <= 1.05 && point[1].abs() <= 1.05),
+        coverage,
+        center,
+        depth: (depth_count > 0).then_some(depth_sum / depth_count as f32),
+        has_bounds: any_bounds,
+    }
+}
+
+fn focus_json(metrics: &FocusFrame) -> Value {
+    json!({
+        "in_frame": metrics.in_frame,
+        "has_bounds": metrics.has_bounds,
+        "coverage": metrics.coverage,
+        "center_ndc": metrics.center,
+        "depth": metrics.depth,
+    })
+}
+
+fn review_environment_json(environment: &or_core::SceneEnvironment) -> Value {
+    let sun = review_normalize(environment.sun_direction);
+    let elevation = sun[1].clamp(-1.0, 1.0).asin().to_degrees();
+    let azimuth = sun[0].atan2(sun[2]).to_degrees();
+    json!({
+        "sun_direction": sun,
+        "sun_elevation_deg": elevation,
+        "sun_azimuth_deg": azimuth,
+        "sun_intensity": environment.sun_intensity,
+        "sun_color": environment.sun_color,
+        "ambient_intensity": environment.ambient_intensity,
+        "exposure": environment.exposure,
+        "fog_density": environment.fog_density,
+        "sky_top": environment.sky_top,
+        "sky_horizon": environment.sky_horizon,
+    })
+}
+
+fn run_scene_review(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(
+        args,
+        &[
+            "--file",
+            "--manifest",
+            "--width",
+            "--height",
+            "--model-dir",
+            "--out",
+        ],
+        &[],
+        json,
+    )?;
+    let file = required_path(&options, "--file", json)?;
+    let text = read_scene(&file, json)?;
+    let document =
+        or_core::Scene3dDocument::parse(&text).map_err(|error| scene3d_error(error, json))?;
+    let manifest_text = options
+        .optional_path("--manifest")
+        .map(|path| read_scene(&path, json))
+        .transpose()?;
+    let width = options
+        .value("--width")
+        .map(|value| parse_u32(value, "--width", json))
+        .transpose()?
+        .unwrap_or(480);
+    let height = options
+        .value("--height")
+        .map(|value| parse_u32(value, "--height", json))
+        .transpose()?
+        .unwrap_or(270);
+    if width == 0 || height == 0 || width > 3840 || height > 2160 {
+        return Err(CliError::usage(
+            json,
+            "review width/height must be between 1 and 3840×2160",
+        ));
+    }
+    let model_dir = options
+        .optional_path("--model-dir")
+        .or_else(|| file.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    let renderer = or_render::RenderDevice::shared()
+        .map_err(|message| CliError::new(4, json, "scene3d", "RENDER_UNAVAILABLE", message))?;
+    let mut issues: Vec<Value> = Vec::new();
+    let facts = match or_render::scene3d_object_facts(&text, Some(&model_dir)) {
+        Ok(facts) => facts,
+        Err(error) => {
+            push_review_issue(
+                &mut issues,
+                "SCENE_FACTS_FAILED",
+                "error",
+                None,
+                None,
+                None,
+                format!("could not read object bounds/models: {error}"),
+            );
+            Vec::new()
+        }
+    };
+    let manifest_report = if let Some(manifest_text) = manifest_text {
+        match or_render::validate_scene3d_manifest(&text, &manifest_text, Some(&model_dir)) {
+            Ok(report) => {
+                if !report.ok {
+                    push_review_issue(
+                        &mut issues,
+                        "MANIFEST_FAILED",
+                        "error",
+                        None,
+                        None,
+                        None,
+                        format!(
+                            "component manifest `{}` has {} error(s)",
+                            report.subject,
+                            report.errors.len()
+                        ),
+                    );
+                }
+                serde_json::to_value(&report).ok()
+            }
+            Err(error) => {
+                push_review_issue(
+                    &mut issues,
+                    "MANIFEST_INVALID",
+                    "error",
+                    None,
+                    None,
+                    None,
+                    error,
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let shots_declared = !document.shots.is_empty();
+    let shots = or_core::effective_shots(&document);
+    if !shots_declared {
+        push_review_issue(
+            &mut issues,
+            "SHOT_PLAN_MISSING",
+            "warning",
+            None,
+            None,
+            None,
+            "the scene has no authored shot plan; shots were derived from camera cuts",
+        );
+    }
+    if let Some(first) = shots.first()
+        && first.start_ms != 0
+    {
+        push_review_issue(
+            &mut issues,
+            "SHOT_COVERAGE_GAP",
+            "error",
+            Some(&first.id),
+            None,
+            Some(0.0),
+            format!(
+                "the first shot starts at {} ms instead of 0",
+                first.start_ms
+            ),
+        );
+    }
+    for pair in shots.windows(2) {
+        if pair[1].start_ms > pair[0].end_ms {
+            push_review_issue(
+                &mut issues,
+                "SHOT_COVERAGE_GAP",
+                "error",
+                Some(&pair[1].id),
+                None,
+                Some(pair[0].end_ms as f64),
+                format!(
+                    "gap between shots: {} ms to {} ms",
+                    pair[0].end_ms, pair[1].start_ms
+                ),
+            );
+        }
+    }
+    if let Some(last) = shots.last()
+        && last.end_ms < document.duration_ms
+    {
+        push_review_issue(
+            &mut issues,
+            "SHOT_COVERAGE_GAP",
+            "error",
+            Some(&last.id),
+            None,
+            Some(last.end_ms as f64),
+            format!(
+                "the last shot ends at {} ms before the scene duration {} ms",
+                last.end_ms, document.duration_ms
+            ),
+        );
+    }
+    if let Some(first) = document.camera.keyframes.first()
+        && first.at_ms > 0
+    {
+        push_review_issue(
+            &mut issues,
+            "CAMERA_DOES_NOT_SPAN",
+            "warning",
+            None,
+            None,
+            Some(first.at_ms as f64),
+            format!("camera track starts at {} ms", first.at_ms),
+        );
+    }
+    if let Some(last) = document.camera.keyframes.last()
+        && last.at_ms < document.duration_ms
+    {
+        push_review_issue(
+            &mut issues,
+            "CAMERA_DOES_NOT_SPAN",
+            "warning",
+            None,
+            None,
+            Some(last.at_ms as f64),
+            format!(
+                "camera track ends at {} ms before the scene duration {} ms",
+                last.at_ms, document.duration_ms
+            ),
+        );
+    }
+
+    let aspect = document.width as f32 / document.height.max(1) as f32;
+    let mut shot_reports = Vec::new();
+    let mut previous_end = None;
+    for shot in &shots {
+        let metrics = or_core::shot_camera_metrics(&document, shot);
+        let span = shot.end_ms.saturating_sub(shot.start_ms);
+        let middle_ms = shot.start_ms + span / 2;
+        let mut preview = Value::Null;
+        match renderer.render_scene3d(
+            &text,
+            middle_ms as f64 / 1000.0,
+            width,
+            height,
+            Some(&model_dir),
+        ) {
+            Ok(pixels) => match or_render::encode_png(width, height, &pixels) {
+                Ok(png) => match or_render::frame_png_stats(&png) {
+                    Ok(stats) => {
+                        preview = json!({
+                            "time_ms": middle_ms,
+                            "width": stats.width,
+                            "height": stats.height,
+                            "mean_luma": stats.mean_luma,
+                            "luma_std": stats.luma_std,
+                            "dark_fraction": stats.dark_fraction,
+                            "bright_fraction": stats.bright_fraction,
+                            "mean_saturation": stats.mean_saturation,
+                        });
+                        if stats.mean_luma < 0.045 {
+                            push_review_issue(
+                                &mut issues,
+                                "FRAME_TOO_DARK",
+                                "error",
+                                Some(&shot.id),
+                                None,
+                                Some(middle_ms as f64),
+                                format!("preview mean luma {:.3} is below 0.045", stats.mean_luma),
+                            );
+                        }
+                        if stats.mean_luma > 0.95 || stats.bright_fraction > 0.65 {
+                            push_review_issue(
+                                &mut issues,
+                                "FRAME_OVEREXPOSED",
+                                "error",
+                                Some(&shot.id),
+                                None,
+                                Some(middle_ms as f64),
+                                format!(
+                                    "preview is blown out (mean {:.3}, bright {:.2})",
+                                    stats.mean_luma, stats.bright_fraction
+                                ),
+                            );
+                        }
+                        if stats.luma_std < 0.012 {
+                            push_review_issue(
+                                &mut issues,
+                                "FRAME_FLAT",
+                                "error",
+                                Some(&shot.id),
+                                None,
+                                Some(middle_ms as f64),
+                                format!(
+                                    "preview has almost no contrast (std {:.3})",
+                                    stats.luma_std
+                                ),
+                            );
+                        }
+                    }
+                    Err(error) => push_review_issue(
+                        &mut issues,
+                        "PREVIEW_STATS_FAILED",
+                        "error",
+                        Some(&shot.id),
+                        None,
+                        Some(middle_ms as f64),
+                        error,
+                    ),
+                },
+                Err(error) => push_review_issue(
+                    &mut issues,
+                    "PNG_FAILED",
+                    "error",
+                    Some(&shot.id),
+                    None,
+                    Some(middle_ms as f64),
+                    format!("{error:?}"),
+                ),
+            },
+            Err(error) => push_review_issue(
+                &mut issues,
+                "RENDER_FAILED",
+                "error",
+                Some(&shot.id),
+                None,
+                Some(middle_ms as f64),
+                error.to_string(),
+            ),
+        }
+        let environment = document.environment_at(middle_ms as f64);
+        let inset = (span / 50).max(1).min(span / 4);
+        let sample_times = [
+            shot.start_ms + inset,
+            middle_ms,
+            shot.end_ms.saturating_sub(inset),
+        ];
+        let mut framing = Vec::new();
+        for focus_id in &shot.focus {
+            if document.find_object(focus_id).is_none() {
+                push_review_issue(
+                    &mut issues,
+                    "FOCUS_MISSING",
+                    "error",
+                    Some(&shot.id),
+                    Some(focus_id),
+                    Some(middle_ms as f64),
+                    format!("focus object `{focus_id}` is not in the scene"),
+                );
+                framing.push(json!({"object_id": focus_id, "missing": true}));
+                continue;
+            }
+            let start =
+                focus_frame_metrics(&document, &facts, focus_id, sample_times[0] as f64, aspect);
+            let mid =
+                focus_frame_metrics(&document, &facts, focus_id, sample_times[1] as f64, aspect);
+            let end =
+                focus_frame_metrics(&document, &facts, focus_id, sample_times[2] as f64, aspect);
+            if !mid.in_frame {
+                push_review_issue(
+                    &mut issues,
+                    "FOCUS_OUT_OF_FRAME",
+                    "error",
+                    Some(&shot.id),
+                    Some(focus_id),
+                    Some(middle_ms as f64),
+                    format!(
+                        "focus `{focus_id}` is not inside the camera frame at the shot midpoint (center {:?})",
+                        mid.center
+                    ),
+                );
+            } else {
+                if mid.coverage > 0.0 && mid.coverage < 0.006 {
+                    push_review_issue(
+                        &mut issues,
+                        "FOCUS_TOO_SMALL",
+                        "warning",
+                        Some(&shot.id),
+                        Some(focus_id),
+                        Some(middle_ms as f64),
+                        format!(
+                            "focus `{focus_id}` covers only {:.2}% of the frame",
+                            mid.coverage * 100.0
+                        ),
+                    );
+                }
+                if let Some([x, y]) = mid.center
+                    && (x.abs() > 0.92 || y.abs() > 0.92)
+                {
+                    push_review_issue(
+                        &mut issues,
+                        "FOCUS_NEAR_EDGE",
+                        "warning",
+                        Some(&shot.id),
+                        Some(focus_id),
+                        Some(middle_ms as f64),
+                        format!("focus `{focus_id}` is near the frame edge ({x:.2},{y:.2})"),
+                    );
+                }
+            }
+            if mid.in_frame && (!start.in_frame || !end.in_frame) {
+                push_review_issue(
+                    &mut issues,
+                    "FOCUS_LEAVES_FRAME",
+                    "warning",
+                    Some(&shot.id),
+                    Some(focus_id),
+                    Some(middle_ms as f64),
+                    format!("focus `{focus_id}` leaves the frame near a shot boundary"),
+                );
+            }
+            framing.push(json!({
+                "object_id": focus_id,
+                "start": focus_json(&start),
+                "mid": focus_json(&mid),
+                "end": focus_json(&end),
+            }));
+        }
+        shot_reports.push(json!({
+            "id": shot.id,
+            "title": shot.title,
+            "start_ms": shot.start_ms,
+            "end_ms": shot.end_ms,
+            "duration_ms": span,
+            "purpose": shot.purpose,
+            "description": shot.description,
+            "camera_motion": shot.camera_motion,
+            "focus": shot.focus,
+            "camera": shot_camera_json(&metrics),
+            "environment": review_environment_json(&environment),
+            "preview": preview,
+            "framing": framing,
+            "cut_from_previous": previous_end.is_some_and(|end| end == shot.start_ms),
+        }));
+        previous_end = Some(shot.end_ms);
+    }
+
+    let mut checked_ids = std::collections::BTreeSet::new();
+    for (object, _) in document.walk() {
+        if object.animation.is_some()
+            || object
+                .motion
+                .as_ref()
+                .is_some_and(|motion| motion.kind != "static")
+        {
+            checked_ids.insert(object.id.clone());
+        }
+    }
+    for shot in &shots {
+        for focus in &shot.focus {
+            if document.find_object(focus).is_some() {
+                checked_ids.insert(focus.clone());
+            }
+        }
+    }
+    let frame_ms = ((1000 + document.fps.max(1) as u64 - 1) / document.fps.max(1) as u64).max(10);
+    let mut step_ms = frame_ms;
+    if document.duration_ms / step_ms > 1200 {
+        step_ms = (document.duration_ms / 1200).max(10);
+    }
+    let mut object_motion = Vec::new();
+    let mut motion_issue_counts: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for id in &checked_ids {
+        let mut max_speed = 0.0f32;
+        let mut max_speed_at = 0u64;
+        let mut t = 0u64;
+        let mut last_max_step_speed = None;
+        while t < document.duration_ms {
+            let next = (t + step_ms).min(document.duration_ms);
+            if next == t {
+                break;
+            }
+            if let (Some(a), Some(b)) = (
+                or_core::object_world_pose(&document, id, t as f64),
+                or_core::object_world_pose(&document, id, next as f64),
+            ) {
+                let distance = review_len(review_sub(b.position, a.position));
+                let speed = distance / ((next - t) as f32 / 1000.0);
+                if speed > max_speed {
+                    max_speed = speed;
+                    max_speed_at = t;
+                }
+                if speed > 120.0 {
+                    let count = motion_issue_counts.entry(id.clone()).or_insert(0);
+                    if *count < 3 {
+                        *count += 1;
+                        push_review_issue(
+                            &mut issues,
+                            "OBJECT_TELEPORT",
+                            "error",
+                            None,
+                            Some(id),
+                            Some(t as f64),
+                            format!(
+                                "object `{id}` jumps at {speed:.1} m/s between {t} and {next} ms"
+                            ),
+                        );
+                    }
+                }
+                last_max_step_speed = Some(speed);
+            }
+            t = next;
+        }
+        if max_speed > 0.001 || last_max_step_speed.is_some() {
+            object_motion.push(json!({
+                "object_id": id,
+                "max_speed_mps": max_speed,
+                "at_ms": max_speed_at,
+            }));
+        }
+    }
+    object_motion.sort_by(|a, b| {
+        b["max_speed_mps"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .partial_cmp(&a["max_speed_mps"].as_f64().unwrap_or(0.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut cuts = Vec::new();
+    for pair in shots.windows(2) {
+        let cut_ms = pair[1].start_ms;
+        if cut_ms == 0 || cut_ms > document.duration_ms {
+            continue;
+        }
+        let before = (cut_ms as f64 - 1.0).max(0.0);
+        let after = (cut_ms as f64 + 1.0).min(document.duration_ms as f64);
+        let mut focus_ids = std::collections::BTreeSet::new();
+        for focus in pair[0].focus.iter().chain(pair[1].focus.iter()) {
+            focus_ids.insert(focus.clone());
+        }
+        let mut max_object_jump = 0.0f32;
+        let mut worst_object = None;
+        for id in &focus_ids {
+            if let (Some(a), Some(b)) = (
+                or_core::object_world_pose(&document, id, before),
+                or_core::object_world_pose(&document, id, after),
+            ) {
+                let jump = review_len(review_sub(b.position, a.position));
+                if jump > max_object_jump {
+                    max_object_jump = jump;
+                    worst_object = Some(id.clone());
+                }
+            }
+        }
+        let env_before = document.environment_at(before);
+        let env_after = document.environment_at(after);
+        let dir_before = review_normalize(env_before.sun_direction);
+        let dir_after = review_normalize(env_after.sun_direction);
+        let sun_angle = review_dot(dir_before, dir_after)
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees();
+        let sun_intensity_delta = (env_after.sun_intensity - env_before.sun_intensity).abs();
+        let ambient_delta = (env_after.ambient_intensity - env_before.ambient_intensity).abs();
+        let exposure_delta = (env_after.exposure - env_before.exposure).abs();
+        let camera_before = document.camera_at(before);
+        let camera_after = document.camera_at(after);
+        let camera_position_delta =
+            review_len(review_sub(camera_after.position, camera_before.position));
+        let camera_target_delta = review_len(review_sub(camera_after.target, camera_before.target));
+        if max_object_jump > 0.25 {
+            push_review_issue(
+                &mut issues,
+                "CUT_OBJECT_JUMP",
+                "error",
+                Some(&pair[1].id),
+                worst_object.as_deref(),
+                Some(cut_ms as f64),
+                format!("focus object jumps {max_object_jump:.3} m across the cut at {cut_ms} ms"),
+            );
+        }
+        if sun_angle > 8.0
+            || sun_intensity_delta > 1.2
+            || ambient_delta > 0.5
+            || exposure_delta > 0.25
+        {
+            push_review_issue(
+                &mut issues,
+                "CUT_LIGHTING_JUMP",
+                "error",
+                Some(&pair[1].id),
+                None,
+                Some(cut_ms as f64),
+                format!(
+                    "lighting changes abruptly at the cut (sun {sun_angle:.1}°, intensity {sun_intensity_delta:.2}, ambient {ambient_delta:.2}, exposure {exposure_delta:.2})"
+                ),
+            );
+        }
+        cuts.push(json!({
+            "at_ms": cut_ms,
+            "from_shot": pair[0].id,
+            "to_shot": pair[1].id,
+            "max_focus_object_jump_m": max_object_jump,
+            "worst_object": worst_object,
+            "sun_angle_delta_deg": sun_angle,
+            "sun_intensity_delta": sun_intensity_delta,
+            "ambient_delta": ambient_delta,
+            "exposure_delta": exposure_delta,
+            "camera_position_jump_m": camera_position_delta,
+            "camera_target_jump_m": camera_target_delta,
+        }));
+    }
+    let errors: Vec<&Value> = issues
+        .iter()
+        .filter(|issue| issue.get("severity").and_then(Value::as_str) == Some("error"))
+        .collect();
+    let warnings: Vec<&Value> = issues
+        .iter()
+        .filter(|issue| issue.get("severity").and_then(Value::as_str) == Some("warning"))
+        .collect();
+    let report = json!({
+        "format": "or.scene3d-review/1",
+        "ok": errors.is_empty(),
+        "file": file.display().to_string(),
+        "scene": {
+            "name": document.name,
+            "duration_ms": document.duration_ms,
+            "fps": document.fps,
+            "width": document.width,
+            "height": document.height,
+            "declared_shots": shots_declared,
+            "brief": document.brief,
+        },
+        "error_count": errors.len(),
+        "warning_count": warnings.len(),
+        "errors": errors,
+        "warnings": warnings,
+        "issues": issues,
+        "shots": shot_reports,
+        "continuity": {
+            "checked_objects": object_motion,
+            "cuts": cuts,
+            "camera_cuts": or_core::camera_cut_times(&document),
+        },
+        "manifest": manifest_report,
+        "summary": "Review checks rendered preview metrics, declared focus framing, shot coverage, object motion continuity and lighting continuity; aesthetic approval still requires looking at the previews.",
+    });
+    if let Some(out) = options.optional_path("--out") {
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| CliError::io_at(error, parent, json))?;
+        }
+        let pretty = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_owned());
+        std::fs::write(&out, pretty).map_err(|error| CliError::io_at(error, &out, json))?;
+    }
+    if json {
+        Ok(json_string(report))
+    } else {
+        let ok = report["ok"].as_bool().unwrap_or(false);
+        let mut out = format!(
+            "3D scene review: {} — {} shot(s), {} error(s), {} warning(s)",
+            if ok { "PASS" } else { "FAIL" },
+            shot_reports.len(),
+            errors.len(),
+            warnings.len()
+        );
+        for issue in &issues {
+            out.push_str(&format!(
+                "\n  [{}] {} {}: {}",
+                issue["severity"].as_str().unwrap_or("?"),
+                issue["code"].as_str().unwrap_or("?"),
+                issue["shot_id"].as_str().unwrap_or("-"),
+                issue["message"].as_str().unwrap_or("")
+            ));
+        }
+        Ok(out)
     }
 }

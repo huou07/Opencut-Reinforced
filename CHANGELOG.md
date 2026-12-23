@@ -11,6 +11,22 @@ or compatibility promise.
 
 ### Added
 
+- **Cinematic scene authoring workflow.** `or.scene3d/1` now carries an optional
+  natural-language `brief` and ordered `shots` plan (title, purpose, timing,
+  focus objects, named camera movement). New `or 3d shot-add` expands relative
+  camera directions (wide/static, tracking, dolly, orbit, crane, pan, tilt,
+  close-up) around animated subjects into ordinary camera keyframes while
+  preserving cuts; `or 3d shot-list` reports the plan, coverage and cut jumps.
+  `or 3d preview-sheet` renders per-shot storyboard frames with a labelled
+  contact sheet, and `or 3d review` renders previews and reports structured
+  quality/continuity evidence — preview luminance/contrast/clipping, focus
+  framing/coverage, shot coverage gaps, object teleports, cut object/lighting
+  jumps, camera cut deltas and optional component-manifest validation — with
+  `ok`/issues and per-shot metrics. World-pose, projection and camera-metric
+  helpers live in `or_core::scene3d_direction`; the Assistant workspace adds a
+  `cinematic-scene.md` guide covering brief → asset sourcing → composition/
+  animation → shot/camera direction → preview/review iteration → portable
+  project/export.
 - **glTF completion.** Linear-blend skinning with joint hierarchy and inverse
   bind matrices, morph targets with animated weights, sparse accessors,
   TEXCOORD_1, explicit/generated tangents with vertex TBN normal mapping,

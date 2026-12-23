@@ -469,3 +469,233 @@ fn component_manifest_validation_and_scene_diff_work_end_to_end() {
     ]);
     assert_eq!(same["ok"], true);
 }
+
+#[test]
+fn assistant_can_plan_shots_preview_storyboard_and_review_continuity() {
+    let scratch = or_scratch::Scratch::new("cli-scene3d-directing");
+    let dir = scratch.path();
+    let scene = dir.join("scene.or3d");
+    let scene_text = scene.to_str().unwrap();
+    run_json(&[
+        "3d",
+        "scaffold",
+        "--preset",
+        "sunset-drive",
+        "--output",
+        scene_text,
+        "--json",
+    ]);
+    run_json(&[
+        "3d",
+        "object-add",
+        "--file",
+        scene_text,
+        "--id",
+        "beacon",
+        "--kind",
+        "sphere",
+        "--position",
+        "0,1.2,2",
+        "--geometry",
+        r#"{"type":"sphere","radius":0.6,"rings":12,"sectors":16}"#,
+        "--material",
+        r#"{"base_color":[0.2,0.8,1.0],"emissive":[0.2,0.8,1.0],"emissive_strength":2.0}"#,
+        "--json",
+    ]);
+    let brief = "A short dusk study of a glowing beacon.";
+    run_json(&[
+        "3d",
+        "shot-add",
+        "--file",
+        scene_text,
+        "--id",
+        "wide",
+        "--title",
+        "Wide",
+        "--purpose",
+        "establish the beacon",
+        "--start-ms",
+        "0",
+        "--end-ms",
+        "2000",
+        "--move",
+        "wide",
+        "--subject",
+        "beacon",
+        "--space",
+        "world",
+        "--offset",
+        "4.5,2.5,7.0",
+        "--target-offset",
+        "0,0,0",
+        "--focus",
+        "beacon",
+        "--fov",
+        "42",
+        "--brief",
+        brief,
+        "--json",
+    ]);
+    run_json(&[
+        "3d",
+        "shot-add",
+        "--file",
+        scene_text,
+        "--id",
+        "dolly",
+        "--title",
+        "Dolly",
+        "--purpose",
+        "push toward the beacon",
+        "--start-ms",
+        "2000",
+        "--end-ms",
+        "4000",
+        "--move",
+        "dolly",
+        "--subject",
+        "beacon",
+        "--space",
+        "world",
+        "--offset",
+        "3.5,2.0,6.0",
+        "--offset-end",
+        "2.2,1.5,4.2",
+        "--target-offset",
+        "0,0,0",
+        "--focus",
+        "beacon",
+        "--fov",
+        "40",
+        "--json",
+    ]);
+    run_json(&[
+        "3d",
+        "shot-add",
+        "--file",
+        scene_text,
+        "--id",
+        "orbit",
+        "--title",
+        "Orbit",
+        "--purpose",
+        "orbit the beacon",
+        "--start-ms",
+        "4000",
+        "--end-ms",
+        "6000",
+        "--move",
+        "orbit",
+        "--subject",
+        "beacon",
+        "--space",
+        "world",
+        "--radius",
+        "5.5",
+        "--height",
+        "2.2",
+        "--angle-start",
+        "10",
+        "--angle-end",
+        "90",
+        "--target-offset",
+        "0,0,0",
+        "--focus",
+        "beacon",
+        "--fov",
+        "40",
+        "--json",
+    ]);
+    run_json(&[
+        "3d",
+        "shot-add",
+        "--file",
+        scene_text,
+        "--id",
+        "tilt",
+        "--title",
+        "Tilt",
+        "--purpose",
+        "tilt up to the beacon",
+        "--start-ms",
+        "6000",
+        "--end-ms",
+        "8000",
+        "--move",
+        "tilt",
+        "--subject",
+        "beacon",
+        "--space",
+        "world",
+        "--position",
+        "4.0,2.0,7.0",
+        "--target-offset",
+        "0,0,0",
+        "--target-height-start",
+        "-0.6",
+        "--target-height-end",
+        "0.6",
+        "--focus",
+        "beacon",
+        "--fov",
+        "42",
+        "--json",
+    ]);
+
+    let listed = run_json(&["3d", "shot-list", "--file", scene_text, "--json"]);
+    assert_eq!(listed["shots_declared"], true);
+    let shots = listed["shots"].as_array().unwrap();
+    assert_eq!(shots.len(), 4);
+    assert_eq!(shots[0]["id"], "wide");
+    assert_eq!(shots[0]["camera_motion"], "wide");
+    assert_eq!(shots[1]["cut_from_previous"], true);
+    assert_eq!(shots[3]["camera_motion"], "tilt");
+    assert!(listed["gaps"].as_array().unwrap().is_empty());
+
+    let stored: Value =
+        serde_json::from_slice(&std::fs::read(&scene).expect("scene readable")).unwrap();
+    assert_eq!(stored["brief"], brief);
+    assert_eq!(stored["shots"].as_array().unwrap().len(), 4);
+
+    let sheet_dir = dir.join("sheet");
+    let sheet = run_json(&[
+        "3d",
+        "preview-sheet",
+        "--file",
+        scene_text,
+        "--out-dir",
+        sheet_dir.to_str().unwrap(),
+        "--width",
+        "192",
+        "--height",
+        "108",
+        "--samples",
+        "3",
+        "--json",
+    ]);
+    assert_eq!(sheet["frames"].as_array().unwrap().len(), 12);
+    let contact_path = std::path::PathBuf::from(sheet["contact_sheet"].as_str().unwrap());
+    assert!(contact_path.is_file());
+    assert!(std::fs::metadata(&contact_path).unwrap().len() > 2000);
+
+    let report_path = dir.join("review.json");
+    let review = run_json(&[
+        "3d",
+        "review",
+        "--file",
+        scene_text,
+        "--width",
+        "192",
+        "--height",
+        "108",
+        "--out",
+        report_path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(review["format"], "or.scene3d-review/1");
+    assert_eq!(review["ok"], true);
+    assert_eq!(review["shots"].as_array().unwrap().len(), 4);
+    assert_eq!(review["error_count"], 0);
+    assert!(review["continuity"]["cuts"].as_array().unwrap().len() == 3);
+    assert!(report_path.is_file());
+}

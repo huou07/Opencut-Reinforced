@@ -59,4 +59,10 @@ nohup.out
 # Rendered showcase deliverables can exceed the tracked 25 MiB file-size gate;
 # keep the project, source and storyboard tracked and the MP4 renders local.
 /showcase/**/*.mp4
+/showcase/**/*.webm
+/showcase/**/*.mkv
+/showcase/**/*.mov
 /showcase/**/*.mp4.*.json
+/showcase/**/*.webm.*.json
+/showcase/**/*.mkv.*.json
+/showcase/**/*.mov.*.json

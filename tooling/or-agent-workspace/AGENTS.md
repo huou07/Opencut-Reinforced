@@ -37,6 +37,9 @@ a handbook.
 - **Timeline editing** — tracks, clips, exact times, trims, splits, markers, canvas, clip settings, frame rate, live 3D scene clips and their semantic validation/diff workflow.
   When: changing anything on the timeline, or authoring a live 3D scene clip.
   Path: `docs/timeline-editing.md`
+- **Cinematic scene authoring** — brief → asset sourcing → composition/animation → shot planning and camera direction → preview-sheet/review iteration → portable project and export.
+  When: creating or directing a complete 3D cinematic scene from a natural-language brief.
+  Path: `docs/cinematic-scene.md`
 - **Media and import** — probe, import, relink, remove, paths, supported formats.
   When: bringing a file in, or finding a media id.
   Path: `docs/media-and-import.md`

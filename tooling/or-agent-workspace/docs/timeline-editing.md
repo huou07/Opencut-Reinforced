@@ -139,7 +139,10 @@ Units are the model's own, not seconds or pixels:
 ## Live 3D scene clips
 
 Author a native editable 3D scene and place it as a live timeline clip; preview
-and export use OR's own wgpu renderer, not a pre-rendered substitute.
+and export use OR's own wgpu renderer, not a pre-rendered substitute. For a
+complete brief → storyboard → camera direction → preview/continuity review →
+video workflow, follow `docs/cinematic-scene.md`; the compact steps below stay
+useful for direct scene edits.
 
 1. Plan the object, its parts, proportions, style and shot before writing
    geometry; a multi-part subject needs its important components as separate

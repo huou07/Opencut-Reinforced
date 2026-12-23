@@ -55,6 +55,33 @@ pub struct Scene3dDocument {
     pub camera: SceneCamera,
     #[serde(default)]
     pub objects: Vec<SceneObject>,
+    /// Optional natural-language brief this scene was authored from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
+    /// Optional ordered shot plan. Camera keyframes remain the rendering
+    /// authority; shots describe intent, timing, subject focus and movement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shots: Vec<SceneShot>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneShot {
+    pub id: String,
+    pub title: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// Visual purpose of the shot in the film.
+    pub purpose: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Named camera movement used when the shot was directed (tracking, dolly,
+    /// orbit, crane, pan, tilt, close_up, wide, static, or custom).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_motion: Option<String>,
+    /// Object ids that must remain readable in this shot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -852,6 +879,56 @@ impl Scene3dDocument {
         let mut ids = HashSet::new();
         let mut count = 0usize;
         validate_objects(&self.objects, 0, &mut ids, &mut count)?;
+        if let Some(brief) = &self.brief {
+            if brief.len() > 16_384
+                || brief
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            {
+                return Err(Scene3dError::InvalidField);
+            }
+        }
+        if self.shots.len() > 128 {
+            return Err(Scene3dError::InvalidField);
+        }
+        let mut shot_ids = HashSet::new();
+        let mut previous_end = 0u64;
+        for (index, shot) in self.shots.iter().enumerate() {
+            let valid_name = |value: &str, max: usize| {
+                !value.trim().is_empty()
+                    && value.len() <= max
+                    && !value
+                        .chars()
+                        .any(|c| c.is_control() && c != '\n' && c != '\t')
+            };
+            if !valid_name(&shot.id, 128)
+                || !shot_ids.insert(shot.id.clone())
+                || !valid_name(&shot.title, 240)
+                || !valid_name(&shot.purpose, 1200)
+                || shot.start_ms >= shot.end_ms
+                || shot.end_ms > self.duration_ms
+                || (index > 0 && shot.start_ms < previous_end)
+                || shot.focus.len() > 32
+                || shot.description.as_deref().is_some_and(|d| {
+                    d.len() > 4000 || d.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
+                })
+                || shot.camera_motion.as_deref().is_some_and(|m| {
+                    m.trim().is_empty()
+                        || m.len() > 64
+                        || !m
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                })
+            {
+                return Err(Scene3dError::InvalidField);
+            }
+            for focus in &shot.focus {
+                if !valid_name(focus, 128) || !ids.contains(focus) {
+                    return Err(Scene3dError::InvalidField);
+                }
+            }
+            previous_end = shot.end_ms;
+        }
         Ok(())
     }
 
@@ -2039,6 +2116,8 @@ pub fn sunset_drive_preset() -> Scene3dDocument {
                 params(&[("trees", 36.0), ("buildings", 10.0), ("seed", 7.0)]),
             ),
         ],
+        brief: None,
+        shots: Vec::new(),
     }
 }
 
@@ -2185,6 +2264,46 @@ mod tests {
             assert!((easing.eval(0.0) - 0.0).abs() < 1e-6, "{easing:?}");
             assert!((easing.eval(1.0) - 1.0).abs() < 1e-6, "{easing:?}");
         }
+    }
+
+    #[test]
+    fn shot_plan_round_trips_and_rejects_invalid_ranges_or_focus() {
+        let mut scene = sunset_drive_preset();
+        scene.duration_ms = 4_000;
+        scene.brief = Some("A short dusk study.".to_owned());
+        scene.shots = vec![
+            SceneShot {
+                id: "wide".to_owned(),
+                title: "Wide".to_owned(),
+                start_ms: 0,
+                end_ms: 2_000,
+                purpose: "establish the subject".to_owned(),
+                description: None,
+                camera_motion: Some("wide".to_owned()),
+                focus: vec!["car".to_owned()],
+            },
+            SceneShot {
+                id: "close".to_owned(),
+                title: "Close".to_owned(),
+                start_ms: 2_000,
+                end_ms: 4_000,
+                purpose: "close on the subject".to_owned(),
+                description: None,
+                camera_motion: Some("close_up".to_owned()),
+                focus: vec!["car".to_owned(), "scenery".to_owned()],
+            },
+        ];
+        scene.validate().expect("valid shot plan");
+        let parsed = Scene3dDocument::parse(&scene.to_json_compact()).unwrap();
+        assert_eq!(parsed.shots, scene.shots);
+        assert_eq!(parsed.brief.as_deref(), Some("A short dusk study."));
+
+        let mut overlap = scene.clone();
+        overlap.shots[1].start_ms = 1_500;
+        assert_eq!(overlap.validate(), Err(Scene3dError::InvalidField));
+        let mut bad_focus = scene.clone();
+        bad_focus.shots[0].focus = vec!["missing".to_owned()];
+        assert_eq!(bad_focus.validate(), Err(Scene3dError::InvalidField));
     }
 
     #[test]

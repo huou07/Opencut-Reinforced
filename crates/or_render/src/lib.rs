@@ -26,6 +26,7 @@ mod scene3d;
 mod scene3d_csg;
 mod scene3d_geometry;
 mod scene3d_import;
+mod scene3d_review;
 mod scene3d_types;
 mod scene3d_usd;
 
@@ -34,6 +35,7 @@ pub use scene3d::{
     scene3d_bounds, scene3d_last_frame_stats, scene3d_object_facts, scene3d_stats,
     validate_scene3d_manifest,
 };
+pub use scene3d_review::{FrameStats, compose_contact_sheet_png, frame_png_stats};
 
 /// The exact upstream wgpu version used by this render foundation.
 pub const WGPU_VERSION: &str = "25.0.2";

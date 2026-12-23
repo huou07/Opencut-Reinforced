@@ -142,7 +142,12 @@ commands through the IPC boundary.
 The Assistant reaches the same host capabilities as the app: `or 3d` scaffolds,
 authors (`object-list|add|update|remove`, `material-set`, `camera-set`,
 parametric geometry and hierarchy via structured JSON including booleans,
-subdivision and transforms), imports models (glb/gltf/obj/stl/ply native; fbx
+subdivision and transforms), directs shots (`shot-add` with relative tracking,
+dolly, orbit, crane, pan, tilt, close-up and wide moves that expand into camera
+keyframes; `shot-list`), previews storyboards (`preview-sheet` with per-shot
+frames and a labelled contact sheet), reviews rendered frames and continuity
+(`review`: exposure/contrast, focus framing, shot coverage, motion teleports,
+cut object/lighting continuity and optional manifest validation), imports models (glb/gltf/obj/stl/ply native; fbx
 via the optional Blender converter; usda/usdz through the built-in text USD
 preview-surface importer; explicit limits for USDC, compressed USDZ, unborn
 Alembic and unsupported extensions; dependency copying and `inspect-model`
@@ -154,10 +159,12 @@ For semantic modelling, objects carry a `role` tag and `or 3d manifest-validate
 `or.component-manifest/1` document against measured geometry/material facts
 (required/optional parts, counts, parent/ancestor relations, size/ratio/span
 bounds and material/texture properties), returning structured errors/warnings
-with matched object ids. The workspace guide documents the author → preview →
-manifest-validate → fix → diff → add → reopen workflow so weaker models get a
-structured scaffold and stronger models retain full geometry/material/camera
-control. Model `or 3d`/timeline edits stay ordinary project state; `or timeline
+with matched object ids. The workspace guide documents the brief → asset sourcing → compose/animate →
+direct shots → preview-sheet → review/iterate → project/export workflow so
+weaker models get a structured scaffold and stronger models retain full
+geometry/material/camera control. The `3d` scene schema stores `brief` and the
+ordered `shots` plan in the same document, so directing and continuity intent
+travel with the live scene in the Authoring Bundle. Model `or 3d`/timeline edits stay ordinary project state; `or timeline
 set-clip-visual --background-removal u2netp|isnet-general` applies genuine alpha
 matting (not a chroma key) with host-installed verified models, and `or timeline
 detect-beats` runs Beat This! (or the BananaV comparison) on real audio and

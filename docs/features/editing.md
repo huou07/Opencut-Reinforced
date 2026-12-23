@@ -155,10 +155,24 @@ upload (invalid indices, degenerate triangles, non-finite attributes and
 normals), automatic box-projected UVs fill meshes without UVs, tangents are
 generated when missing, and concave extrude bevels fall back safely when an
 offset profile would self-intersect. `or 3d` exposes structured verbs
-(`object-list|add|update|remove`, `material-set`, `camera-set`, `import`,
-`inspect-model`, `render-views`, `manifest-validate`, `diff`, `validate`,
-`inspect`, `preview`, `add|update`) so an assistant can query and edit one
-object without reading the whole scene. `or 3d manifest-validate` validates a
+(`object-list|add|update|remove`, `material-set`, `camera-set`, `shot-add`,
+`shot-list`, `preview-sheet`, `review`, `import`, `inspect-model`,
+`render-views`, `manifest-validate`, `diff`, `validate`, `inspect`, `preview`,
+`add|update`) so an assistant can query, direct and review a complete scene
+without reading the whole document. A scene can carry a natural-language `brief`
+and an ordered `shots` plan (title, purpose, timing, focus ids and named camera
+movement). `or 3d shot-add` expands a cinematic camera move (static/wide,
+tracking, dolly, orbit, crane, pan, tilt, close-up) relative to an animated
+subject into ordinary camera keyframes and preserves cut ordering; world-space
+subject poses, projection and camera metrics live in `or_core::scene3d_direction`.
+`or 3d preview-sheet` renders labelled per-shot storyboard frames and a contact
+sheet through the real renderer; `or 3d review` renders preview frames and
+reports measurable quality/continuity evidence — preview luminance/contrast,
+declared-focus framing/coverage, shot coverage gaps, per-object motion teleports
+and cut continuity (focus jumps, sun/ambient/exposure jumps, camera cut deltas)
+plus optional component-manifest validation. It returns structured `ok`/issues
+with per-shot camera, environment and framing metrics for iteration rather than
+treating a successful render as quality proof. `or 3d manifest-validate` validates a
 data-driven `or.component-manifest/1` document against measured per-object
 bounds, hierarchy, counts and effective materials; requirements can be required
 or aesthetic, matched by id/role/kind/geometry, checked for parent/ancestor

@@ -105,6 +105,19 @@ host CLI actions, never by fetching files yourself.
   `repeat`, and optional `source` provenance. Use `boolean` operands wrapped in
   `transform` to place cutters/parts; failed booleans return a clear error and
   do not modify the source document.
+  Directing and review: `tools/or 3d shot-add --file SCENE.or3d --id ID
+  --title T --purpose TEXT --start-ms N --end-ms N --move
+  static|tracking|dolly|orbit|crane|pan|tilt|close_up|wide --subject OBJECT_ID
+  [--focus ID,ID] [--space subject|world] [--offset X,Y,Z] [--offset-end X,Y,Z]
+  [--target-offset X,Y,Z] [--radius N --height N --angle-start DEG --angle-end
+  DEG] [--position X,Y,Z] [--target-height-start N --target-height-end N]
+  [--fov N] [--sample-ms N] [--brief TEXT] --json` stores the shot and expands
+  its camera move into keyframes; `shot-list` inspects the plan/cuts;
+  `preview-sheet` renders storyboard frames and a labelled contact sheet;
+  `review` renders previews and reports exposure/contrast, focus framing,
+  coverage, motion and cut continuity plus optional manifest validation. Read
+  `docs/cinematic-scene.md` for the full workflow and thresholds; a successful
+  render alone is not proof of quality.
   Component manifests: write `or.component-manifest/1` JSON describing required
   parts (matcher by id wildcard/role/kind/geometry, min/max count, required vs
   aesthetic, parent/within requirement, size/center/ratio/span bounds and

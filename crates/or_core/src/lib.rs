@@ -33,6 +33,7 @@ mod project_storage;
 mod render_plan;
 mod render_snapshot;
 pub mod scene3d;
+pub mod scene3d_direction;
 pub mod scene3d_manifest;
 mod subtitle_io;
 mod time;
@@ -227,8 +228,13 @@ pub use scene3d::{
     SCENE3D_FORMAT, SUPPORTED_MODEL_EXTENSIONS, Scene3dDocument, Scene3dError, SceneAlphaMode,
     SceneAssetSource, SceneCamera, SceneDependencyIssue, SceneEasing, SceneEnvironment,
     SceneGeometry, SceneMaterial, SceneMotion, SceneObject, SceneObjectKind, SceneProjection,
-    SceneRepeat, SceneTransform, check_scene_dependencies, import_model_into_scene,
+    SceneRepeat, SceneShot, SceneTransform, check_scene_dependencies, import_model_into_scene,
     prepare_scene_for_project, sanitize_dependency_uri, sunset_drive_preset,
+};
+pub use scene3d_direction::{
+    DirectionError, OffsetSpace, ProjectedPoint, ShotAddReport, ShotCameraMetrics, ShotDirection,
+    ShotMove, WorldPose, add_shot_direction, camera_cut_times, effective_shots, object_world_pose,
+    project_point, shot_camera_metrics,
 };
 pub use scene3d_manifest::{
     BoundsRequirement, COMPONENT_MANIFEST_FORMAT, ComponentManifest, ComponentMatcher,

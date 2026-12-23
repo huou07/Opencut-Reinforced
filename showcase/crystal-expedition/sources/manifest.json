@@ -1,0 +1,94 @@
+{
+  "format": "or.component-manifest/1",
+  "subject": "Crystal Expedition \u2014 rover, ancient crystal and red canyon",
+  "style": "cinematic low-poly sci-fi dusk",
+  "requirements": [
+    {
+      "id": "crystal",
+      "matcher": {
+        "id": "crystal"
+      },
+      "min_count": 1,
+      "max_count": 1,
+      "required": true
+    },
+    {
+      "id": "crystal_core",
+      "matcher": {
+        "role": "crystal_core"
+      },
+      "min_count": 1,
+      "max_count": 1,
+      "required": true,
+      "material": {
+        "requires_material": true,
+        "emissive_strength_min": 1.5
+      }
+    },
+    {
+      "id": "crystal_glow",
+      "matcher": {
+        "role": "crystal_glow"
+      },
+      "min_count": 2,
+      "required": true
+    },
+    {
+      "id": "rover",
+      "matcher": {
+        "id": "rover"
+      },
+      "min_count": 1,
+      "max_count": 1,
+      "required": true
+    },
+    {
+      "id": "rover_body",
+      "matcher": {
+        "role": "rover_body"
+      },
+      "min_count": 1,
+      "required": true
+    },
+    {
+      "id": "rover_wheels",
+      "matcher": {
+        "role": "rover_wheel"
+      },
+      "min_count": 4,
+      "required": true
+    },
+    {
+      "id": "rover_hand",
+      "matcher": {
+        "role": "rover_hand"
+      },
+      "min_count": 1,
+      "required": true
+    },
+    {
+      "id": "environment_rocks",
+      "matcher": {
+        "role": "environment_rock"
+      },
+      "min_count": 2,
+      "required": true
+    },
+    {
+      "id": "ground",
+      "matcher": {
+        "role": "ground"
+      },
+      "min_count": 1,
+      "required": true
+    },
+    {
+      "id": "stars",
+      "matcher": {
+        "role": "stars"
+      },
+      "min_count": 1,
+      "required": true
+    }
+  ]
+}
