@@ -33,6 +33,7 @@ mod project_storage;
 mod render_plan;
 mod render_snapshot;
 pub mod scene3d;
+pub mod scene3d_manifest;
 mod subtitle_io;
 mod time;
 mod timeline;
@@ -219,14 +220,21 @@ pub use render_snapshot::{
     snapshot_sidecar_path,
 };
 pub use scene3d::{
-    CameraKeyframe, CameraPose, LoftSection, MAX_SCENE3D_BYTES, MAX_SCENE3D_DEPTH,
-    MAX_SCENE3D_DURATION_MS, MAX_SCENE3D_HEIGHT, MAX_SCENE3D_KEYFRAMES, MAX_SCENE3D_MESH_INDICES,
-    MAX_SCENE3D_MESH_VERTICES, MAX_SCENE3D_OBJECTS, MAX_SCENE3D_REPEAT, MAX_SCENE3D_WIDTH,
+    CameraKeyframe, CameraPose, EnvironmentKeyframe, LoftSection, MAX_SCENE3D_BYTES,
+    MAX_SCENE3D_DEPTH, MAX_SCENE3D_DURATION_MS, MAX_SCENE3D_HEIGHT, MAX_SCENE3D_KEYFRAMES,
+    MAX_SCENE3D_MESH_INDICES, MAX_SCENE3D_MESH_VERTICES, MAX_SCENE3D_OBJECT_KEYFRAMES,
+    MAX_SCENE3D_OBJECTS, MAX_SCENE3D_REPEAT, MAX_SCENE3D_WIDTH, ObjectAnimation, ObjectKeyframe,
     SCENE3D_FORMAT, SUPPORTED_MODEL_EXTENSIONS, Scene3dDocument, Scene3dError, SceneAlphaMode,
     SceneAssetSource, SceneCamera, SceneDependencyIssue, SceneEasing, SceneEnvironment,
     SceneGeometry, SceneMaterial, SceneMotion, SceneObject, SceneObjectKind, SceneProjection,
     SceneRepeat, SceneTransform, check_scene_dependencies, import_model_into_scene,
     prepare_scene_for_project, sanitize_dependency_uri, sunset_drive_preset,
+};
+pub use scene3d_manifest::{
+    BoundsRequirement, COMPONENT_MANIFEST_FORMAT, ComponentManifest, ComponentMatcher,
+    ComponentRequirement, ManifestError, ManifestReport, MaterialRequirement, ObjectMaterialFacts,
+    RequirementReport, SceneObjectFacts, SpanRequirement, ValidationIssue,
+    validate_component_manifest,
 };
 pub use subtitle_io::{
     CaptionExportError, CaptionFileFormat, CaptionImportError, CaptionImportPlan, ImportedCaption,

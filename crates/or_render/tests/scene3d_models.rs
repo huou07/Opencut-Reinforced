@@ -293,3 +293,87 @@ fn animated_gltf_renders_different_frames_at_different_times() {
         "at t=1 the quad should be on the right: left {left_end:?} right {right_end:?}"
     );
 }
+
+#[test]
+fn gltf_line_and_point_primitives_are_rendered() {
+    let scratch = or_scratch::Scratch::new("gltf-line-render");
+    let dir = scratch.path();
+    let positions = [
+        [0.0f32, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ];
+    let mut bin = Vec::new();
+    for p in positions {
+        for value in p {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    for index in [0u16, 1, 2, 3] {
+        bin.extend_from_slice(&index.to_le_bytes());
+    }
+    std::fs::write(dir.join("lines.bin"), &bin).unwrap();
+    let gltf = json!({
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [
+            {"attributes": {"POSITION": 0}, "indices": 1, "mode": 1},
+            {"attributes": {"POSITION": 0}, "mode": 0}
+        ]}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5123, "count": 4, "type": "SCALAR"}
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 48},
+            {"buffer": 0, "byteOffset": 48, "byteLength": 8}
+        ],
+        "buffers": [{"uri": "lines.bin", "byteLength": 56}]
+    });
+    std::fs::write(dir.join("lines.gltf"), gltf.to_string()).unwrap();
+    let scene = json!({
+        "format": "or.scene3d/1",
+        "name": "lines",
+        "width": 128,
+        "height": 128,
+        "fps": 30,
+        "duration_ms": 1000,
+        "environment": {
+            "sky_top": [0.0, 0.0, 0.0],
+            "sky_horizon": [0.0, 0.0, 0.0],
+            "ground_color": [0.0, 0.0, 0.0],
+            "sun_direction": [0.0, 0.0, 1.0],
+            "sun_color": [1.0, 1.0, 1.0],
+            "sun_intensity": 3.0,
+            "ambient_intensity": 1.0,
+            "fog_color": [0.0, 0.0, 0.0],
+            "fog_density": 0.0,
+            "exposure": 1.0
+        },
+        "camera": {
+            "fov_degrees": 40.0,
+            "near": 0.1,
+            "far": 100.0,
+            "keyframes": [{
+                "at_ms": 0,
+                "position": [0.5, 0.5, 3.0],
+                "target": [0.5, 0.5, 0.0]
+            }]
+        },
+        "objects": [{
+            "id": "lines",
+            "kind": "model",
+            "model": "lines.gltf",
+            "transform": {"position": [0.0, 0.0, 0.0]}
+        }]
+    });
+    let (device, _paint) = support::device().expect("render device");
+    let pixels = device
+        .render_scene3d(&scene.to_string(), 0.0, 128, 128, Some(dir))
+        .expect("line and point primitives should render");
+    let lit = pixels.chunks_exact(4).filter(|p| p[0] > 20).count();
+    assert!(lit > 30, "expected visible line/point pixels, got {lit}");
+}

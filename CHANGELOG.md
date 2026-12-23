@@ -7,6 +7,73 @@ packages (`dev-<sha>`) are debug builds produced from `main`, expire after a
 short window, and are not production installers. Nothing below is a stability
 or compatibility promise.
 
+## 2026-12-23 — 3D quality, performance, semantic validation and scene editor
+
+### Added
+
+- **glTF completion.** Linear-blend skinning with joint hierarchy and inverse
+  bind matrices, morph targets with animated weights, sparse accessors,
+  TEXCOORD_1, explicit/generated tangents with vertex TBN normal mapping,
+  `KHR_texture_transform`, multi-UV texture slots and point/line primitives
+  rendered through dedicated line/point pipelines.
+- **Format support and converter boundary.** FBX import through the optional
+  Blender converter (`OR_BLENDER`/PATH, `--factory-startup --disable-autoexec`,
+  cached GLB, source preserved); built-in text USDA/USDZ importer for
+  Xform/Mesh/Scope/Material/UsdPreviewSurface scenes (multiple meshes,
+  transforms, UV/normals, diffuse/normal/emissive textures, opacity); explicit
+  errors for binary USDC, compressed/USDC-only USDZ and missing Blender
+  Alembic/USD operators. OBJ now imports smoothing groups, normals per group
+  and `l`/`p` line/point primitives. Model dependency copying scans converted
+  format texture references.
+- **Geometry authoring.** `SceneGeometry::Boolean` (union/difference/
+  intersection via polygon BSP CSG), `Transform`, `Subdivide` (Loop subdivision
+  with position welding), automatic box-projected UVs, tangent generation,
+  safe fallback for self-intersecting concave bevel profiles, mesh audit and
+  repair (invalid indices, degenerate triangles, non-finite attributes, unused
+  vertex compaction), and `Group` objects.
+- **Semantic Assistant workflow.** Per-object `role` tags, the
+  `or.component-manifest/1` schema and `or 3d manifest-validate` validator
+  checking required/aesthetic parts, counts, parent/ancestor relations, measured
+  size/center/ratio/span bounds and material/texture properties with structured
+  issues; `or 3d diff --before --after` compares object/hierarchy/scene state.
+- **Renderer performance.** GPU instancing for repeated/grouped parametric
+  geometry, frustum culling in both camera and shadow light frustums, distance
+  LOD for parametric meshes, `Scene3dOptions` toggles, per-frame draw/cull/
+  instance/primitive statistics, shared identity instance layout and
+  updated benchmark lane (720p/1080p/stress, p50/p95/p99, CPU/RSS/GPU, parity
+  diffs).
+- **Scene editor UI.** The 3D panel's **Scene** tab edits live
+  `or.scene3d/1` documents: hierarchy selection, add/add-child/duplicate/delete/
+  group, transform, geometry parameters plus JSON, visibility, role, model path,
+  PBR material/alpha/double-sided/unlit/emissive/textures, source metadata,
+  environment, camera projection/FOV/keyframes, multi-angle previews, local
+  structural validation and JSON load/refresh. Assistant-created objects can be
+  selected and edited without regenerating the scene.
+- **App bridge packaging.** Adding/updating a scene from the app now prepares
+  dependencies with the same portable core path as the CLI, so model files are
+  copied/validated and relative paths stay portable.
+
+### Fixed
+
+- glTF nodes no longer lose skinning, morph targets, weights, sparse overrides,
+  secondary UVs, tangents or texture UV transforms; node transforms cancel
+  correctly for skinned meshes.
+- Skinning/morph/sparse/point-line unsupported warnings replaced by real
+  implementations; only genuinely unsupported features (Draco/meshopt, >4 skin
+  influences, TEXCOORD_2+) warn.
+- Subdivision no longer shrinks closed shapes due to duplicated primitive
+  vertices; audit topology is measured by welded positions.
+- Renderer stats/bounds account for instances and line/point primitives.
+
+### Limits
+
+- Binary USDC, compressed USDZ, USD variants/time samples/time-sampled animation
+  and non-PreviewSurface USD shading are not converted; Alembic and FBX require
+  a Blender build with the corresponding importer. Draco/meshopt, >4 skin
+  influences, TEXCOORD_2+, GPGPU batching beyond instancing and automatic LOD
+  for imported meshes remain future work. Flutter UI code was not executed on
+  this host because the Flutter SDK is unavailable here.
+
 ## 2026-12-23 — 3D authoring, model interoperability and renderer fixes
 
 ### Added

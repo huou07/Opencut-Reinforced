@@ -3339,6 +3339,71 @@ pub fn build_context(
 /// Rebuilds the embedded bundle from the project's current references and
 /// refreshes the derived agent context. Existing bundled sources are preserved
 /// when a project has moved and its original external paths are unreachable.
+/// Materialise bundled 3D model files and their dependencies into the project
+/// folder when they are missing, so a project copied to another machine can
+/// still load its authored Scene3D media before any source extraction. Existing
+/// local files are never overwritten.
+pub(crate) fn restore_portable_models(document: &ProjectDocument, project_path: &Path) -> usize {
+    let Some(bundle) = document.authoring_bundle() else {
+        return 0;
+    };
+    let project_dir = project_path.parent().unwrap_or_else(|| Path::new("."));
+    let write_missing = |relative: &str, bytes: &[u8]| -> bool {
+        let Some(clean) = sanitize_relative_ref(relative) else {
+            return false;
+        };
+        let target = project_dir.join(clean);
+        if target.is_file() {
+            return false;
+        }
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(target, bytes).is_ok()
+    };
+    let mut model_paths: Vec<String> = Vec::new();
+    for source in &bundle.manifest.sources {
+        if source.kind != BundleSourceKind::Model {
+            continue;
+        }
+        let Some(relative) = source.path.strip_prefix("sources/models/") else {
+            continue;
+        };
+        if let Some(clean) = sanitize_relative_ref(relative) {
+            if let Ok(bytes) = bundle.source_bytes(source) {
+                let _ = write_missing(&clean, &bytes);
+            }
+            model_paths.push(clean);
+        }
+    }
+    model_paths.sort_by_key(|path| std::cmp::Reverse(path.len()));
+    let mut restored = 0usize;
+    for source in &bundle.manifest.sources {
+        if source.kind != BundleSourceKind::Dependency {
+            continue;
+        }
+        let destination = if let Some(rest) = source.path.strip_prefix("sources/models/") {
+            model_paths.iter().find_map(|model| {
+                rest.strip_prefix(&format!("{model}/"))
+                    .and_then(sanitize_relative_ref)
+            })
+        } else if let Some(rest) = source.path.strip_prefix("sources/textures/") {
+            sanitize_relative_ref(rest)
+        } else {
+            None
+        };
+        let Some(destination) = destination else {
+            continue;
+        };
+        if let Ok(bytes) = bundle.source_bytes(source)
+            && write_missing(&destination, &bytes)
+        {
+            restored += 1;
+        }
+    }
+    restored
+}
+
 pub fn sync_portable_data(
     document: &mut ProjectDocument,
     project_path: &Path,

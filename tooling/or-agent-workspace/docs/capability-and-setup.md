@@ -92,50 +92,70 @@ host CLI actions, never by fetching files yourself.
   scenes/SCENE.or3d [--car-model PATH.glb]` writes the editable
   `or.scene3d/1` document. Author with structured verbs, not by guessing:
   `tools/or 3d object-list --file SCENE.or3d --json`, `object-add --id ID
-  --kind KIND [--geometry JSON|PATH] [--material JSON|PATH] [--position X,Y,Z]
-  [--rotation X,Y,Z] [--scale N|X,Y,Z] [--color R,G,B] [--parent ID]
-  [--repeat-count N --repeat-step X,Y,Z]`, `object-update`, `object-remove`,
-  `material-set`, `camera-set`. An object may carry parametric `geometry`
-  (`box` with bevel, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `lathe`,
-  `extrude` with bevel, `loft`, `sweep`, `mesh`, `repeat`), a PBR `material`
-  (base color, alpha/alpha_mode, metallic, roughness, emissive, double_sided,
-  unlit, texture paths, normal_scale, uv_scale), `children` for a hierarchy,
-  `visible`, and `repeat`.
+  --kind KIND [--geometry JSON|PATH] [--material JSON|PATH] [--role TEXT]
+  [--position X,Y,Z] [--rotation X,Y,Z] [--scale N|X,Y,Z] [--color R,G,B]
+  [--parent ID] [--repeat-count N --repeat-step X,Y,Z]`, `object-update`,
+  `object-remove`, `material-set`, `camera-set`. An object may carry
+  parametric `geometry` (`box` with bevel, `sphere`, `cylinder`, `cone`,
+  `torus`, `capsule`, `lathe`, `extrude` with bevel, `loft`, `sweep`, `mesh`,
+  `repeat`, `transform`, `boolean` union/difference/intersection, `subdivide`),
+  a PBR `material` (base color, alpha/alpha_mode, metallic, roughness,
+  emissive, double_sided, unlit, texture paths, normal_scale, uv_scale),
+  `children` for a hierarchy, `role` for semantic components, `visible`,
+  `repeat`, and optional `source` provenance. Use `boolean` operands wrapped in
+  `transform` to place cutters/parts; failed booleans return a clear error and
+  do not modify the source document.
+  Component manifests: write `or.component-manifest/1` JSON describing required
+  parts (matcher by id wildcard/role/kind/geometry, min/max count, required vs
+  aesthetic, parent/within requirement, size/center/ratio/span bounds and
+  material/texture checks), then run `tools/or 3d manifest-validate --file
+  SCENE.or3d --manifest M.json --json`. It returns `ok`, per-requirement matches
+  and structured errors/warnings (`TOO_FEW`, `TOO_MANY`, `WRONG_PARENT`,
+  `SIZE_BELOW_MIN`, `SIZE_RATIO_OUT_OF_RANGE`, `SPAN_OUT_OF_RANGE`,
+  `MATERIAL_MISSING`, etc.). Re-run after fixing parts; compare edits with
+  `tools/or 3d diff --before OLD.or3d --after NEW.or3d --json`.
   Import existing models with `tools/or 3d import --file SCENE.or3d (--model
   PATH | --url URL | --asset NAME) [--id ID] [--parent ID] [--position X,Y,Z]
   [--rotation X,Y,Z] [--scale N|X,Y,Z] [--scene-index N] [--author TEXT]
   [--license TEXT] [--source-url URL] [--attribution TEXT]` — it copies the
   model and its external dependencies beside the scene and rewrites paths.
   `--asset NAME` reuses a model already in the user asset library and records
-  the library id, author, origin, licence and attribution on the object's
-  `source` metadata, so provenance travels with the scene. Supported import
-  formats: glb/gltf (node matrix/TRS hierarchy, TRS animation sampled at scene
-  time, PBR materials, textures including external/data, baseColor/ORM/normal/
-  emissive/occlusion maps, alpha opaque/mask/blend, doubleSided, vertex colour,
-  triangles/strip/fan), obj+mtl, stl, and ply (faces and vertex colours; a
-  point-only PLY is drawn as small markers). Skinning (bind pose only), morph
-  targets, Draco/meshopt compression, morph-weight animation and a second UV
-  set are not supported and are reported as warnings; missing textures,
-  buffers, models and unsupported extensions are reported by `inspect-model`
-  and `validate` instead of being dropped silently.
+  provenance on the object's `source` metadata. Format matrix: glb/gltf
+  (hierarchy, TRS + morph-weight animation, linear-blend skinning, morph
+  targets, sparse accessors, two UV sets, tangents, `KHR_texture_transform`, PBR
+  materials/textures including external/data, alpha modes, doubleSided, vertex
+  colours, triangle/strip/fan points/lines), obj+mtl (materials, textures,
+  smoothing groups, line/point primitives), stl, ply (faces, vertex colours,
+  point clouds); fbx uses the optional Blender converter (`OR_BLENDER` or
+  Blender on PATH; Blender runs with `--factory-startup --disable-autoexec`,
+  output GLB cached, source kept); usd/usda/usdz use the built-in text USDA
+  importer (Xform/Scope/Mesh/Material/UsdPreviewSurface, transforms, faces,
+  UVs/normals, diffuse/normal/emissive textures). Limits reported explicitly:
+  Draco/meshopt, binary USDC crates, compressed or USDC-only USDZ, USD variants
+  and time samples, and Alembic unless the installed Blender has its Alembic
+  importer; missing textures/buffers/models/extensions are reported by
+  `inspect-model` and `validate`, never silently dropped.
   Check before judging: `tools/or 3d validate --file SCENE.or3d --json` must
   report `complete: true` and no `dependency_issues`; `inspect-model --model
-  PATH --json` reports bounds, counts, animation and warnings. Render real
-  frames with `tools/or 3d preview --file SCENE.or3d --out preview.png
-  [--time-ms N] [--camera X,Y,Z --target X,Y,Z --fov N]` and check several
-  angles with `tools/or 3d render-views --file SCENE.or3d --out-dir DIR
+  PATH --json` reports format, bounds, counts, animation, converter and
+  warnings. Render real frames with `tools/or 3d preview --file SCENE.or3d --out
+  preview.png [--time-ms N] [--camera X,Y,Z --target X,Y,Z --fov N]` and check
+  several angles with `tools/or 3d render-views --file SCENE.or3d --out-dir DIR
   [--views front,back,left,right,top,bottom,iso]`; inspect the PNGs when the
   model has image input, and state honestly when it does not. Limits are
-  generous safety bounds: 8 MiB scene JSON, 4096 objects, 1024 camera
-  keyframes, 32 nesting levels, 10 000 repeats, 1 M vertices / 3 M indices per
-  mesh and 512 MiB per model file.
+  generous safety bounds: 8 MiB scene JSON, 4096 objects, 1024 camera keyframes,
+  32 nesting levels, 10 000 repeats, 1 M vertices / 3 M indices per mesh and
+  512 MiB per model file.
   Add a live scene clip with `tools/or 3d add --attach project.json --file
   SCENE.or3d` or update an existing linked scene with `tools/or 3d update
   --attach project.json --id MEDIA_ID --file SCENE.or3d`. The scene stays
   editable in the project (source document + bundled models/dependencies/
   textures in the authoring bundle); preview and export use the same native
-  wgpu renderer. Do not pre-render a video outside OR and add it in place of
-  the live scene.
+  wgpu renderer with GPU instancing, frustum culling and distance LOD. The
+  desktop/web 3D panel **Scene** tab exposes hierarchy selection, add/child/
+  duplicate/delete/group, transforms, geometry/material/camera/environment and
+  multi-angle preview for both authored and Assistant-created objects. Do not
+  pre-render a video outside OR and add it in place of the live scene.
 - **Background removal / alpha matting**: `tools/or matte models` lists the
   model store and installed state; a model is installed into the host store
   with `tools/or matte install --model u2netp|isnet-general --file PATH.onnx`

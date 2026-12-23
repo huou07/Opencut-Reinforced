@@ -266,3 +266,206 @@ fn importing_a_model_with_a_missing_dependency_is_reported() {
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["error"]["category"], "scene3d");
 }
+
+#[test]
+fn component_manifest_validation_and_scene_diff_work_end_to_end() {
+    let scratch = or_scratch::Scratch::new("cli-manifest");
+    let dir = scratch.path();
+    let scene = dir.join("car.or3d");
+    let scene_text = scene.to_str().unwrap();
+    run_json(&[
+        "3d",
+        "scaffold",
+        "--preset",
+        "sunset-drive",
+        "--output",
+        scene_text,
+        "--json",
+    ]);
+    // Remove the preset objects so the manifest sees only the car assembly.
+    for id in ["road", "car", "scenery"] {
+        run_json(&[
+            "3d",
+            "object-remove",
+            "--file",
+            scene_text,
+            "--id",
+            id,
+            "--json",
+        ]);
+    }
+    run_json(&[
+        "3d",
+        "object-add",
+        "--file",
+        scene_text,
+        "--id",
+        "body",
+        "--kind",
+        "box",
+        "--role",
+        "body",
+        "--geometry",
+        r#"{"type":"box","size":[4.0,0.8,2.0]}"#,
+        "--position",
+        "0,0.5,0",
+        "--material",
+        r#"{"base_color":[0.7,0.1,0.1],"metallic":0.5,"roughness":0.3}"#,
+        "--json",
+    ]);
+    for (id, position) in [
+        ("wheel-fl", "-1.4,-0.5,0.9"),
+        ("wheel-fr", "1.4,-0.5,0.9"),
+        ("wheel-rl", "-1.4,-0.5,-0.9"),
+        ("wheel-rr", "1.4,-0.5,-0.9"),
+    ] {
+        run_json(&[
+            "3d",
+            "object-add",
+            "--file",
+            scene_text,
+            "--id",
+            id,
+            "--kind",
+            "cylinder",
+            "--role",
+            "wheel",
+            "--parent",
+            "body",
+            "--geometry",
+            r#"{"type":"cylinder","radius":0.35,"height":0.2,"segments":24}"#,
+            "--position",
+            position,
+            "--json",
+        ]);
+    }
+    let manifest = dir.join("car.manifest.json");
+    std::fs::write(
+        &manifest,
+        serde_json::json!({
+            "format": "or.component-manifest/1",
+            "subject": "car",
+            "requirements": [
+                {
+                    "id": "body",
+                    "matcher": {"role": "body"},
+                    "min_count": 1,
+                    "max_count": 1,
+                    "required": true,
+                    "bounds": {
+                        "min_size": [3.0, 0.5, 1.5],
+                        "max_size": [6.0, 2.0, 3.0]
+                    },
+                    "material": {
+                        "requires_material": true,
+                        "metallic": [0.0, 1.0]
+                    }
+                },
+                {
+                    "id": "wheels",
+                    "matcher": {"role": "wheel"},
+                    "min_count": 4,
+                    "max_count": 4,
+                    "required": true,
+                    "parent": "body",
+                    "bounds": {
+                        "relative_to": "body",
+                        "size_ratio": [0.1, 0.6],
+                        "span": {"axis": "x", "min": 2.0, "max": 4.0}
+                    }
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let report = run_json(&[
+        "3d",
+        "manifest-validate",
+        "--file",
+        scene_text,
+        "--manifest",
+        manifest.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(report["ok"], true, "manifest should pass: {report:#}");
+    assert_eq!(report["requirements"][1]["count"], 4);
+
+    let listed = run_json(&["3d", "object-list", "--file", scene_text, "--json"]);
+    assert!(
+        listed["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|object| object["role"] == "wheel"),
+        "role must be visible through object-list"
+    );
+
+    // Remove one wheel: the manifest must report a structured TOO_FEW error.
+    run_json(&[
+        "3d",
+        "object-remove",
+        "--file",
+        scene_text,
+        "--id",
+        "wheel-rr",
+        "--json",
+    ]);
+    let broken = run_json(&[
+        "3d",
+        "manifest-validate",
+        "--file",
+        scene_text,
+        "--manifest",
+        manifest.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(broken["ok"], false);
+    assert!(
+        broken["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["code"] == "TOO_FEW")
+    );
+
+    // Diff: copy the current broken scene, fix it by moving the body, compare.
+    let before = dir.join("before.or3d");
+    std::fs::copy(&scene, &before).unwrap();
+    run_json(&[
+        "3d",
+        "object-update",
+        "--file",
+        scene_text,
+        "--id",
+        "body",
+        "--position",
+        "0,1.0,0",
+        "--json",
+    ]);
+    let diff = run_json(&[
+        "3d",
+        "diff",
+        "--before",
+        before.to_str().unwrap(),
+        "--after",
+        scene_text,
+        "--json",
+    ]);
+    assert_eq!(diff["ok"], false);
+    let changed = diff["changed"].as_array().unwrap();
+    assert!(changed.iter().any(|entry| {
+        entry["id"] == "body"
+            && entry["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| field == "transform")
+    }));
+    assert!(changed.iter().all(|entry| entry["id"] != "wheel-fl"));
+    let same = run_json(&[
+        "3d", "diff", "--before", scene_text, "--after", scene_text, "--json",
+    ]);
+    assert_eq!(same["ok"], true);
+}

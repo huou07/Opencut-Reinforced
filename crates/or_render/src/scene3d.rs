@@ -14,12 +14,60 @@ use std::sync::{Arc, Mutex, OnceLock};
 use or_core::scene3d::{CameraPose, Scene3dDocument, SceneObject, SceneObjectKind};
 use wgpu::util::DeviceExt;
 
-use crate::scene3d_geometry::build_scene_geometry;
+use crate::scene3d_geometry::{build_scene_geometry, simplify_geometry};
 use crate::scene3d_import::{load_model_cached, load_texture_from_path, model_is_animated};
 use crate::scene3d_types::*;
 use crate::{RenderDevice, RenderError};
 
 const SHADOW_SIZE: u32 = 2048;
+
+/// Per-render switches. All optimisations are on by default; the benchmark lane
+/// turns them off to measure each one and the image-parity tests compare them.
+#[derive(Clone, Copy, Debug)]
+pub struct Scene3dOptions {
+    pub instancing: bool,
+    pub frustum_culling: bool,
+    pub lod: bool,
+    pub shadows: bool,
+}
+
+impl Default for Scene3dOptions {
+    fn default() -> Self {
+        Self {
+            instancing: true,
+            frustum_culling: true,
+            lod: true,
+            shadows: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Scene3dFrameStats {
+    pub main_draw_calls: u64,
+    pub shadow_draw_calls: u64,
+    pub meshes_total: u64,
+    pub meshes_culled: u64,
+    pub instances_drawn: u64,
+    pub triangles_drawn: u64,
+    pub triangles_total: u64,
+}
+
+fn last_frame_stats_slot() -> &'static Mutex<Option<Scene3dFrameStats>> {
+    static LAST: OnceLock<Mutex<Option<Scene3dFrameStats>>> = OnceLock::new();
+    LAST.get_or_init(|| Mutex::new(None))
+}
+
+fn store_last_frame_stats(stats: Scene3dFrameStats) {
+    if let Ok(mut guard) = last_frame_stats_slot().lock() {
+        *guard = Some(stats);
+    }
+}
+
+/// Statistics from the most recent 3D frame rendered in this process.
+pub fn scene3d_last_frame_stats() -> Option<Scene3dFrameStats> {
+    last_frame_stats_slot().lock().ok().and_then(|guard| *guard)
+}
 
 fn mat4_rot_axis_deg(axis: [f32; 3], degrees: f32) -> Mat4 {
     let axis = Vec3(axis).normalized();
@@ -44,9 +92,10 @@ fn base_rotation(rotation: [f32; 3]) -> Mat4 {
 
 /// Local matrix for an object at `time_s`, including its motion kind.
 fn object_local_matrix(object: &SceneObject, time_s: f32) -> Mat4 {
-    let mut position = object.transform.position;
-    let mut rotation = object.transform.rotation;
-    let mut scale = object.transform.scale;
+    let transform = object.transform_at(f64::from(time_s) * 1000.0);
+    let mut position = transform.position;
+    let mut rotation = transform.rotation;
+    let mut scale = transform.scale;
     let mut extra_rotation: Option<Mat4> = None;
     if let Some(motion) = &object.motion {
         match motion.kind.as_str() {
@@ -149,14 +198,215 @@ fn override_model_material(mesh: &mut CpuMesh, object: &SceneObject, base_dir: O
     attach_textures(mesh, material, base_dir);
 }
 
+fn build_parametric_mesh(
+    geometry: &or_core::SceneGeometry,
+    transform: Mat4,
+    object: &SceneObject,
+    material: &or_core::SceneMaterial,
+    base_dir: Option<&Path>,
+) -> Result<CpuMesh, String> {
+    let mut mesh = CpuMesh::from_material(object.color, material);
+    build_scene_geometry(geometry, transform, &mut mesh)?;
+    attach_textures(&mut mesh, material, base_dir);
+    Ok(mesh)
+}
+
+fn attach_lod(
+    mesh: &mut CpuMesh,
+    geometry: &or_core::SceneGeometry,
+    transform: Mat4,
+    object: &SceneObject,
+    material: &or_core::SceneMaterial,
+    options: &Scene3dOptions,
+) -> Result<(), String> {
+    let (min, max) = mesh.bounds();
+    let size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+    let radius = (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]).sqrt() * 0.5;
+    mesh.lod_distance = radius * 14.0 + 2.0;
+    if !options.lod {
+        return Ok(());
+    }
+    let Some(low_geometry) = simplify_geometry(geometry) else {
+        return Ok(());
+    };
+    let mut low = CpuMesh::from_material(object.color, material);
+    build_scene_geometry(&low_geometry, transform, &mut low)?;
+    if low.indices.len() + 6 < mesh.indices.len() {
+        mesh.lod_low = Some(Box::new(low));
+    }
+    Ok(())
+}
+
+struct InstanceGroup {
+    geometry: or_core::SceneGeometry,
+    material: or_core::SceneMaterial,
+    template: SceneObject,
+    instances: Vec<Mat4>,
+    object_indices: Vec<usize>,
+}
+
+fn object_has_dynamic_animation(object: &SceneObject, base_dir: Option<&Path>) -> bool {
+    if object.animation.is_some() {
+        return true;
+    }
+    if object
+        .motion
+        .as_ref()
+        .is_some_and(|motion| motion.kind != "static")
+    {
+        return true;
+    }
+    if let (Some(model), Some(dir)) = (object.model.as_deref(), base_dir)
+        && model_is_animated(&dir.join(model))
+    {
+        return true;
+    }
+    object
+        .children
+        .iter()
+        .any(|child| object_has_dynamic_animation(child, base_dir))
+}
+
 fn push_scene_meshes(
     scene: &Scene3dDocument,
     time_ms: f64,
     base_dir: Option<&Path>,
+    options: &Scene3dOptions,
+) -> Result<Vec<CpuMesh>, String> {
+    let objects: Vec<&SceneObject> = scene.objects.iter().collect();
+    push_scene_objects(scene, &objects, time_ms, base_dir, options)
+}
+
+fn push_scene_objects(
+    scene: &Scene3dDocument,
+    objects: &[&SceneObject],
+    time_ms: f64,
+    base_dir: Option<&Path>,
+    options: &Scene3dOptions,
 ) -> Result<Vec<CpuMesh>, String> {
     let mut all = Vec::new();
     let time_s = (time_ms / 1000.0) as f32;
-    for object in &scene.objects {
+    let mut handled = vec![false; objects.len()];
+    if options.instancing {
+        let mut groups: Vec<InstanceGroup> = Vec::new();
+        let mut group_index: HashMap<String, usize> = HashMap::new();
+        for (object_index, object) in objects.iter().enumerate() {
+            let object = *object;
+            let groupable = object.visible
+                && object.geometry.is_some()
+                && object.children.is_empty()
+                && object.animation.is_none()
+                && object
+                    .motion
+                    .as_ref()
+                    .is_none_or(|motion| motion.kind == "static");
+            if !groupable {
+                continue;
+            }
+            let local = object_local_matrix(object, time_s);
+            let mut worlds = Vec::new();
+            let mut valid = true;
+            match &object.repeat {
+                Some(repeat) if repeat.count > 1 => {
+                    if repeat.count > or_core::MAX_SCENE3D_REPEAT {
+                        valid = false;
+                    }
+                    if valid {
+                        for index in 0..repeat.count {
+                            let i = index as f32;
+                            let extra = mat4_mul(
+                                mat4_translate(
+                                    repeat.step[0] * i,
+                                    repeat.step[1] * i,
+                                    repeat.step[2] * i,
+                                ),
+                                mat4_from_transform(
+                                    [0.0; 3],
+                                    [
+                                        repeat.rotate[0] * i,
+                                        repeat.rotate[1] * i,
+                                        repeat.rotate[2] * i,
+                                    ],
+                                    [1.0; 3],
+                                ),
+                            );
+                            let world = mat4_mul(local, extra);
+                            if mat4_det3(world) <= 0.0 {
+                                valid = false;
+                                break;
+                            }
+                            worlds.push(world);
+                        }
+                    }
+                }
+                _ => {
+                    if mat4_det3(local) > 0.0 {
+                        worlds.push(local);
+                    } else {
+                        valid = false;
+                    }
+                }
+            }
+            if !valid || worlds.is_empty() {
+                continue;
+            }
+            let geometry = object.geometry.as_ref().expect("geometry checked");
+            let material = object.material_or_default();
+            let key = format!(
+                "{}|{}",
+                serde_json::to_string(geometry).unwrap_or_default(),
+                serde_json::to_string(&material).unwrap_or_default()
+            );
+            let index = *group_index.entry(key).or_insert_with(|| {
+                groups.push(InstanceGroup {
+                    geometry: geometry.clone(),
+                    material: material.clone(),
+                    template: object.clone(),
+                    instances: Vec::new(),
+                    object_indices: Vec::new(),
+                });
+                groups.len() - 1
+            });
+            let group = &mut groups[index];
+            if group.instances.len() + worlds.len() > or_core::MAX_SCENE3D_REPEAT as usize {
+                continue;
+            }
+            group.instances.extend(worlds);
+            group.object_indices.push(object_index);
+        }
+        for group in groups {
+            if group.instances.len() <= 1 {
+                continue;
+            }
+            for object_index in group.object_indices {
+                handled[object_index] = true;
+            }
+            let mut mesh = build_parametric_mesh(
+                &group.geometry,
+                mat4_identity(),
+                &group.template,
+                &group.material,
+                base_dir,
+            )?;
+            mesh.instances = Some(
+                group
+                    .instances
+                    .iter()
+                    .map(|world| InstanceTransform {
+                        model: *world,
+                        normal: mat4_normal_matrix(*world),
+                    })
+                    .collect(),
+            );
+            if !mesh.vertices.is_empty() {
+                all.push(mesh);
+            }
+        }
+    }
+    for (object_index, object) in objects.iter().enumerate() {
+        if handled[object_index] {
+            continue;
+        }
         push_object(
             object,
             mat4_identity(),
@@ -165,7 +415,21 @@ fn push_scene_meshes(
             base_dir,
             0,
             &mut all,
+            options,
         )?;
+    }
+    for mesh in &mut all {
+        mesh.repair();
+        let wants_tangents = mesh.normal_texture.is_some();
+        if wants_tangents {
+            mesh.generate_tangents();
+        }
+        if let Some(low) = mesh.lod_low.as_mut() {
+            low.repair();
+            if wants_tangents {
+                low.generate_tangents();
+            }
+        }
     }
     Ok(all)
 }
@@ -178,6 +442,7 @@ fn push_object(
     base_dir: Option<&Path>,
     depth: usize,
     out: &mut Vec<CpuMesh>,
+    options: &Scene3dOptions,
 ) -> Result<(), String> {
     if !object.visible || depth > or_core::MAX_SCENE3D_DEPTH + 1 {
         return Ok(());
@@ -215,6 +480,7 @@ fn push_object(
             base_dir,
             depth,
             out,
+            options,
         )?;
     }
     Ok(())
@@ -234,12 +500,12 @@ fn build_instances(
     base_dir: Option<&Path>,
     depth: usize,
     out: &mut Vec<CpuMesh>,
+    options: &Scene3dOptions,
 ) -> Result<(), String> {
     if let Some(geometry) = &object.geometry {
         let material = object.material_or_default();
-        let mut mesh = CpuMesh::from_material(object.color, &material);
-        build_scene_geometry(geometry, world, &mut mesh);
-        attach_textures(&mut mesh, &material, base_dir);
+        let mut mesh = build_parametric_mesh(geometry, world, object, &material, base_dir)?;
+        attach_lod(&mut mesh, geometry, world, object, &material, options)?;
         if !mesh.vertices.is_empty() {
             out.push(mesh);
         }
@@ -329,6 +595,7 @@ fn build_instances(
                     }
                 }
             }
+            SceneObjectKind::Group => {}
             SceneObjectKind::Box
             | SceneObjectKind::Sphere
             | SceneObjectKind::Cylinder
@@ -361,7 +628,16 @@ fn build_instances(
         }
     }
     for child in &object.children {
-        push_object(child, world, scene, time_s, base_dir, depth + 1, out)?;
+        push_object(
+            child,
+            world,
+            scene,
+            time_s,
+            base_dir,
+            depth + 1,
+            out,
+            options,
+        )?;
     }
     Ok(())
 }
@@ -606,6 +882,8 @@ fn build_scenery(m: Mat4, seed: u64, trees: usize, buildings: usize, out: &mut V
             visible: true,
             repeat: None,
             source: None,
+            role: None,
+            animation: None,
         };
         build_tree(object_m, &object, out);
     }
@@ -664,10 +942,21 @@ struct VertexIn {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
+    @location(4) tangent: vec4<f32>,
+    @location(5) uv2: vec2<f32>,
+    @location(6) inst_model_0: vec4<f32>,
+    @location(7) inst_model_1: vec4<f32>,
+    @location(8) inst_model_2: vec4<f32>,
+    @location(9) inst_model_3: vec4<f32>,
+    @location(10) inst_normal_0: vec4<f32>,
+    @location(11) inst_normal_1: vec4<f32>,
+    @location(12) inst_normal_2: vec4<f32>,
+    @location(13) inst_normal_3: vec4<f32>,
 };
 @vertex
 fn vs_main(input: VertexIn) -> @builtin(position) vec4<f32> {
-    return light.light_view_proj * vec4<f32>(input.position, 1.0);
+    let model = mat4x4<f32>(input.inst_model_0, input.inst_model_1, input.inst_model_2, input.inst_model_3);
+    return light.light_view_proj * (model * vec4<f32>(input.position, 1.0));
 }
 "#;
 
@@ -764,6 +1053,9 @@ struct MeshUniforms {
     material: vec4<f32>,
     emissive: vec4<f32>,
     params: vec4<f32>,
+    uv_select: vec4<f32>,
+    uv_select2: vec4<f32>,
+    tex_xform: array<vec4<f32>, 10>,
 };
 @group(1) @binding(0) var<uniform> mesh: MeshUniforms;
 @group(2) @binding(0) var shadow_tex: texture_depth_2d;
@@ -780,6 +1072,16 @@ struct VertexIn {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
+    @location(4) tangent: vec4<f32>,
+    @location(5) uv2: vec2<f32>,
+    @location(6) inst_model_0: vec4<f32>,
+    @location(7) inst_model_1: vec4<f32>,
+    @location(8) inst_model_2: vec4<f32>,
+    @location(9) inst_model_3: vec4<f32>,
+    @location(10) inst_normal_0: vec4<f32>,
+    @location(11) inst_normal_1: vec4<f32>,
+    @location(12) inst_normal_2: vec4<f32>,
+    @location(13) inst_normal_3: vec4<f32>,
 };
 struct VertexOut {
     @builtin(position) position: vec4<f32>,
@@ -787,18 +1089,34 @@ struct VertexOut {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
+    @location(4) tangent: vec4<f32>,
+    @location(5) uv2: vec2<f32>,
 };
 
 @vertex
 fn vs_main(input: VertexIn) -> VertexOut {
     var out: VertexOut;
-    let world = vec4<f32>(input.position, 1.0);
+    let model = mat4x4<f32>(input.inst_model_0, input.inst_model_1, input.inst_model_2, input.inst_model_3);
+    let normal_mat = mat4x4<f32>(input.inst_normal_0, input.inst_normal_1, input.inst_normal_2, input.inst_normal_3);
+    let world = model * vec4<f32>(input.position, 1.0);
     out.position = scene.view_proj * world;
-    out.world_pos = input.position;
-    out.normal = input.normal;
+    out.world_pos = world.xyz;
+    out.normal = (normal_mat * vec4<f32>(input.normal, 0.0)).xyz;
     out.uv = input.uv;
     out.color = input.color;
+    let nt = (normal_mat * vec4<f32>(input.tangent.xyz, 0.0)).xyz;
+    out.tangent = vec4<f32>(nt, input.tangent.w);
+    out.uv2 = input.uv2;
     return out;
+}
+
+fn slot_uv(uv0: vec2<f32>, uv1: vec2<f32>, use_second: f32, xform: vec4<f32>, rotation: f32) -> vec2<f32> {
+    let uv = select(uv0, uv1, use_second > 0.5);
+    let scaled = uv * xform.zw;
+    let c = cos(rotation);
+    let s = sin(rotation);
+    let rotated = vec2<f32>(scaled.x * c - scaled.y * s, scaled.x * s + scaled.y * c);
+    return rotated + xform.xy;
 }
 
 fn shadow_value(world_pos: vec3<f32>, normal: vec3<f32>) -> f32 {
@@ -826,17 +1144,23 @@ fn tonemap(c: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
-    let uv = input.uv * mesh.params.yz;
-    let base_sample = textureSample(base_tex, tex_sampler, uv);
+    let uv0 = input.uv * mesh.params.yz;
+    let uv1 = input.uv2 * mesh.params.yz;
+    let uv_base = slot_uv(uv0, uv1, mesh.uv_select.x, mesh.tex_xform[0], mesh.tex_xform[1].x);
+    let uv_orm = slot_uv(uv0, uv1, mesh.uv_select.y, mesh.tex_xform[2], mesh.tex_xform[3].x);
+    let uv_normal = slot_uv(uv0, uv1, mesh.uv_select.z, mesh.tex_xform[4], mesh.tex_xform[5].x);
+    let uv_emissive = slot_uv(uv0, uv1, mesh.uv_select.w, mesh.tex_xform[6], mesh.tex_xform[7].x);
+    let uv_occlusion = slot_uv(uv0, uv1, mesh.uv_select2.x, mesh.tex_xform[8], mesh.tex_xform[9].x);
+    let base_sample = textureSample(base_tex, tex_sampler, uv_base);
     let alpha = base_sample.a * mesh.base_color.a * input.color.a;
     if (mesh.emissive.w > 0.5 && alpha < mesh.material.w) {
         discard;
     }
     let base = base_sample.rgb * mesh.base_color.rgb * input.color.rgb;
-    let orm = textureSample(orm_tex, tex_sampler, uv).rgb;
+    let orm = textureSample(orm_tex, tex_sampler, uv_orm).rgb;
     let metallic = clamp(mesh.material.x * orm.b, 0.0, 1.0);
     let roughness = clamp(mesh.material.y * orm.g, 0.05, 1.0);
-    let occlusion = textureSample(occlusion_tex, tex_sampler, uv).r;
+    let occlusion = textureSample(occlusion_tex, tex_sampler, uv_occlusion).r;
     if (mesh.params.w > 0.5) {
         return vec4<f32>(tonemap(base), select(1.0, alpha, alpha < 0.999));
     }
@@ -844,18 +1168,11 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     let L = normalize(scene.sun_dir.xyz);
     let V = normalize(scene.camera_pos.xyz - input.world_pos);
     let H = normalize(L + V);
-    let normal_sample = textureSample(normal_tex, tex_sampler, uv).xyz * 2.0 - vec3<f32>(1.0);
+    let normal_sample = textureSample(normal_tex, tex_sampler, uv_normal).xyz * 2.0 - vec3<f32>(1.0);
     if (abs(normal_sample.x) + abs(normal_sample.y) + abs(normal_sample.z - 1.0) > 0.02) {
-        let dp1 = dpdx(input.world_pos);
-        let dp2 = dpdy(input.world_pos);
-        let duv1 = dpdx(uv);
-        let duv2 = dpdy(uv);
-        let dp2perp = cross(dp2, N);
-        let dp1perp = cross(N, dp1);
-        let T = dp2perp * duv1.x + dp1perp * duv2.x;
-        let B = dp2perp * duv1.y + dp1perp * duv2.y;
-        let invmax = 1.0 / sqrt(max(max(dot(T, T), dot(B, B)), 1e-12));
-        let tbn = mat3x3<f32>(T * invmax, B * invmax, N);
+        let tangent = normalize(input.tangent.xyz + vec3<f32>(1e-6, 0.0, 0.0));
+        let bitangent = normalize(cross(N, tangent)) * input.tangent.w;
+        let tbn = mat3x3<f32>(tangent, bitangent, N);
         N = normalize(tbn * vec3<f32>(normal_sample.xy * mesh.params.x, normal_sample.z));
     }
     let shadow = shadow_value(input.world_pos, N);
@@ -881,7 +1198,7 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - nv, 5.0);
     let ambient_spec = env * fresnel * (1.35 - roughness) * 0.48 * scene.ambient.w * occlusion;
     var color = direct + ambient + ambient_spec;
-    let emissive_sample = textureSample(emissive_tex, tex_sampler, uv).rgb;
+    let emissive_sample = textureSample(emissive_tex, tex_sampler, uv_emissive).rgb;
     color += mesh.emissive.rgb * emissive_sample * mesh.material.z;
     let dist = length(scene.camera_pos.xyz - input.world_pos);
     let fog_amount = clamp(1.0 - exp(-(scene.fog.w * dist) * (scene.fog.w * dist)), 0.0, 0.9);
@@ -909,12 +1226,15 @@ struct Scene3dResources {
     mesh_two_sided_pipeline: wgpu::RenderPipeline,
     mesh_blend_pipeline: wgpu::RenderPipeline,
     mesh_blend_two_sided_pipeline: wgpu::RenderPipeline,
+    mesh_lines_pipeline: wgpu::RenderPipeline,
+    mesh_points_pipeline: wgpu::RenderPipeline,
     shadow_sampler: wgpu::Sampler,
     texture_sampler: wgpu::Sampler,
     _white_texture: wgpu::Texture,
     white_view: wgpu::TextureView,
     _flat_normal_texture: wgpu::Texture,
     flat_normal_view: wgpu::TextureView,
+    identity_instance_buffer: wgpu::Buffer,
 }
 
 fn create_mesh_pipeline(
@@ -925,6 +1245,7 @@ fn create_mesh_pipeline(
     blend: Option<wgpu::BlendState>,
     depth_write: bool,
     sample_count: u32,
+    topology: wgpu::PrimitiveTopology,
     label: &str,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -933,7 +1254,7 @@ fn create_mesh_pipeline(
         vertex: wgpu::VertexState {
             module: shader,
             entry_point: Some("vs_main"),
-            buffers: &[vertex_layout()],
+            buffers: &[vertex_layout(), instance_layout()],
             compilation_options: Default::default(),
         },
         fragment: Some(wgpu::FragmentState {
@@ -947,6 +1268,7 @@ fn create_mesh_pipeline(
             })],
         }),
         primitive: wgpu::PrimitiveState {
+            topology,
             cull_mode,
             front_face: wgpu::FrontFace::Ccw,
             ..Default::default()
@@ -1072,7 +1394,7 @@ fn resources(
         vertex: wgpu::VertexState {
             module: &shadow_shader,
             entry_point: Some("vs_main"),
-            buffers: &[vertex_layout()],
+            buffers: &[vertex_layout(), instance_layout()],
             compilation_options: Default::default(),
         },
         fragment: None,
@@ -1153,6 +1475,7 @@ fn resources(
         None,
         true,
         sample_count,
+        wgpu::PrimitiveTopology::TriangleList,
         "or_render.scene3d.mesh_pipeline",
     );
     let mesh_two_sided_pipeline = create_mesh_pipeline(
@@ -1163,6 +1486,7 @@ fn resources(
         None,
         true,
         sample_count,
+        wgpu::PrimitiveTopology::TriangleList,
         "or_render.scene3d.mesh_two_sided_pipeline",
     );
     let mesh_blend_pipeline = create_mesh_pipeline(
@@ -1173,6 +1497,7 @@ fn resources(
         Some(wgpu::BlendState::ALPHA_BLENDING),
         false,
         sample_count,
+        wgpu::PrimitiveTopology::TriangleList,
         "or_render.scene3d.mesh_blend_pipeline",
     );
     let mesh_blend_two_sided_pipeline = create_mesh_pipeline(
@@ -1183,7 +1508,30 @@ fn resources(
         Some(wgpu::BlendState::ALPHA_BLENDING),
         false,
         sample_count,
+        wgpu::PrimitiveTopology::TriangleList,
         "or_render.scene3d.mesh_blend_two_sided_pipeline",
+    );
+    let mesh_lines_pipeline = create_mesh_pipeline(
+        device,
+        &mesh_pipeline_layout,
+        &mesh_shader,
+        None,
+        None,
+        true,
+        sample_count,
+        wgpu::PrimitiveTopology::LineList,
+        "or_render.scene3d.mesh_lines_pipeline",
+    );
+    let mesh_points_pipeline = create_mesh_pipeline(
+        device,
+        &mesh_pipeline_layout,
+        &mesh_shader,
+        None,
+        None,
+        true,
+        sample_count,
+        wgpu::PrimitiveTopology::PointList,
+        "or_render.scene3d.mesh_points_pipeline",
     );
     let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("or_render.scene3d.shadow_sampler"),
@@ -1241,6 +1589,15 @@ fn resources(
         &[128, 128, 255, 255],
     );
     let flat_normal_view = flat_normal_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let identity_instance = InstanceTransform {
+        model: mat4_identity(),
+        normal: mat4_identity(),
+    };
+    let identity_instance_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("or_render.scene3d.identity_instance"),
+        contents: &instance_transform_bytes(&[identity_instance]),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
     let resources = Arc::new(Scene3dResources {
         _shadow_shader: shadow_shader,
         _sky_shader: sky_shader,
@@ -1256,12 +1613,15 @@ fn resources(
         mesh_two_sided_pipeline,
         mesh_blend_pipeline,
         mesh_blend_two_sided_pipeline,
+        mesh_lines_pipeline,
+        mesh_points_pipeline,
         shadow_sampler,
         texture_sampler,
         _white_texture: white_texture,
         white_view,
         _flat_normal_texture: flat_normal_texture,
         flat_normal_view,
+        identity_instance_buffer,
     });
     if let Ok(mut map) = cache.lock() {
         map.insert(key, Arc::clone(&resources));
@@ -1273,14 +1633,23 @@ fn resources(
 // GPU mesh cache
 // ---------------------------------------------------------------------------
 
-struct GpuMesh {
+struct GpuLod {
     vertex: wgpu::Buffer,
     index: wgpu::Buffer,
     index_count: u32,
+}
+
+struct GpuMesh {
+    lods: Vec<GpuLod>,
+    instance_buffer: Option<wgpu::Buffer>,
+    instance_count: u32,
     bind_group: wgpu::BindGroup,
     texture_bind_group: wgpu::BindGroup,
     _textures: Vec<wgpu::Texture>,
     center: [f32; 3],
+    radius: f32,
+    lod_distance: f32,
+    topology: PrimitiveTopology3d,
     blend: bool,
     double_sided: bool,
 }
@@ -1298,6 +1667,9 @@ struct SceneMeshKey {
     scene_hash: u64,
     scene_len: usize,
     base_dir: Option<PathBuf>,
+    instancing: bool,
+    lod: bool,
+    static_only: bool,
 }
 
 #[derive(Default)]
@@ -1373,6 +1745,35 @@ fn store_scene_meshes(
     }
 }
 
+fn mesh_world_bounds(mesh: &CpuMesh) -> ([f32; 3], [f32; 3]) {
+    let (local_min, local_max) = mesh.bounds();
+    let Some(instances) = mesh.instances.as_ref().filter(|list| !list.is_empty()) else {
+        return (local_min, local_max);
+    };
+    let corners = [
+        [local_min[0], local_min[1], local_min[2]],
+        [local_max[0], local_min[1], local_min[2]],
+        [local_min[0], local_max[1], local_min[2]],
+        [local_max[0], local_max[1], local_min[2]],
+        [local_min[0], local_min[1], local_max[2]],
+        [local_max[0], local_min[1], local_max[2]],
+        [local_min[0], local_max[1], local_max[2]],
+        [local_max[0], local_max[1], local_max[2]],
+    ];
+    let mut min = [f32::MAX; 3];
+    let mut max = [f32::MIN; 3];
+    for instance in instances {
+        for corner in corners {
+            let p = transform_point(instance.model, Vec3(corner)).0;
+            for i in 0..3 {
+                min[i] = min[i].min(p[i]);
+                max[i] = max[i].max(p[i]);
+            }
+        }
+    }
+    (min, max)
+}
+
 fn upload_scene_meshes(
     device: &RenderDevice,
     res: &Scene3dResources,
@@ -1420,11 +1821,7 @@ fn upload_scene_meshes(
         bytes = bytes
             .saturating_add(vertex_bytes.len())
             .saturating_add(index_bytes.len());
-        let (mesh_min, mesh_max) = mesh.bounds();
-        for i in 0..3 {
-            min[i] = min[i].min(mesh_min[i]);
-            max[i] = max[i].max(mesh_max[i]);
-        }
+        let mut lod_buffers = Vec::new();
         let vertex = device
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1439,6 +1836,59 @@ fn upload_scene_meshes(
                 contents: &index_bytes,
                 usage: wgpu::BufferUsages::INDEX,
             });
+        lod_buffers.push(GpuLod {
+            vertex,
+            index,
+            index_count: mesh.indices.len() as u32,
+        });
+        if let Some(low) = mesh.lod_low.as_deref() {
+            let low_vertices = bytemuck_like_vertices(&low.vertices);
+            let low_indices = bytemuck_like_indices(&low.indices);
+            bytes = bytes
+                .saturating_add(low_vertices.len())
+                .saturating_add(low_indices.len());
+            let low_vertex = device
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("or_render.scene3d.lod_vertex"),
+                    contents: &low_vertices,
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            let low_index = device
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("or_render.scene3d.lod_index"),
+                    contents: &low_indices,
+                    usage: wgpu::BufferUsages::INDEX,
+                });
+            lod_buffers.push(GpuLod {
+                vertex: low_vertex,
+                index: low_index,
+                index_count: low.indices.len() as u32,
+            });
+        }
+        let (mesh_min, mesh_max) = mesh_world_bounds(mesh);
+        for i in 0..3 {
+            min[i] = min[i].min(mesh_min[i]);
+            max[i] = max[i].max(mesh_max[i]);
+        }
+        let (instance_buffer, instance_count) =
+            match mesh.instances.as_ref().filter(|list| !list.is_empty()) {
+                Some(instances) => {
+                    let data = instance_transform_bytes(instances);
+                    bytes = bytes.saturating_add(data.len());
+                    let buffer =
+                        device
+                            .device
+                            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                                label: Some("or_render.scene3d.instance"),
+                                contents: &data,
+                                usage: wgpu::BufferUsages::VERTEX,
+                            });
+                    (Some(buffer), instances.len() as u32)
+                }
+                None => (None, 1),
+            };
         let uniform = device
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1533,14 +1983,32 @@ fn upload_scene_meshes(
                 },
             ],
         });
+        let center = [
+            (mesh_min[0] + mesh_max[0]) * 0.5,
+            (mesh_min[1] + mesh_max[1]) * 0.5,
+            (mesh_min[2] + mesh_max[2]) * 0.5,
+        ];
+        let radius = [
+            mesh_max[0] - mesh_min[0],
+            mesh_max[1] - mesh_min[1],
+            mesh_max[2] - mesh_min[2],
+        ]
+        .iter()
+        .map(|value| value * value)
+        .sum::<f32>()
+        .sqrt()
+            * 0.5;
         gpu_meshes.push(GpuMesh {
-            vertex,
-            index,
-            index_count: mesh.indices.len() as u32,
+            lods: lod_buffers,
+            instance_buffer,
+            instance_count,
             bind_group,
             texture_bind_group,
             _textures: owned_textures,
-            center: mesh.center(),
+            center,
+            radius,
+            lod_distance: mesh.lod_distance,
+            topology: mesh.topology,
             blend: mesh.alpha_mode == BlendMode3d::Blend,
             double_sided: mesh.double_sided,
         });
@@ -1554,6 +2022,9 @@ fn upload_scene_meshes(
 
 fn scene_geometry_is_static(scene: &Scene3dDocument, base_dir: Option<&Path>) -> bool {
     scene.walk().iter().all(|(object, _)| {
+        if object.animation.is_some() {
+            return false;
+        }
         let motion_static = object
             .motion
             .as_ref()
@@ -1773,7 +2244,7 @@ fn acquire_scene3d_targets(
 }
 
 fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRS: [wgpu::VertexAttribute; 4] = [
+    const ATTRS: [wgpu::VertexAttribute; 6] = [
         wgpu::VertexAttribute {
             format: wgpu::VertexFormat::Float32x3,
             offset: 0,
@@ -1794,12 +2265,81 @@ fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
             offset: 32,
             shader_location: 3,
         },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 48,
+            shader_location: 4,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 64,
+            shader_location: 5,
+        },
     ];
     wgpu::VertexBufferLayout {
         array_stride: VERTEX_STRIDE as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &ATTRS,
     }
+}
+
+fn instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRS: [wgpu::VertexAttribute; 8] = [
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 0,
+            shader_location: 6,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 16,
+            shader_location: 7,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 32,
+            shader_location: 8,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 48,
+            shader_location: 9,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 64,
+            shader_location: 10,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 80,
+            shader_location: 11,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 96,
+            shader_location: 12,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 112,
+            shader_location: 13,
+        },
+    ];
+    wgpu::VertexBufferLayout {
+        array_stride: 128,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &ATTRS,
+    }
+}
+
+fn instance_transform_bytes(transforms: &[InstanceTransform]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(transforms.len() * 128);
+    for transform in transforms {
+        push_mat4(&mut out, transform.model);
+        push_mat4(&mut out, transform.normal);
+    }
+    out
 }
 
 fn push_f32(out: &mut Vec<u8>, value: f32) {
@@ -1822,10 +2362,9 @@ fn scene_uniform_bytes(
     view_proj: Mat4,
     light_view_proj: Mat4,
     camera: CameraPose,
-    scene: &Scene3dDocument,
+    env: &or_core::SceneEnvironment,
     aspect: f32,
 ) -> Vec<u8> {
-    let env = &scene.environment;
     let forward = Vec3::new(
         camera.target[0] - camera.position[0],
         camera.target[1] - camera.position[1],
@@ -1938,7 +2477,65 @@ fn mesh_uniform_bytes(mesh: &CpuMesh) -> Vec<u8> {
             if mesh.unlit { 1.0 } else { 0.0 },
         ],
     );
+    push_vec4(
+        &mut out,
+        [
+            f32::from(mesh.texture_slots[0].uv_set),
+            f32::from(mesh.texture_slots[1].uv_set),
+            f32::from(mesh.texture_slots[2].uv_set),
+            f32::from(mesh.texture_slots[3].uv_set),
+        ],
+    );
+    push_vec4(
+        &mut out,
+        [f32::from(mesh.texture_slots[4].uv_set), 0.0, 0.0, 0.0],
+    );
+    for slot in &mesh.texture_slots {
+        push_vec4(
+            &mut out,
+            [slot.offset[0], slot.offset[1], slot.scale[0], slot.scale[1]],
+        );
+        push_vec4(&mut out, [slot.rotation, 0.0, 0.0, 0.0]);
+    }
     out
+}
+
+fn frustum_planes(m: Mat4) -> [[f32; 4]; 6] {
+    let row = |r: usize| [m[0][r], m[1][r], m[2][r], m[3][r]];
+    let (r0, r1, r2, r3) = (row(0), row(1), row(2), row(3));
+    let add = |a: [f32; 4], b: [f32; 4]| [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]];
+    let sub = |a: [f32; 4], b: [f32; 4]| [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]];
+    let mut planes = [
+        add(r3, r0),
+        sub(r3, r0),
+        add(r3, r1),
+        sub(r3, r1),
+        r2,
+        sub(r3, r2),
+    ];
+    for plane in &mut planes {
+        let len = (plane[0] * plane[0] + plane[1] * plane[1] + plane[2] * plane[2]).sqrt();
+        if len > 1e-8 {
+            for value in plane.iter_mut() {
+                *value /= len;
+            }
+        }
+    }
+    planes
+}
+
+fn sphere_in_frustum(planes: &[[f32; 4]; 6], center: [f32; 3], radius: f32) -> bool {
+    planes.iter().all(|plane| {
+        plane[0] * center[0] + plane[1] * center[1] + plane[2] * center[2] + plane[3] >= -radius
+    })
+}
+
+fn choose_lod_index(mesh: &GpuMesh, camera_position: Vec3, options: &Scene3dOptions) -> usize {
+    if !options.lod || mesh.lods.len() < 2 {
+        return 0;
+    }
+    let distance = Vec3(mesh.center).sub(camera_position).len();
+    if distance > mesh.lod_distance { 1 } else { 0 }
 }
 
 /// Render a scene JSON document to tightly packed RGBA at `time_seconds`.
@@ -1950,6 +2547,49 @@ pub fn render_scene_json(
     height: u32,
     base_dir: Option<&std::path::Path>,
 ) -> Result<Vec<u8>, RenderError> {
+    render_scene_json_impl(
+        device,
+        scene_json,
+        time_seconds,
+        width,
+        height,
+        base_dir,
+        Scene3dOptions::default(),
+    )
+}
+
+/// Render with explicit optimisation switches (used by benchmarks and
+/// image-parity checks).
+pub fn render_scene_json_with_options(
+    device: &RenderDevice,
+    scene_json: &str,
+    time_seconds: f64,
+    width: u32,
+    height: u32,
+    base_dir: Option<&std::path::Path>,
+    options: Scene3dOptions,
+) -> Result<Vec<u8>, RenderError> {
+    render_scene_json_impl(
+        device,
+        scene_json,
+        time_seconds,
+        width,
+        height,
+        base_dir,
+        options,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_scene_json_impl(
+    device: &RenderDevice,
+    scene_json: &str,
+    time_seconds: f64,
+    width: u32,
+    height: u32,
+    base_dir: Option<&std::path::Path>,
+    options: Scene3dOptions,
+) -> Result<Vec<u8>, RenderError> {
     let trace = crate::trace::start();
     let scene = Scene3dDocument::parse(scene_json).map_err(|e| RenderError::FrameDescriptor {
         message: format!("scene3d: {e}"),
@@ -1959,26 +2599,39 @@ pub fn render_scene_json(
     }
     let time_ms = (time_seconds.max(0.0) * 1000.0).min(scene.duration_ms as f64);
     let camera = scene.camera_at(time_ms);
+    let environment = scene.environment_at(time_ms);
     crate::trace::record_at("scene3d_parse", trace);
 
     let sample_count = 4;
-    let cacheable = scene_geometry_is_static(&scene, base_dir);
-    let mesh_key = cacheable.then(|| SceneMeshKey {
+    let fully_static = scene_geometry_is_static(&scene, base_dir);
+    let mesh_key = SceneMeshKey {
         device: &device.device as *const wgpu::Device as usize,
         scene_hash: scene_hash(scene_json),
         scene_len: scene_json.len(),
         base_dir: base_dir.map(std::path::Path::to_path_buf),
-    });
+        instancing: options.instancing,
+        lod: options.lod,
+        static_only: !fully_static,
+    };
     let trace = crate::trace::start();
     let res = resources(&device.device, &device.queue, sample_count);
     crate::trace::record_at("scene3d_setup", trace);
-    let (gpu_meshes, bounds) =
-        if let Some((cached, bounds)) = mesh_key.as_ref().and_then(cached_scene_meshes) {
+    let (static_holder, static_bounds) =
+        if let Some((cached, bounds)) = cached_scene_meshes(&mesh_key) {
             (cached, bounds)
         } else {
             let trace = crate::trace::start();
-            let meshes = push_scene_meshes(&scene, time_ms, base_dir)
-                .map_err(|message| RenderError::FrameDescriptor { message })?;
+            let meshes = if fully_static {
+                push_scene_meshes(&scene, time_ms, base_dir, &options)
+            } else {
+                let static_objects: Vec<&SceneObject> = scene
+                    .objects
+                    .iter()
+                    .filter(|object| !object_has_dynamic_animation(object, base_dir))
+                    .collect();
+                push_scene_objects(&scene, &static_objects, 0.0, base_dir, &options)
+            }
+            .map_err(|message| RenderError::FrameDescriptor { message })?;
             crate::trace::sample("scene3d_mesh_count", meshes.len() as f64);
             crate::trace::sample(
                 "scene3d_vertex_count",
@@ -1989,11 +2642,43 @@ pub fn render_scene_json(
             let (built, bounds, bytes) = upload_scene_meshes(device, &res, &meshes);
             let built = Arc::new(built);
             crate::trace::record_at("scene3d_mesh_upload", trace);
-            if let Some(key) = mesh_key {
-                store_scene_meshes(key, Arc::clone(&built), bounds, bytes);
-            }
+            store_scene_meshes(mesh_key.clone(), Arc::clone(&built), bounds, bytes);
             (built, bounds)
         };
+    let (dynamic_holder, bounds) = if fully_static {
+        (Vec::new(), static_bounds)
+    } else {
+        let dynamic_objects: Vec<&SceneObject> = scene
+            .objects
+            .iter()
+            .filter(|object| object_has_dynamic_animation(object, base_dir))
+            .collect();
+        if dynamic_objects.is_empty() {
+            (Vec::new(), static_bounds)
+        } else {
+            let trace = crate::trace::start();
+            let meshes = push_scene_objects(&scene, &dynamic_objects, time_ms, base_dir, &options)
+                .map_err(|message| RenderError::FrameDescriptor { message })?;
+            crate::trace::record_at("scene3d_dynamic_meshes", trace);
+            let trace = crate::trace::start();
+            let (built, dynamic_bounds, _bytes) = upload_scene_meshes(device, &res, &meshes);
+            crate::trace::record_at("scene3d_dynamic_upload", trace);
+            let union = (
+                [
+                    static_bounds.0[0].min(dynamic_bounds.0[0]),
+                    static_bounds.0[1].min(dynamic_bounds.0[1]),
+                    static_bounds.0[2].min(dynamic_bounds.0[2]),
+                ],
+                [
+                    static_bounds.1[0].max(dynamic_bounds.1[0]),
+                    static_bounds.1[1].max(dynamic_bounds.1[1]),
+                    static_bounds.1[2].max(dynamic_bounds.1[2]),
+                ],
+            );
+            (built, union)
+        }
+    };
+    let gpu_meshes: Vec<&GpuMesh> = static_holder.iter().chain(dynamic_holder.iter()).collect();
 
     let trace = crate::trace::start();
     let aspect = width as f32 / height as f32;
@@ -2025,9 +2710,9 @@ pub fn render_scene_json(
     let view_proj = mat4_mul(proj, view);
 
     let sun_dir = Vec3::new(
-        scene.environment.sun_direction[0],
-        scene.environment.sun_direction[1],
-        scene.environment.sun_direction[2],
+        environment.sun_direction[0],
+        environment.sun_direction[1],
+        environment.sun_direction[2],
     )
     .normalized();
     let center = Vec3::new(
@@ -2041,19 +2726,26 @@ pub fn render_scene_json(
         bounds.1[2] - bounds.0[2],
     )
     .len();
-    let radius = (diagonal * 0.5).max(1.0);
-    let light_eye = center.add(sun_dir.mul(radius * 2.4));
+    let scene_radius = (diagonal * 0.5).max(1.0);
+    let focus = Vec3::new(camera.target[0], camera.target[1], camera.target[2]);
+    let camera_distance = Vec3::new(camera.position[0], camera.position[1], camera.position[2])
+        .sub(focus)
+        .len();
+    let radius = (camera_distance * 1.15).clamp(2.0, scene_radius.max(2.0));
+    let shadow_center = focus;
+    let light_eye = shadow_center.add(sun_dir.mul(radius * 2.4));
     let light_up = if sun_dir.0[1].abs() > 0.92 {
         Vec3::new(0.0, 0.0, 1.0)
     } else {
         Vec3::new(0.0, 1.0, 0.0)
     };
-    let light_view = mat4_look_at(light_eye, center, light_up);
+    let light_view = mat4_look_at(light_eye, shadow_center, light_up);
     let extent = radius * 1.15;
     let light_proj = mat4_ortho(-extent, extent, -extent, extent, 0.1, radius * 4.5 + 10.0);
     let light_view_proj = mat4_mul(light_proj, light_view);
+    let _ = center;
 
-    let scene_bytes = scene_uniform_bytes(view_proj, light_view_proj, camera, &scene, aspect);
+    let scene_bytes = scene_uniform_bytes(view_proj, light_view_proj, camera, &environment, aspect);
     let scene_buffer = device
         .device
         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -2094,17 +2786,73 @@ pub fn render_scene_json(
     crate::trace::record_at("scene3d_targets", trace);
 
     let camera_position = Vec3::new(camera.position[0], camera.position[1], camera.position[2]);
-    let mut blend_order: Vec<usize> = gpu_meshes
+    let view_planes = frustum_planes(view_proj);
+    let light_planes = frustum_planes(light_view_proj);
+    let main_visible: Vec<usize> = gpu_meshes
         .iter()
         .enumerate()
-        .filter(|(_, mesh)| mesh.blend)
+        .filter(|(_, mesh)| {
+            !options.frustum_culling || sphere_in_frustum(&view_planes, mesh.center, mesh.radius)
+        })
         .map(|(index, _)| index)
+        .collect();
+    let shadow_visible: Vec<usize> = if options.shadows {
+        gpu_meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, mesh)| {
+                !mesh.blend
+                    && mesh.topology == PrimitiveTopology3d::Triangles
+                    && (!options.frustum_culling
+                        || sphere_in_frustum(&light_planes, mesh.center, mesh.radius))
+            })
+            .map(|(index, _)| index)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut blend_order: Vec<usize> = main_visible
+        .iter()
+        .copied()
+        .filter(|index| {
+            gpu_meshes[*index].blend
+                && gpu_meshes[*index].topology == PrimitiveTopology3d::Triangles
+        })
         .collect();
     blend_order.sort_by(|a, b| {
         let da = Vec3(gpu_meshes[*a].center).sub(camera_position).len();
         let db = Vec3(gpu_meshes[*b].center).sub(camera_position).len();
         db.partial_cmp(&da).unwrap_or(std::cmp::Ordering::Equal)
     });
+    let mut stats = Scene3dFrameStats {
+        meshes_total: gpu_meshes.len() as u64,
+        meshes_culled: (gpu_meshes.len() - main_visible.len()) as u64,
+        shadow_draw_calls: shadow_visible.len() as u64,
+        ..Default::default()
+    };
+    for index in &main_visible {
+        let mesh = &gpu_meshes[*index];
+        let lod = choose_lod_index(mesh, camera_position, &options);
+        let primitives = match mesh.topology {
+            PrimitiveTopology3d::Triangles => mesh.lods[lod].index_count as u64 / 3,
+            PrimitiveTopology3d::Lines => mesh.lods[lod].index_count as u64 / 2,
+            PrimitiveTopology3d::Points => mesh.lods[lod].index_count as u64,
+        };
+        stats.main_draw_calls += 1;
+        stats.instances_drawn += mesh.instance_count as u64;
+        stats.triangles_drawn += primitives * mesh.instance_count as u64;
+    }
+    stats.triangles_total = gpu_meshes
+        .iter()
+        .map(|mesh| {
+            let primitives = match mesh.topology {
+                PrimitiveTopology3d::Triangles => mesh.lods[0].index_count as u64 / 3,
+                PrimitiveTopology3d::Lines => mesh.lods[0].index_count as u64 / 2,
+                PrimitiveTopology3d::Points => mesh.lods[0].index_count as u64,
+            };
+            primitives * mesh.instance_count as u64
+        })
+        .sum();
 
     let trace = crate::trace::start();
     let mut encoder = device
@@ -2128,13 +2876,24 @@ pub fn render_scene_json(
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        pass.set_pipeline(&res.shadow_pipeline);
-        pass.set_bind_group(0, &shadow_uniform_bind, &[]);
-        for mesh in gpu_meshes.iter().filter(|mesh| !mesh.blend) {
-            pass.set_bind_group(1, &mesh.bind_group, &[]);
-            pass.set_vertex_buffer(0, mesh.vertex.slice(..));
-            pass.set_index_buffer(mesh.index.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+        if options.shadows {
+            pass.set_pipeline(&res.shadow_pipeline);
+            pass.set_bind_group(0, &shadow_uniform_bind, &[]);
+            for &index in &shadow_visible {
+                let mesh = &gpu_meshes[index];
+                let lod = &mesh.lods[0];
+                pass.set_bind_group(1, &mesh.bind_group, &[]);
+                pass.set_vertex_buffer(0, lod.vertex.slice(..));
+                pass.set_vertex_buffer(
+                    1,
+                    mesh.instance_buffer
+                        .as_ref()
+                        .unwrap_or(&res.identity_instance_buffer)
+                        .slice(..),
+                );
+                pass.set_index_buffer(lod.index.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..lod.index_count, 0, 0..mesh.instance_count);
+            }
         }
     }
     crate::trace::record_at("scene3d_shadow_record", trace);
@@ -2166,21 +2925,42 @@ pub fn render_scene_json(
         pass.set_pipeline(&res.sky_pipeline);
         pass.draw(0..3, 0..1);
         pass.set_bind_group(2, &targets.shadow_bind, &[]);
-        for mesh in gpu_meshes.iter().filter(|mesh| !mesh.blend) {
-            let pipeline = if mesh.double_sided {
-                &res.mesh_two_sided_pipeline
-            } else {
-                &res.mesh_pipeline
+        for &index in &main_visible {
+            let mesh = &gpu_meshes[index];
+            if mesh.blend && mesh.topology == PrimitiveTopology3d::Triangles {
+                continue;
+            }
+            let lod_index = choose_lod_index(mesh, camera_position, &options);
+            let lod = &mesh.lods[lod_index];
+            let pipeline = match mesh.topology {
+                PrimitiveTopology3d::Lines => &res.mesh_lines_pipeline,
+                PrimitiveTopology3d::Points => &res.mesh_points_pipeline,
+                PrimitiveTopology3d::Triangles => {
+                    if mesh.double_sided {
+                        &res.mesh_two_sided_pipeline
+                    } else {
+                        &res.mesh_pipeline
+                    }
+                }
             };
             pass.set_pipeline(pipeline);
             pass.set_bind_group(1, &mesh.bind_group, &[]);
             pass.set_bind_group(3, &mesh.texture_bind_group, &[]);
-            pass.set_vertex_buffer(0, mesh.vertex.slice(..));
-            pass.set_index_buffer(mesh.index.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+            pass.set_vertex_buffer(0, lod.vertex.slice(..));
+            pass.set_vertex_buffer(
+                1,
+                mesh.instance_buffer
+                    .as_ref()
+                    .unwrap_or(&res.identity_instance_buffer)
+                    .slice(..),
+            );
+            pass.set_index_buffer(lod.index.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..lod.index_count, 0, 0..mesh.instance_count);
         }
         for index in blend_order {
             let mesh = &gpu_meshes[index];
+            let lod_index = choose_lod_index(mesh, camera_position, &options);
+            let lod = &mesh.lods[lod_index];
             let pipeline = if mesh.double_sided {
                 &res.mesh_blend_two_sided_pipeline
             } else {
@@ -2189,11 +2969,19 @@ pub fn render_scene_json(
             pass.set_pipeline(pipeline);
             pass.set_bind_group(1, &mesh.bind_group, &[]);
             pass.set_bind_group(3, &mesh.texture_bind_group, &[]);
-            pass.set_vertex_buffer(0, mesh.vertex.slice(..));
-            pass.set_index_buffer(mesh.index.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+            pass.set_vertex_buffer(0, lod.vertex.slice(..));
+            pass.set_vertex_buffer(
+                1,
+                mesh.instance_buffer
+                    .as_ref()
+                    .unwrap_or(&res.identity_instance_buffer)
+                    .slice(..),
+            );
+            pass.set_index_buffer(lod.index.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..lod.index_count, 0, 0..mesh.instance_count);
         }
     }
+    store_last_frame_stats(stats);
 
     crate::trace::record_at("scene3d_main_record", trace);
 
@@ -2291,6 +3079,12 @@ fn bytemuck_like_vertices(vertices: &[Vertex]) -> Vec<u8> {
         for value in vertex.color {
             out.extend_from_slice(&value.to_le_bytes());
         }
+        for value in vertex.tangent {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in vertex.uv2 {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
     }
     out
 }
@@ -2315,6 +3109,182 @@ impl RenderDevice {
     ) -> Result<Vec<u8>, RenderError> {
         render_scene_json(self, scene_json, time_seconds, width, height, base_dir)
     }
+
+    /// Render with explicit optimisation switches for benchmarks and parity checks.
+    pub fn render_scene3d_with_options(
+        &self,
+        scene_json: &str,
+        time_seconds: f64,
+        width: u32,
+        height: u32,
+        base_dir: Option<&std::path::Path>,
+        options: Scene3dOptions,
+    ) -> Result<Vec<u8>, RenderError> {
+        render_scene_json_with_options(
+            self,
+            scene_json,
+            time_seconds,
+            width,
+            height,
+            base_dir,
+            options,
+        )
+    }
+}
+
+/// Measured per-object facts used by component-manifest validation.
+pub fn scene3d_object_facts(
+    scene_json: &str,
+    base_dir: Option<&Path>,
+) -> Result<Vec<or_core::SceneObjectFacts>, String> {
+    let scene = Scene3dDocument::parse(scene_json).map_err(|error| error.to_string())?;
+    let options = Scene3dOptions::default();
+    let mut facts = Vec::new();
+    collect_object_facts(
+        &scene,
+        &scene.objects,
+        None,
+        &[],
+        mat4_identity(),
+        base_dir,
+        &options,
+        &mut facts,
+    )?;
+    Ok(facts)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_object_facts(
+    scene: &Scene3dDocument,
+    objects: &[SceneObject],
+    parent: Option<&str>,
+    ancestors: &[String],
+    parent_world: Mat4,
+    base_dir: Option<&Path>,
+    options: &Scene3dOptions,
+    out: &mut Vec<or_core::SceneObjectFacts>,
+) -> Result<(), String> {
+    for object in objects {
+        let mut own = object.clone();
+        own.children.clear();
+        let mut meshes = Vec::new();
+        push_object(
+            &own,
+            parent_world,
+            scene,
+            0.0,
+            base_dir,
+            0,
+            &mut meshes,
+            options,
+        )?;
+        let world = mat4_mul(parent_world, object_local_matrix(object, 0.0));
+        let mut min = [f32::MAX; 3];
+        let mut max = [f32::MIN; 3];
+        let mut has_bounds = false;
+        for mesh in &meshes {
+            let (mesh_min, mesh_max) = mesh_world_bounds(mesh);
+            has_bounds = true;
+            for i in 0..3 {
+                min[i] = min[i].min(mesh_min[i]);
+                max[i] = max[i].max(mesh_max[i]);
+            }
+        }
+        let material = object.material_or_default();
+        let material_facts = if let Some(mesh) = meshes.first() {
+            or_core::ObjectMaterialFacts {
+                has_material: object.material.is_some()
+                    || matches!(object.kind, SceneObjectKind::Model),
+                base_color: mesh.color,
+                metallic: mesh.metallic,
+                roughness: mesh.roughness,
+                alpha: mesh.alpha,
+                alpha_mode: match mesh.alpha_mode {
+                    BlendMode3d::Opaque => "opaque",
+                    BlendMode3d::Mask => "mask",
+                    BlendMode3d::Blend => "blend",
+                }
+                .to_owned(),
+                double_sided: mesh.double_sided,
+                unlit: mesh.unlit,
+                emissive_strength: mesh.emissive_strength,
+                has_base_texture: mesh.base_texture.is_some(),
+                has_normal_texture: mesh.normal_texture.is_some(),
+                has_emissive_texture: mesh.emissive_texture.is_some(),
+            }
+        } else {
+            or_core::ObjectMaterialFacts {
+                has_material: object.material.is_some()
+                    || matches!(object.kind, SceneObjectKind::Model),
+                base_color: material.base_color,
+                metallic: material.metallic,
+                roughness: material.roughness,
+                alpha: material.alpha,
+                alpha_mode: match material.alpha_mode {
+                    or_core::SceneAlphaMode::Opaque => "opaque",
+                    or_core::SceneAlphaMode::Mask => "mask",
+                    or_core::SceneAlphaMode::Blend => "blend",
+                }
+                .to_owned(),
+                double_sided: material.double_sided,
+                unlit: material.unlit,
+                emissive_strength: material.emissive_strength,
+                has_base_texture: material.base_color_texture.is_some(),
+                has_normal_texture: material.normal_texture.is_some(),
+                has_emissive_texture: material.emissive_texture.is_some(),
+            }
+        };
+        let kind = serde_json::to_value(object.kind)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| format!("{:?}", object.kind).to_lowercase());
+        let geometry_type = object
+            .geometry
+            .as_ref()
+            .and_then(|geometry| serde_json::to_value(geometry).ok())
+            .and_then(|value| {
+                value
+                    .get("type")
+                    .and_then(|kind| kind.as_str())
+                    .map(str::to_owned)
+            });
+        out.push(or_core::SceneObjectFacts {
+            id: object.id.clone(),
+            parent: parent.map(str::to_owned),
+            ancestors: ancestors.to_vec(),
+            role: object.role.clone(),
+            kind,
+            geometry_type,
+            bounds_min: has_bounds.then_some(min),
+            bounds_max: has_bounds.then_some(max),
+            material: material_facts,
+        });
+        let mut child_ancestors = ancestors.to_vec();
+        child_ancestors.push(object.id.clone());
+        collect_object_facts(
+            scene,
+            &object.children,
+            Some(&object.id),
+            &child_ancestors,
+            world,
+            base_dir,
+            options,
+            out,
+        )?;
+    }
+    Ok(())
+}
+
+/// Validate a `or.component-manifest/1` document against the real scene.
+pub fn validate_scene3d_manifest(
+    scene_json: &str,
+    manifest_json: &str,
+    base_dir: Option<&Path>,
+) -> Result<or_core::ManifestReport, String> {
+    let manifest =
+        or_core::ComponentManifest::parse(manifest_json).map_err(|error| error.to_string())?;
+    let facts = scene3d_object_facts(scene_json, base_dir)?;
+    or_core::validate_component_manifest(&manifest, &facts).map_err(|error| error.to_string())
 }
 
 /// Inspect an imported model file without rendering it.
@@ -2329,11 +3299,11 @@ pub fn scene3d_bounds(
     base_dir: Option<&Path>,
 ) -> Result<([f32; 3], [f32; 3]), String> {
     let scene = Scene3dDocument::parse(scene_json).map_err(|error| error.to_string())?;
-    let meshes = push_scene_meshes(&scene, 0.0, base_dir)?;
+    let meshes = push_scene_meshes(&scene, 0.0, base_dir, &Scene3dOptions::default())?;
     let mut min = [f32::MAX; 3];
     let mut max = [f32::MIN; 3];
     for mesh in &meshes {
-        let (mesh_min, mesh_max) = mesh.bounds();
+        let (mesh_min, mesh_max) = mesh_world_bounds(mesh);
         for i in 0..3 {
             min[i] = min[i].min(mesh_min[i]);
             max[i] = max[i].max(mesh_max[i]);
@@ -2352,15 +3322,31 @@ pub fn scene3d_stats(
     base_dir: Option<&Path>,
 ) -> Result<serde_json::Value, String> {
     let scene = Scene3dDocument::parse(scene_json).map_err(|error| error.to_string())?;
-    let meshes = push_scene_meshes(&scene, 0.0, base_dir)?;
+    let meshes = push_scene_meshes(&scene, 0.0, base_dir, &Scene3dOptions::default())?;
     let mut vertices = 0usize;
     let mut triangles = 0usize;
     let mut blend = 0usize;
     let mut double_sided = 0usize;
     let mut textured = 0usize;
+    let mut instanced = 0usize;
+    let mut instances = 0usize;
+    let mut lod_meshes = 0usize;
     for mesh in &meshes {
-        vertices += mesh.vertices.len();
-        triangles += mesh.indices.len() / 3;
+        let count = mesh.instances.as_ref().map_or(1, Vec::len);
+        vertices += mesh.vertices.len() * count;
+        let primitives = match mesh.topology {
+            PrimitiveTopology3d::Triangles => mesh.indices.len() / 3,
+            PrimitiveTopology3d::Lines => mesh.indices.len() / 2,
+            PrimitiveTopology3d::Points => mesh.indices.len(),
+        };
+        triangles += primitives * count;
+        instances += count;
+        if count > 1 {
+            instanced += 1;
+        }
+        if mesh.lod_low.is_some() {
+            lod_meshes += 1;
+        }
         if mesh.alpha_mode == BlendMode3d::Blend {
             blend += 1;
         }
@@ -2377,6 +3363,10 @@ pub fn scene3d_stats(
     }
     Ok(serde_json::json!({
         "meshes": meshes.len(),
+        "draw_calls_estimate": meshes.len(),
+        "instanced_meshes": instanced,
+        "instances": instances,
+        "lod_meshes": lod_meshes,
         "vertices": vertices,
         "triangles": triangles,
         "blend_meshes": blend,

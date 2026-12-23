@@ -141,48 +141,81 @@ track references that media id. Editing the stored scene changes every clip that
 uses it and preview/export re-render the live scene — the scene document is the
 source, and no external render is required. `or 3d` authors/validates scenes,
 renders preview frames and adds/updates scene media; the same schema is saved and
-reopened by desktop app UI and served web UI. The document supports a camera
-with perspective or orthographic projection and eased keyframes, a typed object
-hierarchy (`children`, `visible`, single-axis `repeat`) and a full PBR material
+reopened by desktop app UI and served web UI. The document supports perspective
+or orthographic cameras with eased keyframes, a typed object hierarchy
+(`children`, `role`, `visible`, single-axis `repeat`) and a full PBR material
 (alpha opaque/mask/blend, double-sided, unlit, base-colour/ORM/normal/emissive
 texture paths, emissive strength, normal and UV scale). Objects are built from
 built-in assemblies, `SceneGeometry` parametric definitions (`box` with bevel,
 `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `lathe`, `extrude` with
-bevel, `loft`, `sweep`, `mesh`, `repeat`) or imported model files; no fixed
-object catalogue bounds what can be described. `or 3d` exposes structured verbs
+bevel, `loft`, `sweep`, `mesh`, `repeat`, `transform`, `boolean`
+union/difference/intersection and `subdivide`) or imported model files; no fixed
+object catalogue bounds what can be described. Geometry is repaired before
+upload (invalid indices, degenerate triangles, non-finite attributes and
+normals), automatic box-projected UVs fill meshes without UVs, tangents are
+generated when missing, and concave extrude bevels fall back safely when an
+offset profile would self-intersect. `or 3d` exposes structured verbs
 (`object-list|add|update|remove`, `material-set`, `camera-set`, `import`,
-`inspect-model`, `render-views`, `validate`, `inspect`, `preview`,
-`add|update`) so an assistant can query and edit one object without reading the
-whole scene. The same structured workflow is implemented in the shared Rust core
-so GUI, web and CLI stay on one validated path.
+`inspect-model`, `render-views`, `manifest-validate`, `diff`, `validate`,
+`inspect`, `preview`, `add|update`) so an assistant can query and edit one
+object without reading the whole scene. `or 3d manifest-validate` validates a
+data-driven `or.component-manifest/1` document against measured per-object
+bounds, hierarchy, counts and effective materials; requirements can be required
+or aesthetic, matched by id/role/kind/geometry, checked for parent/ancestor
+relations, size/ratio/span/separation-like bounds and material properties. The
+manifest schema is subject-agnostic (car wheels, character limbs, building parts
+use the same rules), and `or 3d diff --before --after` reports added, removed,
+reparented and field-level object changes plus scene/camera/environment deltas.
+The same structured workflow is implemented in the shared Rust core so GUI, web
+and CLI stay on one validated path.
 
-Model import is native and reports its own gaps: glTF/GLB keeps node hierarchy
-and matrix/TRS transforms, TRS animation sampled at scene time, PBR materials,
-external/data textures, base-colour/ORM/normal/emissive/occlusion maps, alpha
-modes, double-sided flags, vertex colours and triangle/strip/fan primitives;
-OBJ keeps geometry plus MTL materials and textures; STL keeps triangle geometry;
-PLY keeps geometry, vertex colours and point clouds (drawn as markers). Skinning
-(rendered in bind pose), morph targets, Draco/meshopt compression and secondary
-UV sets are refused with warnings, and missing models, buffers, textures or
-unsupported extensions surface in `inspect-model`/`validate` rather than being
-silently dropped. `prepare_scene_for_project` and `or 3d import` copy models
-with their dependencies and rewrite URIs to safe project-relative paths; the
-authoring bundle packages nested models, OBJ material libraries and scene
-material textures. The timeline's **3D** tool opens the native scene panel on
-desktop and served web: a relative model file, object position/rotation/scale,
-metallic/roughness, motion speed, sun height/intensity, ambient light, exposure,
-fog and start/end camera keyframe position and FOV drive the live
-`or.scene3d/1` document; **Preview** renders a host PNG, **Add scene** inserts
-the media and a clip at the end of the first unlocked video track, and **Update
-scene** rewrites the media so every linked clip re-renders.
-`apps/or_app/test/three_d_native_panel_test.dart` pins those controls to the
-generated scene document. Models are relative paths copied beside the project;
-project schema 18 carries the source kind, schema 19 carries per-clip background
-removal and schema 21 carries the portable authoring bundle. The wgpu renderer
-consumes sRGB base-colour/emissive textures and linear ORM/normal/occlusion
-maps, uses inverse-transpose normals (non-uniform and mirrored scales), alpha
-mask/blend pipelines, a bounds-fitted shadow frustum and a single shared target
-path for preview, desktop, web and export.
+Model import is native and reports its own gaps: glTF/GLB keeps node hierarchy,
+matrix/TRS transforms, TRS and morph-weight animation, real linear-blend skinning
+(joint hierarchy + inverse bind matrices), morph targets, sparse accessors,
+two UV sets, tangents, `KHR_texture_transform`, PBR materials, external/data
+textures, base-colour/ORM/normal/emissive/occlusion maps, alpha modes,
+double-sided flags, vertex colours and triangle/strip/fan/points/lines
+primitives; OBJ keeps geometry, MTL materials, textures, smoothing groups and
+`l`/`p` line/point primitives; STL keeps triangle geometry; PLY keeps geometry,
+vertex colours and point clouds (drawn as markers). FBX imports through an
+optional Blender converter (`OR_BLENDER` or Blender on PATH; Blender is started
+with `--factory-startup --disable-autoexec`, converted GLB is cached, and the
+source file is kept), and USDA/USDZ uses the built-in text importer for
+Xform/Mesh/Scope/Material/UsdPreviewSurface scenes (mesh transforms, points,
+face indices, UVs/normals, diffuse/normal/emissive textures, opacity). Binary
+USDC crates, compressed/binary-crate USDZ layers, USD variants/time samples,
+subset/skin animation, Draco/meshopt compression and Alembic files whose Blender
+build lacks the Alembic importer are refused with explicit messages or
+warnings; missing models, buffers, textures or unsupported extensions surface
+in `inspect-model`/`validate` rather than being silently dropped.
+`prepare_scene_for_project` and `or 3d import` copy models with their
+dependencies and rewrite URIs to safe project-relative paths; the authoring
+bundle packages nested models, OBJ material libraries and scene material
+textures. The timeline's **3D** tool opens the native scene panel on desktop and
+served web: the **Native 3D** tab keeps the sunset starter controls, and the
+**Scene** tab edits the live document directly — hierarchy selection/add/child/
+duplicate/delete/group, transform, geometry parameters (plus JSON for advanced
+geometry), visibility, semantic role, model path, PBR material including alpha,
+double-sided, unlit, emissive and texture paths, source/licence metadata,
+environment, camera projection/FOV/keyframes and multi-angle real previews.
+Locally pasted `or.scene3d/1` documents are editable, Assistant-created objects
+are selectable, and structural validation reports errors/warnings before add;
+**Preview** renders a host PNG, **Add scene** inserts the media and a clip at
+the end of the first unlocked video track, and **Update scene** rewrites the
+media so every linked clip re-renders. `apps/or_app/test/three_d_native_panel_test.dart`
+pins both the starter and document-editor flows. Models are relative paths
+copied beside the project; project schema 18 carries the source kind, schema 19
+carries per-clip background removal and schema 21 carries the portable authoring
+bundle. The wgpu renderer consumes sRGB base-colour/emissive textures and linear
+ORM/normal/occlusion maps, uses inverse-transpose normals (non-uniform and
+mirrored scales), alpha mask/blend pipelines, a bounds-fitted shadow frustum and
+a single shared target path for preview, desktop, web and export. The same
+render path supports GPU instancing for repeated geometry/material groups,
+frustum culling in the camera and shadow light frustums, distance LOD for
+parametric meshes, shared identity/instance vertex layouts, cached GPU meshes
+and targets, and exposes `Scene3dOptions` plus per-frame draw/cull/instance/
+primitive statistics so optimisations can be benchmarked and image-parity
+tested without altering visible pixels.
 
 `or timeline detect-beats --media <id>` analyses a clip's audio on the host
 (Beat This! model by default, BananaV low-flux comparison optional) and adds

@@ -1,0 +1,22 @@
+{
+  "project": "OR Final 3D Cinematic Showcase — 60-Second Racing Scene",
+  "created": "2026-12-23",
+  "imported_car": {
+    "name": "Lampião 32 (rally coupe, 2005, C3 Classic)",
+    "file": "rally_coupe_lampiao.glb",
+    "original_file": "rally_coupe_lampiao_original.glb",
+    "repository": "https://github.com/kayquer/rally-cars-low-poly-3d-models",
+    "source_url": "https://raw.githubusercontent.com/kayquer/rally-cars-low-poly-3d-models/main/models/rally_coupe_lampiao.glb",
+    "preview_url": "https://raw.githubusercontent.com/kayquer/rally-cars-low-poly-3d-models/main/previews/rally_coupe_lampiao.jpg",
+    "author": "Kayque Rotondo",
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "attribution": "Rally Cars Low Poly 3D Models — Lampião 32 by Kayque Rotondo (CC0 1.0)",
+    "modifications": "Shadow helper plane removed from scene roots; wheel rotation/steering animation channels added for the 60-second race timing. Geometry, hierarchy, materials and textures preserved from the CC0 original."
+  },
+  "authored_car": {
+    "name": "Blue Comet GT (Assistant-authored parametric/hand-built car)",
+    "parts": ["body", "glass canopy", "roof", "wing", "headlights", "taillights", "splitter", "mirrors", "grille", "four steerable/spinning wheels with rims and markers"]
+  },
+  "soundtrack": "none (silent picture; all animation and lighting is native scene3d animation)"
+}

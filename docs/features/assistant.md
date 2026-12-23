@@ -141,20 +141,31 @@ commands through the IPC boundary.
 
 The Assistant reaches the same host capabilities as the app: `or 3d` scaffolds,
 authors (`object-list|add|update|remove`, `material-set`, `camera-set`,
-parametric geometry and hierarchy via structured JSON), imports models
-(`import`, glb/gltf/obj/stl/ply with dependency copying; `inspect-model` reports
-what was kept and every missing dependency/unsupported extension), validates,
-renders multi-angle previews (`render-views`) and adds/updates live
-`or.scene3d/1` media and clips; model `or 3d`/timeline edits stay ordinary
-project state; `or timeline set-clip-visual
---background-removal u2netp|isnet-general` applies genuine alpha matting (not a
-chroma key) with host-installed verified models, and `or timeline detect-beats`
-runs Beat This! (or the BananaV comparison) on real audio and writes timeline
-markers. Workspace guides describe these verbs and the quality bar; CLI and
-bridge remain one validated command path, so an Assistant edit is previewable,
-editable and exportable in both desktop and served web UI. When the active
-harness model declares image input, `read_image` returns real screenshots and
-native preview frames for visual review; when the model route does not, the
+parametric geometry and hierarchy via structured JSON including booleans,
+subdivision and transforms), imports models (glb/gltf/obj/stl/ply native; fbx
+via the optional Blender converter; usda/usdz through the built-in text USD
+preview-surface importer; explicit limits for USDC, compressed USDZ, unborn
+Alembic and unsupported extensions; dependency copying and `inspect-model`
+reporting kept data and every missing dependency/warning), validates, renders
+multi-angle previews (`render-views`), compares scene states
+(`diff --before --after`) and adds/updates live `or.scene3d/1` media and clips.
+For semantic modelling, objects carry a `role` tag and `or 3d manifest-validate
+--file SCENE --manifest M.json --json` checks a structured
+`or.component-manifest/1` document against measured geometry/material facts
+(required/optional parts, counts, parent/ancestor relations, size/ratio/span
+bounds and material/texture properties), returning structured errors/warnings
+with matched object ids. The workspace guide documents the author → preview →
+manifest-validate → fix → diff → add → reopen workflow so weaker models get a
+structured scaffold and stronger models retain full geometry/material/camera
+control. Model `or 3d`/timeline edits stay ordinary project state; `or timeline
+set-clip-visual --background-removal u2netp|isnet-general` applies genuine alpha
+matting (not a chroma key) with host-installed verified models, and `or timeline
+detect-beats` runs Beat This! (or the BananaV comparison) on real audio and
+writes timeline markers. Workspace guides describe these verbs and the quality
+bar; CLI and bridge remain one validated command path, so an Assistant edit is
+previewable, editable and exportable in both desktop and served web UI. When the
+active harness model declares image input, `read_image` returns real screenshots
+and native preview frames for visual review; when the model route does not, the
 assistant must say so and rely on CLI/layout checks instead of claiming visual
 approval.
 

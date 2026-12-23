@@ -24,6 +24,7 @@ pub const SCENE3D_FORMAT: &str = "or.scene3d/1";
 pub const MAX_SCENE3D_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_SCENE3D_OBJECTS: usize = 4096;
 pub const MAX_SCENE3D_KEYFRAMES: usize = 1024;
+pub const MAX_SCENE3D_OBJECT_KEYFRAMES: usize = 2048;
 pub const MAX_SCENE3D_WIDTH: u32 = 7680;
 pub const MAX_SCENE3D_HEIGHT: u32 = 4320;
 pub const MAX_SCENE3D_DURATION_MS: u64 = 3_600_000;
@@ -36,7 +37,9 @@ pub const MAX_SCENE3D_MESH_INDICES: usize = 3_000_000;
 pub const MAX_SCENE3D_REPEAT: u32 = 10_000;
 
 /// Model extensions this build can import.
-pub const SUPPORTED_MODEL_EXTENSIONS: [&str; 5] = ["glb", "gltf", "obj", "stl", "ply"];
+pub const SUPPORTED_MODEL_EXTENSIONS: [&str; 11] = [
+    "glb", "gltf", "obj", "stl", "ply", "fbx", "usd", "usda", "usdc", "usdz", "abc",
+];
 
 /// A parsed, validated 3D scene document.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,6 +72,37 @@ pub struct SceneEnvironment {
     pub fog_density: f32,
     #[serde(default = "default_exposure")]
     pub exposure: f32,
+    /// Optional keyframed lighting/sky changes across the scene duration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keyframes: Vec<EnvironmentKeyframe>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentKeyframe {
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky_top: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky_horizon: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground_color: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sun_direction: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sun_color: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sun_intensity: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambient_intensity: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog_color: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog_density: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<f32>,
+    #[serde(default)]
+    pub easing: SceneEasing,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -115,6 +149,8 @@ pub enum SceneEasing {
     EaseInOut,
     EaseOutBack,
     EaseOutBounce,
+    /// Hold the previous value until the next keyframe (used for camera cuts).
+    Constant,
 }
 
 impl SceneEasing {
@@ -153,6 +189,7 @@ impl SceneEasing {
                     N1 * t * t + 0.984375
                 }
             }
+            Self::Constant => 0.0,
         }
     }
 }
@@ -361,6 +398,28 @@ pub enum SceneGeometry {
         uvs: Vec<[f32; 2]>,
         indices: Vec<u32>,
     },
+    /// Local transform wrapper (useful for boolean operands and nested parts).
+    Transform {
+        #[serde(default)]
+        translation: [f32; 3],
+        #[serde(default)]
+        rotation: [f32; 3],
+        #[serde(default = "default_scale")]
+        scale: [f32; 3],
+        geometry: Box<SceneGeometry>,
+    },
+    /// Closed-solid boolean: `union`, `difference` or `intersection`.
+    Boolean {
+        operation: String,
+        a: Box<SceneGeometry>,
+        b: Box<SceneGeometry>,
+    },
+    /// Loop-style smoothing subdivision applied to an inner geometry.
+    Subdivide {
+        #[serde(default = "default_subdivide_levels")]
+        levels: u32,
+        geometry: Box<SceneGeometry>,
+    },
     /// Repeat an inner geometry `count` times separated by `step`.
     Repeat {
         count: u32,
@@ -437,9 +496,79 @@ pub struct SceneObject {
     /// Source, author, licence and attribution for an imported asset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SceneAssetSource>,
+    /// Optional semantic role/tag used by component manifests (e.g. "wheel",
+    /// "body", "headlight"). Descriptive metadata; ignored by the renderer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Optional keyframed local transform (position, rotation, scale).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<ObjectAnimation>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectAnimation {
+    pub keyframes: Vec<ObjectKeyframe>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectKeyframe {
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<[f32; 3]>,
+    #[serde(default)]
+    pub easing: SceneEasing,
 }
 
 impl SceneObject {
+    /// Local transform at `time_ms`, interpolating `animation` keyframes when
+    /// present and falling back to the static `transform`.
+    pub fn transform_at(&self, time_ms: f64) -> SceneTransform {
+        let Some(animation) = &self.animation else {
+            return self.transform.clone();
+        };
+        let keys = &animation.keyframes;
+        if keys.is_empty() {
+            return self.transform.clone();
+        }
+        let resolve = |key: &ObjectKeyframe| SceneTransform {
+            position: key.position.unwrap_or(self.transform.position),
+            rotation: key.rotation.unwrap_or(self.transform.rotation),
+            scale: key.scale.unwrap_or(self.transform.scale),
+        };
+        if time_ms <= keys[0].at_ms as f64 {
+            return resolve(&keys[0]);
+        }
+        for pair in keys.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            if time_ms < b.at_ms as f64 {
+                let span = (b.at_ms - a.at_ms).max(1) as f32;
+                let raw = ((time_ms - a.at_ms as f64) / f64::from(span)).clamp(0.0, 1.0);
+                let t = b.easing.eval(raw as f32);
+                let lerp3 = |from: [f32; 3], to: [f32; 3]| {
+                    [
+                        from[0] + (to[0] - from[0]) * t,
+                        from[1] + (to[1] - from[1]) * t,
+                        from[2] + (to[2] - from[2]) * t,
+                    ]
+                };
+                let ta = resolve(a);
+                let tb = resolve(b);
+                return SceneTransform {
+                    position: lerp3(ta.position, tb.position),
+                    rotation: lerp3(ta.rotation, tb.rotation),
+                    scale: lerp3(ta.scale, tb.scale),
+                };
+            }
+        }
+        resolve(&keys[keys.len() - 1])
+    }
+
     /// Material values with the flat object fields as the fallback.
     pub fn material_or_default(&self) -> SceneMaterial {
         match &self.material {
@@ -468,6 +597,8 @@ pub enum SceneObjectKind {
     Sphere,
     Cylinder,
     Cone,
+    /// Transform-only parent that renders nothing itself and holds children.
+    Group,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -548,6 +679,9 @@ fn default_sweep_sides() -> u32 {
 fn default_ortho_height() -> f32 {
     6.0
 }
+fn default_subdivide_levels() -> u32 {
+    1
+}
 fn default_visible() -> bool {
     true
 }
@@ -588,7 +722,7 @@ impl std::fmt::Display for Scene3dError {
             }
             Self::ModelUnreadable => f.write_str("a referenced 3D model could not be read or copied"),
             Self::UnsupportedModelFormat => f.write_str(
-                "the 3D model extension is not supported; this build imports glb, gltf, obj, stl and ply",
+                "the 3D model extension is not supported; this build imports glb, gltf, obj, stl, ply natively, and fbx, usd/usda/usdc/usdz and abc through the optional Blender converter",
             ),
             Self::ModelCopyDenied => {
                 f.write_str(
@@ -617,6 +751,12 @@ impl Scene3dDocument {
 
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_owned())
+    }
+
+    /// Compact serialization for stored media, where pretty-printing a large
+    /// keyframed scene can push it over the authored document byte limit.
+    pub fn to_json_compact(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".to_owned())
     }
 
     pub fn validate(&self) -> Result<(), Scene3dError> {
@@ -660,6 +800,38 @@ impl Scene3dDocument {
             || vec_len(env.sun_direction) < 1e-4
         {
             return Err(Scene3dError::InvalidField);
+        }
+        if env.keyframes.len() > MAX_SCENE3D_KEYFRAMES {
+            return Err(Scene3dError::InvalidField);
+        }
+        let mut previous_env = 0u64;
+        for (index, key) in env.keyframes.iter().enumerate() {
+            if (index > 0 && key.at_ms < previous_env)
+                || key.at_ms > self.duration_ms + 60_000
+                || key.sky_top.is_some_and(|value| !finite_color(value))
+                || key.sky_horizon.is_some_and(|value| !finite_color(value))
+                || key.ground_color.is_some_and(|value| !finite_color(value))
+                || key.sun_color.is_some_and(|value| !finite_color(value))
+                || key.fog_color.is_some_and(|value| !finite_color(value))
+                || key
+                    .sun_direction
+                    .is_some_and(|value| !finite_vec3(value) || vec_len(value) < 1e-4)
+                || key
+                    .sun_intensity
+                    .is_some_and(|value| !(0.0..=20.0).contains(&value))
+                || key
+                    .ambient_intensity
+                    .is_some_and(|value| !(0.0..=4.0).contains(&value))
+                || key
+                    .fog_density
+                    .is_some_and(|value| !(0.0..=1.0).contains(&value))
+                || key
+                    .exposure
+                    .is_some_and(|value| !(0.05..=8.0).contains(&value))
+            {
+                return Err(Scene3dError::InvalidField);
+            }
+            previous_env = key.at_ms;
         }
         let mut previous = 0u64;
         for (index, key) in self.camera.keyframes.iter().enumerate() {
@@ -786,6 +958,63 @@ impl Scene3dDocument {
         let last = &keys[keys.len() - 1];
         pose_of(last, last.fov_degrees.unwrap_or(self.camera.fov_degrees))
     }
+
+    /// The environment/lighting state at `time_ms`, interpolating keyframes.
+    pub fn environment_at(&self, time_ms: f64) -> SceneEnvironment {
+        let base = &self.environment;
+        let keys = &base.keyframes;
+        if keys.is_empty() {
+            return base.clone();
+        }
+        let resolve = |key: &EnvironmentKeyframe| SceneEnvironment {
+            sky_top: key.sky_top.unwrap_or(base.sky_top),
+            sky_horizon: key.sky_horizon.unwrap_or(base.sky_horizon),
+            ground_color: key.ground_color.unwrap_or(base.ground_color),
+            sun_direction: key.sun_direction.unwrap_or(base.sun_direction),
+            sun_color: key.sun_color.unwrap_or(base.sun_color),
+            sun_intensity: key.sun_intensity.unwrap_or(base.sun_intensity),
+            ambient_intensity: key.ambient_intensity.unwrap_or(base.ambient_intensity),
+            fog_color: key.fog_color.unwrap_or(base.fog_color),
+            fog_density: key.fog_density.unwrap_or(base.fog_density),
+            exposure: key.exposure.unwrap_or(base.exposure),
+            keyframes: Vec::new(),
+        };
+        if time_ms <= keys[0].at_ms as f64 {
+            return resolve(&keys[0]);
+        }
+        for pair in keys.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            if time_ms < b.at_ms as f64 {
+                let span = (b.at_ms - a.at_ms).max(1) as f32;
+                let raw = ((time_ms - a.at_ms as f64) / f64::from(span)).clamp(0.0, 1.0);
+                let t = b.easing.eval(raw as f32);
+                let lerp3 = |from: [f32; 3], to: [f32; 3]| {
+                    [
+                        from[0] + (to[0] - from[0]) * t,
+                        from[1] + (to[1] - from[1]) * t,
+                        from[2] + (to[2] - from[2]) * t,
+                    ]
+                };
+                let lerp = |from: f32, to: f32| from + (to - from) * t;
+                let ea = resolve(a);
+                let eb = resolve(b);
+                return SceneEnvironment {
+                    sky_top: lerp3(ea.sky_top, eb.sky_top),
+                    sky_horizon: lerp3(ea.sky_horizon, eb.sky_horizon),
+                    ground_color: lerp3(ea.ground_color, eb.ground_color),
+                    sun_direction: lerp3(ea.sun_direction, eb.sun_direction),
+                    sun_color: lerp3(ea.sun_color, eb.sun_color),
+                    sun_intensity: lerp(ea.sun_intensity, eb.sun_intensity),
+                    ambient_intensity: lerp(ea.ambient_intensity, eb.ambient_intensity),
+                    fog_color: lerp3(ea.fog_color, eb.fog_color),
+                    fog_density: lerp(ea.fog_density, eb.fog_density),
+                    exposure: lerp(ea.exposure, eb.exposure),
+                    keyframes: Vec::new(),
+                };
+            }
+        }
+        resolve(&keys[keys.len() - 1])
+    }
 }
 
 fn validate_objects(
@@ -806,7 +1035,7 @@ fn validate_objects(
             || object.id.len() > 128
             || !ids.insert(object.id.clone())
             || !finite_vec3(object.transform.position)
-            || !finite_vec3(object.transform.rotation)
+            || !finite_rotation(object.transform.rotation)
             || !finite_vec3(object.transform.scale)
             || object
                 .transform
@@ -856,6 +1085,32 @@ fn validate_objects(
             {
                 return Err(Scene3dError::InvalidField);
             }
+        }
+        if let Some(animation) = &object.animation {
+            if animation.keyframes.is_empty()
+                || animation.keyframes.len() > MAX_SCENE3D_OBJECT_KEYFRAMES
+            {
+                return Err(Scene3dError::InvalidField);
+            }
+            let mut previous_at = 0u64;
+            for (index, key) in animation.keyframes.iter().enumerate() {
+                if (index > 0 && key.at_ms < previous_at)
+                    || key.at_ms > MAX_SCENE3D_DURATION_MS
+                    || key.position.is_some_and(|value| !finite_vec3(value))
+                    || key.rotation.is_some_and(|value| !finite_rotation(value))
+                    || key
+                        .scale
+                        .is_some_and(|value| !finite_vec3(value) || value.iter().any(|v| *v == 0.0))
+                {
+                    return Err(Scene3dError::InvalidField);
+                }
+                previous_at = key.at_ms;
+            }
+        }
+        if object.role.as_deref().is_some_and(|role| {
+            role.trim().is_empty() || role.len() > 128 || role.chars().any(char::is_control)
+        }) {
+            return Err(Scene3dError::InvalidField);
         }
         if let Some(source) = &object.source {
             let fields = [
@@ -909,7 +1164,7 @@ fn validate_material(material: &SceneMaterial) -> Result<(), Scene3dError> {
 }
 
 fn validate_geometry(geometry: &SceneGeometry, depth: usize) -> Result<(), Scene3dError> {
-    if depth > 8 {
+    if depth > 16 {
         return Err(Scene3dError::InvalidField);
     }
     let positive = |v: f32| v.is_finite() && v > 0.0 && v <= 100_000.0;
@@ -1072,6 +1327,34 @@ fn validate_geometry(geometry: &SceneGeometry, depth: usize) -> Result<(), Scene
             }
             validate_geometry(geometry, depth + 1)?;
         }
+        SceneGeometry::Transform {
+            translation,
+            rotation,
+            scale,
+            geometry,
+        } => {
+            if !finite_vec3(*translation)
+                || !finite_vec3(*rotation)
+                || !finite_vec3(*scale)
+                || scale.iter().any(|v| *v == 0.0 || v.abs() > 1000.0)
+            {
+                return Err(Scene3dError::InvalidField);
+            }
+            validate_geometry(geometry, depth + 1)?;
+        }
+        SceneGeometry::Boolean { operation, a, b } => {
+            if !matches!(operation.as_str(), "union" | "difference" | "intersection") {
+                return Err(Scene3dError::InvalidField);
+            }
+            validate_geometry(a, depth + 1)?;
+            validate_geometry(b, depth + 1)?;
+        }
+        SceneGeometry::Subdivide { levels, geometry } => {
+            if !(1..=4).contains(levels) {
+                return Err(Scene3dError::InvalidField);
+            }
+            validate_geometry(geometry, depth + 1)?;
+        }
     }
     Ok(())
 }
@@ -1091,7 +1374,7 @@ pub fn prepare_scene_for_project(
     std::fs::create_dir_all(project_dir).map_err(map_project_write_error)?;
     prepare_objects_for_project(&mut document.objects, scene_dir, project_dir)?;
     document.validate()?;
-    Ok(document.to_json())
+    Ok(document.to_json_compact())
 }
 
 fn prepare_objects_for_project(
@@ -1233,6 +1516,16 @@ fn copy_model_file(model_path: &Path, project_dir: &Path) -> Result<String, Scen
                 std::fs::write(&target, rewritten).map_err(map_project_write_error)?;
             }
         }
+        "fbx" | "usd" | "usda" | "usdc" | "usdz" | "abc" => {
+            let target = project_dir.join(&file_name);
+            if model_path != target {
+                std::fs::write(&target, bytes).map_err(map_project_write_error)?;
+            }
+            if extension != "usdz" {
+                let source_dir = model_path.parent().unwrap_or_else(|| Path::new("."));
+                copy_scanned_model_textures(model_path, source_dir, project_dir);
+            }
+        }
         _ => {
             let target = project_dir.join(&file_name);
             if model_path != target {
@@ -1241,6 +1534,65 @@ fn copy_model_file(model_path: &Path, project_dir: &Path) -> Result<String, Scen
         }
     }
     Ok(file_name)
+}
+
+/// Best-effort sidecar copy for converted formats (FBX/USD/Alembic): scan
+/// printable path-like strings for image references and keep existing files
+/// beside the copied model so the optional converter still sees its textures.
+fn copy_scanned_model_textures(model: &Path, source_dir: &Path, project_dir: &Path) {
+    let Ok(bytes) = std::fs::read(model) else {
+        return;
+    };
+    let mut pending = String::new();
+    let flush = |raw: &str| {
+        let trimmed = raw.trim_matches(|c: char| {
+            !(c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | ' '))
+        });
+        if trimmed.is_empty() || trimmed.len() > 512 {
+            return;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if !["png", "jpg", "jpeg", "tga", "exr", "bmp", "webp"]
+            .iter()
+            .any(|ext| lower.ends_with(&format!(".{ext}")))
+        {
+            return;
+        }
+        let Some(dest) = sanitize_dependency_uri(trimmed) else {
+            return;
+        };
+        let source = source_dir.join(trimmed);
+        if !source.is_file() {
+            return;
+        }
+        let target = project_dir.join(&dest);
+        if source == target {
+            return;
+        }
+        if let Ok(data) = std::fs::read(&source) {
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(target, data);
+        }
+    };
+    for byte in bytes.iter().chain(std::iter::once(&0u8)) {
+        if byte.is_ascii_graphic()
+            && *byte != b'"'
+            && *byte != b'\''
+            && *byte != b'<'
+            && *byte != b'>'
+        {
+            pending.push(*byte as char);
+            if pending.len() > 1024 {
+                flush(&pending);
+                pending.clear();
+            }
+        } else {
+            flush(&pending);
+            pending.clear();
+        }
+    }
 }
 
 fn copy_obj_material(
@@ -1506,6 +1858,14 @@ fn finite_vec3(value: [f32; 3]) -> bool {
     value.iter().all(|v| v.is_finite() && v.abs() <= 100_000.0)
 }
 
+/// Rotations may deliberately be many full turns (wheel spin over a long
+/// animation), so they get a wider bound than positions.
+fn finite_rotation(value: [f32; 3]) -> bool {
+    value
+        .iter()
+        .all(|v| v.is_finite() && v.abs() <= 50_000_000.0)
+}
+
 fn finite_color(c: [f32; 3]) -> bool {
     c.iter().all(|v| v.is_finite() && (0.0..=4.0).contains(v))
 }
@@ -1587,6 +1947,8 @@ pub fn sunset_drive_preset() -> Scene3dDocument {
                 visible: true,
                 repeat: None,
                 source: None,
+                role: None,
+                animation: None,
             }
         };
     Scene3dDocument {
@@ -1607,6 +1969,7 @@ pub fn sunset_drive_preset() -> Scene3dDocument {
             fog_color: [0.56, 0.20, 0.16],
             fog_density: 0.0015,
             exposure: 1.08,
+            keyframes: Vec::new(),
         },
         camera: SceneCamera {
             fov_degrees: 38.0,
@@ -1700,6 +2063,8 @@ mod tests {
             visible: true,
             repeat: None,
             source: None,
+            role: None,
+            animation: None,
         }
     }
 
@@ -1709,6 +2074,9 @@ mod tests {
         scene.validate().expect("preset is valid");
         let parsed = Scene3dDocument::parse(&scene.to_json()).expect("parses");
         assert_eq!(parsed, scene);
+        let compact = scene.to_json_compact();
+        assert!(compact.len() < scene.to_json().len());
+        assert_eq!(Scene3dDocument::parse(&compact).unwrap(), scene);
     }
 
     #[test]
@@ -1727,7 +2095,7 @@ mod tests {
     fn rejects_unsupported_model_extension_with_a_distinct_error() {
         let mut scene = sunset_drive_preset();
         let mut object = sample_object();
-        object.model = Some("mesh.fbx".to_owned());
+        object.model = Some("mesh.xyz".to_owned());
         scene.objects.push(object);
         assert_eq!(scene.validate(), Err(Scene3dError::UnsupportedModelFormat));
     }
@@ -1768,6 +2136,8 @@ mod tests {
             visible: true,
             repeat: None,
             source: None,
+            role: None,
+            animation: None,
         });
         scene.validate().expect("valid");
         let parsed = Scene3dDocument::parse(&scene.to_json()).expect("parses");
@@ -1815,6 +2185,106 @@ mod tests {
             assert!((easing.eval(0.0) - 0.0).abs() < 1e-6, "{easing:?}");
             assert!((easing.eval(1.0) - 1.0).abs() < 1e-6, "{easing:?}");
         }
+    }
+
+    #[test]
+    fn constant_camera_cut_holds_pose_until_next_keyframe() {
+        let mut scene = sunset_drive_preset();
+        scene.camera.keyframes = vec![
+            CameraKeyframe {
+                at_ms: 0,
+                position: [0.0, 2.0, 5.0],
+                target: [0.0, 0.0, 0.0],
+                fov_degrees: Some(40.0),
+                easing: SceneEasing::Linear,
+            },
+            CameraKeyframe {
+                at_ms: 1000,
+                position: [10.0, 2.0, 5.0],
+                target: [0.0, 0.0, 0.0],
+                fov_degrees: Some(40.0),
+                easing: SceneEasing::Constant,
+            },
+            CameraKeyframe {
+                at_ms: 2000,
+                position: [10.0, 2.0, 0.0],
+                target: [0.0, 0.0, 0.0],
+                fov_degrees: Some(40.0),
+                easing: SceneEasing::Linear,
+            },
+        ];
+        assert_eq!(scene.camera_at(500.0).position, [0.0, 2.0, 5.0]);
+        assert_eq!(scene.camera_at(1000.0).position, [10.0, 2.0, 5.0]);
+        let mid = scene.camera_at(1500.0).position;
+        assert!((mid[2] - 2.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn object_and_environment_keyframes_interpolate() {
+        let mut scene = sunset_drive_preset();
+        scene.duration_ms = 2000;
+        scene.environment.sun_intensity = 1.0;
+        scene.environment.keyframes = vec![
+            EnvironmentKeyframe {
+                at_ms: 0,
+                sun_direction: Some([0.0, 0.5, 0.5]),
+                sun_intensity: Some(1.0),
+                exposure: Some(1.0),
+                sky_top: None,
+                sky_horizon: None,
+                ground_color: None,
+                sun_color: None,
+                ambient_intensity: None,
+                fog_color: None,
+                fog_density: None,
+                easing: SceneEasing::Linear,
+            },
+            EnvironmentKeyframe {
+                at_ms: 2000,
+                sun_direction: Some([0.0, 0.5, -0.5]),
+                sun_intensity: Some(5.0),
+                exposure: Some(1.4),
+                sky_top: None,
+                sky_horizon: None,
+                ground_color: None,
+                sun_color: None,
+                ambient_intensity: None,
+                fog_color: None,
+                fog_density: None,
+                easing: SceneEasing::Linear,
+            },
+        ];
+        let mid_env = scene.environment_at(1000.0);
+        assert!((mid_env.sun_intensity - 3.0).abs() < 1e-5);
+        assert!(mid_env.sun_direction[2].abs() < 1e-5);
+        assert!((mid_env.exposure - 1.2).abs() < 1e-5);
+
+        let mut object = sample_object();
+        object.transform.position = [0.0, 0.0, 0.0];
+        object.animation = Some(ObjectAnimation {
+            keyframes: vec![
+                ObjectKeyframe {
+                    at_ms: 0,
+                    position: Some([0.0, 0.0, 0.0]),
+                    rotation: Some([0.0, 0.0, 0.0]),
+                    scale: None,
+                    easing: SceneEasing::Linear,
+                },
+                ObjectKeyframe {
+                    at_ms: 1000,
+                    position: Some([10.0, 0.0, 0.0]),
+                    rotation: Some([0.0, 90.0, 0.0]),
+                    scale: Some([2.0, 2.0, 2.0]),
+                    easing: SceneEasing::Linear,
+                },
+            ],
+        });
+        let mid = object.transform_at(500.0);
+        assert!((mid.position[0] - 5.0).abs() < 1e-5);
+        assert!((mid.rotation[1] - 45.0).abs() < 1e-5);
+        assert!((mid.scale[0] - 1.5).abs() < 1e-5);
+        scene.objects.push(object);
+        scene.validate().expect("animated scene validates");
     }
 
     #[test]
@@ -1900,7 +2370,7 @@ mod tests {
         assert!(scene_dir.join("mesh.bin").is_file());
         assert!(scene_dir.join("tex.png").is_file());
         assert_eq!(
-            import_model_into_scene(&source.join("thing.fbx"), &scene_dir),
+            import_model_into_scene(&source.join("thing.xyz"), &scene_dir),
             Err(Scene3dError::UnsupportedModelFormat)
         );
     }

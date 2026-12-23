@@ -55,3 +55,8 @@ tooling/or-agent-workspace/.*.or-recovery
 # The binding generator writes its log here when a caller redirects output, and
 # an empty one was committed by accident. Never a source file.
 nohup.out
+
+# Rendered showcase deliverables can exceed the tracked 25 MiB file-size gate;
+# keep the project, source and storyboard tracked and the MP4 renders local.
+/showcase/**/*.mp4
+/showcase/**/*.mp4.*.json

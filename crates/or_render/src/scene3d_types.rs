@@ -3,6 +3,7 @@
 //! Keeping the geometry construction separate from the wgpu pipeline makes the
 //! winding, normal and UV rules testable without a GPU.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub(crate) type Mat4 = [[f32; 4]; 4];
@@ -224,6 +225,26 @@ pub(crate) fn transform_normal(m: Mat4, n: Vec3) -> Vec3 {
     }
 }
 
+/// Upper-left 3x3 inverse-transpose for the shader's instance normal matrix.
+pub(crate) fn mat4_normal_matrix(m: Mat4) -> Mat4 {
+    let a = Vec3([m[0][0], m[0][1], m[0][2]]);
+    let b = Vec3([m[1][0], m[1][1], m[1][2]]);
+    let c = Vec3([m[2][0], m[2][1], m[2][2]]);
+    let det = a.dot(b.cross(c));
+    if det.abs() <= 1e-12 {
+        return mat4_identity();
+    }
+    let bc = b.cross(c);
+    let ca = c.cross(a);
+    let ab = a.cross(b);
+    [
+        [bc.0[0], bc.0[1], bc.0[2], 0.0],
+        [ca.0[0], ca.0[1], ca.0[2], 0.0],
+        [ab.0[0], ab.0[1], ab.0[2], 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
 pub(crate) fn mat4_det3(m: Mat4) -> f32 {
     let a = Vec3([m[0][0], m[0][1], m[0][2]]);
     let b = Vec3([m[1][0], m[1][1], m[1][2]]);
@@ -237,15 +258,51 @@ pub(crate) struct Vertex {
     pub normal: [f32; 3],
     pub uv: [f32; 2],
     pub color: [f32; 4],
+    pub uv2: [f32; 2],
+    pub tangent: [f32; 4],
 }
 
-pub(crate) const VERTEX_STRIDE: usize = 48;
+pub(crate) const VERTEX_STRIDE: usize = 72;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct InstanceTransform {
+    pub model: Mat4,
+    pub normal: Mat4,
+}
+
+/// Per-texture UV set and `KHR_texture_transform` parameters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TextureSlotInfo {
+    pub uv_set: u8,
+    pub offset: [f32; 2],
+    pub scale: [f32; 2],
+    pub rotation: f32,
+}
+
+impl Default for TextureSlotInfo {
+    fn default() -> Self {
+        Self {
+            uv_set: 0,
+            offset: [0.0, 0.0],
+            scale: [1.0, 1.0],
+            rotation: 0.0,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct CpuTexture {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PrimitiveTopology3d {
+    #[default]
+    Triangles,
+    Lines,
+    Points,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -286,6 +343,16 @@ pub(crate) struct CpuMesh {
     pub occlusion_texture: Option<Arc<CpuTexture>>,
     pub normal_scale: f32,
     pub uv_scale: [f32; 2],
+    /// UV set/transform for base, ORM, normal, emissive and occlusion slots.
+    pub texture_slots: [TextureSlotInfo; 5],
+    pub has_tangents: bool,
+    /// GPU instancing: base geometry plus one transform per instance.
+    pub instances: Option<Vec<InstanceTransform>>,
+    /// Optional reduced-detail variant used at distance.
+    pub lod_low: Option<Box<CpuMesh>>,
+    /// Camera distance beyond which `lod_low` is preferred.
+    pub lod_distance: f32,
+    pub topology: PrimitiveTopology3d,
 }
 
 impl CpuMesh {
@@ -310,6 +377,12 @@ impl CpuMesh {
             occlusion_texture: None,
             normal_scale: 1.0,
             uv_scale: [1.0, 1.0],
+            texture_slots: [TextureSlotInfo::default(); 5],
+            has_tangents: false,
+            instances: None,
+            lod_low: None,
+            lod_distance: 0.0,
+            topology: PrimitiveTopology3d::Triangles,
         }
     }
 
@@ -335,6 +408,8 @@ impl CpuMesh {
             normal: normal.0,
             uv,
             color: [1.0, 1.0, 1.0, 1.0],
+            uv2: [0.0, 0.0],
+            tangent: [1.0, 0.0, 0.0, 1.0],
         });
         index
     }
@@ -1111,14 +1186,24 @@ impl CpuMesh {
         let (ccw, triangles) = triangulate_polygon(profile);
         let (u, v) = polygon_uv_bounds(profile);
         let half = depth * 0.5;
-        let b = bevel.min(depth * 0.49);
-        let cap_profile = if b > 0.0 {
+        let mut b = bevel.min(depth * 0.49);
+        let mut cap_profile = if b > 0.0 {
             offset_polygon(profile, ccw, b)
         } else {
             profile.to_vec()
         };
+        if b > 0.0 {
+            let original_area = polygon_signed_area(profile);
+            let offset_area = polygon_signed_area(&cap_profile);
+            let orientation_ok = original_area * offset_area > 1e-9;
+            let simple = profile.len() > 512 || !polygon_self_intersects(&cap_profile);
+            if !orientation_ok || !simple {
+                b = 0.0;
+                cap_profile = profile.to_vec();
+            }
+        }
         let (cap_ccw, cap_triangles) = triangulate_polygon(&cap_profile);
-        let _ = cap_ccw;
+        let _ = (cap_ccw, triangles);
         let center = polygon_centroid(profile);
         let local = |auto: [f32; 3]| transform_point(m, Vec3::new(auto[0], auto[1], auto[2]));
         let normal_of = |n: [f32; 3]| transform_normal(m, Vec3::new(n[0], n[1], n[2]));
@@ -1429,42 +1514,139 @@ impl CpuMesh {
         colors: Option<&[[f32; 4]]>,
         indices: &[u32],
     ) {
+        self.add_mesh_attributes(m, vertices, normals, uvs, None, None, colors, indices);
+    }
+
+    /// Indexed mesh carrying a second UV set, provided tangents and colours.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_mesh_attributes(
+        &mut self,
+        m: Mat4,
+        vertices: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        uvs: &[[f32; 2]],
+        uvs2: Option<&[[f32; 2]]>,
+        tangents: Option<&[[f32; 4]]>,
+        colors: Option<&[[f32; 4]]>,
+        indices: &[u32],
+    ) {
         let start = self.indices.len();
-        let computed = if normals.len() == vertices.len() {
-            normals
-                .iter()
-                .map(|n| transform_normal(m, Vec3(*n)).0)
-                .collect::<Vec<_>>()
-        } else {
+        let base_normals = if normals.len() == vertices.len() {
+            normals.to_vec()
+        } else if self.topology == PrimitiveTopology3d::Triangles {
             smooth_normals(vertices, indices)
-                .into_iter()
-                .map(|n| transform_normal(m, Vec3(n)).0)
-                .collect::<Vec<_>>()
+        } else {
+            vec![[0.0, 0.0, 1.0]; vertices.len()]
         };
+        let computed = base_normals
+            .iter()
+            .map(|n| transform_normal(m, Vec3(*n)).0)
+            .collect::<Vec<_>>();
         let positions: Vec<[f32; 3]> = vertices
             .iter()
             .map(|p| transform_point(m, Vec3(*p)).0)
             .collect();
-        let uv_list: Vec<[f32; 2]> = (0..vertices.len())
-            .map(|i| uvs.get(i).copied().unwrap_or([0.0, 0.0]))
-            .collect();
+        let uv_list: Vec<[f32; 2]> = if uvs.len() == vertices.len() {
+            uvs.to_vec()
+        } else {
+            box_project_uvs(vertices, &base_normals)
+        };
         let base = self.vertices.len() as u32;
+        let tangents_valid = tangents.is_some_and(|list| list.len() == vertices.len());
         for i in 0..vertices.len() {
             let index = self.push_vertex(Vec3(positions[i]), Vec3(computed[i]), uv_list[i]);
+            let Some(vertex) = self.vertices.get_mut(index as usize) else {
+                continue;
+            };
             if let Some(colors) = colors
                 && let Some(color) = colors.get(i)
-                && let Some(vertex) = self.vertices.get_mut(index as usize)
             {
                 vertex.color = *color;
             }
+            if let Some(uvs2) = uvs2
+                && let Some(uv2) = uvs2.get(i)
+            {
+                vertex.uv2 = *uv2;
+            }
+            if let Some(tangents) = tangents
+                && let Some(tangent) = tangents.get(i)
+            {
+                let t = transform_normal(m, Vec3([tangent[0], tangent[1], tangent[2]]));
+                vertex.tangent = [t.0[0], t.0[1], t.0[2], tangent[3]];
+            }
         }
-        for tri in indices.chunks_exact(3) {
-            self.indices
-                .extend([base + tri[0], base + tri[1], base + tri[2]]);
+        if tangents_valid {
+            self.has_tangents = true;
         }
-        if mat4_det3(m) < 0.0 {
+        for index in indices {
+            self.indices.push(base + *index);
+        }
+        if self.topology == PrimitiveTopology3d::Triangles && mat4_det3(m) < 0.0 {
             self.flip_range(start);
         }
+    }
+
+    /// Generate per-vertex tangents (xyz + handedness w) from position, normal
+    /// and UV0 when the source mesh did not supply tangents.
+    pub fn generate_tangents(&mut self) {
+        if self.has_tangents || self.vertices.is_empty() || self.indices.is_empty() {
+            return;
+        }
+        let count = self.vertices.len();
+        let mut tan = vec![Vec3::new(0.0, 0.0, 0.0); count];
+        let mut bitan = vec![Vec3::new(0.0, 0.0, 0.0); count];
+        for tri in self.indices.chunks_exact(3) {
+            let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if i0 >= count || i1 >= count || i2 >= count {
+                continue;
+            }
+            let p0 = Vec3(self.vertices[i0].position);
+            let p1 = Vec3(self.vertices[i1].position);
+            let p2 = Vec3(self.vertices[i2].position);
+            let w0 = self.vertices[i0].uv;
+            let w1 = self.vertices[i1].uv;
+            let w2 = self.vertices[i2].uv;
+            let e1 = p1.sub(p0);
+            let e2 = p2.sub(p0);
+            let d1 = [w1[0] - w0[0], w1[1] - w0[1]];
+            let d2 = [w2[0] - w0[0], w2[1] - w0[1]];
+            let det = d1[0] * d2[1] - d1[1] * d2[0];
+            if det.abs() <= 1e-12 {
+                continue;
+            }
+            let inv = 1.0 / det;
+            let t = Vec3::new(
+                (e1.0[0] * d2[1] - e2.0[0] * d1[1]) * inv,
+                (e1.0[1] * d2[1] - e2.0[1] * d1[1]) * inv,
+                (e1.0[2] * d2[1] - e2.0[2] * d1[1]) * inv,
+            );
+            let b = Vec3::new(
+                (e2.0[0] * d1[0] - e1.0[0] * d2[0]) * inv,
+                (e2.0[1] * d1[0] - e1.0[1] * d2[0]) * inv,
+                (e2.0[2] * d1[0] - e1.0[2] * d2[0]) * inv,
+            );
+            for index in [i0, i1, i2] {
+                tan[index] = tan[index].add(t);
+                bitan[index] = bitan[index].add(b);
+            }
+        }
+        for index in 0..count {
+            let n = Vec3(self.vertices[index].normal).normalized();
+            let mut t = tan[index].sub(n.mul(n.dot(tan[index])));
+            if t.len() <= 1e-6 {
+                let helper = if n.0[0].abs() < 0.9 {
+                    Vec3::new(1.0, 0.0, 0.0)
+                } else {
+                    Vec3::new(0.0, 1.0, 0.0)
+                };
+                t = helper.sub(n.mul(n.dot(helper)));
+            }
+            t = t.normalized();
+            let b = bitan[index];
+            let w = if n.cross(t).dot(b) < 0.0 { -1.0 } else { 1.0 };
+            self.vertices[index].tangent = [t.0[0], t.0[1], t.0[2], w];
+        }
+        self.has_tangents = true;
     }
 
     /// Append a grid-style mesh (already in local space) and compute smooth
@@ -1491,6 +1673,353 @@ impl CpuMesh {
             self.indices
                 .extend([base + tri[0], base + tri[1], base + tri[2]]);
         }
+    }
+
+    /// Loop-style subdivision: splits every triangle into four and smooths
+    /// original and edge vertices. Attributes interpolate; normals are
+    /// recomputed from the refined surface.
+    pub fn subdivide(&mut self, levels: u32) {
+        const MAX_VERTICES: usize = 2_000_000;
+        let levels = levels.min(4);
+        if levels == 0 || self.vertices.is_empty() || self.indices.is_empty() {
+            return;
+        }
+        let mut weld: HashMap<[i64; 3], u32> = HashMap::new();
+        let mut positions: Vec<[f32; 3]> = Vec::new();
+        let mut uvs: Vec<[f32; 2]> = Vec::new();
+        let mut uv2s: Vec<[f32; 2]> = Vec::new();
+        let mut colors: Vec<[f32; 4]> = Vec::new();
+        let mut remap: Vec<u32> = Vec::with_capacity(self.vertices.len());
+        for vertex in &self.vertices {
+            let key = quantize_position(vertex.position);
+            let index = if let Some(existing) = weld.get(&key) {
+                *existing
+            } else {
+                let index = positions.len() as u32;
+                weld.insert(key, index);
+                positions.push(vertex.position);
+                uvs.push(vertex.uv);
+                uv2s.push(vertex.uv2);
+                colors.push(vertex.color);
+                index
+            };
+            remap.push(index);
+        }
+        let mut indices = Vec::with_capacity(self.indices.len());
+        for tri in self.indices.chunks_exact(3) {
+            let (a, b, c) = (
+                remap[tri[0] as usize],
+                remap[tri[1] as usize],
+                remap[tri[2] as usize],
+            );
+            if a != b && b != c && a != c {
+                indices.extend([a, b, c]);
+            }
+        }
+        for _ in 0..levels {
+            if positions.len().saturating_mul(4) > MAX_VERTICES {
+                break;
+            }
+            let mut edges: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
+            for tri in indices.chunks_exact(3) {
+                let (a, b, c) = (tri[0], tri[1], tri[2]);
+                for (u, v, opposite) in [(a, b, c), (b, c, a), (c, a, b)] {
+                    let key = if u < v { (u, v) } else { (v, u) };
+                    edges.entry(key).or_default().push(opposite);
+                }
+            }
+            let original = positions.len();
+            let mut neighbors: Vec<Vec<u32>> = vec![Vec::new(); original];
+            let mut boundary: Vec<Vec<u32>> = vec![Vec::new(); original];
+            for (&(u, v), opposite) in &edges {
+                neighbors[u as usize].push(v);
+                neighbors[v as usize].push(u);
+                if opposite.len() == 1 {
+                    boundary[u as usize].push(v);
+                    boundary[v as usize].push(u);
+                }
+            }
+            let mut new_positions = positions.clone();
+            for i in 0..original {
+                let point = Vec3(positions[i]);
+                let smoothed = if boundary[i].len() == 2 {
+                    let edge_sum = Vec3(positions[boundary[i][0] as usize])
+                        .add(Vec3(positions[boundary[i][1] as usize]));
+                    point.mul(0.75).add(edge_sum.mul(0.125))
+                } else if !neighbors[i].is_empty() {
+                    let k = neighbors[i].len() as f32;
+                    let sum = neighbors[i]
+                        .iter()
+                        .fold(Vec3::new(0.0, 0.0, 0.0), |acc, j| {
+                            acc.add(Vec3(positions[*j as usize]))
+                        });
+                    let inner = 3.0 / 8.0 + 0.25 * (std::f32::consts::TAU / k).cos();
+                    let beta = (5.0 / 8.0 - inner * inner) / k;
+                    point.mul(1.0 - k * beta).add(sum.mul(beta))
+                } else {
+                    point
+                };
+                new_positions[i] = smoothed.0;
+            }
+            let mut edge_vertex: HashMap<(u32, u32), u32> = HashMap::new();
+            let lerp2 = |a: [f32; 2], b: [f32; 2]| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+            let lerp4 = |a: [f32; 4], b: [f32; 4]| {
+                [
+                    (a[0] + b[0]) * 0.5,
+                    (a[1] + b[1]) * 0.5,
+                    (a[2] + b[2]) * 0.5,
+                    (a[3] + b[3]) * 0.5,
+                ]
+            };
+            for (&(u, v), opposite) in &edges {
+                let index = new_positions.len() as u32;
+                let point = if opposite.len() >= 2 {
+                    Vec3(positions[u as usize])
+                        .add(Vec3(positions[v as usize]))
+                        .mul(0.375)
+                        .add(
+                            Vec3(positions[opposite[0] as usize])
+                                .add(Vec3(positions[opposite[1] as usize]))
+                                .mul(0.125),
+                        )
+                } else {
+                    Vec3(positions[u as usize])
+                        .add(Vec3(positions[v as usize]))
+                        .mul(0.5)
+                };
+                new_positions.push(point.0);
+                uvs.push(lerp2(uvs[u as usize], uvs[v as usize]));
+                uv2s.push(lerp2(uv2s[u as usize], uv2s[v as usize]));
+                colors.push(lerp4(colors[u as usize], colors[v as usize]));
+                edge_vertex.insert((u, v), index);
+            }
+            let edge_index = |a: u32, b: u32, map: &HashMap<(u32, u32), u32>| -> u32 {
+                let key = if a < b { (a, b) } else { (b, a) };
+                map[&key]
+            };
+            let mut new_indices = Vec::with_capacity(indices.len() * 4);
+            for tri in indices.chunks_exact(3) {
+                let (a, b, c) = (tri[0], tri[1], tri[2]);
+                let ab = edge_index(a, b, &edge_vertex);
+                let bc = edge_index(b, c, &edge_vertex);
+                let ca = edge_index(c, a, &edge_vertex);
+                new_indices.extend([a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca]);
+            }
+            positions = new_positions;
+            indices = new_indices;
+        }
+        let normals = smooth_normals(&positions, &indices);
+        self.vertices = (0..positions.len())
+            .map(|i| Vertex {
+                position: positions[i],
+                normal: normals[i],
+                uv: uvs[i],
+                color: colors[i],
+                uv2: uv2s[i],
+                tangent: [1.0, 0.0, 0.0, 1.0],
+            })
+            .collect();
+        self.indices = indices;
+        self.has_tangents = false;
+    }
+
+    /// Audit topology and attribute validity without changing the mesh.
+    pub fn audit(&self) -> MeshQuality {
+        let mut quality = MeshQuality {
+            vertices: self.vertices.len(),
+            triangles: if self.topology == PrimitiveTopology3d::Triangles {
+                self.indices.len() / 3
+            } else {
+                0
+            },
+            ..MeshQuality::default()
+        };
+        for vertex in &self.vertices {
+            let finite = vertex.position.iter().all(|v| v.is_finite())
+                && vertex.normal.iter().all(|v| v.is_finite())
+                && vertex.uv.iter().all(|v| v.is_finite())
+                && vertex.color.iter().all(|v| v.is_finite())
+                && vertex.uv2.iter().all(|v| v.is_finite())
+                && vertex.tangent.iter().all(|v| v.is_finite());
+            if !finite {
+                quality.non_finite_vertices += 1;
+            }
+        }
+        let mut position_map: HashMap<[i64; 3], u32> = HashMap::new();
+        let mut next_id = 0u32;
+        let vertex_id: Vec<u32> = self
+            .vertices
+            .iter()
+            .map(|vertex| {
+                *position_map
+                    .entry(quantize_position(vertex.position))
+                    .or_insert_with(|| {
+                        let id = next_id;
+                        next_id += 1;
+                        id
+                    })
+            })
+            .collect();
+        if self.topology != PrimitiveTopology3d::Triangles {
+            quality.invalid_indices = self
+                .indices
+                .iter()
+                .filter(|index| (**index as usize) >= self.vertices.len())
+                .count();
+            return quality;
+        }
+        let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
+        for tri in self.indices.chunks_exact(3) {
+            let valid = tri.iter().all(|i| (*i as usize) < self.vertices.len());
+            if !valid {
+                quality.invalid_indices += tri
+                    .iter()
+                    .filter(|i| (**i as usize) >= self.vertices.len())
+                    .count();
+                continue;
+            }
+            let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            let pa = Vec3(self.vertices[a].position);
+            let pb = Vec3(self.vertices[b].position);
+            let pc = Vec3(self.vertices[c].position);
+            if a == b
+                || b == c
+                || a == c
+                || !pa.0.iter().all(|v| v.is_finite())
+                || !pb.0.iter().all(|v| v.is_finite())
+                || !pc.0.iter().all(|v| v.is_finite())
+                || pb.sub(pa).cross(pc.sub(pa)).len() <= 1e-12
+            {
+                quality.degenerate_triangles += 1;
+                continue;
+            }
+            for (u, v) in [
+                (vertex_id[a], vertex_id[b]),
+                (vertex_id[b], vertex_id[c]),
+                (vertex_id[c], vertex_id[a]),
+            ] {
+                let key = if u < v { (u, v) } else { (v, u) };
+                *edges.entry(key).or_insert(0) += 1;
+            }
+        }
+        for count in edges.values() {
+            if *count == 1 {
+                quality.open_edges += 1;
+            } else if *count > 2 {
+                quality.non_manifold_edges += 1;
+            }
+        }
+        quality
+    }
+
+    /// Remove invalid/degenerate triangles, sanitise non-finite attributes and
+    /// rebuild normals where needed. Returns the pre-repair audit.
+    pub fn repair(&mut self) -> MeshQuality {
+        let before = self.audit();
+        if self.topology != PrimitiveTopology3d::Triangles {
+            return before;
+        }
+        if before.invalid_indices == 0
+            && before.degenerate_triangles == 0
+            && before.non_finite_vertices == 0
+        {
+            return before;
+        }
+        let mut normals_bad = false;
+        let mut tangents_bad = false;
+        for vertex in &mut self.vertices {
+            for value in &mut vertex.position {
+                if !value.is_finite() {
+                    *value = 0.0;
+                }
+            }
+            for value in &mut vertex.normal {
+                if !value.is_finite() {
+                    *value = 0.0;
+                    normals_bad = true;
+                }
+            }
+            if Vec3(vertex.normal).len() <= 1e-8 {
+                normals_bad = true;
+            } else {
+                vertex.normal = Vec3(vertex.normal).normalized().0;
+            }
+            for value in &mut vertex.uv {
+                if !value.is_finite() {
+                    *value = 0.0;
+                }
+            }
+            for value in &mut vertex.color {
+                if !value.is_finite() {
+                    *value = 1.0;
+                }
+            }
+            for value in &mut vertex.uv2 {
+                if !value.is_finite() {
+                    *value = 0.0;
+                }
+            }
+            let tangent_ok = vertex.tangent.iter().all(|v| v.is_finite())
+                && Vec3([vertex.tangent[0], vertex.tangent[1], vertex.tangent[2]]).len() > 1e-8;
+            if !tangent_ok {
+                vertex.tangent = [1.0, 0.0, 0.0, 1.0];
+                tangents_bad = true;
+            }
+        }
+        if tangents_bad {
+            self.has_tangents = false;
+        }
+        let mut filtered = Vec::with_capacity(self.indices.len());
+        let mut removed = false;
+        for tri in self.indices.chunks_exact(3) {
+            let valid = tri.iter().all(|i| (*i as usize) < self.vertices.len());
+            if !valid {
+                removed = true;
+                continue;
+            }
+            let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            let pa = Vec3(self.vertices[a].position);
+            let pb = Vec3(self.vertices[b].position);
+            let pc = Vec3(self.vertices[c].position);
+            if a == b || b == c || a == c || pb.sub(pa).cross(pc.sub(pa)).len() <= 1e-12 {
+                removed = true;
+                continue;
+            }
+            filtered.extend_from_slice(tri);
+        }
+        if removed {
+            let mut remap: Vec<Option<u32>> = vec![None; self.vertices.len()];
+            let mut vertices = Vec::new();
+            for tri in filtered.chunks_exact(3) {
+                for index in tri {
+                    let slot = &mut remap[*index as usize];
+                    if slot.is_none() {
+                        *slot = Some(vertices.len() as u32);
+                        vertices.push(self.vertices[*index as usize]);
+                    }
+                }
+            }
+            let indices: Vec<u32> = filtered
+                .chunks_exact(3)
+                .flat_map(|tri| {
+                    [
+                        remap[tri[0] as usize].unwrap(),
+                        remap[tri[1] as usize].unwrap(),
+                        remap[tri[2] as usize].unwrap(),
+                    ]
+                })
+                .collect();
+            self.vertices = vertices;
+            self.indices = indices;
+        }
+        if normals_bad || removed {
+            let positions: Vec<[f32; 3]> = self.vertices.iter().map(|v| v.position).collect();
+            let normals = smooth_normals(&positions, &self.indices);
+            for (vertex, normal) in self.vertices.iter_mut().zip(normals) {
+                vertex.normal = normal;
+            }
+        }
+        before
     }
 
     pub fn bounds(&self) -> ([f32; 3], [f32; 3]) {
@@ -1587,6 +2116,61 @@ fn add_ring_cap(
     }
 }
 
+fn quantize_position(position: [f32; 3]) -> [i64; 3] {
+    [
+        (f64::from(position[0]) * 100_000.0).round() as i64,
+        (f64::from(position[1]) * 100_000.0).round() as i64,
+        (f64::from(position[2]) * 100_000.0).round() as i64,
+    ]
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MeshQuality {
+    pub vertices: usize,
+    pub triangles: usize,
+    pub invalid_indices: usize,
+    pub degenerate_triangles: usize,
+    pub non_finite_vertices: usize,
+    pub open_edges: usize,
+    pub non_manifold_edges: usize,
+}
+
+/// Box-projection UVs for meshes that carry no UV data: each vertex projects
+/// onto the plane perpendicular to its dominant normal axis.
+fn box_project_uvs(positions: &[[f32; 3]], normals: &[[f32; 3]]) -> Vec<[f32; 2]> {
+    if positions.is_empty() {
+        return Vec::new();
+    }
+    let mut min = [f32::MAX; 3];
+    let mut max = [f32::MIN; 3];
+    for p in positions {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(p[axis]);
+            max[axis] = max[axis].max(p[axis]);
+        }
+    }
+    let size = [
+        (max[0] - min[0]).max(1e-6),
+        (max[1] - min[1]).max(1e-6),
+        (max[2] - min[2]).max(1e-6),
+    ];
+    positions
+        .iter()
+        .enumerate()
+        .map(|(index, p)| {
+            let n = normals.get(index).copied().unwrap_or([0.0, 0.0, 1.0]);
+            let (nx, ny, nz) = (n[0].abs(), n[1].abs(), n[2].abs());
+            if nx >= ny && nx >= nz {
+                [(p[2] - min[2]) / size[2], (p[1] - min[1]) / size[1]]
+            } else if ny >= nz {
+                [(p[0] - min[0]) / size[0], (p[2] - min[2]) / size[2]]
+            } else {
+                [(p[0] - min[0]) / size[0], (p[1] - min[1]) / size[1]]
+            }
+        })
+        .collect()
+}
+
 fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
     let mut normals = vec![[0.0f32; 3]; positions.len()];
     for tri in indices.chunks_exact(3) {
@@ -1633,6 +2217,40 @@ fn polygon_uv_bounds(profile: &[[f32; 2]]) -> (f32, f32) {
         }
     }
     ((max[0] - min[0]).max(1e-6), (max[1] - min[1]).max(1e-6))
+}
+
+fn segments_cross(a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]) -> bool {
+    let orientation = |p: [f32; 2], q: [f32; 2], r: [f32; 2]| {
+        (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    };
+    let o1 = orientation(a, b, c);
+    let o2 = orientation(a, b, d);
+    let o3 = orientation(c, d, a);
+    let o4 = orientation(c, d, b);
+    (o1 > 1e-7 && o2 < -1e-7 || o1 < -1e-7 && o2 > 1e-7)
+        && (o3 > 1e-7 && o4 < -1e-7 || o3 < -1e-7 && o4 > 1e-7)
+}
+
+fn polygon_self_intersects(profile: &[[f32; 2]]) -> bool {
+    let count = profile.len();
+    if count < 4 {
+        return false;
+    }
+    for i in 0..count {
+        let a = profile[i];
+        let b = profile[(i + 1) % count];
+        for j in (i + 1)..count {
+            if j == i || j == (i + 1) % count || (j + 1) % count == i {
+                continue;
+            }
+            let c = profile[j];
+            let d = profile[(j + 1) % count];
+            if segments_cross(a, b, c, d) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn polygon_signed_area(profile: &[[f32; 2]]) -> f32 {
@@ -1920,6 +2538,117 @@ mod tests {
             signed_volume(&mirrored) > 0.9,
             "mirrored box winding should still face outward: {}",
             signed_volume(&mirrored)
+        );
+    }
+
+    #[test]
+    fn concave_extrude_and_bevel_stay_valid() {
+        let identity = mat4_identity();
+        let l_shape = [
+            [0.0, 0.0],
+            [2.0, 0.0],
+            [2.0, 1.0],
+            [1.0, 1.0],
+            [1.0, 2.0],
+            [0.0, 2.0],
+        ];
+        let mut plain = CpuMesh::new([1.0; 3], 0.0, 0.5, 0.0);
+        plain.add_extrude(identity, &l_shape, 1.0, 0.0);
+        let volume = signed_volume(&plain);
+        assert!((volume - 3.0).abs() < 1e-3, "L extrude volume {volume}");
+        let mut beveled = CpuMesh::new([1.0; 3], 0.0, 0.5, 0.0);
+        beveled.add_extrude(identity, &l_shape, 1.0, 0.2);
+        let volume = signed_volume(&beveled);
+        assert!(
+            volume > 2.0 && volume < 3.05 && volume.is_finite(),
+            "beveled concave volume {volume}"
+        );
+        assert!(
+            beveled
+                .vertices
+                .iter()
+                .all(|v| v.position.iter().all(|x| x.is_finite()))
+        );
+    }
+
+    #[test]
+    fn loop_subdivision_adds_detail_and_keeps_closed_volume() {
+        let mut mesh = CpuMesh::new([1.0; 3], 0.0, 0.5, 0.0);
+        mesh.add_sphere(mat4_identity(), Vec3::new(0.0, 0.0, 0.0), [1.0; 3], 8, 12);
+        let before_triangles = mesh.indices.len() / 3;
+        let before_volume = signed_volume(&mesh);
+        mesh.subdivide(1);
+        assert_eq!(mesh.indices.len() / 3, before_triangles * 4);
+        let after_volume = signed_volume(&mesh);
+        assert!(
+            (after_volume - before_volume).abs() < before_volume.abs() * 0.25,
+            "subdivision changed volume from {before_volume} to {after_volume}"
+        );
+        assert_unit_normals(&mesh);
+    }
+
+    #[test]
+    fn automatic_uvs_tangents_and_repair_work() {
+        let positions = [
+            [0.0f32, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let mut mesh = CpuMesh::new([1.0; 3], 0.0, 0.5, 0.0);
+        mesh.add_mesh(mat4_identity(), &positions, &[], &[], &[0, 1, 2, 0, 2, 3]);
+        assert!(
+            mesh.vertices.iter().any(|v| v.uv != [0.0, 0.0]),
+            "auto UVs expected"
+        );
+        mesh.generate_tangents();
+        for vertex in &mesh.vertices {
+            let tangent = Vec3([vertex.tangent[0], vertex.tangent[1], vertex.tangent[2]]);
+            assert!((tangent.len() - 1.0).abs() < 1e-3);
+            assert!(tangent.0[0] > 0.9, "tangent should follow +U: {tangent:?}");
+        }
+
+        let mut broken = CpuMesh::new([1.0; 3], 0.0, 0.5, 0.0);
+        broken.vertices.push(Vertex {
+            position: [0.0, 0.0, 0.0],
+            normal: [f32::NAN, 0.0, 1.0],
+            uv: [0.0, 0.0],
+            color: [1.0; 4],
+            uv2: [0.0, 0.0],
+            tangent: [1.0, 0.0, 0.0, 1.0],
+        });
+        broken.vertices.push(Vertex {
+            position: [1.0, 0.0, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 0.0],
+            color: [1.0; 4],
+            uv2: [0.0, 0.0],
+            tangent: [1.0, 0.0, 0.0, 1.0],
+        });
+        broken.vertices.push(Vertex {
+            position: [0.0, 1.0, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 1.0],
+            color: [1.0; 4],
+            uv2: [0.0, 0.0],
+            tangent: [1.0, 0.0, 0.0, 1.0],
+        });
+        broken.indices = vec![0, 1, 2, 0, 1, 99, 0, 1, 1];
+        let before = broken.audit();
+        assert!(before.invalid_indices > 0);
+        assert!(before.degenerate_triangles >= 1);
+        assert!(before.non_finite_vertices > 0);
+        broken.repair();
+        let after = broken.audit();
+        assert_eq!(after.invalid_indices, 0);
+        assert_eq!(after.degenerate_triangles, 0);
+        assert_eq!(after.non_finite_vertices, 0);
+        assert_eq!(after.triangles, 1);
+        assert!(
+            broken
+                .vertices
+                .iter()
+                .all(|v| v.normal.iter().all(|x| x.is_finite()))
         );
     }
 }

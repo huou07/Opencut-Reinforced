@@ -31,10 +31,10 @@ a handbook.
 - **CLI-first operation** — read and mutation order, tool surface, failure policy.
   When: choosing how to read or change the project.
   Path: `docs/cli-first.md`
-- **Capability and setup** — what this machine can decode, encode and run, refusal codes, 3D authoring/import support and where the user installs optional pieces.
+- **Capability and setup** — what this machine can decode, encode and run, refusal codes, 3D authoring/import support (native, Blender FBX/ABC converter, USDA/USDZ limits), component manifests and where the user installs optional pieces.
   When: before promising a codec, encoder, voice or 3D scene, or when a model import, scene validation or export was refused.
   Path: `docs/capability-and-setup.md`
-- **Timeline editing** — tracks, clips, exact times, trims, splits, markers, canvas, clip settings, frame rate, live 3D scene clips.
+- **Timeline editing** — tracks, clips, exact times, trims, splits, markers, canvas, clip settings, frame rate, live 3D scene clips and their semantic validation/diff workflow.
   When: changing anything on the timeline, or authoring a live 3D scene clip.
   Path: `docs/timeline-editing.md`
 - **Media and import** — probe, import, relink, remove, paths, supported formats.

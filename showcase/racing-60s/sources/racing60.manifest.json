@@ -1,0 +1,77 @@
+{
+  "format": "or.component-manifest/1",
+  "subject": "60-second two-car 3D racing showcase",
+  "style": "cinematic",
+  "requirements": [
+    {
+      "id": "blue_car",
+      "matcher": {
+        "role": "race_car_blue"
+      },
+      "min_count": 1,
+      "max_count": 1,
+      "required": true
+    },
+    {
+      "id": "imported_car",
+      "matcher": {
+        "role": "race_car_yellow"
+      },
+      "min_count": 1,
+      "max_count": 1,
+      "required": true,
+      "material": {
+        "requires_material": false
+      }
+    },
+    {
+      "id": "track",
+      "matcher": {
+        "role": "track"
+      },
+      "min_count": 1,
+      "required": true
+    },
+    {
+      "id": "finish_line",
+      "matcher": {
+        "role": "finish_line"
+      },
+      "min_count": 2,
+      "required": true
+    },
+    {
+      "id": "finish_gantry",
+      "matcher": {
+        "role": "gantry"
+      },
+      "min_count": 4,
+      "required": true
+    },
+    {
+      "id": "stickman",
+      "matcher": {
+        "role": "stickman"
+      },
+      "min_count": 1,
+      "max_count": 1,
+      "required": true
+    },
+    {
+      "id": "wheels",
+      "matcher": {
+        "role": "wheel_tire"
+      },
+      "min_count": 4,
+      "required": true
+    },
+    {
+      "id": "environment",
+      "matcher": {
+        "role": "environment"
+      },
+      "min_count": 1,
+      "required": true
+    }
+  ]
+}

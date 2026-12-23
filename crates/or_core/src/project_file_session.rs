@@ -184,6 +184,10 @@ impl ProjectFileSession {
         let project_path = path.as_ref().to_path_buf();
         let disk_project = load_project_file(&project_path).map_err(storage_error)?;
         check_recovery(&project_path)?;
+        // A project copied to another machine carries its models inside the
+        // authoring bundle; restore missing model/dependency files so the
+        // renderer can resolve the scene's relative model paths immediately.
+        let _ = crate::portable::restore_portable_models(&disk_project, &project_path);
         let mut live_project = disk_project.clone();
         // An old project that has no context yet gets one on open, and a project
         // whose local source files are available gets a fresh bundle. A sync

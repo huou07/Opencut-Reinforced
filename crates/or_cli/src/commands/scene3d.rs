@@ -1,6 +1,6 @@
 use super::*;
 
-const SCENE3D_ACTIONS: [&str; 15] = [
+const SCENE3D_ACTIONS: [&str; 17] = [
     "scaffold",
     "validate",
     "inspect",
@@ -16,6 +16,8 @@ const SCENE3D_ACTIONS: [&str; 15] = [
     "import",
     "inspect-model",
     "render-views",
+    "manifest-validate",
+    "diff",
 ];
 
 fn scene3d_error(error: or_core::Scene3dError, json: bool) -> CliError {
@@ -304,6 +306,9 @@ fn apply_object_flags(
     if let Some(model) = options.optional_text("--model") {
         ensure_object(object).insert("model".to_owned(), json!(model));
     }
+    if let Some(role) = options.optional_text("--role") {
+        ensure_object(object).insert("role".to_owned(), json!(role));
+    }
     if let Some(position) = options.optional_text("--position") {
         let value = parse_vec3(position, "--position", json)?;
         ensure_child_object(object, "transform")
@@ -386,6 +391,8 @@ fn object_summaries(objects: &[Value], parent: Option<&str>, out: &mut Vec<Value
             "metallic": object.get("metallic"),
             "roughness": object.get("roughness"),
             "geometry_type": object.pointer("/geometry/type"),
+            "role": object.get("role"),
+            "source": object.get("source"),
             "has_material": object.get("material").is_some(),
             "material": object.get("material"),
             "motion": object.get("motion"),
@@ -545,6 +552,130 @@ fn fetch_model_source(
             format!("could not run curl to download {url}: {error}"),
         )),
     }
+}
+
+fn flatten_objects_for_diff(
+    document: &or_core::Scene3dDocument,
+) -> std::collections::BTreeMap<String, (Option<String>, Value)> {
+    fn walk(
+        objects: &[or_core::SceneObject],
+        parent: Option<&str>,
+        out: &mut std::collections::BTreeMap<String, (Option<String>, Value)>,
+    ) {
+        for object in objects {
+            let mut value = serde_json::to_value(object).unwrap_or(Value::Null);
+            if let Some(map) = value.as_object_mut() {
+                map.remove("children");
+            }
+            out.insert(object.id.clone(), (parent.map(str::to_owned), value));
+            walk(&object.children, Some(&object.id), out);
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(&document.objects, None, &mut out);
+    out
+}
+
+fn scene_diff_report(before: &or_core::Scene3dDocument, after: &or_core::Scene3dDocument) -> Value {
+    let before_objects = flatten_objects_for_diff(before);
+    let after_objects = flatten_objects_for_diff(after);
+    let added: Vec<String> = after_objects
+        .keys()
+        .filter(|id| !before_objects.contains_key(*id))
+        .cloned()
+        .collect();
+    let removed: Vec<String> = before_objects
+        .keys()
+        .filter(|id| !after_objects.contains_key(*id))
+        .cloned()
+        .collect();
+    let mut changed = Vec::new();
+    let mut reparented = Vec::new();
+    for (id, (after_parent, after_value)) in &after_objects {
+        let Some((before_parent, before_value)) = before_objects.get(id) else {
+            continue;
+        };
+        if before_parent != after_parent {
+            reparented.push(json!({
+                "id": id,
+                "before": before_parent,
+                "after": after_parent,
+            }));
+        }
+        if before_value == after_value {
+            continue;
+        }
+        let empty = serde_json::Map::new();
+        let before_map = before_value.as_object().unwrap_or(&empty);
+        let after_map = after_value.as_object().unwrap_or(&empty);
+        let mut keys: Vec<&String> = before_map.keys().chain(after_map.keys()).collect();
+        keys.sort();
+        keys.dedup();
+        let mut fields = Vec::new();
+        let mut changes = serde_json::Map::new();
+        for key in keys {
+            let before_field = before_map.get(key).cloned().unwrap_or(Value::Null);
+            let after_field = after_map.get(key).cloned().unwrap_or(Value::Null);
+            if before_field != after_field {
+                fields.push(key.clone());
+                changes.insert(
+                    key.clone(),
+                    json!({"before": before_field, "after": after_field}),
+                );
+            }
+        }
+        if !fields.is_empty() {
+            changed.push(json!({"id": id, "fields": fields, "changes": changes}));
+        }
+    }
+    let mut scene_changes = serde_json::Map::new();
+    let pairs = [
+        (
+            "name",
+            serde_json::to_value(&before.name).unwrap_or(Value::Null),
+            serde_json::to_value(&after.name).unwrap_or(Value::Null),
+        ),
+        ("width", json!(before.width), json!(after.width)),
+        ("height", json!(before.height), json!(after.height)),
+        ("fps", json!(before.fps), json!(after.fps)),
+        (
+            "duration_ms",
+            json!(before.duration_ms),
+            json!(after.duration_ms),
+        ),
+        (
+            "camera",
+            serde_json::to_value(&before.camera).unwrap_or(Value::Null),
+            serde_json::to_value(&after.camera).unwrap_or(Value::Null),
+        ),
+        (
+            "environment",
+            serde_json::to_value(&before.environment).unwrap_or(Value::Null),
+            serde_json::to_value(&after.environment).unwrap_or(Value::Null),
+        ),
+    ];
+    for (field, before_value, after_value) in pairs {
+        if before_value != after_value {
+            scene_changes.insert(
+                field.to_owned(),
+                json!({"before": before_value, "after": after_value}),
+            );
+        }
+    }
+    let ok = added.is_empty()
+        && removed.is_empty()
+        && changed.is_empty()
+        && reparented.is_empty()
+        && scene_changes.is_empty();
+    json!({
+        "ok": ok,
+        "added": added,
+        "removed": removed,
+        "changed": changed,
+        "reparented": reparented,
+        "scene": scene_changes,
+        "counts": {"before": before_objects.len(), "after": after_objects.len()},
+    })
 }
 
 pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliError> {
@@ -852,7 +983,8 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                 let patched: or_core::Scene3dDocument = serde_json::from_value(value)
                     .map_err(|_| scene3d_error(or_core::Scene3dError::InvalidJson, json))?;
                 patched.validate().map_err(|e| scene3d_error(e, json))?;
-                patched.to_json()
+                serde_json::to_string(&patched)
+                    .map_err(|_| scene3d_error(or_core::Scene3dError::InvalidJson, json))?
             } else {
                 text
             };
@@ -883,6 +1015,7 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                     "--id",
                     "--kind",
                     "--model",
+                    "--role",
                     "--position",
                     "--rotation",
                     "--scale",
@@ -954,6 +1087,7 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                     "--spec",
                     "--kind",
                     "--model",
+                    "--role",
                     "--position",
                     "--rotation",
                     "--scale",
@@ -1576,15 +1710,10 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                     .map_err(|_| scene3d_error(or_core::Scene3dError::InvalidJson, json))?;
                 patched.validate().map_err(|e| scene3d_error(e, json))?;
                 let out = out_dir.join(format!("view-{view}.png"));
-                let render_ms = render_png_frame(
-                    &patched.to_json(),
-                    &out,
-                    time_ms,
-                    width,
-                    height,
-                    &base_dir,
-                    json,
-                )?;
+                let patched_text = serde_json::to_string(&patched)
+                    .map_err(|_| scene3d_error(or_core::Scene3dError::InvalidJson, json))?;
+                let render_ms =
+                    render_png_frame(&patched_text, &out, time_ms, width, height, &base_dir, json)?;
                 outputs.push(json!({
                     "view": view,
                     "output": out.display().to_string(),
@@ -1615,6 +1744,118 @@ pub(super) fn run_scene3d(args: &[OsString], json: bool) -> Result<String, CliEr
                     outputs.len(),
                     lines.join("\n")
                 ))
+            }
+        }
+        "manifest-validate" => {
+            let options = Options::parse(action_args, &["--file", "--manifest"], &[], json)?;
+            let file = required_path(&options, "--file", json)?;
+            let manifest_file = required_path(&options, "--manifest", json)?;
+            let scene_text = read_scene(&file, json)?;
+            let manifest_text = read_scene(&manifest_file, json)?;
+            let base = file.parent().unwrap_or_else(|| Path::new("."));
+            let report =
+                or_render::validate_scene3d_manifest(&scene_text, &manifest_text, Some(base))
+                    .map_err(|error| {
+                        CliError::new(4, json, "scene3d", "MANIFEST_INVALID", error)
+                    })?;
+            if json {
+                Ok(json_string(
+                    serde_json::to_value(&report).unwrap_or(Value::Null),
+                ))
+            } else {
+                let mut out = format!(
+                    "component manifest {}: {} ({})",
+                    if report.ok { "PASS" } else { "FAIL" },
+                    report.subject,
+                    report.format
+                );
+                for requirement in &report.requirements {
+                    out.push_str(&format!(
+                        "\n  {} — {} match(es){}",
+                        requirement.id,
+                        requirement.count,
+                        if requirement.satisfied {
+                            ""
+                        } else {
+                            " [unsatisfied]"
+                        }
+                    ));
+                    for issue in &requirement.issues {
+                        out.push_str(&format!(
+                            "\n    {} {}: {}",
+                            issue.severity, issue.code, issue.message
+                        ));
+                    }
+                }
+                if !report.unmatched_objects.is_empty() {
+                    out.push_str(&format!(
+                        "\nunmatched objects: {}",
+                        report.unmatched_objects.join(", ")
+                    ));
+                }
+                Ok(out)
+            }
+        }
+        "diff" => {
+            let options = Options::parse(action_args, &["--before", "--after"], &[], json)?;
+            let before_path = required_path(&options, "--before", json)?;
+            let after_path = required_path(&options, "--after", json)?;
+            let before_text = read_scene(&before_path, json)?;
+            let after_text = read_scene(&after_path, json)?;
+            let before_doc = or_core::Scene3dDocument::parse(&before_text)
+                .map_err(|error| scene3d_error(error, json))?;
+            let after_doc = or_core::Scene3dDocument::parse(&after_text)
+                .map_err(|error| scene3d_error(error, json))?;
+            let mut report = scene_diff_report(&before_doc, &after_doc);
+            report["before_file"] = json!(before_path.display().to_string());
+            report["after_file"] = json!(after_path.display().to_string());
+            if json {
+                Ok(json_string(report))
+            } else {
+                let ok = report.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                let mut out = format!("scene diff: {}", if ok { "unchanged" } else { "changed" });
+                for key in ["added", "removed"] {
+                    if let Some(values) = report.get(key).and_then(Value::as_array)
+                        && !values.is_empty()
+                    {
+                        let ids: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
+                        out.push_str(&format!("\n  {key}: {}", ids.join(", ")));
+                    }
+                }
+                if let Some(changed) = report.get("changed").and_then(Value::as_array) {
+                    for entry in changed {
+                        out.push_str(&format!(
+                            "\n  changed {}: {}",
+                            entry.get("id").and_then(Value::as_str).unwrap_or("?"),
+                            entry
+                                .get("fields")
+                                .and_then(Value::as_array)
+                                .map(|fields| fields
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join(", "))
+                                .unwrap_or_default()
+                        ));
+                    }
+                }
+                if let Some(reparented) = report.get("reparented").and_then(Value::as_array) {
+                    for entry in reparented {
+                        out.push_str(&format!(
+                            "\n  reparented {}",
+                            entry.get("id").and_then(Value::as_str).unwrap_or("?")
+                        ));
+                    }
+                }
+                if let Some(scene) = report.get("scene").and_then(Value::as_object)
+                    && !scene.is_empty()
+                {
+                    out.push_str(&format!(
+                        "\n  scene fields changed: {}",
+                        scene.keys().cloned().collect::<Vec<_>>().join(", ")
+                    ));
+                }
+                Ok(out)
             }
         }
         "add" | "update" => {

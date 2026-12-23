@@ -23,11 +23,17 @@ use wgpu::util::DeviceExt;
 
 mod fast_jpeg;
 mod scene3d;
+mod scene3d_csg;
 mod scene3d_geometry;
 mod scene3d_import;
 mod scene3d_types;
+mod scene3d_usd;
 
-pub use scene3d::{inspect_scene3d_model, scene3d_bounds, scene3d_stats};
+pub use scene3d::{
+    Scene3dFrameStats, Scene3dOptions, inspect_scene3d_model, render_scene_json_with_options,
+    scene3d_bounds, scene3d_last_frame_stats, scene3d_object_facts, scene3d_stats,
+    validate_scene3d_manifest,
+};
 
 /// The exact upstream wgpu version used by this render foundation.
 pub const WGPU_VERSION: &str = "25.0.2";

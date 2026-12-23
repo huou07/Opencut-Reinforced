@@ -558,3 +558,248 @@ class _BufferBuilder {
     return bytes;
   }
 }
+
+/// One structural issue found while editing a 3D scene document in the UI.
+class ThreeDDocumentIssue {
+  const ThreeDDocumentIssue({
+    required this.error,
+    required this.code,
+    required this.message,
+  });
+
+  final bool error;
+  final String code;
+  final String message;
+}
+
+const _supportedDocGeometry = {
+  'box',
+  'sphere',
+  'cylinder',
+  'cone',
+  'torus',
+  'capsule',
+  'lathe',
+  'extrude',
+  'loft',
+  'sweep',
+  'mesh',
+  'repeat',
+  'boolean',
+  'subdivide',
+  'transform',
+};
+
+const _supportedDocModelExtensions = ['glb', 'gltf', 'obj', 'stl', 'ply'];
+
+bool _docFiniteList(dynamic value, int length, {bool nonzero = false}) {
+  if (value is! List || value.length != length) return false;
+  for (final item in value) {
+    if (item is! num || !item.isFinite) return false;
+    if (nonzero && item == 0) return false;
+  }
+  return true;
+}
+
+bool _docNumberInRange(dynamic value, double min, double max) =>
+    value is num && value.isFinite && value >= min && value <= max;
+
+/// Validate a live `or.scene3d/1` document as edited in the UI. This mirrors
+/// the Rust validator's structural rules without needing file access, so the
+/// person sees mistakes before preview/add and Assistant-authored objects stay
+/// editable.
+List<ThreeDDocumentIssue> validateThreeDSceneDocument(
+  Map<String, dynamic> document,
+) {
+  final issues = <ThreeDDocumentIssue>[];
+  void error(String code, String message) =>
+      issues.add(ThreeDDocumentIssue(error: true, code: code, message: message));
+  void warn(String code, String message) =>
+      issues.add(ThreeDDocumentIssue(error: false, code: code, message: message));
+
+  if (document['format'] != 'or.scene3d/1') {
+    error('UNSUPPORTED_FORMAT', 'format must be or.scene3d/1');
+  }
+  final name = document['name'];
+  if (name is! String || name.trim().isEmpty) {
+    error('INVALID_FIELD', 'scene name is required');
+  }
+  if (!_docNumberInRange(document['width'], 1, 7680)) {
+    error('INVALID_FIELD', 'canvas width must be between 1 and 7680');
+  }
+  if (!_docNumberInRange(document['height'], 1, 4320)) {
+    error('INVALID_FIELD', 'canvas height must be between 1 and 4320');
+  }
+  if (!_docNumberInRange(document['fps'], 1, 120)) {
+    error('INVALID_FIELD', 'fps must be between 1 and 120');
+  }
+  if (!(document['duration_ms'] is num && (document['duration_ms'] as num) > 0)) {
+    error('INVALID_FIELD', 'duration_ms must be positive');
+  }
+
+  final camera = document['camera'];
+  if (camera is! Map<String, dynamic>) {
+    error('INVALID_CAMERA', 'camera is required');
+  } else {
+    if (!_docNumberInRange(camera['fov_degrees'], 5, 150)) {
+      error('INVALID_CAMERA', 'camera fov_degrees must be between 5 and 150');
+    }
+    if (!(camera['near'] is num && (camera['near'] as num) > 0)) {
+      error('INVALID_CAMERA', 'camera near plane must be positive');
+    }
+    if (!(camera['far'] is num && (camera['far'] as num) > 10)) {
+      error('INVALID_CAMERA', 'camera far plane must be greater than 10');
+    }
+    final projection = camera['projection'];
+    if (projection != null &&
+        projection != 'perspective' &&
+        projection != 'orthographic') {
+      error('INVALID_CAMERA', 'projection must be perspective or orthographic');
+    }
+    final keys = camera['keyframes'];
+    if (keys is! List || keys.isEmpty) {
+      error('INVALID_CAMERA', 'camera needs at least one keyframe');
+    } else {
+      var previous = 0;
+      for (final key in keys) {
+        if (key is! Map<String, dynamic>) {
+          error('INVALID_CAMERA', 'camera keyframes must be objects');
+          continue;
+        }
+        final at = key['at_ms'];
+        if (at is num && at.toInt() >= previous) {
+          previous = at.toInt();
+        } else if (at is! num) {
+          error('INVALID_CAMERA', 'keyframe at_ms must be a number');
+        }
+        if (!_docFiniteList(key['position'], 3)) {
+          error('INVALID_CAMERA', 'keyframe position needs 3 finite numbers');
+        }
+        if (!_docFiniteList(key['target'], 3)) {
+          error('INVALID_CAMERA', 'keyframe target needs 3 finite numbers');
+        }
+      }
+    }
+  }
+
+  final environment = document['environment'];
+  if (environment is! Map<String, dynamic>) {
+    error('INVALID_ENVIRONMENT', 'environment is required');
+  } else {
+    if (!_docNumberInRange(environment['sun_intensity'], 0, 20)) {
+      error('INVALID_ENVIRONMENT', 'sun_intensity must be between 0 and 20');
+    }
+    if (!_docNumberInRange(environment['ambient_intensity'], 0, 4)) {
+      error('INVALID_ENVIRONMENT', 'ambient_intensity must be between 0 and 4');
+    }
+    if (!_docNumberInRange(environment['exposure'], 0.05, 8)) {
+      error('INVALID_ENVIRONMENT', 'exposure must be between 0.05 and 8');
+    }
+  }
+
+  final ids = <String>{};
+  var objectCount = 0;
+  void walk(dynamic rawList, int depth) {
+    if (rawList is! List) return;
+    if (depth > 32) {
+      error('DEPTH_EXCEEDED', 'object hierarchy is deeper than 32 levels');
+      return;
+    }
+    for (final raw in rawList) {
+      if (raw is! Map<String, dynamic>) {
+        error('INVALID_OBJECT', 'objects must be JSON objects');
+        continue;
+      }
+      objectCount += 1;
+      final id = raw['id'];
+      if (id is! String || id.trim().isEmpty) {
+        error('INVALID_ID', 'every object needs a non-empty id');
+      } else if (!ids.add(id)) {
+        error('DUPLICATE_ID', 'duplicate object id "$id"');
+      }
+      final kind = raw['kind'];
+      if (kind is! String || kind.isEmpty) {
+        error('INVALID_OBJECT', 'object "$id" needs a kind');
+      }
+      final transform = raw['transform'];
+      if (transform is! Map<String, dynamic>) {
+        error('INVALID_TRANSFORM', 'object "$id" has no transform');
+      } else {
+        if (!_docFiniteList(transform['position'], 3)) {
+          error('INVALID_TRANSFORM', 'object "$id" position is invalid');
+        }
+        if (!_docFiniteList(transform['rotation'], 3)) {
+          error('INVALID_TRANSFORM', 'object "$id" rotation is invalid');
+        }
+        if (!_docFiniteList(transform['scale'], 3, nonzero: true)) {
+          error('INVALID_TRANSFORM', 'object "$id" scale must be finite and nonzero');
+        }
+      }
+      final model = raw['model'];
+      if (kind == 'model' && (model is! String || model.isEmpty)) {
+        error('MISSING_MODEL', 'model object "$id" needs a model path');
+      }
+      if (model is String && model.isNotEmpty) {
+        if (model.startsWith('/') ||
+            model.startsWith('\\') ||
+            model.contains('://') ||
+            model.split('/').any((part) => part == '..')) {
+          error('INVALID_MODEL_PATH', 'model "$model" must be a relative path inside the scene folder');
+        }
+        final dot = model.lastIndexOf('.');
+        final extension = dot < 0 ? '' : model.substring(dot + 1).toLowerCase();
+        if (!_supportedDocModelExtensions.contains(extension)) {
+          error(
+            'UNSUPPORTED_MODEL_FORMAT',
+            'model "$model" extension ".$extension" is not supported (glb, gltf, obj, stl, ply)',
+          );
+        }
+      }
+      final geometry = raw['geometry'];
+      if (geometry != null) {
+        if (geometry is! Map<String, dynamic>) {
+          error('INVALID_GEOMETRY', 'object "$id" geometry must be an object');
+        } else {
+          final type = geometry['type'];
+          if (type is! String || !_supportedDocGeometry.contains(type)) {
+            error('INVALID_GEOMETRY', 'object "$id" has unsupported geometry type "$type"');
+          }
+        }
+      }
+      final material = raw['material'];
+      if (material is Map<String, dynamic>) {
+        if (!_docNumberInRange(material['metallic'] ?? 0.0, 0, 1)) {
+          error('INVALID_MATERIAL', 'object "$id" metallic must be 0..1');
+        }
+        if (!_docNumberInRange(material['roughness'] ?? 0.5, 0, 1)) {
+          error('INVALID_MATERIAL', 'object "$id" roughness must be 0..1');
+        }
+        if (!_docNumberInRange(material['alpha'] ?? 1.0, 0, 1)) {
+          error('INVALID_MATERIAL', 'object "$id" alpha must be 0..1');
+        }
+        final alphaMode = material['alpha_mode'];
+        if (alphaMode != null &&
+            alphaMode != 'opaque' &&
+            alphaMode != 'mask' &&
+            alphaMode != 'blend') {
+          error('INVALID_MATERIAL', 'object "$id" alpha_mode is invalid');
+        }
+      }
+      walk(raw['children'], depth + 1);
+    }
+  }
+
+  final objects = document['objects'];
+  if (objects is! List) {
+    error('INVALID_OBJECTS', 'objects must be a list');
+  } else {
+    walk(objects, 0);
+    if (objectCount > 4096) {
+      error('TOO_MANY_OBJECTS', 'scene has more than 4096 objects');
+    }
+    if (objectCount == 0) {
+      warn('EMPTY_SCENE', 'scene has no objects');
+    }
+  }
+  return issues;
+}

@@ -12,6 +12,7 @@ import '../widgets/or_widgets.dart';
 import 'editor_panel_header.dart';
 import 'three_d_model.dart';
 import 'three_d_scene_service.dart';
+import 'three_d_document_panel.dart';
 import 'three_d_viewport.dart';
 
 const _shapes = ['cube', 'sphere', 'torus'];
@@ -66,6 +67,7 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
   String _mode = 'native';
   bool get _useModel => _mode == 'model';
   bool get _native => _mode == 'native';
+  bool get _isScene => _mode == 'scene';
   final TextEditingController _sceneModel = TextEditingController();
   Uint8List? _scenePreview;
   double _sceneTimeMs = 4000;
@@ -1142,6 +1144,11 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
                               'sunset lighting, shadows, camera keyframes and '
                               'timeline compositing. Preview frames come from '
                               'the same renderer the export uses.'
+                        : _isScene
+                        ? 'Edit the live scene document from the hierarchy: '
+                              'select any object, change transforms, geometry, '
+                              'materials, lights and camera, preview several '
+                              'angles, and validate before adding it.'
                         : _useModel
                         ? 'Run a glTF or GLB model through the host Three.js '
                               'renderer. The result is an ordinary video clip, '
@@ -1160,6 +1167,7 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
                     key: const ValueKey('three-d-mode'),
                     segments: const [
                       ButtonSegment(value: 'native', label: Text('Native 3D')),
+                      ButtonSegment(value: 'scene', label: Text('Scene')),
                       ButtonSegment(
                         value: 'primitive',
                         label: Text('Three.js'),
@@ -1174,6 +1182,14 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
                   const SizedBox(height: OrSpacing.x2),
                   if (_native) ...[
                     _nativeControls(),
+                  ] else if (_isScene) ...[
+                    ThreeDDocumentPanel(
+                      initialDocumentJson: _sceneJson(),
+                      onPreviewScene: widget.onPreviewScene,
+                      onAddScene: widget.onAddScene,
+                      onUpdateScene: widget.onUpdateScene,
+                      pickModel: widget.pickModel,
+                    ),
                   ] else if (_useModel) ...[
                     TextField(
                       key: const ValueKey('three-d-model-path'),
@@ -1339,7 +1355,7 @@ class _ThreeDPanelState extends State<ThreeDPanel> {
                       _cameraControls(),
                   ],
                   const SizedBox(height: OrSpacing.x3),
-                  if (!_native)
+                  if (!_native && !_isScene)
                     FilledButton(
                       key: const ValueKey('three-d-render'),
                       onPressed: _busy ? null : _render,

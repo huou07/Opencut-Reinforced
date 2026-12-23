@@ -63,6 +63,21 @@ pub fn preview_scene3d_png(
     )
 }
 
+fn prepare_scene_for_bridge(
+    project_path: &std::path::Path,
+    scene_json: String,
+) -> Result<String, ProjectBridgeError> {
+    let folder = project_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    or_core::prepare_scene_for_project(&scene_json, folder, folder).map_err(|error| {
+        ProjectBridgeError {
+            code: "INVALID_SCENE3D".to_owned(),
+            message: error.to_string(),
+        }
+    })
+}
+
 impl ProjectHostHandle {
     /// Add a live 3D scene media item to the open project.
     pub fn add_scene3d_media(
@@ -77,11 +92,15 @@ impl ProjectHostHandle {
         let result = match identity {
             Err(error) => action_error(error),
             Ok((project_id, project_instance_id, revision)) => {
-                match MediaItem::scene3d(media_id, scene_json) {
-                    Err(error) => action_error(ProjectBridgeError {
-                        code: "INVALID_SCENE3D".to_owned(),
-                        message: error.to_string(),
-                    }),
+                match prepare_scene_for_bridge(&self.project_path, scene_json).and_then(
+                    |prepared| {
+                        MediaItem::scene3d(media_id, prepared).map_err(|error| ProjectBridgeError {
+                            code: "INVALID_SCENE3D".to_owned(),
+                            message: error.to_string(),
+                        })
+                    },
+                ) {
+                    Err(error) => action_error(error),
                     Ok(item) => self.dispatch_command(CommandEnvelope::add_media(
                         project_id,
                         project_instance_id,
@@ -120,15 +139,16 @@ impl ProjectHostHandle {
                 });
             }
         };
-        let item = match MediaItem::scene3d(media_id, scene_json) {
-            Ok(item) => item,
-            Err(error) => {
-                return action_error(ProjectBridgeError {
+        let item =
+            match prepare_scene_for_bridge(&self.project_path, scene_json).and_then(|prepared| {
+                MediaItem::scene3d(media_id, prepared).map_err(|error| ProjectBridgeError {
                     code: "INVALID_SCENE3D".to_owned(),
                     message: error.to_string(),
-                });
-            }
-        };
+                })
+            }) {
+                Ok(item) => item,
+                Err(error) => return action_error(error),
+            };
         self.dispatch_command(CommandEnvelope::relink_media(
             project_id,
             project_instance_id,

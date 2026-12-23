@@ -5,9 +5,11 @@
 //! unsupported compression are returned as warnings alongside the meshes so a
 //! caller never mistakes a partial import for a complete one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::scene3d_types::*;
 
@@ -76,19 +78,257 @@ pub(crate) fn load_model_cached(
     Ok(loaded)
 }
 
+const CONVERTED_MODEL_EXTENSIONS: [&str; 2] = ["fbx", "abc"];
+const USD_EXTENSIONS: [&str; 4] = ["usd", "usda", "usdc", "usdz"];
+
+const BLENDER_IMPORT_SCRIPT: &str = r#"import os
+import sys
+import bpy
+
+args = sys.argv[sys.argv.index('--') + 1:]
+mode, source, output = args[0], args[1], args[2]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+if mode == 'fbx':
+    bpy.ops.import_scene.fbx(filepath=source)
+elif mode == 'usd':
+    try:
+        bpy.ops.wm.usd_import(filepath=source)
+    except AttributeError as exc:
+        raise RuntimeError('this Blender build has no USD importer; export USDA/USDZ or GLB instead') from exc
+elif mode == 'abc':
+    try:
+        bpy.ops.wm.alembic_import(filepath=source)
+    except AttributeError as exc:
+        raise RuntimeError('this Blender build has no Alembic importer; export GLB or install a Blender build with Alembic support') from exc
+else:
+    raise RuntimeError('unsupported converter mode: ' + mode)
+os.makedirs(os.path.dirname(output), exist_ok=True)
+bpy.ops.export_scene.gltf(
+    filepath=output,
+    export_format='GLB',
+    export_animations=True,
+    export_skins=True,
+    export_morph=True,
+    export_materials='EXPORT',
+    export_texcoords=True,
+    export_normals=True,
+    export_tangents=True,
+    export_yup=True,
+    export_apply=False,
+)
+print('OR_CONVERTED', output)
+"#;
+
+fn fnv1a_hash(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn wrapper_log_tail(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= 600 {
+        return trimmed.to_owned();
+    }
+    trimmed
+        .chars()
+        .rev()
+        .take(600)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect()
+}
+
+fn convert_model_with_blender(path: &Path) -> Result<PathBuf, String> {
+    let extension = file_extension(path);
+    let mode = match extension.as_str() {
+        "fbx" => "fbx",
+        "usd" | "usda" | "usdc" | "usdz" => "usd",
+        "abc" => "abc",
+        _ => return Err(format!("unsupported converter extension '.{extension}'")),
+    };
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| format!("cannot read model {}: {error}", path.display()))?;
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let key = format!(
+        "{}:{}:{}:blender-v2",
+        canonical.display(),
+        modified,
+        metadata.len()
+    );
+    let cache_dir = std::env::temp_dir().join("or-scene3d-converter-cache");
+    std::fs::create_dir_all(&cache_dir).map_err(|error| {
+        format!(
+            "cannot create the 3D conversion cache {}: {error}",
+            cache_dir.display()
+        )
+    })?;
+    let hash = fnv1a_hash(key.as_bytes());
+    let output = cache_dir.join(format!("{hash:016x}.glb"));
+    if output
+        .metadata()
+        .map(|meta| meta.len() > 0)
+        .unwrap_or(false)
+    {
+        return Ok(output);
+    }
+    let script_hash = fnv1a_hash(BLENDER_IMPORT_SCRIPT.as_bytes());
+    let script = cache_dir.join(format!("or_import_to_gltf_{script_hash:016x}.py"));
+    if !script.is_file() {
+        let temporary_script = cache_dir.join(format!(
+            "or_import_to_gltf_{script_hash:016x}-{}.tmp",
+            std::process::id()
+        ));
+        std::fs::write(&temporary_script, BLENDER_IMPORT_SCRIPT)
+            .map_err(|error| format!("cannot write the Blender helper script: {error}"))?;
+        let _ = std::fs::rename(temporary_script, &script);
+    }
+    let temp_output = cache_dir.join(format!("{hash:016x}-{}.glb", std::process::id()));
+    let log_path = cache_dir.join(format!("{hash:016x}-{}.log", std::process::id()));
+    let log_file = std::fs::File::create(&log_path)
+        .map_err(|error| format!("cannot create the Blender log file: {error}"))?;
+    let log_for_stderr = log_file
+        .try_clone()
+        .map_err(|error| format!("cannot share the Blender log file: {error}"))?;
+    let blender = std::env::var("OR_BLENDER")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "blender".to_owned());
+    let mut command = Command::new(&blender);
+    command
+        .arg("--background")
+        .arg("--factory-startup")
+        .arg("--disable-autoexec")
+        .arg("--python")
+        .arg(&script)
+        .arg("--")
+        .arg(mode)
+        .arg(path)
+        .arg(&temp_output)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log_file))
+        .stderr(Stdio::from(log_for_stderr));
+    let mut child = command.spawn().map_err(|error| {
+        format!(
+            "cannot import .{extension}: the optional Blender converter could not be started \
+             ({error}). This build imports glb, gltf, obj, stl and ply natively; for fbx, \
+             usd/usda/usdc/usdz and abc install Blender or set OR_BLENDER to its path"
+        )
+    })?;
+    let started = Instant::now();
+    let timeout = Duration::from_secs(180);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    let tail = wrapper_log_tail(&log_path);
+                    let _ = std::fs::remove_file(&temp_output);
+                    return Err(format!(
+                        "Blender could not convert .{extension} model {}: {tail}",
+                        path.display()
+                    ));
+                }
+                break;
+            }
+            Ok(None) => {
+                if started.elapsed() > timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let tail = wrapper_log_tail(&log_path);
+                    let _ = std::fs::remove_file(&temp_output);
+                    return Err(format!(
+                        "Blender conversion timed out after 180 s for .{extension} model {}: {tail}",
+                        path.display()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                return Err(format!("Blender conversion failed: {error}"));
+            }
+        }
+    }
+    let converted_size = std::fs::metadata(&temp_output)
+        .map_err(|_| {
+            format!(
+                "Blender finished without writing a glTF for {}: {}",
+                path.display(),
+                wrapper_log_tail(&log_path)
+            )
+        })?
+        .len();
+    if converted_size == 0 {
+        let _ = std::fs::remove_file(&temp_output);
+        return Err(format!(
+            "Blender wrote an empty glTF for {}: {}",
+            path.display(),
+            wrapper_log_tail(&log_path)
+        ));
+    }
+    if output.is_file() {
+        let _ = std::fs::remove_file(&output);
+    }
+    if std::fs::rename(&temp_output, &output).is_err() {
+        let bytes = std::fs::read(&temp_output)
+            .map_err(|error| format!("cannot read the converted model: {error}"))?;
+        std::fs::write(&output, bytes)
+            .map_err(|error| format!("cannot store the converted model: {error}"))?;
+        let _ = std::fs::remove_file(&temp_output);
+    }
+    let _ = std::fs::remove_file(&log_path);
+    Ok(output)
+}
+
 fn load_model_uncached(
     path: &Path,
     time_ms: f64,
     scene_index: Option<usize>,
 ) -> Result<LoadedModel, String> {
-    match file_extension(path).as_str() {
+    let extension = file_extension(path);
+    match extension.as_str() {
         "glb" | "gltf" => load_gltf(path, time_ms, scene_index),
         "obj" => load_obj(path),
         "stl" => load_stl(path),
         "ply" => load_ply(path),
+        "usd" | "usda" => crate::scene3d_usd::load_usd(path),
+        "usdz" => crate::scene3d_usd::load_usdz(path),
+        "usdc" => Err(
+            "binary USDC USD files are not supported by the built-in importer; export USDA text, \
+             a USDZ containing a USDA layer, or GLB"
+                .to_owned(),
+        ),
+        extension if CONVERTED_MODEL_EXTENSIONS.contains(&extension) => {
+            let converted = convert_model_with_blender(path)?;
+            let mut loaded = load_gltf(&converted, time_ms, scene_index)?;
+            loaded.warnings.insert(
+                0,
+                format!(
+                    "model '{}' (.{extension}) was converted to glTF by the optional Blender \
+                     converter; hierarchy, geometry, materials, textures, cameras, skins, morph \
+                     targets and animations are limited to what Blender exports to glTF \
+                     (procedural shading, constraints, simulations and non-glTF extensions are \
+                     not preserved)",
+                    path.display()
+                ),
+            );
+            Ok(loaded)
+        }
         extension => Err(format!(
-            "unsupported 3D model extension '.{extension}'; \
-             this build imports glb, gltf, obj, stl and ply"
+            "unsupported 3D model extension '.{extension}'; this build imports glb, gltf, obj, \
+             stl, ply natively and fbx, usd/usda/usdc/usdz, abc through the optional Blender \
+             converter"
         )),
     }
 }
@@ -102,7 +342,13 @@ fn file_extension(path: &Path) -> String {
 
 /// Whether the file declares glTF animations (so the mesh depends on time).
 pub(crate) fn model_is_animated(path: &Path) -> bool {
-    if !matches!(file_extension(path).as_str(), "glb" | "gltf") {
+    let extension = file_extension(path);
+    if CONVERTED_MODEL_EXTENSIONS.contains(&extension.as_str()) {
+        // Converted formats may contain animation; treat them as dynamic so
+        // the scene mesh cache never freezes the first frame.
+        return true;
+    }
+    if !matches!(extension.as_str(), "glb" | "gltf") {
         return false;
     }
     let modified = std::fs::metadata(path)
@@ -162,6 +408,7 @@ struct NodePose {
     translation: Option<[f32; 3]>,
     rotation: Option<[f32; 4]>,
     scale: Option<[f32; 3]>,
+    weights: Option<Vec<f32>>,
 }
 
 #[derive(Clone, Copy)]
@@ -207,8 +454,11 @@ struct GltfCtx<'a> {
     textures: Vec<serde_json::Value>,
     images: Vec<serde_json::Value>,
     nodes: Vec<serde_json::Value>,
+    skins: Vec<serde_json::Value>,
     time_s: f64,
     poses: HashMap<usize, NodePose>,
+    node_globals: HashMap<usize, Mat4>,
+    node_morph_counts: Vec<usize>,
     has_animation: bool,
     warnings: Vec<String>,
     texture_cache: HashMap<usize, Option<Arc<CpuTexture>>>,
@@ -274,13 +524,18 @@ fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<Lo
         textures: array_of(&root_clone, "textures"),
         images: array_of(&root_clone, "images"),
         nodes: array_of(&root_clone, "nodes"),
+        skins: array_of(&root_clone, "skins"),
         time_s: time_ms / 1000.0,
         poses: HashMap::new(),
+        node_globals: HashMap::new(),
+        node_morph_counts: Vec::new(),
         has_animation: false,
         warnings,
         texture_cache: HashMap::new(),
     };
+    ctx.compute_node_morph_counts();
     ctx.sample_animations(&root_clone);
+    ctx.compute_node_globals();
     let scenes = array_of(&root_clone, "scenes");
     let mut roots: Vec<usize> = Vec::new();
     let chosen = scene_index.unwrap_or(0);
@@ -311,7 +566,7 @@ fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<Lo
 fn supported_gltf_extension(extension: &str) -> bool {
     matches!(
         extension,
-        "KHR_materials_emissive_strength" | "KHR_materials_unlit"
+        "KHR_materials_emissive_strength" | "KHR_materials_unlit" | "KHR_texture_transform"
     )
 }
 
@@ -452,8 +707,8 @@ impl GltfCtx<'_> {
             .unwrap_or(1)
     }
 
-    fn read_f32(&mut self, accessor_index: usize) -> Result<Vec<f32>, String> {
-        let Some(acc) = self.accessors.get(accessor_index).cloned() else {
+    fn read_f32(&self, accessor_index: usize) -> Result<Vec<f32>, String> {
+        let Some(acc) = self.accessors.get(accessor_index) else {
             return Err(format!("missing accessor {accessor_index}"));
         };
         let components = self.accessor_components(accessor_index);
@@ -461,13 +716,6 @@ impl GltfCtx<'_> {
         if count > MAX_ACCESSOR_COUNT {
             return Err(format!(
                 "accessor {accessor_index} exceeds the vertex limit"
-            ));
-        }
-        if let Some(sparse) = acc.get("sparse") {
-            let sparse_count = sparse.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
-            self.warn(format!(
-                "glTF accessor {accessor_index} uses sparse overrides ({sparse_count}); \
-                 sparse deltas are not applied"
             ));
         }
         let component = acc
@@ -478,91 +726,303 @@ impl GltfCtx<'_> {
             .get("normalized")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let mut out = vec![0.0f32; count * components];
-        let Some(view_index) = acc.get("bufferView").and_then(|v| v.as_u64()) else {
-            return Ok(out);
-        };
-        let Some(view) = self.views.get(view_index as usize) else {
-            return Err("accessor points at a missing bufferView".to_owned());
-        };
-        let buffer_index = view.get("buffer").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-        let Some(buffer) = self.buffers.get(buffer_index) else {
-            return Err("bufferView points at a missing buffer".to_owned());
-        };
         let (component_size, kind) = component_kind(component)
             .ok_or_else(|| format!("unsupported accessor componentType {component}"))?;
-        let element_size = component_size * components;
-        let stride = view
-            .get("byteStride")
-            .and_then(|v| v.as_u64())
-            .map(|v| v as usize)
-            .filter(|v| *v >= element_size)
-            .unwrap_or(element_size);
-        let base = view.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize
-            + acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-        for i in 0..count {
-            let element = base + i * stride;
-            if element + element_size > buffer.len() {
-                break;
+        let mut out = vec![0.0f32; count * components];
+        if let Some(view_index) = acc.get("bufferView").and_then(|v| v.as_u64()) {
+            let Some(view) = self.views.get(view_index as usize) else {
+                return Err("accessor points at a missing bufferView".to_owned());
+            };
+            let buffer_index = view.get("buffer").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let Some(buffer) = self.buffers.get(buffer_index) else {
+                return Err("bufferView points at a missing buffer".to_owned());
+            };
+            let element_size = component_size * components;
+            let stride = view
+                .get("byteStride")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .filter(|v| *v >= element_size)
+                .unwrap_or(element_size);
+            let base = view.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize
+                + acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            for i in 0..count {
+                let element = base + i * stride;
+                if element + element_size > buffer.len() {
+                    break;
+                }
+                for c in 0..components {
+                    let offset = element + c * component_size;
+                    let raw = read_component(buffer, offset, kind);
+                    out[i * components + c] = normalize_component(raw, component, normalized);
+                }
             }
-            for c in 0..components {
-                let offset = element + c * component_size;
-                let raw = read_component(buffer, offset, kind);
-                out[i * components + c] = normalize_component(raw, component, normalized);
-            }
+        }
+        if let Some(sparse) = acc.get("sparse") {
+            self.apply_sparse_f32(sparse, components, component, normalized, &mut out)?;
         }
         Ok(out)
     }
 
-    fn read_indices(&mut self, accessor_index: usize) -> Result<Vec<u32>, String> {
-        let Some(acc) = self.accessors.get(accessor_index).cloned() else {
+    fn apply_sparse_f32(
+        &self,
+        sparse: &serde_json::Value,
+        components: usize,
+        component: u64,
+        normalized: bool,
+        out: &mut [f32],
+    ) -> Result<(), String> {
+        let sparse_count = sparse.get("count").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let indices = sparse
+            .get("indices")
+            .ok_or_else(|| "sparse accessor has no indices".to_owned())?;
+        let values = sparse
+            .get("values")
+            .ok_or_else(|| "sparse accessor has no values".to_owned())?;
+        let index_view = indices
+            .get("bufferView")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| "sparse indices have no bufferView".to_owned())?
+            as usize;
+        let value_view = values
+            .get("bufferView")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| "sparse values have no bufferView".to_owned())?
+            as usize;
+        let index_component = indices
+            .get("componentType")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(5123);
+        let index_size = match index_component {
+            5121 => 1,
+            5123 => 2,
+            5125 => 4,
+            other => return Err(format!("unsupported sparse index type {other}")),
+        };
+        let (value_size, value_kind) = component_kind(component)
+            .ok_or_else(|| format!("unsupported sparse value type {component}"))?;
+        let some_index_buffer = |view_index: usize| -> Result<(&serde_json::Value, &[u8]), String> {
+            let view = self
+                .views
+                .get(view_index)
+                .ok_or_else(|| "sparse bufferView is missing".to_owned())?;
+            let buffer_index = view.get("buffer").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let buffer = self
+                .buffers
+                .get(buffer_index)
+                .ok_or_else(|| "sparse buffer is missing".to_owned())?;
+            Ok((view, buffer))
+        };
+        let (idx_view, idx_buf) = some_index_buffer(index_view)?;
+        let (val_view, val_buf) = some_index_buffer(value_view)?;
+        let idx_base = idx_view
+            .get("byteOffset")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize
+            + indices
+                .get("byteOffset")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize;
+        let val_base = val_view
+            .get("byteOffset")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize
+            + values
+                .get("byteOffset")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize;
+        for i in 0..sparse_count {
+            let idx_offset = idx_base + i * index_size;
+            if idx_offset + index_size > idx_buf.len() {
+                break;
+            }
+            let target = match index_size {
+                1 => u32::from(idx_buf[idx_offset]),
+                2 => u32::from(u16::from_le_bytes([
+                    idx_buf[idx_offset],
+                    idx_buf[idx_offset + 1],
+                ])),
+                _ => u32::from_le_bytes([
+                    idx_buf[idx_offset],
+                    idx_buf[idx_offset + 1],
+                    idx_buf[idx_offset + 2],
+                    idx_buf[idx_offset + 3],
+                ]),
+            } as usize;
+            if target >= out.len() / components {
+                continue;
+            }
+            for c in 0..components {
+                let offset = val_base + (i * components + c) * value_size;
+                if offset + value_size > val_buf.len() {
+                    break;
+                }
+                let raw = read_component(val_buf, offset, value_kind);
+                out[target * components + c] = normalize_component(raw, component, normalized);
+            }
+        }
+        Ok(())
+    }
+
+    /// Read any integer/float accessor as raw unsigned integers (indices,
+    /// JOINTS_0). Supports sparse overrides.
+    fn read_u32_accessor(&self, accessor_index: usize) -> Result<Vec<u32>, String> {
+        let Some(acc) = self.accessors.get(accessor_index) else {
             return Err(format!("missing accessor {accessor_index}"));
         };
+        let components = self.accessor_components(accessor_index);
         let count = acc.get("count").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         if count > MAX_ACCESSOR_COUNT * 3 {
-            return Err("index accessor exceeds the limit".to_owned());
+            return Err("integer accessor exceeds the limit".to_owned());
         }
         let component = acc
             .get("componentType")
             .and_then(|v| v.as_u64())
             .unwrap_or(5123);
-        let Some(view_index) = acc.get("bufferView").and_then(|v| v.as_u64()) else {
-            return Ok((0..count as u32).collect());
-        };
-        let Some(view) = self.views.get(view_index as usize) else {
-            return Err("index accessor points at a missing bufferView".to_owned());
-        };
-        let buffer_index = view.get("buffer").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-        let Some(buffer) = self.buffers.get(buffer_index) else {
-            return Err("index buffer is missing".to_owned());
-        };
-        let size = match component {
-            5121 => 1,
-            5123 => 2,
-            5125 => 4,
-            other => return Err(format!("unsupported index componentType {other}")),
-        };
-        let base = view.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize
-            + acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-        let mut out = Vec::with_capacity(count);
-        for i in 0..count {
-            let offset = base + i * size;
-            if offset + size > buffer.len() {
-                break;
-            }
-            let value = match size {
-                1 => u32::from(buffer[offset]),
-                2 => u32::from(u16::from_le_bytes([buffer[offset], buffer[offset + 1]])),
-                _ => u32::from_le_bytes([
-                    buffer[offset],
-                    buffer[offset + 1],
-                    buffer[offset + 2],
-                    buffer[offset + 3],
-                ]),
+        let mut out = vec![0u32; count * components];
+        if let Some(view_index) = acc.get("bufferView").and_then(|v| v.as_u64()) {
+            let Some(view) = self.views.get(view_index as usize) else {
+                return Err("integer accessor points at a missing bufferView".to_owned());
             };
-            out.push(value);
+            let buffer_index = view.get("buffer").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let Some(buffer) = self.buffers.get(buffer_index) else {
+                return Err("integer buffer is missing".to_owned());
+            };
+            let size = match component {
+                5121 => 1usize,
+                5123 => 2,
+                5125 => 4,
+                other => return Err(format!("unsupported integer componentType {other}")),
+            };
+            let element_size = size * components;
+            let stride = view
+                .get("byteStride")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .filter(|v| *v >= element_size)
+                .unwrap_or(element_size);
+            let base = view.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize
+                + acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            for i in 0..count {
+                let element = base + i * stride;
+                if element + element_size > buffer.len() {
+                    break;
+                }
+                for c in 0..components {
+                    let offset = element + c * size;
+                    let value = match size {
+                        1 => u32::from(buffer[offset]),
+                        2 => u32::from(u16::from_le_bytes([buffer[offset], buffer[offset + 1]])),
+                        _ => u32::from_le_bytes([
+                            buffer[offset],
+                            buffer[offset + 1],
+                            buffer[offset + 2],
+                            buffer[offset + 3],
+                        ]),
+                    };
+                    out[i * components + c] = value;
+                }
+            }
+        }
+        if let Some(sparse) = acc.get("sparse")
+            && let Some(sparse_count) = sparse.get("count").and_then(|v| v.as_u64())
+            && let (Some(indices), Some(values)) = (sparse.get("indices"), sparse.get("values"))
+            && let (Some(index_view), Some(value_view)) = (
+                indices.get("bufferView").and_then(|v| v.as_u64()),
+                values.get("bufferView").and_then(|v| v.as_u64()),
+            )
+        {
+            let index_component = indices
+                .get("componentType")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(5123);
+            let index_size = match index_component {
+                5121 => 1usize,
+                5123 => 2,
+                5125 => 4,
+                _ => 4,
+            };
+            let value_size = match component {
+                5121 => 1usize,
+                5123 => 2,
+                5125 => 4,
+                _ => 4,
+            };
+            let read_view = |view_index: u64| -> Option<(&serde_json::Value, &[u8])> {
+                let view = self.views.get(view_index as usize)?;
+                let buffer_index =
+                    view.get("buffer").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let buffer = self.buffers.get(buffer_index)?;
+                Some((view, buffer))
+            };
+            if let (Some((idx_view, idx_buf)), Some((val_view, val_buf))) =
+                (read_view(index_view), read_view(value_view))
+            {
+                let idx_base = idx_view
+                    .get("byteOffset")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize
+                    + indices
+                        .get("byteOffset")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as usize;
+                let val_base = val_view
+                    .get("byteOffset")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize
+                    + values
+                        .get("byteOffset")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as usize;
+                for i in 0..sparse_count as usize {
+                    let idx_offset = idx_base + i * index_size;
+                    if idx_offset + index_size > idx_buf.len() {
+                        break;
+                    }
+                    let target = match index_size {
+                        1 => u32::from(idx_buf[idx_offset]),
+                        2 => u32::from(u16::from_le_bytes([
+                            idx_buf[idx_offset],
+                            idx_buf[idx_offset + 1],
+                        ])),
+                        _ => u32::from_le_bytes([
+                            idx_buf[idx_offset],
+                            idx_buf[idx_offset + 1],
+                            idx_buf[idx_offset + 2],
+                            idx_buf[idx_offset + 3],
+                        ]),
+                    } as usize;
+                    if target >= out.len() / components.max(1) {
+                        continue;
+                    }
+                    for c in 0..components {
+                        let offset = val_base + (i * components + c) * value_size;
+                        if offset + value_size > val_buf.len() {
+                            break;
+                        }
+                        let value = match value_size {
+                            1 => u32::from(val_buf[offset]),
+                            2 => u32::from(u16::from_le_bytes([
+                                val_buf[offset],
+                                val_buf[offset + 1],
+                            ])),
+                            _ => u32::from_le_bytes([
+                                val_buf[offset],
+                                val_buf[offset + 1],
+                                val_buf[offset + 2],
+                                val_buf[offset + 3],
+                            ]),
+                        };
+                        out[target * components + c] = value;
+                    }
+                }
+            }
         }
         Ok(out)
+    }
+
+    fn read_indices(&self, accessor_index: usize) -> Result<Vec<u32>, String> {
+        self.read_u32_accessor(accessor_index)
     }
 
     fn sample_animations(&mut self, root: &serde_json::Value) {
@@ -584,10 +1044,7 @@ impl GltfCtx<'_> {
                 let Some(path_name) = target.get("path").and_then(|v| v.as_str()) else {
                     continue;
                 };
-                if !matches!(path_name, "translation" | "rotation" | "scale") {
-                    if path_name == "weights" {
-                        self.warn("glTF morph-target animation ('weights') is not supported");
-                    }
+                if !matches!(path_name, "translation" | "rotation" | "scale" | "weights") {
                     continue;
                 }
                 let Some(sampler_index) = channel.get("sampler").and_then(|v| v.as_u64()) else {
@@ -617,7 +1074,18 @@ impl GltfCtx<'_> {
                 let Ok(values) = self.read_f32(output) else {
                     continue;
                 };
-                let components = if path_name == "rotation" { 4 } else { 3 };
+                let components = match path_name {
+                    "rotation" => 4,
+                    "weights" => self
+                        .node_morph_counts
+                        .get(node as usize)
+                        .copied()
+                        .unwrap_or(0),
+                    _ => 3,
+                };
+                if components == 0 {
+                    continue;
+                }
                 if let Some(sampled) = sample_channel(
                     &times,
                     &values,
@@ -637,11 +1105,91 @@ impl GltfCtx<'_> {
                         "rotation" => {
                             pose.rotation = Some([sampled[0], sampled[1], sampled[2], sampled[3]]);
                         }
+                        "weights" => {
+                            pose.weights = Some(sampled);
+                        }
                         _ => {}
                     }
                 }
             }
         }
+    }
+
+    fn compute_node_morph_counts(&mut self) {
+        let counts: Vec<usize> = self
+            .nodes
+            .iter()
+            .map(|node| {
+                let Some(mesh_index) = node.get("mesh").and_then(|v| v.as_u64()) else {
+                    return 0;
+                };
+                let Some(mesh) = self.meshes.get(mesh_index as usize) else {
+                    return 0;
+                };
+                mesh.get("primitives")
+                    .and_then(|v| v.as_array())
+                    .map(|primitives| {
+                        primitives
+                            .iter()
+                            .map(|primitive| {
+                                primitive
+                                    .get("targets")
+                                    .and_then(|v| v.as_array())
+                                    .map_or(0, Vec::len)
+                            })
+                            .max()
+                            .unwrap_or(0)
+                    })
+                    .unwrap_or(0)
+            })
+            .collect();
+        self.node_morph_counts = counts;
+    }
+
+    fn compute_node_globals(&mut self) {
+        fn walk(
+            ctx: &GltfCtx<'_>,
+            node_index: usize,
+            parent: Mat4,
+            depth: usize,
+            globals: &mut HashMap<usize, Mat4>,
+            visiting: &mut HashSet<usize>,
+        ) {
+            if depth > 64 || !visiting.insert(node_index) {
+                return;
+            }
+            let Some(node) = ctx.nodes.get(node_index) else {
+                return;
+            };
+            let local = ctx.node_local(node, node_index);
+            let world = mat4_mul(parent, local);
+            globals.insert(node_index, world);
+            for child in unsigned_array(node, "children") {
+                walk(ctx, child, world, depth + 1, globals, visiting);
+            }
+            visiting.remove(&node_index);
+        }
+        let mut child_set = HashSet::new();
+        for node in &self.nodes {
+            for child in unsigned_array(node, "children") {
+                child_set.insert(child);
+            }
+        }
+        let mut globals = HashMap::new();
+        let mut visiting = HashSet::new();
+        for index in 0..self.nodes.len() {
+            if child_set.contains(&index) {
+                continue;
+            }
+            walk(self, index, mat4_identity(), 0, &mut globals, &mut visiting);
+        }
+        for index in 0..self.nodes.len() {
+            if !globals.contains_key(&index) {
+                visiting.clear();
+                walk(self, index, mat4_identity(), 0, &mut globals, &mut visiting);
+            }
+        }
+        self.node_globals = globals;
     }
 
     fn node_local(&self, node: &serde_json::Value, node_index: usize) -> Mat4 {
@@ -765,6 +1313,59 @@ impl GltfCtx<'_> {
         }
     }
 
+    fn load_texture_slot(
+        &mut self,
+        info: Option<&serde_json::Value>,
+    ) -> (Option<Arc<CpuTexture>>, TextureSlotInfo) {
+        let Some(info) = info else {
+            return (None, TextureSlotInfo::default());
+        };
+        let mut slot = TextureSlotInfo::default();
+        if let Some(coord) = info.get("texCoord").and_then(|v| v.as_u64()) {
+            if coord <= 1 {
+                slot.uv_set = coord as u8;
+            } else {
+                self.warn(format!(
+                    "glTF texture uses TEXCOORD_{coord}; only two UV sets are supported, using UV0"
+                ));
+            }
+        }
+        if let Some(transform) = info
+            .get("extensions")
+            .and_then(|e| e.get("KHR_texture_transform"))
+        {
+            if let Some(offset) = transform.get("offset").and_then(|v| v.as_array())
+                && offset.len() >= 2
+            {
+                slot.offset = [
+                    offset[0].as_f64().unwrap_or(0.0) as f32,
+                    offset[1].as_f64().unwrap_or(0.0) as f32,
+                ];
+            }
+            if let Some(scale) = transform.get("scale").and_then(|v| v.as_array())
+                && scale.len() >= 2
+            {
+                slot.scale = [
+                    scale[0].as_f64().unwrap_or(1.0) as f32,
+                    scale[1].as_f64().unwrap_or(1.0) as f32,
+                ];
+            }
+            if let Some(rotation) = transform.get("rotation").and_then(|v| v.as_f64()) {
+                slot.rotation = rotation as f32;
+            }
+            if let Some(coord) = transform.get("texCoord").and_then(|v| v.as_u64()) {
+                if coord <= 1 {
+                    slot.uv_set = coord as u8;
+                }
+            }
+        }
+        let texture = info
+            .get("index")
+            .and_then(|v| v.as_u64())
+            .and_then(|index| self.texture(index as usize));
+        (texture, slot)
+    }
+
     fn material_info(&mut self, material_index: Option<usize>) -> MaterialInfo {
         let Some(material) = material_index.and_then(|index| self.materials.get(index).cloned())
         else {
@@ -863,18 +1464,48 @@ impl GltfCtx<'_> {
         let Some(node) = self.nodes.get(node_index).cloned() else {
             return;
         };
-        if node.get("skin").is_some() {
-            self.warn(format!(
-                "glTF node {node_index} uses skinning; meshes are rendered in their bind pose"
-            ));
-        }
         let local = self.node_local(&node, node_index);
         let world = mat4_mul(parent, local);
+        let skin_index = node
+            .get("skin")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize);
+        let node_weights = self
+            .poses
+            .get(&node_index)
+            .and_then(|pose| pose.weights.clone())
+            .or_else(|| {
+                node.get("weights")
+                    .and_then(|v| v.as_array())
+                    .map(|values| {
+                        values
+                            .iter()
+                            .filter_map(|v| v.as_f64().map(|f| f as f32))
+                            .collect()
+                    })
+            });
         if let Some(mesh_index) = node.get("mesh").and_then(|v| v.as_u64()) {
             if let Some(mesh) = self.meshes.get(mesh_index as usize).cloned() {
+                let mesh_weights = mesh
+                    .get("weights")
+                    .and_then(|v| v.as_array())
+                    .map(|values| {
+                        values
+                            .iter()
+                            .filter_map(|v| v.as_f64().map(|f| f as f32))
+                            .collect::<Vec<f32>>()
+                    });
+                let weights = node_weights.or(mesh_weights);
                 let primitives = array_of(&mesh, "primitives");
                 for primitive in primitives {
-                    self.build_primitive(&primitive, world, mesh_index as usize, out);
+                    self.build_primitive(
+                        &primitive,
+                        world,
+                        mesh_index as usize,
+                        skin_index,
+                        weights.clone(),
+                        out,
+                    );
                 }
             }
         }
@@ -888,6 +1519,8 @@ impl GltfCtx<'_> {
         primitive: &serde_json::Value,
         world: Mat4,
         mesh_index: usize,
+        skin_index: Option<usize>,
+        node_weights: Option<Vec<f32>>,
         out: &mut Vec<CpuMesh>,
     ) {
         if primitive
@@ -899,14 +1532,6 @@ impl GltfCtx<'_> {
                 "glTF mesh {mesh_index} uses Draco compression, which is not supported; primitive skipped"
             ));
             return;
-        }
-        if let Some(targets) = primitive.get("targets").and_then(|v| v.as_array())
-            && !targets.is_empty()
-        {
-            self.warn(format!(
-                "glTF mesh {mesh_index} has {} morph target(s); only the base mesh is rendered",
-                targets.len()
-            ));
         }
         let attrs = primitive.get("attributes");
         let Some(position_accessor) = attrs
@@ -925,14 +1550,14 @@ impl GltfCtx<'_> {
             ));
             return;
         };
-        let positions: Vec<[f32; 3]> = positions_flat
+        let mut positions: Vec<[f32; 3]> = positions_flat
             .chunks_exact(3)
             .map(|c| [c[0], c[1], c[2]])
             .collect();
         if positions.is_empty() {
             return;
         }
-        let normals = attrs
+        let mut normals = attrs
             .and_then(|a| a.get("NORMAL"))
             .and_then(|v| v.as_u64())
             .and_then(|v| self.read_f32(v as usize).ok())
@@ -957,9 +1582,29 @@ impl GltfCtx<'_> {
                     .collect::<Vec<_>>()
             })
             .filter(|list| list.len() == positions.len());
-        if attrs.and_then(|a| a.get("TEXCOORD_1")).is_some() {
+        let uvs2 = attrs
+            .and_then(|a| a.get("TEXCOORD_1"))
+            .and_then(|v| v.as_u64())
+            .and_then(|v| self.read_f32(v as usize).ok())
+            .map(|flat| {
+                flat.chunks_exact(2)
+                    .map(|c| [c[0], c[1]])
+                    .collect::<Vec<_>>()
+            })
+            .filter(|list| list.len() == positions.len());
+        let mut tangents = attrs
+            .and_then(|a| a.get("TANGENT"))
+            .and_then(|v| v.as_u64())
+            .and_then(|v| self.read_f32(v as usize).ok())
+            .map(|flat| {
+                flat.chunks_exact(4)
+                    .map(|c| [c[0], c[1], c[2], c[3]])
+                    .collect::<Vec<_>>()
+            })
+            .filter(|list| list.len() == positions.len());
+        if attrs.and_then(|a| a.get("TANGENT")).is_some() && tangents.is_none() {
             self.warn(format!(
-                "glTF mesh {mesh_index} has TEXCOORD_1; this renderer samples TEXCOORD_0 only"
+                "glTF mesh {mesh_index} TANGENT data is inconsistent; tangents were generated"
             ));
         }
         let colors = attrs
@@ -979,14 +1624,69 @@ impl GltfCtx<'_> {
                 };
                 (list.len() == positions.len()).then_some(list)
             });
+
+        // Morph targets: apply weighted position/normal/tangent deltas.
+        let targets = primitive
+            .get("targets")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if !targets.is_empty() {
+            let weights = node_weights.clone().unwrap_or_default();
+            for (target_index, target) in targets.iter().enumerate() {
+                let weight = weights.get(target_index).copied().unwrap_or(0.0);
+                if weight == 0.0 {
+                    continue;
+                }
+                if let Some(accessor) = target.get("POSITION").and_then(|v| v.as_u64())
+                    && let Ok(flat) = self.read_f32(accessor as usize)
+                    && flat.len() == positions.len() * 3
+                {
+                    for (i, position) in positions.iter_mut().enumerate() {
+                        for c in 0..3 {
+                            position[c] += flat[i * 3 + c] * weight;
+                        }
+                    }
+                }
+                if let Some(accessor) = target.get("NORMAL").and_then(|v| v.as_u64())
+                    && let Some(normals) = normals.as_mut()
+                    && let Ok(flat) = self.read_f32(accessor as usize)
+                    && flat.len() == normals.len() * 3
+                {
+                    for (i, normal) in normals.iter_mut().enumerate() {
+                        for c in 0..3 {
+                            normal[c] += flat[i * 3 + c] * weight;
+                        }
+                    }
+                }
+                if let Some(accessor) = target.get("TANGENT").and_then(|v| v.as_u64())
+                    && let Some(tangents) = tangents.as_mut()
+                    && let Ok(flat) = self.read_f32(accessor as usize)
+                    && flat.len() == tangents.len() * 4
+                {
+                    for (i, tangent) in tangents.iter_mut().enumerate() {
+                        for c in 0..3 {
+                            tangent[c] += flat[i * 4 + c] * weight;
+                        }
+                    }
+                }
+            }
+            if let Some(normals) = normals.as_mut() {
+                for normal in normals.iter_mut() {
+                    let n = Vec3(*normal).normalized();
+                    *normal = n.0;
+                }
+            }
+        }
+
         let raw_indices = primitive
             .get("indices")
             .and_then(|v| v.as_u64())
             .and_then(|v| self.read_indices(v as usize).ok())
             .unwrap_or_else(|| (0..positions.len() as u32).collect());
         let mode = primitive.get("mode").and_then(|v| v.as_u64()).unwrap_or(4);
-        let indices = match mode {
-            4 => raw_indices,
+        let (topology, indices) = match mode {
+            4 => (PrimitiveTopology3d::Triangles, raw_indices),
             5 => {
                 let mut out_indices = Vec::with_capacity(raw_indices.len());
                 if raw_indices.len() >= 3 {
@@ -1006,7 +1706,7 @@ impl GltfCtx<'_> {
                         }
                     }
                 }
-                out_indices
+                (PrimitiveTopology3d::Triangles, out_indices)
             }
             6 => {
                 let mut out_indices = Vec::with_capacity(raw_indices.len() * 3);
@@ -1015,32 +1715,200 @@ impl GltfCtx<'_> {
                         out_indices.extend([raw_indices[0], raw_indices[i], raw_indices[i + 1]]);
                     }
                 }
-                out_indices
+                (PrimitiveTopology3d::Triangles, out_indices)
             }
+            1 => {
+                let mut out_indices = raw_indices.clone();
+                if out_indices.len() % 2 == 1 {
+                    out_indices.pop();
+                }
+                (PrimitiveTopology3d::Lines, out_indices)
+            }
+            2 => {
+                let mut out_indices = Vec::with_capacity(raw_indices.len() * 2);
+                if raw_indices.len() >= 2 {
+                    for i in 0..raw_indices.len() {
+                        out_indices
+                            .extend([raw_indices[i], raw_indices[(i + 1) % raw_indices.len()]]);
+                    }
+                }
+                (PrimitiveTopology3d::Lines, out_indices)
+            }
+            3 => {
+                let mut out_indices = Vec::with_capacity(raw_indices.len() * 2);
+                if raw_indices.len() >= 2 {
+                    for i in 0..raw_indices.len() - 1 {
+                        out_indices.extend([raw_indices[i], raw_indices[i + 1]]);
+                    }
+                }
+                (PrimitiveTopology3d::Lines, out_indices)
+            }
+            0 => (PrimitiveTopology3d::Points, raw_indices),
             other => {
                 self.warn(format!(
-                    "glTF mesh {mesh_index} uses primitive mode {other} (points/lines); skipped"
+                    "glTF mesh {mesh_index} uses unsupported primitive mode {other}; skipped"
                 ));
                 return;
             }
         };
         let mut valid = Vec::with_capacity(indices.len());
         let mut dropped = 0usize;
-        for tri in indices.chunks_exact(3) {
-            if tri.iter().all(|i| (*i as usize) < positions.len()) {
-                valid.extend_from_slice(tri);
-            } else {
-                dropped += 1;
+        match topology {
+            PrimitiveTopology3d::Triangles => {
+                for tri in indices.chunks_exact(3) {
+                    if tri.iter().all(|i| (*i as usize) < positions.len()) {
+                        valid.extend_from_slice(tri);
+                    } else {
+                        dropped += 1;
+                    }
+                }
+            }
+            PrimitiveTopology3d::Lines => {
+                for pair in indices.chunks_exact(2) {
+                    if pair.iter().all(|i| (*i as usize) < positions.len()) {
+                        valid.extend_from_slice(pair);
+                    } else {
+                        dropped += 1;
+                    }
+                }
+            }
+            PrimitiveTopology3d::Points => {
+                for index in &indices {
+                    if (*index as usize) < positions.len() {
+                        valid.push(*index);
+                    } else {
+                        dropped += 1;
+                    }
+                }
             }
         }
         if dropped > 0 {
             self.warn(format!(
-                "glTF mesh {mesh_index} had {dropped} triangle(s) with out-of-range indices; dropped"
+                "glTF mesh {mesh_index} had {dropped} primitive(s) with out-of-range indices; dropped"
             ));
         }
         if valid.is_empty() {
             return;
         }
+
+        // Linear-blend skinning: vertex world = jointGlobal * inverseBind * local.
+        let mut skinned = false;
+        if let Some(skin_index) = skin_index
+            && let Some(skin) = self.skins.get(skin_index).cloned()
+        {
+            let joints = unsigned_array(&skin, "joints");
+            if joints.is_empty() {
+                self.warn(format!(
+                    "glTF skin {skin_index} has no joints; using the node transform"
+                ));
+            } else {
+                let inverse_binds: Vec<Mat4> = skin
+                    .get("inverseBindMatrices")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|accessor| self.read_f32(accessor as usize).ok())
+                    .map(|flat| {
+                        flat.chunks_exact(16)
+                            .map(|chunk| {
+                                let mut m = [[0.0f32; 4]; 4];
+                                for col in 0..4 {
+                                    for row in 0..4 {
+                                        m[col][row] = chunk[col * 4 + row];
+                                    }
+                                }
+                                m
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let joints_raw = attrs
+                    .and_then(|a| a.get("JOINTS_0"))
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| self.read_u32_accessor(v as usize).ok());
+                let weights_flat = attrs
+                    .and_then(|a| a.get("WEIGHTS_0"))
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| self.read_f32(v as usize).ok());
+                if attrs.and_then(|a| a.get("JOINTS_1")).is_some()
+                    || attrs.and_then(|a| a.get("WEIGHTS_1")).is_some()
+                {
+                    self.warn(format!(
+                        "glTF mesh {mesh_index} has more than four skin influences; JOINTS_0/WEIGHTS_0 are used"
+                    ));
+                }
+                match (joints_raw, weights_flat) {
+                    (Some(joints_raw), Some(weights))
+                        if joints_raw.len() >= positions.len() * 4
+                            && weights.len() >= positions.len() * 4 =>
+                    {
+                        let joint_mats: Vec<Mat4> = joints
+                            .iter()
+                            .enumerate()
+                            .map(|(index, joint)| {
+                                let global = self
+                                    .node_globals
+                                    .get(joint)
+                                    .copied()
+                                    .unwrap_or_else(mat4_identity);
+                                let bind = inverse_binds
+                                    .get(index)
+                                    .copied()
+                                    .unwrap_or_else(mat4_identity);
+                                mat4_mul(global, bind)
+                            })
+                            .collect();
+                        for i in 0..positions.len() {
+                            let mut blended = [[0.0f32; 4]; 4];
+                            let mut total = 0.0f32;
+                            for k in 0..4 {
+                                let weight = weights[i * 4 + k];
+                                if weight <= 0.0 {
+                                    continue;
+                                }
+                                let joint = joints_raw[i * 4 + k] as usize;
+                                let Some(matrix) = joint_mats.get(joint) else {
+                                    continue;
+                                };
+                                total += weight;
+                                for col in 0..4 {
+                                    for row in 0..4 {
+                                        blended[col][row] += matrix[col][row] * weight;
+                                    }
+                                }
+                            }
+                            if total > 1e-8 {
+                                for col in 0..4 {
+                                    for row in 0..4 {
+                                        blended[col][row] /= total;
+                                    }
+                                }
+                                positions[i] = transform_point(blended, Vec3(positions[i])).0;
+                                if let Some(normals) = normals.as_mut() {
+                                    normals[i] =
+                                        transform_normal(blended, Vec3(normals[i])).0;
+                                }
+                                if let Some(tangents) = tangents.as_mut() {
+                                    let t = transform_normal(
+                                        blended,
+                                        Vec3([
+                                            tangents[i][0],
+                                            tangents[i][1],
+                                            tangents[i][2],
+                                        ]),
+                                    );
+                                    tangents[i] =
+                                        [t.0[0], t.0[1], t.0[2], tangents[i][3]];
+                                }
+                            }
+                        }
+                        skinned = true;
+                    }
+                    _ => self.warn(format!(
+                        "glTF mesh {mesh_index} skin {skin_index} lacks JOINTS_0/WEIGHTS_0; using the node transform"
+                    )),
+                }
+            }
+        }
+
         let material_index = primitive
             .get("material")
             .and_then(|v| v.as_u64())
@@ -1058,63 +1926,46 @@ impl GltfCtx<'_> {
         mesh.normal_scale = info.normal_scale;
         if let Some(material) = material_index.and_then(|i| self.materials.get(i).cloned()) {
             let pbr = material.get("pbrMetallicRoughness");
-            if let Some(texture) = pbr
-                .and_then(|p| p.get("baseColorTexture"))
-                .and_then(|t| t.get("index"))
-                .and_then(|v| v.as_u64())
-                .and_then(|index| self.texture(index as usize))
-            {
-                mesh.base_texture = Some(texture);
+            let (base_texture, base_slot) =
+                self.load_texture_slot(pbr.and_then(|p| p.get("baseColorTexture")));
+            if base_texture.is_some() {
+                mesh.base_texture = base_texture;
             }
-            if let Some(texture) = pbr
-                .and_then(|p| p.get("metallicRoughnessTexture"))
-                .and_then(|t| t.get("index"))
-                .and_then(|v| v.as_u64())
-                .and_then(|index| self.texture(index as usize))
-            {
-                mesh.orm_texture = Some(texture);
+            mesh.texture_slots[0] = base_slot;
+            let (orm_texture, orm_slot) =
+                self.load_texture_slot(pbr.and_then(|p| p.get("metallicRoughnessTexture")));
+            if orm_texture.is_some() {
+                mesh.orm_texture = orm_texture;
             }
-            if let Some(texture) = material
-                .get("normalTexture")
-                .and_then(|t| t.get("index"))
-                .and_then(|v| v.as_u64())
-                .and_then(|index| self.texture(index as usize))
-            {
-                mesh.normal_texture = Some(texture);
+            mesh.texture_slots[1] = orm_slot;
+            let (normal_texture, normal_slot) =
+                self.load_texture_slot(material.get("normalTexture"));
+            if normal_texture.is_some() {
+                mesh.normal_texture = normal_texture;
             }
-            if let Some(texture) = material
-                .get("emissiveTexture")
-                .and_then(|t| t.get("index"))
-                .and_then(|v| v.as_u64())
-                .and_then(|index| self.texture(index as usize))
-            {
-                mesh.emissive_texture = Some(texture);
+            mesh.texture_slots[2] = normal_slot;
+            let (emissive_texture, emissive_slot) =
+                self.load_texture_slot(material.get("emissiveTexture"));
+            if emissive_texture.is_some() {
+                mesh.emissive_texture = emissive_texture;
             }
-            if let Some(texture) = material
-                .get("occlusionTexture")
-                .and_then(|t| t.get("index"))
-                .and_then(|v| v.as_u64())
-                .and_then(|index| {
-                    let same_as_orm = pbr
-                        .and_then(|p| p.get("metallicRoughnessTexture"))
-                        .and_then(|t| t.get("index"))
-                        .and_then(|v| v.as_u64())
-                        == Some(index);
-                    if same_as_orm {
-                        None
-                    } else {
-                        self.texture(index as usize)
-                    }
-                })
-            {
-                mesh.occlusion_texture = Some(texture);
+            mesh.texture_slots[3] = emissive_slot;
+            let (occlusion_texture, occlusion_slot) =
+                self.load_texture_slot(material.get("occlusionTexture"));
+            if occlusion_texture.is_some() {
+                mesh.occlusion_texture = occlusion_texture;
             }
+            mesh.texture_slots[4] = occlusion_slot;
         }
-        mesh.add_mesh_colored(
-            world,
+        mesh.topology = topology;
+        let mesh_world = if skinned { mat4_identity() } else { world };
+        mesh.add_mesh_attributes(
+            mesh_world,
             &positions,
             normals.as_deref().unwrap_or(&[]),
             uvs.as_deref().unwrap_or(&[]),
+            uvs2.as_deref(),
+            tangents.as_deref(),
             colors.as_deref(),
             &valid,
         );
@@ -1123,7 +1974,6 @@ impl GltfCtx<'_> {
         }
     }
 }
-
 fn vec3_field(node: &serde_json::Value, key: &str) -> Option<[f32; 3]> {
     let array = node.get(key)?.as_array()?;
     Some([
@@ -1334,6 +2184,88 @@ struct ObjGroup {
     indices: Vec<u32>,
     has_normals: bool,
     normals_complete: bool,
+    face_smoothing: Vec<u32>,
+}
+
+fn compute_obj_smoothing_normals(group: &ObjGroup) -> Vec<[f32; 3]> {
+    let mut out = vec![[0.0f32, 0.0, 0.0]; group.positions.len()];
+    let mut sums: HashMap<([u32; 3], u32), Vec3> = HashMap::new();
+    let key_of = |position: [f32; 3]| {
+        [
+            position[0].to_bits(),
+            position[1].to_bits(),
+            position[2].to_bits(),
+        ]
+    };
+    let triangle_count = group.indices.len() / 3;
+    let mut face_normals = Vec::with_capacity(triangle_count);
+    for triangle_index in 0..triangle_count {
+        let tri = &group.indices[triangle_index * 3..triangle_index * 3 + 3];
+        let (Some(i0), Some(i1), Some(i2)) = (
+            group.positions.get(tri[0] as usize),
+            group.positions.get(tri[1] as usize),
+            group.positions.get(tri[2] as usize),
+        ) else {
+            face_normals.push(Vec3::new(0.0, 0.0, 0.0));
+            continue;
+        };
+        let p0 = Vec3(*i0);
+        let p1 = Vec3(*i1);
+        let p2 = Vec3(*i2);
+        let face = p1.sub(p0).cross(p2.sub(p0));
+        face_normals.push(face);
+        let smoothing = group
+            .face_smoothing
+            .get(triangle_index)
+            .copied()
+            .unwrap_or(0);
+        if smoothing == 0 {
+            let normal = if face.len() > 1e-12 {
+                face.normalized().0
+            } else {
+                [0.0, 0.0, 1.0]
+            };
+            for vertex in tri {
+                if let Some(slot) = out.get_mut(*vertex as usize) {
+                    *slot = normal;
+                }
+            }
+        } else {
+            for position in [*i0, *i1, *i2] {
+                let entry = sums.entry((key_of(position), smoothing)).or_default();
+                *entry = entry.add(face);
+            }
+        }
+    }
+    if !sums.is_empty() {
+        for triangle_index in 0..triangle_count {
+            let tri = &group.indices[triangle_index * 3..triangle_index * 3 + 3];
+            let smoothing = group
+                .face_smoothing
+                .get(triangle_index)
+                .copied()
+                .unwrap_or(0);
+            if smoothing == 0 {
+                continue;
+            }
+            for vertex in tri {
+                let Some(position) = group.positions.get(*vertex as usize) else {
+                    continue;
+                };
+                if let Some(sum) = sums.get(&(key_of(*position), smoothing)) {
+                    let normal = if sum.len() > 1e-12 {
+                        sum.normalized().0
+                    } else {
+                        [0.0, 0.0, 1.0]
+                    };
+                    if let Some(slot) = out.get_mut(*vertex as usize) {
+                        *slot = normal;
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 fn load_obj(path: &Path) -> Result<LoadedModel, String> {
@@ -1348,8 +2280,9 @@ fn load_obj(path: &Path) -> Result<LoadedModel, String> {
     let mut materials: HashMap<String, ObjMaterial> = HashMap::new();
     let mut current_material = String::new();
     let mut current_group = String::new();
-    let mut groups: Vec<(String, String, ObjGroup)> = Vec::new();
-    let mut group_index: HashMap<(String, String), usize> = HashMap::new();
+    let mut current_smoothing: u32 = 0;
+    let mut groups: Vec<(String, String, PrimitiveTopology3d, ObjGroup)> = Vec::new();
+    let mut group_index: HashMap<(String, String, u8), usize> = HashMap::new();
 
     for line in text.lines() {
         let line = line.trim();
@@ -1402,16 +2335,29 @@ fn load_obj(path: &Path) -> Result<LoadedModel, String> {
                     current_group = name;
                 }
             }
+            Some("s") => {
+                let token = parts.next().unwrap_or("off");
+                current_smoothing = if token.eq_ignore_ascii_case("off") {
+                    0
+                } else {
+                    token.parse::<u32>().unwrap_or(1)
+                };
+            }
             Some("usemtl") => {
                 current_material = parts.collect::<Vec<_>>().join(" ");
             }
             Some("f") => {
-                let key = (current_group.clone(), current_material.clone());
+                let key = (current_group.clone(), current_material.clone(), 0u8);
                 let index = *group_index.entry(key.clone()).or_insert_with(|| {
-                    groups.push((key.0, key.1, ObjGroup::default()));
+                    groups.push((
+                        key.0,
+                        key.1,
+                        PrimitiveTopology3d::Triangles,
+                        ObjGroup::default(),
+                    ));
                     groups.len() - 1
                 });
-                let group = &mut groups[index].2;
+                let group = &mut groups[index].3;
                 let mut face_positions = Vec::new();
                 let mut face_normals = Vec::new();
                 let mut face_uvs = Vec::new();
@@ -1453,9 +2399,98 @@ fn load_obj(path: &Path) -> Result<LoadedModel, String> {
                         group.positions.push(p);
                         group.uvs.push(uv);
                         group.normals.push(normal);
-                        if normal != [0.0; 3] {
+                        if normal != [0.0, 0.0, 0.0] {
                             group.has_normals = true;
                         }
+                        group.indices.push(vertex);
+                    }
+                    group.face_smoothing.push(current_smoothing);
+                }
+            }
+            Some("l") => {
+                let key = (current_group.clone(), current_material.clone(), 1u8);
+                let index = *group_index.entry(key.clone()).or_insert_with(|| {
+                    groups.push((
+                        key.0,
+                        key.1,
+                        PrimitiveTopology3d::Lines,
+                        ObjGroup::default(),
+                    ));
+                    groups.len() - 1
+                });
+                let group = &mut groups[index].3;
+                let mut corners = Vec::new();
+                for token in parts {
+                    let mut fields = token.split('/');
+                    let v = fields.next().and_then(|s| s.parse::<i64>().ok());
+                    let vt = fields.next().and_then(|s| s.parse::<i64>().ok());
+                    let vn = fields.next().and_then(|s| s.parse::<i64>().ok());
+                    if let Some(v) = v.and_then(|v| resolve_obj_index(v, positions.len())) {
+                        corners.push((
+                            v,
+                            vt.and_then(|v| resolve_obj_index(v, texcoords.len())),
+                            vn.and_then(|v| resolve_obj_index(v, normals.len())),
+                        ));
+                    } else {
+                        group.normals_complete = false;
+                    }
+                }
+                for pair in corners.windows(2) {
+                    for &(v, vt, vn) in pair {
+                        let vertex = group.positions.len() as u32;
+                        group.positions.push(positions[v]);
+                        group.uvs.push(
+                            vt.and_then(|uv| texcoords.get(uv).copied())
+                                .unwrap_or([0.0, 0.0]),
+                        );
+                        let normal = vn
+                            .and_then(|n| normals.get(n).copied())
+                            .unwrap_or([0.0, 0.0, 1.0]);
+                        if vn.is_some() {
+                            group.has_normals = true;
+                        } else {
+                            group.normals_complete = false;
+                        }
+                        group.normals.push(normal);
+                        group.indices.push(vertex);
+                    }
+                }
+            }
+            Some("p") => {
+                let key = (current_group.clone(), current_material.clone(), 2u8);
+                let index = *group_index.entry(key.clone()).or_insert_with(|| {
+                    groups.push((
+                        key.0,
+                        key.1,
+                        PrimitiveTopology3d::Points,
+                        ObjGroup::default(),
+                    ));
+                    groups.len() - 1
+                });
+                let group = &mut groups[index].3;
+                for token in parts {
+                    let mut fields = token.split('/');
+                    let v = fields.next().and_then(|s| s.parse::<i64>().ok());
+                    let vt = fields.next().and_then(|s| s.parse::<i64>().ok());
+                    let vn = fields.next().and_then(|s| s.parse::<i64>().ok());
+                    if let Some(v) = v.and_then(|v| resolve_obj_index(v, positions.len())) {
+                        let vertex = group.positions.len() as u32;
+                        group.positions.push(positions[v]);
+                        group.uvs.push(
+                            vt.and_then(|v| resolve_obj_index(v, texcoords.len()))
+                                .and_then(|uv| texcoords.get(uv).copied())
+                                .unwrap_or([0.0, 0.0]),
+                        );
+                        let vn = vn.and_then(|v| resolve_obj_index(v, normals.len()));
+                        let normal = vn
+                            .and_then(|n| normals.get(n).copied())
+                            .unwrap_or([0.0, 0.0, 1.0]);
+                        if vn.is_some() {
+                            group.has_normals = true;
+                        } else {
+                            group.normals_complete = false;
+                        }
+                        group.normals.push(normal);
                         group.indices.push(vertex);
                     }
                 }
@@ -1467,7 +2502,7 @@ fn load_obj(path: &Path) -> Result<LoadedModel, String> {
         return Err("OBJ file contains no vertices".to_owned());
     }
     let mut out = Vec::new();
-    for (object_name, material_name, group) in groups {
+    for (object_name, material_name, topology, group) in groups {
         if group.indices.is_empty() {
             continue;
         }
@@ -1509,10 +2544,17 @@ fn load_obj(path: &Path) -> Result<LoadedModel, String> {
         mesh.base_texture = material.base_texture.clone();
         mesh.normal_texture = material.normal_texture.clone();
         mesh.emissive_texture = material.emissive_texture.clone();
-        let normals_to_use = if group.normals_complete && group.has_normals {
+        mesh.topology = topology;
+        let normals_to_use = if topology == PrimitiveTopology3d::Triangles {
+            if group.normals_complete && group.has_normals {
+                group.normals
+            } else {
+                compute_obj_smoothing_normals(&group)
+            }
+        } else if group.normals_complete {
             group.normals
         } else {
-            Vec::new()
+            vec![[0.0, 0.0, 1.0]; group.positions.len()]
         };
         mesh.add_mesh(
             mat4_identity(),
@@ -2454,7 +3496,11 @@ pub(crate) fn inspect_model(path: &Path) -> Result<serde_json::Value, String> {
     let mut mesh_centers = Vec::new();
     for mesh in loaded.meshes.iter() {
         vertex_count += mesh.vertices.len();
-        triangle_count += mesh.indices.len() / 3;
+        triangle_count += match mesh.topology {
+            PrimitiveTopology3d::Triangles => mesh.indices.len() / 3,
+            PrimitiveTopology3d::Lines => mesh.indices.len() / 2,
+            PrimitiveTopology3d::Points => mesh.indices.len(),
+        };
         let (mesh_min, mesh_max) = mesh.bounds();
         for i in 0..3 {
             min[i] = min[i].min(mesh_min[i]);
@@ -2468,6 +3514,17 @@ pub(crate) fn inspect_model(path: &Path) -> Result<serde_json::Value, String> {
     }
     let format = file_extension(path);
     let mut extra = serde_json::Map::new();
+    if CONVERTED_MODEL_EXTENSIONS.contains(&format.as_str()) {
+        extra.insert(
+            "converter".to_owned(),
+            serde_json::json!("optional-blender-to-gltf"),
+        );
+    } else if USD_EXTENSIONS.contains(&format.as_str()) {
+        extra.insert(
+            "converter".to_owned(),
+            serde_json::json!("built-in-usda-preview-surface"),
+        );
+    }
     if format == "gltf" || format == "glb" {
         let bytes = std::fs::read(path)
             .map_err(|e| format!("cannot read model {}: {e}", path.display()))?;
@@ -2580,7 +3637,7 @@ pub(crate) fn inspect_model(path: &Path) -> Result<serde_json::Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn write_red_png(path: &Path) {
         image::save_buffer(path, &[255, 0, 0, 255], 1, 1, image::ColorType::Rgba8).unwrap();
@@ -3009,5 +4066,430 @@ mod tests {
                 .iter()
                 .any(|warning| warning.contains("point cloud"))
         );
+    }
+
+    fn write_gltf_file(dir: &Path, name: &str, mut document: Value, bin: &[u8]) -> PathBuf {
+        let bin_name = format!("{name}.bin");
+        std::fs::write(dir.join(&bin_name), bin).unwrap();
+        document["buffers"] = json!([{"uri": bin_name, "byteLength": bin.len()}]);
+        let path = dir.join(format!("{name}.gltf"));
+        std::fs::write(&path, serde_json::to_string_pretty(&document).unwrap()).unwrap();
+        path
+    }
+
+    #[test]
+    fn gltf_skinning_follows_joint_animation_and_cancels_node_transform() {
+        let scratch = or_scratch::Scratch::new("gltf-skin");
+        let dir = scratch.path();
+        let positions = [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let normals = [[0.0f32, 0.0, 1.0]; 3];
+        let joints = [0u16; 12];
+        let weights = [[0.0f32, 0.0, 0.0, 1.0]; 3];
+        let identity = [
+            1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let times = [0.0f32, 1.0];
+        let translations = [[0.0f32, 0.0, 0.0], [2.0, 0.0, 0.0]];
+        let mut bin = BinWriter::new();
+        let (pos_off, pos_len) = bin.push_f32s(&positions);
+        let (nrm_off, nrm_len) = bin.push_f32s(&normals);
+        let (joint_off, joint_len) = bin.push_u16s(&joints);
+        let (weight_off, weight_len) = bin.push_vec4s(&weights);
+        let (ibm_off, ibm_len) = bin.push_floats(&identity);
+        let (time_off, time_len) = bin.push_floats(&times);
+        let (trans_off, trans_len) = bin.push_f32s(&translations);
+        let document = json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0, 1]}],
+            "nodes": [
+                {"name": "joint"},
+                {"mesh": 0, "skin": 0, "translation": [10.0, 0.0, 0.0]}
+            ],
+            "skins": [{"joints": [0], "inverseBindMatrices": 4}],
+            "meshes": [{"primitives": [{
+                "attributes": {"POSITION": 0, "NORMAL": 1, "JOINTS_0": 2, "WEIGHTS_0": 3}
+            }]}],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 2, "componentType": 5123, "count": 3, "type": "VEC4"},
+                {"bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC4"},
+                {"bufferView": 4, "componentType": 5126, "count": 1, "type": "MAT4"},
+                {"bufferView": 5, "componentType": 5126, "count": 2, "type": "SCALAR"},
+                {"bufferView": 6, "componentType": 5126, "count": 2, "type": "VEC3"}
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": pos_off, "byteLength": pos_len},
+                {"buffer": 0, "byteOffset": nrm_off, "byteLength": nrm_len},
+                {"buffer": 0, "byteOffset": joint_off, "byteLength": joint_len},
+                {"buffer": 0, "byteOffset": weight_off, "byteLength": weight_len},
+                {"buffer": 0, "byteOffset": ibm_off, "byteLength": ibm_len},
+                {"buffer": 0, "byteOffset": time_off, "byteLength": time_len},
+                {"buffer": 0, "byteOffset": trans_off, "byteLength": trans_len}
+            ],
+            "animations": [{
+                "samplers": [{"input": 5, "output": 6, "interpolation": "LINEAR"}],
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]
+            }]
+        });
+        let path = write_gltf_file(dir, "skinned", document, &bin.bytes);
+        let start = load_model_uncached(&path, 0.0, None).unwrap();
+        assert!(start.has_animation);
+        assert!(!start.warnings.iter().any(|w| w.contains("skinning")));
+        let (min0, max0) = start.meshes[0].bounds();
+        assert!(
+            (min0[0] - 0.0).abs() < 1e-4,
+            "node translation 10 must cancel: {min0:?}"
+        );
+        assert!((max0[0] - 1.0).abs() < 1e-4);
+        let end = load_model_uncached(&path, 1000.0, None).unwrap();
+        let (min1, max1) = end.meshes[0].bounds();
+        assert!(
+            (min1[0] - 2.0).abs() < 1e-3,
+            "joint movement should shift +2: {min1:?}"
+        );
+        assert!((max1[0] - 3.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn gltf_morph_target_weights_animate() {
+        let scratch = or_scratch::Scratch::new("gltf-morph");
+        let dir = scratch.path();
+        let positions = [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let normals = [[0.0f32, 0.0, 1.0]; 3];
+        let delta = [[0.0f32, 1.0, 0.0]; 3];
+        let times = [0.0f32, 1.0];
+        let weights = [0.0f32, 1.0];
+        let mut bin = BinWriter::new();
+        let (pos_off, pos_len) = bin.push_f32s(&positions);
+        let (nrm_off, nrm_len) = bin.push_f32s(&normals);
+        let (delta_off, delta_len) = bin.push_f32s(&delta);
+        let (time_off, time_len) = bin.push_floats(&times);
+        let (weight_off, weight_len) = bin.push_floats(&weights);
+        let document = json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0}],
+            "meshes": [{"weights": [0.0], "primitives": [{
+                "attributes": {"POSITION": 0, "NORMAL": 1},
+                "targets": [{"POSITION": 2}]
+            }]}],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 3, "componentType": 5126, "count": 2, "type": "SCALAR"},
+                {"bufferView": 4, "componentType": 5126, "count": 2, "type": "SCALAR"}
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": pos_off, "byteLength": pos_len},
+                {"buffer": 0, "byteOffset": nrm_off, "byteLength": nrm_len},
+                {"buffer": 0, "byteOffset": delta_off, "byteLength": delta_len},
+                {"buffer": 0, "byteOffset": time_off, "byteLength": time_len},
+                {"buffer": 0, "byteOffset": weight_off, "byteLength": weight_len}
+            ],
+            "animations": [{
+                "samplers": [{"input": 3, "output": 4, "interpolation": "LINEAR"}],
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "weights"}}]
+            }]
+        });
+        let path = write_gltf_file(dir, "morph", document, &bin.bytes);
+        let start = load_model_uncached(&path, 0.0, None).unwrap();
+        let (_, max0) = start.meshes[0].bounds();
+        assert!(
+            (max0[1] - 1.0).abs() < 1e-4,
+            "weight 0 keeps the base: {max0:?}"
+        );
+        let mid = load_model_uncached(&path, 500.0, None).unwrap();
+        let (_, max_mid) = mid.meshes[0].bounds();
+        assert!(
+            (max_mid[1] - 1.5).abs() < 1e-3,
+            "weight 0.5 adds 0.5: {max_mid:?}"
+        );
+        let end = load_model_uncached(&path, 1000.0, None).unwrap();
+        let (_, max_end) = end.meshes[0].bounds();
+        assert!(
+            (max_end[1] - 2.0).abs() < 1e-3,
+            "weight 1 adds 1.0: {max_end:?}"
+        );
+    }
+
+    #[test]
+    fn gltf_sparse_accessor_second_uv_tangent_and_texture_transform() {
+        let scratch = or_scratch::Scratch::new("gltf-sparse-uv");
+        let dir = scratch.path();
+        write_red_png(&dir.join("red.png"));
+        let positions = [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let zeros = [[0.0f32, 0.0, 0.0]; 3];
+        let normals = [[0.0f32, 0.0, 1.0]; 3];
+        let uv0 = [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]];
+        let uv1 = [[0.25f32, 0.25], [0.5, 0.25], [0.25, 0.75]];
+        let tangents = [[1.0f32, 0.0, 0.0, 1.0]; 3];
+        let mut bin = BinWriter::new();
+        let (zero_off, zero_len) = bin.push_f32s(&zeros);
+        let (sparse_idx_off, sparse_idx_len) = bin.push_u16s(&[0, 1, 2]);
+        let (sparse_val_off, sparse_val_len) = bin.push_f32s(&positions);
+        let (nrm_off, nrm_len) = bin.push_f32s(&normals);
+        let (uv0_off, uv0_len) = bin.push_vec2s(&uv0);
+        let (uv1_off, uv1_len) = bin.push_vec2s(&uv1);
+        let (tan_off, tan_len) = bin.push_vec4s(&tangents);
+        let document = json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{
+                "attributes": {
+                    "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2,
+                    "TEXCOORD_1": 3, "TANGENT": 4
+                },
+                "material": 0
+            }]}],
+            "materials": [{
+                "pbrMetallicRoughness": {
+                    "baseColorTexture": {
+                        "index": 0,
+                        "texCoord": 1,
+                        "extensions": {"KHR_texture_transform": {
+                            "offset": [0.1, 0.2],
+                            "scale": [2.0, 3.0],
+                            "rotation": 0.5
+                        }}
+                    }
+                }
+            }],
+            "textures": [{"source": 0}],
+            "images": [{"uri": "red.png"}],
+            "accessors": [
+                {
+                    "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                    "sparse": {
+                        "count": 3,
+                        "indices": {"bufferView": 1, "componentType": 5123},
+                        "values": {"bufferView": 2}
+                    }
+                },
+                {"bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 4, "componentType": 5126, "count": 3, "type": "VEC2"},
+                {"bufferView": 5, "componentType": 5126, "count": 3, "type": "VEC2"},
+                {"bufferView": 6, "componentType": 5126, "count": 3, "type": "VEC4"}
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": zero_off, "byteLength": zero_len},
+                {"buffer": 0, "byteOffset": sparse_idx_off, "byteLength": sparse_idx_len},
+                {"buffer": 0, "byteOffset": sparse_val_off, "byteLength": sparse_val_len},
+                {"buffer": 0, "byteOffset": nrm_off, "byteLength": nrm_len},
+                {"buffer": 0, "byteOffset": uv0_off, "byteLength": uv0_len},
+                {"buffer": 0, "byteOffset": uv1_off, "byteLength": uv1_len},
+                {"buffer": 0, "byteOffset": tan_off, "byteLength": tan_len}
+            ]
+        });
+        let path = write_gltf_file(dir, "sparse", document, &bin.bytes);
+        let model = load_model_uncached(&path, 0.0, None).unwrap();
+        assert!(
+            !model.warnings.iter().any(|w| w.contains("sparse")
+                || w.contains("TEXCOORD_1")
+                || w.contains("texture_transform")),
+            "supported features should not warn: {:?}",
+            model.warnings
+        );
+        let mesh = &model.meshes[0];
+        assert!((mesh.vertices[1].position[0] - 1.0).abs() < 1e-5);
+        assert!((mesh.vertices[2].position[1] - 1.0).abs() < 1e-5);
+        assert!((mesh.vertices[0].uv2[0] - 0.25).abs() < 1e-5);
+        assert!((mesh.vertices[1].uv2[0] - 0.5).abs() < 1e-5);
+        assert!(mesh.has_tangents);
+        assert!((mesh.vertices[0].tangent[0] - 1.0).abs() < 1e-5);
+        let slot = mesh.texture_slots[0];
+        assert_eq!(slot.uv_set, 1);
+        assert!((slot.offset[0] - 0.1).abs() < 1e-6);
+        assert!((slot.offset[1] - 0.2).abs() < 1e-6);
+        assert!((slot.scale[0] - 2.0).abs() < 1e-6);
+        assert!((slot.scale[1] - 3.0).abs() < 1e-6);
+        assert!((slot.rotation - 0.5).abs() < 1e-6);
+        assert!(mesh.base_texture.is_some());
+    }
+
+    #[test]
+    fn gltf_points_and_lines_keep_their_topology() {
+        let scratch = or_scratch::Scratch::new("gltf-lines");
+        let dir = scratch.path();
+        let positions = [
+            [0.0f32, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ];
+        let indices = [0u16, 1, 2, 3];
+        let mut bin = BinWriter::new();
+        let (pos_off, pos_len) = bin.push_f32s(&positions);
+        let (idx_off, idx_len) = bin.push_u16s(&indices);
+        let document = json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [
+                {"attributes": {"POSITION": 0}, "indices": 1, "mode": 1},
+                {"attributes": {"POSITION": 0}, "indices": 1, "mode": 3},
+                {"attributes": {"POSITION": 0}, "mode": 0}
+            ]}],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5123, "count": 4, "type": "SCALAR"}
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": pos_off, "byteLength": pos_len},
+                {"buffer": 0, "byteOffset": idx_off, "byteLength": idx_len}
+            ]
+        });
+        let path = write_gltf_file(dir, "lines", document, &bin.bytes);
+        let model = load_model_uncached(&path, 0.0, None).unwrap();
+        assert_eq!(model.meshes.len(), 3);
+        assert_eq!(model.meshes[0].topology, PrimitiveTopology3d::Lines);
+        assert_eq!(model.meshes[0].indices.len(), 4);
+        assert_eq!(model.meshes[1].topology, PrimitiveTopology3d::Lines);
+        assert_eq!(model.meshes[1].indices.len(), 6);
+        assert_eq!(model.meshes[2].topology, PrimitiveTopology3d::Points);
+        assert_eq!(model.meshes[2].indices.len(), 4);
+        assert!(model.warnings.is_empty(), "{:?}", model.warnings);
+    }
+
+    #[test]
+    fn obj_smoothing_groups_lines_and_points_are_imported() {
+        let scratch = or_scratch::Scratch::new("obj-smooth-lines");
+        let path = scratch.path().join("mesh.obj");
+        std::fs::write(
+            &path,
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\ns 1\nf 1 2 4\nf 1 4 3\ns off\nf 1 2 3\nl 1 2\np 1 2 3 4\n",
+        )
+        .unwrap();
+        let model = load_model_uncached(&path, 0.0, None).unwrap();
+        let triangles = model
+            .meshes
+            .iter()
+            .find(|mesh| mesh.topology == PrimitiveTopology3d::Triangles)
+            .expect("triangle group");
+        assert_eq!(triangles.indices.len() / 3, 3);
+        assert!(
+            triangles
+                .vertices
+                .iter()
+                .all(|vertex| Vec3(vertex.normal).len() > 0.5)
+        );
+        let lines = model
+            .meshes
+            .iter()
+            .find(|mesh| mesh.topology == PrimitiveTopology3d::Lines)
+            .expect("line group");
+        assert_eq!(lines.indices.len(), 2);
+        let points = model
+            .meshes
+            .iter()
+            .find(|mesh| mesh.topology == PrimitiveTopology3d::Points)
+            .expect("point group");
+        assert_eq!(points.indices.len(), 4);
+        assert!(model.warnings.is_empty(), "{:?}", model.warnings);
+    }
+
+    fn usda_cube() -> &'static str {
+        r#"#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+def Xform "World"
+{
+    def Mesh "Cube"
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 3, 2, 4, 5, 7, 6, 0, 4, 6, 2, 1, 3, 7, 5, 0, 1, 5, 4, 2, 3, 7, 6]
+        point3f[] points = [(-1, -1, -1), (1, -1, -1), (-1, 1, -1), (1, 1, -1), (-1, -1, 1), (1, -1, 1), (-1, 1, 1), (1, 1, 1)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Mat>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Mat"
+        {
+            token outputs:surface.connect = </World/Looks/Mat/PreviewSurface.outputs:surface>
+
+            def Shader "PreviewSurface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.2, 0.1)
+                float inputs:metallic = 0.3
+                float inputs:roughness = 0.4
+                token outputs:surface
+            }
+        }
+    }
+}
+"#
+    }
+
+    fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (name, data) in entries {
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    #[test]
+    fn usda_and_usdz_import_mesh_material_and_transforms() {
+        let scratch = or_scratch::Scratch::new("usd-import");
+        let dir = scratch.path();
+        let usda_path = dir.join("cube.usda");
+        std::fs::write(&usda_path, usda_cube()).unwrap();
+        let model = load_model_uncached(&usda_path, 0.0, None).unwrap();
+        assert_eq!(model.meshes.len(), 1);
+        assert_eq!(model.meshes[0].indices.len() / 3, 12);
+        assert!((model.meshes[0].color[0] - 0.8).abs() < 1e-5);
+        assert!((model.meshes[0].color[1] - 0.2).abs() < 1e-5);
+        assert!((model.meshes[0].metallic - 0.3).abs() < 1e-5);
+        assert!((model.meshes[0].roughness - 0.4).abs() < 1e-5);
+        let (min, max) = model.meshes[0].bounds();
+        assert!((min[0] + 1.0).abs() < 1e-4);
+        assert!((max[1] - 1.0).abs() < 1e-4);
+        assert!(model.warnings.is_empty(), "{:?}", model.warnings);
+
+        let usdz_path = dir.join("cube.usdz");
+        let zip = stored_zip(&[("cube.usda", usda_cube().as_bytes())]);
+        std::fs::write(&usdz_path, zip).unwrap();
+        let zipped = load_model_uncached(&usdz_path, 0.0, None).unwrap();
+        assert_eq!(zipped.meshes.len(), 1);
+        assert_eq!(zipped.meshes[0].indices.len() / 3, 12);
+
+        let binary_usdz = dir.join("binary.usdz");
+        let zip = stored_zip(&[("cube.usdc", b"PXR-USDC fake")]);
+        std::fs::write(&binary_usdz, zip).unwrap();
+        let error = match load_model_uncached(&binary_usdz, 0.0, None) {
+            Ok(_) => panic!("binary USDZ should be rejected"),
+            Err(error) => error,
+        };
+        assert!(error.contains("USDC"), "{error}");
+        let usdc = dir.join("cube.usdc");
+        std::fs::write(&usdc, b"PXR-USDC fake").unwrap();
+        let error = match load_model_uncached(&usdc, 0.0, None) {
+            Ok(_) => panic!("binary USDC should be rejected"),
+            Err(error) => error,
+        };
+        assert!(error.contains("USDC"), "{error}");
     }
 }

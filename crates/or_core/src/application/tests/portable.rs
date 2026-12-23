@@ -616,3 +616,33 @@ fn missing_model_is_manifested_and_animation_curves_and_keyframes_are_packaged()
     assert!(context.markdown.contains("keyframes"));
     assert!(context.markdown.contains("tone curves"));
 }
+
+#[test]
+fn copied_project_restores_bundled_model_on_open() {
+    let directory = TempDirectory::new();
+    let source_dir = directory.path().join("source");
+    std::fs::create_dir_all(&source_dir).unwrap();
+    let scene_model = source_dir.join("tiny.glb");
+    std::fs::write(&scene_model, vec![7u8; 512]).unwrap();
+    let project_path = source_dir.join("scene.orproj");
+
+    let mut scene = crate::sunset_drive_preset();
+    scene.objects[0].kind = crate::SceneObjectKind::Model;
+    scene.objects[0].model = Some("tiny.glb".to_owned());
+    let scene_media = MediaItem::scene3d(MediaId::generate(), scene.to_json_compact()).unwrap();
+    let mut session = fixed_session();
+    session.execute_command(media_add(scene_media, 0)).unwrap();
+    session.sync_portable_for_storage(&project_path).unwrap();
+    save_project_file_atomic(&project_path, session.project()).unwrap();
+
+    let moved_dir = directory.path().join("moved");
+    std::fs::create_dir_all(&moved_dir).unwrap();
+    let moved_path = moved_dir.join("scene.orproj");
+    std::fs::copy(&project_path, &moved_path).unwrap();
+    assert!(!moved_dir.join("tiny.glb").exists());
+    let _opened = ProjectFileSession::open(&moved_path).unwrap();
+    assert_eq!(
+        std::fs::read(moved_dir.join("tiny.glb")).unwrap(),
+        vec![7u8; 512]
+    );
+}

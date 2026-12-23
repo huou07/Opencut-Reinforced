@@ -185,4 +185,100 @@ void main() {
       expect(resetCar['kind'], 'car');
     },
   );
+
+
+  testWidgets(
+    'scene document panel edits hierarchy, transform, material and previews',
+    (tester) async {
+      String? previewJson;
+      final previewPng = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+X+0cWQAAAABJRU5ErkJggg==',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OrTheme.dark,
+          home: Scaffold(
+            body: SizedBox(
+              width: 480,
+              height: 900,
+              child: ThreeDPanel(
+                service: _FakeService(),
+                projectPath: '/tmp/scene.orproj',
+                onImportOutput: (_) async {},
+                onPreviewScene: (json, timeMs, width, height) async {
+                  previewJson = json;
+                  return Uint8List.fromList(previewPng);
+                },
+                onAddScene: (json) async => '00000000-0000-4000-8000-000000000002',
+                onUpdateScene: (mediaId, json) async {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('Scene'));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('three-d-doc-placeholder')),
+        findsOneWidget,
+      );
+
+      final carNode = find.byKey(const ValueKey('three-d-doc-object-car'));
+      await tester.ensureVisible(carNode);
+      await tester.tap(carNode);
+      await tester.pump();
+
+      final posSlider = tester.widget<Slider>(
+        find.byKey(const ValueKey('three-d-doc-pos-x')),
+      );
+      posSlider.onChanged!(3.5);
+      await tester.pump();
+      final metallic = tester.widget<Slider>(
+        find.byKey(const ValueKey('three-d-doc-metallic')),
+      );
+      metallic.onChanged!(0.75);
+      await tester.pump();
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('three-d-doc-preview-button')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('three-d-doc-preview-button')),
+      );
+      await tester.pump();
+      await tester.pump();
+      final preview = jsonDecode(previewJson!) as Map<String, Object?>;
+      final car =
+          (preview['objects']! as List<Object?>)[1]! as Map<String, Object?>;
+      final transform = car['transform']! as Map<String, Object?>;
+      expect((transform['position']! as List<Object?>).first, 3.5);
+      final material = car['material']! as Map<String, Object?>;
+      expect(material['metallic'], 0.75);
+      expect(
+        find.byKey(const ValueKey('three-d-doc-preview')),
+        findsOneWidget,
+      );
+
+      final addButton = find.byKey(const ValueKey('three-d-doc-add-object'));
+      await tester.ensureVisible(addButton);
+      await tester.tap(addButton);
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('three-d-doc-object-box')),
+        findsOneWidget,
+      );
+      final duplicate = find.byKey(const ValueKey('three-d-doc-duplicate'));
+      await tester.ensureVisible(duplicate);
+      await tester.tap(duplicate);
+      await tester.pump();
+      final copy = find.byKey(const ValueKey('three-d-doc-object-box-copy'));
+      expect(copy, findsOneWidget);
+      final delete = find.byKey(const ValueKey('three-d-doc-delete'));
+      await tester.ensureVisible(delete);
+      await tester.tap(delete);
+      await tester.pump();
+      expect(copy, findsNothing);
+    },
+  );
 }
