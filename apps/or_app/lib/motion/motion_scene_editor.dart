@@ -58,6 +58,7 @@ class ObjectDragDetector extends StatelessWidget {
     required this.onEnd,
     required this.child,
     this.onTap,
+    this.onDoubleTap,
   });
 
   /// Called with the pointer's global position when the drag begins, so a rotate
@@ -70,6 +71,9 @@ class ObjectDragDetector extends StatelessWidget {
   /// once the pointer passes the hit slop, so a plain click needs its own
   /// recognizer or it would do nothing at all.
   final VoidCallback? onTap;
+
+  /// A double click on the object; used by text nodes to open the text editor.
+  final VoidCallback? onDoubleTap;
 
   final Widget child;
 
@@ -94,13 +98,74 @@ class ObjectDragDetector extends StatelessWidget {
               };
             }),
       },
-      child: onTap == null
-          ? child
-          : GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onTap,
-              child: child,
-            ),
+      child: _DoubleTapListener(
+        onDoubleTap: onDoubleTap,
+        child: onTap == null
+            ? child
+            : GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                child: child,
+              ),
+      ),
+    );
+  }
+}
+
+/// Reports a double click without delaying the single click the object also
+/// needs. A Flutter double-tap recognizer holds the first tap for its timeout;
+/// selecting an object must happen on the press itself, so the second quick
+/// release is recognised beside the immediate tap.
+class _DoubleTapListener extends StatefulWidget {
+  const _DoubleTapListener({required this.onDoubleTap, required this.child});
+
+  final VoidCallback? onDoubleTap;
+  final Widget child;
+
+  @override
+  State<_DoubleTapListener> createState() => _DoubleTapListenerState();
+}
+
+class _DoubleTapListenerState extends State<_DoubleTapListener> {
+  Offset? _down;
+  DateTime? _lastTapAt;
+  Offset? _lastTapPosition;
+
+  void _down_(PointerDownEvent event) {
+    if (event.buttons & kPrimaryButton == 0) return;
+    _down = event.position;
+  }
+
+  void _up(PointerUpEvent event) {
+    final down = _down;
+    _down = null;
+    if (down == null || (down - event.position).distance > kTouchSlop) return;
+    final now = DateTime.now();
+    final lastAt = _lastTapAt;
+    final lastPosition = _lastTapPosition;
+    final doubleTap =
+        lastAt != null &&
+        lastPosition != null &&
+        now.difference(lastAt) <= const Duration(milliseconds: 350) &&
+        (lastPosition - event.position).distance <= kTouchSlop * 2;
+    if (doubleTap) {
+      _lastTapAt = null;
+      _lastTapPosition = null;
+      widget.onDoubleTap?.call();
+    } else {
+      _lastTapAt = now;
+      _lastTapPosition = event.position;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.onDoubleTap == null) return widget.child;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _down_,
+      onPointerUp: _up,
+      child: widget.child,
     );
   }
 }
@@ -316,6 +381,9 @@ class _MotionSceneCanvasState extends State<MotionSceneCanvas> {
               onUpdate: (delta) => setState(() => _dragDelta += delta),
               onEnd: _moveEnd,
               onTap: () => _selectOnTap(node),
+              onDoubleTap: node.kind == 'text'
+                  ? () => unawaited(_editNodeText(node))
+                  : null,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: selected
@@ -340,6 +408,49 @@ class _MotionSceneCanvasState extends State<MotionSceneCanvas> {
       controller.toggleNodeSelection(node.nodeId);
     } else {
       controller.selectNode(node.nodeId);
+    }
+  }
+
+  /// Opens the text editor for a text object, reusing the controller's own
+  /// `setNodeText` path rather than a second text system.
+  Future<void> _editNodeText(MotionSceneNodeView node) async {
+    if (node.kind != 'text') return;
+    controller.selectNode(node.nodeId);
+    final field = TextEditingController(text: node.text);
+    try {
+      final edited = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Edit text'),
+          content: TextField(
+            key: ValueKey('${widget.scope}-node-text-dialog-field'),
+            controller: field,
+            autofocus: true,
+            minLines: 1,
+            maxLines: 4,
+            onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+            decoration: const InputDecoration(labelText: 'Text'),
+          ),
+          actions: [
+            TextButton(
+              key: ValueKey('${widget.scope}-node-text-dialog-cancel'),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: ValueKey('${widget.scope}-node-text-dialog-save'),
+              onPressed: () => Navigator.of(dialogContext).pop(field.text),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      );
+      if (edited != null) {
+        unawaited(controller.setNodeText(node.nodeId, edited));
+      }
+    } finally {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      field.dispose();
     }
   }
 

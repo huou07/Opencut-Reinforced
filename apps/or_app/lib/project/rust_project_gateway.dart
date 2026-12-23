@@ -2665,6 +2665,81 @@ class RustProjectGateway
   );
 
   @override
+  Future<ProjectActionResult> resizeTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectTimelineTrimEdge edge,
+    required ProjectRationalTime timelineTime,
+  }) async => _action(
+    await _host(session).resizeTimelineClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      clipId: clipId,
+      edge: edge == ProjectTimelineTrimEdge.start
+          ? rust.TimelineTrimEdgeView.start
+          : rust.TimelineTrimEdgeView.end,
+      timelineTimeNumerator: timelineTime.numerator.toInt(),
+      timelineTimeDenominator: timelineTime.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectTimelineClipSnapshot> getTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+  }) async {
+    try {
+      final snapshot = await _host(session).getTimelineClipSnapshot(
+        projectId: current.projectId,
+        projectInstanceId: current.projectInstanceId,
+        expectedRevision: current.revision,
+        trackId: trackId,
+        clipId: clipId,
+      );
+      return ProjectTimelineClipSnapshot(
+        contentJson: snapshot.contentJson,
+        settingsJson: snapshot.settingsJson,
+        timelineDuration: ProjectRationalTime(
+          BigInt.from(snapshot.timelineDurationNumerator),
+          snapshot.timelineDurationDenominator,
+        ),
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectActionResult> insertTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String contentJson,
+    required String settingsJson,
+  }) async => _action(
+    await _host(session).insertTimelineClipSnapshot(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      trackId: trackId,
+      clipId: clipId,
+      timelineStartNumerator: timelineStart.numerator.toInt(),
+      timelineStartDenominator: timelineStart.denominator,
+      timelineDurationNumerator: timelineDuration.numerator.toInt(),
+      timelineDurationDenominator: timelineDuration.denominator,
+      contentJson: contentJson,
+      settingsJson: settingsJson,
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> trimTimelineClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {

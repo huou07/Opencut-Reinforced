@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 48] = [
+pub(super) const COMMANDS: [CommandDescriptor; 49] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -174,6 +174,12 @@ pub(super) const COMMANDS: [CommandDescriptor; 48] = [
     },
     CommandDescriptor {
         id: TIMELINE_CLIP_TRIM_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_CLIP_RESIZE_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
         allowed_in_transaction: false,
@@ -799,6 +805,33 @@ impl CommandEnvelope {
                 "timeline_duration": timeline_duration,
                 "content": content,
                 "settings": settings,
+            }),
+        }
+    }
+
+    /// Resizes one clip's timeline interval by moving one edge.
+    ///
+    /// The command carries the edge and its new timeline time; the core derives
+    /// the new duration, keeps the opposite edge fixed, and adjusts a media
+    /// clip's playback rate so its source span stays whole.
+    pub fn resize_timeline_clip(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        clip_id: ClipId,
+        edge: TimelineTrimEdge,
+        timeline_time: RationalTime,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_CLIP_RESIZE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "clip_id": clip_id,
+                "edge": edge,
+                "timeline_time": timeline_time,
             }),
         }
     }

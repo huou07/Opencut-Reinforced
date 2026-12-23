@@ -129,6 +129,7 @@ void main() {
             timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
             text: 'A line of the caption',
           ),
+          settings: ProjectTimelineVisualSettings.identity,
           onCommit: (_) {},
         ),
       );

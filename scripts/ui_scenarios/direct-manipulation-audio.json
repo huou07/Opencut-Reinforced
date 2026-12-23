@@ -1,0 +1,243 @@
+{
+  "name": "direct-manipulation-audio",
+  "harness": "or_ui",
+  "description": "Audio clip edge resizing through the real Linux GUI: extending the end keeps the source span and changes playback speed by the formula, shortening the start keeps the end fixed and keeps the source span intact, and the saved project proves the new duration and rate.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "budget_ms": 300000,
+  "fixtures": [
+    "wav"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Audio direct manipulation"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label": "No timeline tracks",
+      "budget_ms": 15000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "fixture\\.wav",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-add-audio"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert Clip",
+      "budget_ms": 15000
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-insert-start"
+      },
+      "value": "0/1"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-insert-duration"
+      },
+      "value": "1/1"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "spans 0/1 to 1/1",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key_regex": "^timeline-trim-handle-end-",
+      "budget_ms": 10000
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key_regex": "^timeline-trim-handle-end-"
+      },
+      "dx": 32,
+      "steps": 8
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "spans 0/1 to 3/2",
+      "budget_ms": 20000
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_duration.numerator",
+      "value": 3
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_duration.denominator",
+      "value": 2
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.playback_rate.numerator",
+      "value": 2
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.source_range.duration.numerator",
+      "value": 1
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.source_range.duration.denominator",
+      "value": 1
+    },
+    {
+      "op": "shot",
+      "name": "audio-extended"
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key_regex": "^timeline-trim-handle-start-"
+      },
+      "dx": 32,
+      "steps": 8
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "spans 1/2 to 3/2",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "audio-shortened"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_start.numerator",
+      "value": 1
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_start.denominator",
+      "value": 2
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_duration.numerator",
+      "value": 1
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_duration.denominator",
+      "value": 1
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.playback_rate",
+      "absent": true
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.source_range.start.numerator",
+      "value": 0
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.source_range.duration.numerator",
+      "value": 1
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.source_range.duration.denominator",
+      "value": 1
+    }
+  ]
+}

@@ -40,6 +40,7 @@ import '../support/browser_file_picker_stub.dart'
 import '../support/page_follow_stub.dart'
     if (dart.library.js_interop) '../support/page_follow_web.dart';
 import '../support/host_platform.dart';
+import '../support/uuid_v4.dart';
 import '../project/project_file_picker.dart';
 import '../project/recent_projects.dart';
 import '../project/duplicate_route.dart';
@@ -2517,6 +2518,7 @@ class _AppShellState extends State<AppShell> {
               onResolveTimelineSnap: _resolveTimelineSnap,
               onDeleteTimelineClip: _deleteTimelineClip,
               onTrimTimelineClip: _trimTimelineClip,
+              onResizeTimelineClip: _resizeTimelineClip,
               onSplitTimelineClip: _splitTimelineClip,
               onSlipTimelineClip: _slipTimelineClip,
               onRollTimelineClip: _rollTimelineClip,
@@ -8671,18 +8673,44 @@ class _AppShellState extends State<AppShell> {
     ProjectTimelineTrack track,
     ProjectTimelineClip clip,
   ) {
-    final copied = TimelineClipClipboard.fromClip(clip);
-    if (copied == null) {
-      _showUnavailable('This clip has nothing to copy.');
-      return;
+    unawaited(_copyTimelineClipSnapshot(project, track, clip));
+  }
+
+  Future<void> _copyTimelineClipSnapshot(
+    ProjectReadModel expected,
+    ProjectTimelineTrack track,
+    ProjectTimelineClip clip,
+  ) async {
+    final session = _activeSession;
+    if (session == null || !identical(session, _activeSession)) return;
+    try {
+      final snapshot = await widget.projectGateway.getTimelineClipSnapshot(
+        session,
+        expected,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+      );
+      if (!mounted || !identical(session, _activeSession)) return;
+      final copied = TimelineClipClipboard.fromClip(
+        clip,
+        trackKind: track.kind,
+        snapshot: snapshot,
+      );
+      setState(() {
+        _clipboardClip = copied;
+        _projectNotice = 'Clip copied.';
+      });
+    } on ProjectGatewayException catch (error) {
+      if (mounted) _showUnavailable(projectErrorMessage(error));
+    } catch (_) {
+      if (mounted) _showUnavailable('The clip could not be copied.');
     }
-    setState(() => _clipboardClip = copied);
-    setState(() => _projectNotice = 'Clip copied.');
   }
 
   /// Paste at the playhead on the track the owner is working on. The content
-  /// kinds are gated here rather than at the command path so the refusal names
-  /// the reason instead of surfacing a raw overlap or kind error.
+  /// kinds and source track kind are gated here rather than at the command
+  /// path so the refusal names the reason instead of surfacing a raw overlap
+  /// or kind error.
   Future<void> _pasteTimelineClip(
     ProjectReadModel expected,
     ProjectTimelineTrack track,
@@ -8690,73 +8718,54 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final clip = _clipboardClip;
     if (clip == null) return;
-    // A compound clip pastes as a compound clip. Before this arm existed the paste
-    // fell through to the text path and recreated the clip as a TITLE carrying the
-    // literal empty string: a clipboard that silently changes a sequence into an
-    // empty caption is worse than one that refuses.
-    if (clip.contentKind == ProjectTimelineClipContentKind.compound) {
-      final sequenceId = clip.sequenceId;
-      if (sequenceId == null) return;
-      if (track.kind != ProjectTimelineTrackKind.video) {
-        _showUnavailable('Select a video track to paste a sequence clip.');
-        return;
-      }
-      await _runProjectActionAtSnapshot(
-        expected,
-        (session, current) => widget.projectGateway.insertTimelineCompoundClip(
-          session,
-          current,
-          trackId: track.trackId,
-          sequenceId: sequenceId,
-          timelineStart: position,
-          timelineDuration: clip.duration,
-        ),
-      );
-      return;
-    }
-    final wantsTextTrack =
-        clip.contentKind == ProjectTimelineClipContentKind.text ||
-        clip.contentKind == ProjectTimelineClipContentKind.caption;
-    final trackIsText =
-        track.kind == ProjectTimelineTrackKind.text ||
-        track.kind == ProjectTimelineTrackKind.caption;
-    if (wantsTextTrack != trackIsText) {
+    final requiredTrack = switch (clip.contentKind) {
+      ProjectTimelineClipContentKind.compound => ProjectTimelineTrackKind.video,
+      ProjectTimelineClipContentKind.text => ProjectTimelineTrackKind.text,
+      ProjectTimelineClipContentKind.caption =>
+        ProjectTimelineTrackKind.caption,
+      ProjectTimelineClipContentKind.media => clip.trackKind,
+    };
+    if (track.kind != requiredTrack) {
+      final needed = switch (requiredTrack) {
+        ProjectTimelineTrackKind.video => 'video',
+        ProjectTimelineTrackKind.audio => 'audio',
+        ProjectTimelineTrackKind.text => 'text',
+        ProjectTimelineTrackKind.caption => 'caption',
+      };
       _showUnavailable(
-        wantsTextTrack
-            ? 'Select a text or caption track to paste this clip.'
-            : 'Select a video or audio track to paste this clip.',
+        'This clip belongs on a $needed track. Select a $needed track to paste it.',
       );
       return;
     }
-    if (clip.isMedia) {
-      final mediaId = clip.mediaId;
-      final sourceStart = clip.sourceStart;
-      if (mediaId == null || sourceStart == null) return;
-      await _runProjectActionAtSnapshot(
-        expected,
-        (session, current) => widget.projectGateway.insertTimelineClip(
-          session,
-          current,
-          trackId: track.trackId,
-          mediaId: mediaId,
-          timelineStart: position,
-          sourceStart: sourceStart,
-          duration: clip.duration,
-        ),
-      );
-      return;
-    }
-    await _insertTimelineTextClip(
+    final clipId = uuidV4();
+    final result = await _runProjectActionAtSnapshot(
       expected,
-      track,
-      position,
-      clip.duration,
-      ProjectTimelineTextContent(
-        kind: clip.contentKind,
-        text: clip.text ?? '',
-        formatting: clip.formatting ?? ProjectTextFormatting.defaults,
+      (session, current) => widget.projectGateway.insertTimelineClipSnapshot(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clipId,
+        timelineStart: position,
+        timelineDuration: clip.duration,
+        contentJson: clip.snapshot.contentJson,
+        settingsJson: clip.snapshot.settingsJson,
       ),
     );
+    if (result != null && mounted) _selectTimelineClipAfterRefresh(clipId);
+  }
+
+  /// Selects a freshly pasted clip once the refreshed clip pages reach the
+  /// timeline. The rebuild that carries them happens after this action
+  /// returns, so the selection is retried on a bounded number of frames.
+  void _selectTimelineClipAfterRefresh(String clipId, {int attempt = 0}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final editor = _editorKey.currentState;
+      if (editor != null && editor.selectClipById(clipId)) return;
+      if (attempt < 20) {
+        _selectTimelineClipAfterRefresh(clipId, attempt: attempt + 1);
+      }
+    });
   }
 
   Future<void> _duplicateTimelineClip(
@@ -8889,6 +8898,31 @@ class _AppShellState extends State<AppShell> {
         clip.clipId,
       ),
     );
+  }
+
+  Future<void> _resizeTimelineClip(
+    ProjectReadModel expected,
+    ProjectTimelineClip clip,
+    ProjectTimelineTrimEdge edge,
+    ProjectRationalTime timelineTime,
+  ) async {
+    final session = _activeSession;
+    final result = await _runProjectActionAtSnapshot(
+      expected,
+      (session, current) => widget.projectGateway.resizeTimelineClip(
+        session,
+        current,
+        clipId: clip.clipId,
+        edge: edge,
+        timelineTime: timelineTime,
+      ),
+    );
+    if (result == null &&
+        mounted &&
+        session != null &&
+        identical(session, _activeSession)) {
+      await _refreshProjectState(session);
+    }
   }
 
   Future<void> _trimTimelineClip(

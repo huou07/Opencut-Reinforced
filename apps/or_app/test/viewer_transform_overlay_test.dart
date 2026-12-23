@@ -42,12 +42,13 @@ void main() {
       expect(box.center.dy, closeTo(180, 0.01));
     });
 
-    test('positive x moves right and positive y moves up', () {
-      // The renderer draws y upward, so a positive model value must raise the
-      // box on screen. Getting this backwards silently mirrors every drag.
+    test('positive x moves right and positive y moves down', () {
+      // The renderer treats x and y as screen measurements, with positive y
+      // moving the layer down. Getting either sign backwards silently mirrors
+      // every drag against the exported frame.
       final box = transformBox(display, settings(x: 250, y: 250));
       expect(box.center.dx, closeTo(320 + 160, 0.01));
-      expect(box.center.dy, closeTo(180 - 90, 0.01));
+      expect(box.center.dy, closeTo(180 + 90, 0.01));
     });
   });
 

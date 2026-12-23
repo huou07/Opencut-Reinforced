@@ -2354,6 +2354,24 @@ class ProjectSequenceList {
   final List<ProjectSequenceSummary> items;
 }
 
+/// One clip's complete serialized content and settings, for the clipboard.
+///
+/// The JSON strings are the core's own content and settings shapes. A copy
+/// reads them from the clip and a paste returns them verbatim, so every
+/// clip-level property — source span, rate, transform, effects, animation and
+/// audio settings — travels with the clip instead of being rebuilt by hand.
+class ProjectTimelineClipSnapshot {
+  const ProjectTimelineClipSnapshot({
+    required this.contentJson,
+    required this.settingsJson,
+    required this.timelineDuration,
+  });
+
+  final String contentJson;
+  final String settingsJson;
+  final ProjectRationalTime timelineDuration;
+}
+
 class ProjectTimelineClip {
   const ProjectTimelineClip({
     required this.clipId,
@@ -5407,6 +5425,38 @@ abstract interface class ProjectGateway {
     required ProjectTimelineTrimEdge edge,
     required ProjectRationalTime timelineTime,
     bool? ripple,
+  });
+
+  /// Resizes a clip's timeline interval by moving one edge, keeping the other
+  /// fixed. Media clips keep their source span and get a matching playback
+  /// rate; still images change display duration only.
+  Future<ProjectActionResult> resizeTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectTimelineTrimEdge edge,
+    required ProjectRationalTime timelineTime,
+  });
+
+  /// Reads one clip's complete content and settings for the clipboard.
+  Future<ProjectTimelineClipSnapshot> getTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+  });
+
+  /// Inserts a copied clip verbatim at [timelineStart], with only its position
+  /// and target track changed.
+  Future<ProjectActionResult> insertTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String contentJson,
+    required String settingsJson,
   });
 
   /// Moves a clip's source window by [delta] without moving the clip: a slip never

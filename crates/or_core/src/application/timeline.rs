@@ -1,7 +1,7 @@
 use crate::{
-    ClipId, ClipSettings, HeldSequence, MAX_TIMELINE_MARKERS, ProjectTimeline, RationalRate,
-    RationalTime, SequenceCanvas, ShutterInterval, TimelineScope, TimelineTrack, TrackId,
-    TrackKind, TrackState,
+    ClipContent, ClipId, ClipSettings, HeldSequence, MAX_TIMELINE_MARKERS, ProjectTimeline,
+    RationalRate, RationalTime, SequenceCanvas, ShutterInterval, TimeRange, TimelineScope,
+    TimelineTrack, TrackId, TrackKind, TrackState,
 };
 use serde_json::Value;
 
@@ -932,6 +932,163 @@ impl ProjectSession {
             .try_reserve(1)
             .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
 
+        self.project.replace_timeline_clip_for_command(
+            track_index,
+            index,
+            after.into_domain(),
+            after_revision,
+        );
+        self.history.push_undo(history_entry);
+        Ok(change_set)
+    }
+
+    /// Resizes a clip's timeline duration by moving one edge, keeping the
+    /// other edge fixed and every other clip on the track still.
+    ///
+    /// Unlike the trim verb, a video or audio clip keeps its source span: the
+    /// playback rate is recomputed as `old_rate * old_duration / new_duration`
+    /// so the whole source range fills the new duration instead of being cut.
+    /// A still image has no temporal source to preserve, so only its displayed
+    /// duration changes and its rate stays put. One command, one undo entry.
+    pub(super) fn apply_timeline_clip_resize(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: TimelineClipResizeArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let target = arguments.timeline_time.into_time()?;
+        let Some((track_index, index)) = find_timeline_clip(&self.project, arguments.clip_id)
+        else {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineClipNotFound,
+            ));
+        };
+        let track = &self.project.timeline().tracks()[track_index];
+        if track.state().locked() {
+            return Err(OperationError::new(OperationErrorCode::TimelineTrackLocked));
+        }
+        let track_id = track.id();
+        let track_kind = track.kind();
+        let before = TimelineClipState::from(&track.clips()[index]);
+        if !matches!(before.content, ClipContent::Media { .. }) {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineClipKindIncompatible,
+            ));
+        }
+        let before_end = timeline_clip_end(&before)?;
+        let current_edge = match arguments.edge {
+            TimelineTrimEdge::Start => before.timeline_start,
+            TimelineTrimEdge::End => before_end,
+        };
+        if target == current_edge {
+            return Ok(ChangeSet::default());
+        }
+        let (timeline_start, timeline_duration) = match arguments.edge {
+            TimelineTrimEdge::Start => {
+                if target.is_negative() {
+                    return Err(OperationError::new(
+                        OperationErrorCode::TimelineClipStartInvalid,
+                    ));
+                }
+                if target >= before_end {
+                    return Err(OperationError::new(
+                        OperationErrorCode::TimelineClipDurationInvalid,
+                    ));
+                }
+                let duration = before_end
+                    .checked_sub(target)
+                    .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+                (target, duration)
+            }
+            TimelineTrimEdge::End => {
+                if target <= before.timeline_start {
+                    return Err(OperationError::new(
+                        OperationErrorCode::TimelineClipDurationInvalid,
+                    ));
+                }
+                let duration = target
+                    .checked_sub(before.timeline_start)
+                    .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+                (before.timeline_start, duration)
+            }
+        };
+        let content = match before.content.clone() {
+            ClipContent::Media {
+                media_id,
+                source_range,
+                playback_rate,
+                reversed,
+                frozen,
+            } => {
+                let media = self
+                    .project
+                    .media_items()
+                    .iter()
+                    .find(|item| item.id() == media_id)
+                    .ok_or_else(|| OperationError::new(OperationErrorCode::MediaNotFound))?;
+                let (source_range, playback_rate) =
+                    if crate::media_probe::is_still_image_format(media.metadata().format_names()) {
+                        let duration = playback_rate.apply(timeline_duration).map_err(|_| {
+                            OperationError::new(OperationErrorCode::InvalidArguments)
+                        })?;
+                        (
+                            TimeRange::new(source_range.start(), duration).map_err(|_| {
+                                OperationError::new(OperationErrorCode::InvalidArguments)
+                            })?,
+                            playback_rate,
+                        )
+                    } else {
+                        let rate =
+                            RationalRate::ratio_between(source_range.duration(), timeline_duration)
+                                .map_err(|_| {
+                                    OperationError::new(OperationErrorCode::InvalidArguments)
+                                })?;
+                        (source_range, rate)
+                    };
+                ClipContent::Media {
+                    media_id,
+                    source_range,
+                    playback_rate,
+                    reversed,
+                    frozen,
+                }
+            }
+            _ => unreachable!("media content checked above"),
+        };
+        let settings =
+            before
+                .settings
+                .clone()
+                .recut(RationalTime::ZERO, timeline_duration, true, true);
+        let after = TimelineClipState {
+            clip_id: before.clip_id,
+            timeline_start,
+            timeline_duration,
+            content,
+            settings,
+            link: before.link,
+        };
+        if before == after {
+            return Ok(ChangeSet::default());
+        }
+        let mut states = track_states(&self.project, track_index)?;
+        states[index] = after.clone();
+        validate_track_states(&self.project, track_kind, &states)?;
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        let (change_set, history_entry) =
+            timeline_change_sets(ProjectChange::TimelineClipUpdated {
+                track_id,
+                index,
+                before,
+                after: after.clone(),
+            })?;
+        self.history
+            .undo
+            .try_reserve(1)
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
         self.project.replace_timeline_clip_for_command(
             track_index,
             index,
@@ -3250,6 +3407,14 @@ struct TimelineClipTrimArguments {
     /// meanings and choosing one silently would be a product decision.
     #[serde(default)]
     ripple: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineClipResizeArguments {
+    clip_id: ClipId,
+    edge: TimelineTrimEdge,
+    timeline_time: RationalTimeArguments,
 }
 
 #[derive(Deserialize)]

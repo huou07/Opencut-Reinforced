@@ -36,6 +36,20 @@ pub struct ProjectActionResult {
     pub view: Option<ProjectView>,
 }
 
+/// One clip's full serialized content and settings, as a clipboard carries it.
+///
+/// The two JSON strings are the core's own wire shapes for `ClipContent` and
+/// `ClipSettings`: a paste hands them back unchanged so every clip-level
+/// property survives, and a bridge cannot silently drop a field it did not
+/// enumerate.
+#[derive(Clone, Debug)]
+pub struct ProjectTimelineClipSnapshotView {
+    pub content_json: String,
+    pub settings_json: String,
+    pub timeline_duration_numerator: i64,
+    pub timeline_duration_denominator: u32,
+}
+
 /// What an OpenTimelineIO import added.
 ///
 /// `unresolved` names the references whose files are not on this host: their

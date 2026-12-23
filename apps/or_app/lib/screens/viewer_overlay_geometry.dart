@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../project/project_gateway.dart';
+
 /// The geometry the three viewer overlays share.
 ///
 /// The transform box, the mask and the corner pin all sit on the same drawn
@@ -56,4 +58,75 @@ Offset rotatePoint(Offset point, Offset centre, double rotation) {
     centre.dx + dx * cos - dy * sin,
     centre.dy + dx * sin + dy * cos,
   );
+}
+
+/// Where the layer's anchor lands on the displayed frame.
+///
+/// `y_milli_canvas` is a screen measurement: positive y moves the layer DOWN,
+/// matching the renderer's own negation into clip space.
+Offset transformAnchorPoint(
+  Size display,
+  ProjectTimelineVisualSettings settings,
+) {
+  final anchor = Offset(
+    display.width * settings.anchorXBasisPoints / 10000,
+    display.height * settings.anchorYBasisPoints / 10000,
+  );
+  return Offset(
+    anchor.dx + settings.xMilliCanvas / 1000 * display.width,
+    anchor.dy + settings.yMilliCanvas / 1000 * display.height,
+  );
+}
+
+/// Applies the clip transform to one point of the displayed frame.
+///
+/// Scale and rotation happen around the stored anchor, then translation moves
+/// the layer; this is the same order the layer shader applies.
+Offset transformPoint(
+  Offset point,
+  Size display,
+  ProjectTimelineVisualSettings settings,
+) {
+  final anchor = Offset(
+    display.width * settings.anchorXBasisPoints / 10000,
+    display.height * settings.anchorYBasisPoints / 10000,
+  );
+  final scaled = Offset(
+    (point.dx - anchor.dx) * settings.scaleXMilli / 1000,
+    (point.dy - anchor.dy) * settings.scaleYMilli / 1000,
+  );
+  final angle = settings.rotationMilliDegrees / 1000 * math.pi / 180;
+  final turned = rotatePoint(anchor + scaled, anchor, angle);
+  return Offset(
+    turned.dx + settings.xMilliCanvas / 1000 * display.width,
+    turned.dy + settings.yMilliCanvas / 1000 * display.height,
+  );
+}
+
+/// The four transformed corners of [base], in top-left, top-right,
+/// bottom-right, bottom-left order.
+List<Offset> transformCorners(
+  Rect base,
+  Size display,
+  ProjectTimelineVisualSettings settings,
+) => [
+  transformPoint(base.topLeft, display, settings),
+  transformPoint(base.topRight, display, settings),
+  transformPoint(base.bottomRight, display, settings),
+  transformPoint(base.bottomLeft, display, settings),
+];
+
+/// Axis-aligned bounds of transformed points.
+Rect boundingRectOf(List<Offset> points) {
+  var left = points.first.dx;
+  var top = points.first.dy;
+  var right = points.first.dx;
+  var bottom = points.first.dy;
+  for (final point in points.skip(1)) {
+    left = math.min(left, point.dx);
+    top = math.min(top, point.dy);
+    right = math.max(right, point.dx);
+    bottom = math.max(bottom, point.dy);
+  }
+  return Rect.fromLTRB(left, top, right, bottom);
 }

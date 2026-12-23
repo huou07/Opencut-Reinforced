@@ -73,7 +73,7 @@ class EditorViewerPanel extends StatefulWidget {
     this.selectedVisualSettings,
     this.onCommitTransform,
     this.selectedTextClip,
-    this.onCommitTextFormatting,
+    this.onEditText,
     this.onProjectChanged,
     this.showGuides = false,
     this.onShowGuidesChanged,
@@ -98,10 +98,11 @@ class EditorViewerPanel extends StatefulWidget {
   final ValueChanged<ProjectTimelineVisualSettings>? onCommitTransform;
 
   /// The selected title or caption, if the selection is one. A text selection
-  /// shows the caption overlay instead of the transform box.
+  /// shows its text block handles instead of the full-frame transform box.
   final ProjectTimelineClip? selectedTextClip;
-  final void Function(ProjectTimelineClip, ProjectTextFormatting)?
-  onCommitTextFormatting;
+
+  /// Opens the text editor for the selected title or caption on a double click.
+  final VoidCallback? onEditText;
 
   /// Reports a project setting this panel changed (canvas, frame rate) so the
   /// shell adopts the new revision and later edits do not conflict.
@@ -447,7 +448,9 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     );
     widget.onStateChanged(state);
     if (_textureId != null &&
-        (previous == null || state.frameSequence > previous.frameSequence)) {
+        (previous == null ||
+            state.generation != previous.generation ||
+            state.frameSequence > previous.frameSequence)) {
       unawaited(OrViewerTexture.frameAvailable());
     } else if (_textureId == null) {
       unawaited(_refreshStill(epoch));
@@ -1365,7 +1368,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                         ),
                       ),
                     if (widget.selectedTextClip != null &&
-                        widget.onCommitTextFormatting != null)
+                        widget.selectedVisualSettings != null &&
+                        widget.onCommitTransform != null)
                       ViewerCaptionOverlay(
                         key: const ValueKey('viewer-caption-overlay'),
                         canvasSize: Size(
@@ -1373,11 +1377,9 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                           (preview?.height ?? 0).toDouble(),
                         ),
                         clip: widget.selectedTextClip!,
-                        onCommit: (formatting) =>
-                            widget.onCommitTextFormatting!(
-                              widget.selectedTextClip!,
-                              formatting,
-                            ),
+                        settings: widget.selectedVisualSettings!,
+                        onCommit: widget.onCommitTransform!,
+                        onEditText: widget.onEditText,
                         enabled: !_busy,
                       )
                     else if (widget.selectedVisualSettings != null &&

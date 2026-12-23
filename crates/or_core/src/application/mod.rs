@@ -1,7 +1,7 @@
 use crate::{
-    ClipContent, ClipId, MAX_TIMELINE_MARKER_LABEL_BYTES, MarkerId, MediaId, MediaItem,
-    ProjectDocument, ProjectId, ProjectInstanceId, ProjectRevision, RationalTime, TimeRange,
-    TimelineClip, TimelineTrack, TrackId,
+    ClipId, MAX_TIMELINE_MARKER_LABEL_BYTES, MarkerId, MediaId, MediaItem, ProjectDocument,
+    ProjectId, ProjectInstanceId, ProjectRevision, RationalTime, TimelineClip, TimelineTrack,
+    TrackId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,6 +42,7 @@ const TIMELINE_CLIPS_MOVE_ID: &str = "timeline.clips.move";
 const TIMELINE_CLIP_UPDATE_ID: &str = "timeline.clip.update";
 const TIMELINE_CLIP_DELETE_ID: &str = "timeline.clip.delete";
 const TIMELINE_CLIP_TRIM_ID: &str = "timeline.clip.trim";
+const TIMELINE_CLIP_RESIZE_ID: &str = "timeline.clip.resize";
 const TIMELINE_CLIP_SPLIT_ID: &str = "timeline.clip.split";
 const TIMELINE_CLIP_DUCK_ID: &str = "timeline.clip.duck";
 const TIMELINE_CLIP_SLIP_ID: &str = "timeline.clip.slip";
@@ -693,6 +694,7 @@ impl ProjectSession {
             TIMELINE_CLIP_UPDATE_ID => self.apply_timeline_clip_update(arguments)?,
             TIMELINE_CLIP_DELETE_ID => self.apply_timeline_clip_delete(arguments)?,
             TIMELINE_CLIP_TRIM_ID => self.apply_timeline_clip_trim(arguments)?,
+            TIMELINE_CLIP_RESIZE_ID => self.apply_timeline_clip_resize(arguments)?,
             TIMELINE_CLIPS_LINK_ID => self.apply_timeline_clips_link(arguments)?,
             TIMELINE_CLIP_SPLIT_ID => self.apply_timeline_clip_split(arguments)?,
             TIMELINE_CLIP_DUCK_ID => self.apply_timeline_clip_duck(arguments)?,

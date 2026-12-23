@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'views.dart';
 
-// These functions are ignored because they are not marked as `pub`: `render_scene3d_png_inner`
+// These functions are ignored because they are not marked as `pub`: `prepare_scene_for_bridge`, `render_scene3d_png_inner`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 /// Render a real native 3D preview frame as PNG bytes for the app's 3D panel.

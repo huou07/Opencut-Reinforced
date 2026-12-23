@@ -699,7 +699,7 @@ const AIFF_HEADER: &[u8; 4] = b"AIFF";
 const AIFC_HEADER: &[u8; 4] = b"AIFC";
 const AVI_HEADER: &[u8; 4] = b"AVI ";
 
-fn is_still_image_format(format_names: &[String]) -> bool {
+pub(crate) fn is_still_image_format(format_names: &[String]) -> bool {
     format_names
         .iter()
         .any(|name| STILL_IMAGE_FORMAT_NAMES.contains(&name.as_str()))

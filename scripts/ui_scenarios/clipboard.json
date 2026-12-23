@@ -106,12 +106,24 @@
       "budget_ms": 10000
     },
     {
+      "op": "drag",
+      "selector": {
+        "key": "timeline-ruler-scrub"
+      },
+      "dx": 900,
+      "steps": 12
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
       "op": "key",
       "chord": "meta+v"
     },
     {
       "op": "wait_label",
-      "label_regex": "duration 1/2, spans",
+      "label_regex": "spans 1/2 to 1/1",
       "budget_ms": 20000
     },
     {

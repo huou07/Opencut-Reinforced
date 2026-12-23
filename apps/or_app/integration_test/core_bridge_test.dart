@@ -26,6 +26,7 @@ import 'package:or_app/project/rust_project_gateway.dart';
 import 'package:or_app/rust_core_gateway.dart';
 import 'package:or_app/screens/viewer_transform_overlay.dart'
     show withTransform;
+import 'package:or_app/support/uuid_v4.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
 import 'package:or_app_bridge/or_app_bridge.dart' as rust show renderAssetBytes;
 import 'package:or_viewer_texture/or_viewer_texture.dart';
@@ -632,6 +633,202 @@ void main() {
     expect(reopenedClip.timelineDuration.canonical, '1/8');
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'timeline clip resize and clipboard keep duration, rate, source and settings',
+    (tester) async {
+      final directory = Directory.systemTemp.createTempSync('or-resize-clip-');
+      const gateway = RustProjectGateway();
+      ProjectSessionHandle? activeSession;
+      addTearDown(() async {
+        if (activeSession != null) {
+          await gateway.close(activeSession, discardUnsaved: true);
+        }
+        directory.deleteSync(recursive: true);
+      });
+
+      final audioPath = '${directory.path}/clip-audio.wav';
+      await File(audioPath)
+          .writeAsBytes(_silentWave(sampleRate: 48000, frames: 48000));
+      final session = await gateway.createProject(
+        '${directory.path}/resize-clip.orproj',
+        'Resize clip',
+      );
+      activeSession = session;
+      var current = await gateway.summary(session);
+      final imported = await gateway.importMedia(session, current, audioPath);
+      expect(imported.succeeded, isTrue, reason: imported.message);
+      current = imported.view!;
+      final media = (await gateway.listMediaPage(
+        session,
+        offset: 0,
+        limit: 10,
+      )).items.single;
+
+      final addedTrack = await gateway.addTimelineTrack(
+        session,
+        current,
+        ProjectTimelineTrackKind.audio,
+      );
+      expect(addedTrack.succeeded, isTrue, reason: addedTrack.message);
+      current = addedTrack.view!;
+      final track = (await gateway.listTimelineTracks(session)).items.single;
+      final inserted = await gateway.insertTimelineClip(
+        session,
+        current,
+        trackId: track.trackId,
+        mediaId: media.mediaId,
+        timelineStart: ProjectRationalTime(BigInt.zero, 1),
+        sourceStart: ProjectRationalTime(BigInt.zero, 1),
+        duration: ProjectRationalTime(BigInt.one, 1),
+      );
+      expect(inserted.succeeded, isTrue, reason: inserted.message);
+      current = inserted.view!;
+      final clip = (await gateway.listTimelineClips(
+        session,
+        trackId: track.trackId,
+        offset: 0,
+        limit: 10,
+      )).items.single;
+      final audioSettings = ProjectTimelineAudioSettings(
+        gainMilliDecibels: -600,
+        panBasisPoints: 2500,
+        fadeIn: ProjectRationalTime(BigInt.one, 4),
+        fadeOut: ProjectRationalTime(BigInt.zero, 1),
+        noiseReductionDecibels: 0,
+      );
+      final audioUpdated = await gateway.updateTimelineClipAudioSettings(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+        settings: audioSettings,
+      );
+      expect(audioUpdated.succeeded, isTrue, reason: audioUpdated.message);
+      current = audioUpdated.view!;
+
+      // 1 s at 1x widened to 2 s becomes 0.5x while keeping the 1 s source
+      // span intact.
+      final resized = await gateway.resizeTimelineClip(
+        session,
+        current,
+        clipId: clip.clipId,
+        edge: ProjectTimelineTrimEdge.end,
+        timelineTime: ProjectRationalTime(BigInt.from(2), 1),
+      );
+      expect(resized.succeeded, isTrue, reason: resized.message);
+      current = resized.view!;
+      final resizedClip = (await gateway.listTimelineClips(
+        session,
+        trackId: track.trackId,
+        offset: 0,
+        limit: 10,
+      )).items.single;
+      expect(resizedClip.timelineStart.canonical, '0/1');
+      expect(resizedClip.timelineDuration.canonical, '2/1');
+      expect(resizedClip.playbackRate.canonical, '1/2');
+      expect(resizedClip.sourceStart!.canonical, '0/1');
+      final keptAudio = await gateway.getTimelineClipAudioSettings(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+      );
+      expect(keptAudio.gainMilliDecibels, -600);
+      expect(keptAudio.panBasisPoints, 2500);
+      expect(keptAudio.fadeIn.canonical, '1/4');
+
+      final snapshot = await gateway.getTimelineClipSnapshot(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+      );
+      expect(snapshot.timelineDuration.canonical, '2/1');
+      expect(snapshot.contentJson, contains('"playback_rate"'));
+      expect(snapshot.settingsJson, contains('"gain_millidecibels":-600'));
+
+      final secondTrack = await gateway.addTimelineTrack(
+        session,
+        current,
+        ProjectTimelineTrackKind.audio,
+      );
+      expect(secondTrack.succeeded, isTrue, reason: secondTrack.message);
+      current = secondTrack.view!;
+      final tracks = (await gateway.listTimelineTracks(session)).items;
+      final pasteTrack = tracks.firstWhere(
+        (candidate) => candidate.trackId != track.trackId,
+      );
+      final pastedClipId = uuidV4();
+      final pasted = await gateway.insertTimelineClipSnapshot(
+        session,
+        current,
+        trackId: pasteTrack.trackId,
+        clipId: pastedClipId,
+        timelineStart: ProjectRationalTime(BigInt.from(3), 1),
+        timelineDuration: snapshot.timelineDuration,
+        contentJson: snapshot.contentJson,
+        settingsJson: snapshot.settingsJson,
+      );
+      expect(pasted.succeeded, isTrue, reason: pasted.message);
+      current = pasted.view!;
+      final pastedClip = (await gateway.listTimelineClips(
+        session,
+        trackId: pasteTrack.trackId,
+        offset: 0,
+        limit: 10,
+      )).items.single;
+      expect(pastedClip.clipId, pastedClipId);
+      expect(pastedClip.timelineStart.canonical, '3/1');
+      expect(pastedClip.timelineDuration.canonical, '2/1');
+      expect(pastedClip.playbackRate.canonical, '1/2');
+      expect(pastedClip.sourceStart!.canonical, '0/1');
+      expect(pastedClip.mediaId, clip.mediaId);
+      final pastedAudio = await gateway.getTimelineClipAudioSettings(
+        session,
+        current,
+        trackId: pasteTrack.trackId,
+        clipId: pastedClipId,
+      );
+      expect(pastedAudio.gainMilliDecibels, -600);
+      expect(pastedAudio.panBasisPoints, 2500);
+      expect(pastedAudio.fadeIn.canonical, '1/4');
+      expect(pastedAudio.fadeOut.canonical, '0/1');
+
+      // The source clip is untouched, and one undo removes the pasted copy.
+      final sourceClip = (await gateway.listTimelineClips(
+        session,
+        trackId: track.trackId,
+        offset: 0,
+        limit: 10,
+      )).items.single;
+      expect(sourceClip.clipId, clip.clipId);
+      expect(sourceClip.timelineStart.canonical, '0/1');
+      expect(sourceClip.timelineDuration.canonical, '2/1');
+      final undo = await gateway.undo(session, current);
+      expect(undo.succeeded, isTrue, reason: undo.message);
+      current = undo.view!;
+      expect(
+        (await gateway.listTimelineClips(
+          session,
+          trackId: pasteTrack.trackId,
+          offset: 0,
+          limit: 10,
+        )).items,
+        isEmpty,
+      );
+      expect(
+        (await gateway.listTimelineClips(
+          session,
+          trackId: track.trackId,
+          offset: 0,
+          limit: 10,
+        )).items.single.clipId,
+        clip.clipId,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('a catalogue sound renders, lands on a timeline, and reopens', (
     tester,
@@ -2766,6 +2963,55 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     current,
     trackId: trackId,
     toIndex: toIndex,
+  );
+
+  @override
+  Future<ProjectActionResult> resizeTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectTimelineTrimEdge edge,
+    required ProjectRationalTime timelineTime,
+  }) => _gateway.resizeTimelineClip(
+    session,
+    current,
+    clipId: clipId,
+    edge: edge,
+    timelineTime: timelineTime,
+  );
+
+  @override
+  Future<ProjectTimelineClipSnapshot> getTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+  }) => _gateway.getTimelineClipSnapshot(
+    session,
+    current,
+    trackId: trackId,
+    clipId: clipId,
+  );
+
+  @override
+  Future<ProjectActionResult> insertTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String contentJson,
+    required String settingsJson,
+  }) => _gateway.insertTimelineClipSnapshot(
+    session,
+    current,
+    trackId: trackId,
+    clipId: clipId,
+    timelineStart: timelineStart,
+    timelineDuration: timelineDuration,
+    contentJson: contentJson,
+    settingsJson: settingsJson,
   );
 
   @override

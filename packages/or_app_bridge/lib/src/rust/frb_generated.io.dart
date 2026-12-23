@@ -864,6 +864,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectTimelineClipSnapshotView
+  dco_decode_project_timeline_clip_snapshot_view(dynamic raw);
+
+  @protected
   ProjectTimelineClipView dco_decode_project_timeline_clip_view(dynamic raw);
 
   @protected
@@ -2064,6 +2068,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectTimelineClipPageView sse_decode_project_timeline_clip_page_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ProjectTimelineClipSnapshotView
+  sse_decode_project_timeline_clip_snapshot_view(SseDeserializer deserializer);
 
   @protected
   ProjectTimelineClipView sse_decode_project_timeline_clip_view(
@@ -3544,6 +3552,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_timeline_clip_page_view(
     ProjectTimelineClipPageView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_timeline_clip_snapshot_view(
+    ProjectTimelineClipSnapshotView self,
     SseSerializer serializer,
   );
 

@@ -2398,6 +2398,77 @@ class RemoteProjectGateway
     'ripple': ?ripple,
   }, session);
 
+  @override
+  Future<ProjectActionResult> resizeTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectTimelineTrimEdge edge,
+    required ProjectRationalTime timelineTime,
+  }) => _actionFromCommand('timeline.clip.resize', {
+    'clip_id': clipId,
+    'edge': edge == ProjectTimelineTrimEdge.start ? 'start' : 'end',
+    'timeline_time': _timeArguments(timelineTime),
+  }, session);
+
+  @override
+  Future<ProjectTimelineClipSnapshot> getTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+  }) async {
+    final entry = await _clipEntry(trackId, clipId);
+    final content = entry['content'];
+    final settings = entry['settings'];
+    final duration = entry['timeline_duration'];
+    if (content is! Map<String, Object?> ||
+        settings is! Map<String, Object?> ||
+        duration is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_UNREADABLE',
+        'the host described a clip this page cannot copy',
+      );
+    }
+    return ProjectTimelineClipSnapshot(
+      contentJson: jsonEncode(content),
+      settingsJson: jsonEncode(settings),
+      timelineDuration: _rational(duration),
+    );
+  }
+
+  @override
+  Future<ProjectActionResult> insertTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String contentJson,
+    required String settingsJson,
+  }) {
+    final content = jsonDecode(contentJson);
+    final settings = jsonDecode(settingsJson);
+    if (content is! Map<String, Object?> ||
+        settings is! Map<String, Object?> ||
+        settings['kind'] is! String ||
+        settings['value'] is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'INVALID_CLIP_SNAPSHOT',
+        'the copied clip could not be pasted because its data is unreadable',
+      );
+    }
+    return _actionFromCommand('timeline.clip.insert_content', {
+      'clip_id': clipId,
+      'track_id': trackId,
+      'timeline_start': _timeArguments(timelineStart),
+      'timeline_duration': _timeArguments(timelineDuration),
+      'content': _contentArguments(content),
+      'settings': settings,
+    }, session);
+  }
+
   /// Moves a whole selection by a delta, as one undo step.
   ///
   /// A group drag is one gesture; five separate commands would cost five undos and could

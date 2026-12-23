@@ -172,6 +172,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onResolveTimelineSnap,
     this.onDeleteTimelineClip,
     this.onTrimTimelineClip,
+    this.onResizeTimelineClip,
     this.onSplitTimelineClip,
     this.onSlipTimelineClip,
     this.onRollTimelineClip,
@@ -650,6 +651,13 @@ class EditorShellPreviewScreen extends StatefulWidget {
     bool ripple,
   )?
   onTrimTimelineClip;
+  final Future<void> Function(
+    ProjectReadModel project,
+    ProjectTimelineClip clip,
+    ProjectTimelineTrimEdge edge,
+    ProjectRationalTime timelineTime,
+  )?
+  onResizeTimelineClip;
   final Future<void> Function(
     ProjectReadModel project,
     ProjectTimelineClip clip,
@@ -1822,6 +1830,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       _selectedTrackId = trackId;
       _selectedClipId = clipId;
       _selectedTrackKind = kind;
+      // Drop the previous clip's transform at once: a gesture that starts
+      // before the next read returns must not build on another clip's values.
+      _selectedVisualSettings = null;
       // A different clip is not the one whose mask or corners were being
       // placed. Leaving either mode armed would hide the transform box on a clip
       // with no mask or no pin and look like the viewer had stopped working.
@@ -1969,27 +1980,32 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     };
   }
 
-  Future<void> _commitTextFormatting(
-    ProjectTimelineClip clip,
-    ProjectTextFormatting formatting,
-  ) async {
+  /// Opens the existing text editor for the selected title or caption.
+  ///
+  /// The dialog edits content and formatting only; the clip keeps its
+  /// timeline span, transform and every other property.
+  Future<void> _editSelectedTextClip() async {
     final project = widget.project;
+    final clip = _selectedTextClip;
     final track = _selectedInspectorTrack;
     final onUpdate = widget.onUpdateTimelineTextClip;
-    final text = clip.text;
-    if (project == null || track == null || onUpdate == null || text == null) {
+    if (project == null || clip == null || track == null || onUpdate == null) {
       return;
     }
-    await onUpdate(
-      project,
-      track,
-      clip,
-      clip.timelineDuration,
-      ProjectTimelineTextContent(
-        kind: clip.contentKind,
-        text: text,
-        formatting: formatting,
-      ),
+    if (track.state.locked) {
+      OrSnackBar.show(
+        context,
+        'This track is locked. Unlock it to edit its text.',
+        bottomInset: 0,
+      );
+      return;
+    }
+    await editTimelineTextClip(
+      context: context,
+      project: project,
+      track: track,
+      clip: clip,
+      onUpdate: onUpdate,
     );
   }
 
@@ -3067,7 +3083,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   selectedVisualSettings: _selectedVisualSettings,
                   onCommitTransform: _commitSelectedTransform,
                   selectedTextClip: _selectedTextClip,
-                  onCommitTextFormatting: _commitTextFormatting,
+                  onEditText: _editSelectedTextClip,
                   showGuides: _showGuides,
                   onShowGuidesChanged: (value) => unawaited(
                     _saveEditorSettings(
@@ -3287,6 +3303,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                         ),
                         edge.name,
                       ),
+            onResizeClip: _openSequence == null
+                ? widget.onResizeTimelineClip
+                : null,
             onSplitClip: _openSequence == null
                 ? widget.onSplitTimelineClip
                 : (expected, clip, at) => _splitClipInsideOpenSequence(clip),
@@ -3447,7 +3466,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                       onStateChanged: _onPreviewStateChanged,
                       onProjectChanged: widget.onProjectChanged,
                       selectedTextClip: _selectedTextClip,
-                      onCommitTextFormatting: _commitTextFormatting,
+                      onEditText: _editSelectedTextClip,
                       // The same three answers the desktop viewer gets. Without them a
                       // phone-sized window drew NO transform box for a selected clip (the
                       // overlay is built only when `selectedVisualSettings` and
@@ -3609,6 +3628,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                                   ),
                                   edge.name,
                                 ),
+                      onResizeClip: _openSequence == null
+                          ? widget.onResizeTimelineClip
+                          : null,
                       onSplitClip: _openSequence == null
                           ? widget.onSplitTimelineClip
                           : (expected, clip, at) =>

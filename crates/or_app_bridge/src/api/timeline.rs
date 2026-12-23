@@ -777,6 +777,153 @@ impl ProjectHostHandle {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn resize_timeline_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        clip_id: String,
+        edge: TimelineTrimEdgeView,
+        timeline_time_numerator: i64,
+        timeline_time_denominator: u32,
+    ) -> ProjectActionResult {
+        let clip_id = match ClipId::from_str(&clip_id) {
+            Ok(clip_id) => clip_id,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let timeline_time =
+            match RationalTime::new(timeline_time_numerator, timeline_time_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::resize_timeline_clip(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    clip_id,
+                    match edge {
+                        TimelineTrimEdgeView::Start => TimelineTrimEdge::Start,
+                        TimelineTrimEdgeView::End => TimelineTrimEdge::End,
+                    },
+                    timeline_time,
+                )
+            },
+        )
+    }
+
+    /// Reads one clip's complete content and settings for the clipboard.
+    pub fn get_timeline_clip_snapshot(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        track_id: String,
+        clip_id: String,
+    ) -> Result<ProjectTimelineClipSnapshotView, ProjectBridgeError> {
+        let (_, _, _, _, clip) = self.find_timeline_clip_state(
+            &project_id,
+            &project_instance_id,
+            expected_revision,
+            &track_id,
+            &clip_id,
+        )?;
+        let content_json =
+            serde_json::to_string(&clip.content).map_err(|error| ProjectBridgeError {
+                code: "CLIP_SNAPSHOT_UNREADABLE".to_owned(),
+                message: format!("The clip's content could not be copied: {error}"),
+            })?;
+        let settings_json =
+            serde_json::to_string(&clip.settings).map_err(|error| ProjectBridgeError {
+                code: "CLIP_SNAPSHOT_UNREADABLE".to_owned(),
+                message: format!("The clip's settings could not be copied: {error}"),
+            })?;
+        Ok(ProjectTimelineClipSnapshotView {
+            content_json,
+            settings_json,
+            timeline_duration_numerator: clip.timeline_duration.numerator(),
+            timeline_duration_denominator: clip.timeline_duration.denominator(),
+        })
+    }
+
+    /// Inserts a copied clip as a new clip at `timeline_start`, keeping every
+    /// property in the snapshot.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_timeline_clip_snapshot(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        track_id: String,
+        clip_id: String,
+        timeline_start_numerator: i64,
+        timeline_start_denominator: u32,
+        timeline_duration_numerator: i64,
+        timeline_duration_denominator: u32,
+        content_json: String,
+        settings_json: String,
+    ) -> ProjectActionResult {
+        let clip_id = match ClipId::from_str(&clip_id) {
+            Ok(clip_id) => clip_id,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let track_id = match TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        let timeline_start =
+            match RationalTime::new(timeline_start_numerator, timeline_start_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let timeline_duration =
+            match RationalTime::new(timeline_duration_numerator, timeline_duration_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let content: ClipContent = match serde_json::from_str(&content_json) {
+            Ok(content) => content,
+            Err(error) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_CLIP_SNAPSHOT".to_owned(),
+                    message: format!("The copied clip content could not be read: {error}"),
+                });
+            }
+        };
+        let settings: ClipSettings = match serde_json::from_str(&settings_json) {
+            Ok(settings) => settings,
+            Err(error) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_CLIP_SNAPSHOT".to_owned(),
+                    message: format!("The copied clip settings could not be read: {error}"),
+                });
+            }
+        };
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    clip_id,
+                    track_id,
+                    timeline_start,
+                    timeline_duration,
+                    content,
+                    settings,
+                )
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn update_timeline_text_clip(
         &self,
         project_id: String,

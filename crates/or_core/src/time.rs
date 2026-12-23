@@ -159,6 +159,38 @@ impl RationalRate {
         denominator: 1,
     };
 
+    /// The exact ratio `numerator / denominator` between two positive times.
+    ///
+    /// A clip that keeps its source span while its timeline duration changes
+    /// needs exactly this ratio: the new rate is `spanned_source / new_duration`,
+    /// which is also `old_rate * old_duration / new_duration` by the clip's own
+    /// invariant. The arithmetic stays rational, and a ratio that cannot be
+    /// represented in a `u32` pair is an overflow rather than a rounded rate.
+    pub fn ratio_between(
+        numerator: RationalTime,
+        denominator: RationalTime,
+    ) -> Result<Self, TimeError> {
+        if numerator.is_negative() || denominator.is_negative() {
+            return Err(TimeError::NegativeTime);
+        }
+        if numerator.is_zero() || denominator.is_zero() {
+            return Err(TimeError::ZeroRateNumerator);
+        }
+        let num = i128::from(numerator.numerator)
+            .checked_mul(i128::from(denominator.denominator))
+            .ok_or(TimeError::ArithmeticOverflow)?;
+        let den = i128::from(numerator.denominator)
+            .checked_mul(i128::from(denominator.numerator))
+            .ok_or(TimeError::ArithmeticOverflow)?;
+        let num = u128::try_from(num).map_err(|_| TimeError::ArithmeticOverflow)?;
+        let den = u128::try_from(den).map_err(|_| TimeError::ArithmeticOverflow)?;
+        let divisor = gcd(num, den);
+        let numerator = u32::try_from(num / divisor).map_err(|_| TimeError::ArithmeticOverflow)?;
+        let denominator =
+            u32::try_from(den / divisor).map_err(|_| TimeError::ArithmeticOverflow)?;
+        Self::new(numerator, denominator)
+    }
+
     /// Scales a duration or offset by this rate: `time * rate`.
     ///
     /// A clip that plays at 2x consumes two units of source per unit of timeline, so the
@@ -469,6 +501,34 @@ mod tests {
         assert_eq!(
             TimeRange::new(time(0, 1), time(-1, 3)),
             Err(TimeError::NegativeDuration)
+        );
+    }
+
+    #[test]
+    fn a_rate_between_two_times_is_exact_and_normalized() {
+        assert_eq!(
+            RationalRate::ratio_between(time(10, 1), time(20, 1)),
+            Ok(rate(1, 2))
+        );
+        assert_eq!(
+            RationalRate::ratio_between(time(10, 1), time(5, 1)),
+            Ok(rate(2, 1))
+        );
+        assert_eq!(
+            RationalRate::ratio_between(time(3, 2), time(1, 4)),
+            Ok(rate(6, 1))
+        );
+        assert_eq!(
+            RationalRate::ratio_between(time(1, 1), time(-1, 1)),
+            Err(TimeError::NegativeTime)
+        );
+        assert_eq!(
+            RationalRate::ratio_between(time(0, 1), time(1, 1)),
+            Err(TimeError::ZeroRateNumerator)
+        );
+        assert_eq!(
+            RationalRate::ratio_between(time(1, 1), time(0, 1)),
+            Err(TimeError::ZeroRateNumerator)
         );
     }
 

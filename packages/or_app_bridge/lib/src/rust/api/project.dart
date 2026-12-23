@@ -327,6 +327,15 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String clipId,
   });
 
+  /// Reads one clip's complete content and settings for the clipboard.
+  Future<ProjectTimelineClipSnapshotView> getTimelineClipSnapshot({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+  });
+
   Future<ProjectTimelineVisualSettingsView> getTimelineClipVisualSettings({
     required String projectId,
     required String projectInstanceId,
@@ -464,6 +473,22 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required int durationDenominator,
     String? mode,
     String? overwriteSplitClipId,
+  });
+
+  /// Inserts a copied clip as a new clip at `timeline_start`, keeping every
+  /// property in the snapshot.
+  Future<ProjectActionResult> insertTimelineClipSnapshot({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String contentJson,
+    required String settingsJson,
   });
 
   /// Places a compound clip: a clip whose picture is a held sequence.
@@ -956,6 +981,16 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   Future<MediaArtifactRequestView> requestMediaWaveform({
     required String mediaId,
+  });
+
+  Future<ProjectActionResult> resizeTimelineClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String clipId,
+    required TimelineTrimEdgeView edge,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
   });
 
   Future<ProjectTimelineSnapView> resolveTimelineSnap({

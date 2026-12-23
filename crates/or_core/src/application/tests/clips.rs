@@ -2471,6 +2471,311 @@ fn every_timeline_edit_rejects_revision_overflow_before_mutation() {
     }
 }
 
+/// A resize moves one timeline edge, keeps the source span and recomputes the
+/// rate so the same material fills the new length.
+#[test]
+fn timeline_clip_resize_keeps_source_and_recomputes_playback_rate() {
+    let mut session = fixed_session();
+    session
+        .execute_command(media_add(
+            media_item(MEDIA_A, "file:///missing/offline.mov"),
+            0,
+        ))
+        .unwrap();
+    add_track(&mut session, TRACK_A, "video").unwrap();
+    insert_clip(
+        &mut session,
+        CLIP_A,
+        TRACK_A,
+        MEDIA_A,
+        (2, 1),
+        (1, 1),
+        (6, 1),
+    )
+    .unwrap();
+    let original = session.project().clone();
+
+    let extended = execute(
+        &mut session,
+        "timeline.clip.resize",
+        json!({
+            "clip_id": CLIP_A,
+            "edge": "end",
+            "timeline_time": rational_json(14, 1),
+        }),
+    )
+    .unwrap();
+    assert!(matches!(
+        extended.change_set.changes(),
+        [ProjectChange::TimelineClipUpdated { before, after, .. }]
+            if before.timeline_duration == RationalTime::new(6, 1).unwrap()
+                && after.timeline_duration == RationalTime::new(12, 1).unwrap()
+                && after.timeline_start == RationalTime::new(2, 1).unwrap()
+                && after.source_range().unwrap()
+                    == TimeRange::new(
+                        RationalTime::new(1, 1).unwrap(),
+                        RationalTime::new(6, 1).unwrap(),
+                    )
+                    .unwrap()
+                && after.content.playback_rate() == RationalRate::new(1, 2).unwrap()
+    ));
+    assert_eq!(
+        extended.after_revision,
+        extended.before_revision.checked_next().unwrap()
+    );
+
+    // Shrinking the start edge keeps the end fixed and speeds the same source
+    // span up to fill the shorter duration.
+    let shortened_start = execute(
+        &mut session,
+        "timeline.clip.resize",
+        json!({
+            "clip_id": CLIP_A,
+            "edge": "start",
+            "timeline_time": rational_json(4, 1),
+        }),
+    )
+    .unwrap();
+    assert!(shortened_start.changed);
+    let clip = &session.project().timeline().tracks()[0].clips()[0];
+    assert_eq!(clip.timeline_start(), RationalTime::new(4, 1).unwrap());
+    assert_eq!(clip.timeline_duration(), RationalTime::new(10, 1).unwrap());
+    assert_eq!(
+        clip.source_range().unwrap(),
+        TimeRange::new(
+            RationalTime::new(1, 1).unwrap(),
+            RationalTime::new(6, 1).unwrap()
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        clip.content().playback_rate(),
+        RationalRate::new(3, 5).unwrap()
+    );
+
+    // One undo restores the previous state, another restores the original.
+    execute(&mut session, "history.undo", json!({})).unwrap();
+    execute(&mut session, "history.undo", json!({})).unwrap();
+    assert_eq!(session.project().timeline(), original.timeline());
+}
+
+/// The formula is relative to the rate the clip already had: 2x over 3 s
+/// widened to 6 s becomes 1x, and shrunk to 2 s becomes 3x.
+#[test]
+fn timeline_clip_resize_speed_formula_starts_from_the_existing_rate() {
+    let mut session = fixed_session();
+    session
+        .execute_command(media_add(
+            media_item(MEDIA_A, "file:///missing/offline.mov"),
+            0,
+        ))
+        .unwrap();
+    add_track(&mut session, TRACK_A, "video").unwrap();
+    insert_clip(
+        &mut session,
+        CLIP_A,
+        TRACK_A,
+        MEDIA_A,
+        (0, 1),
+        (0, 1),
+        (3, 1),
+    )
+    .unwrap();
+    set_media_playback(&mut session, CLIP_A, MEDIA_A, (0, 1), (6, 1), (2, 1), false);
+
+    execute(
+        &mut session,
+        "timeline.clip.resize",
+        json!({
+            "clip_id": CLIP_A,
+            "edge": "end",
+            "timeline_time": rational_json(6, 1),
+        }),
+    )
+    .unwrap();
+    let stretched = &session.project().timeline().tracks()[0].clips()[0];
+    assert_eq!(
+        stretched.timeline_duration(),
+        RationalTime::new(6, 1).unwrap()
+    );
+    assert_eq!(
+        stretched.content().playback_rate(),
+        RationalRate::new(1, 1).unwrap()
+    );
+    assert_eq!(
+        stretched.source_range().unwrap().duration(),
+        RationalTime::new(6, 1).unwrap()
+    );
+
+    execute(
+        &mut session,
+        "timeline.clip.resize",
+        json!({
+            "clip_id": CLIP_A,
+            "edge": "end",
+            "timeline_time": rational_json(2, 1),
+        }),
+    )
+    .unwrap();
+    let compressed = &session.project().timeline().tracks()[0].clips()[0];
+    assert_eq!(
+        compressed.timeline_duration(),
+        RationalTime::new(2, 1).unwrap()
+    );
+    assert_eq!(
+        compressed.content().playback_rate(),
+        RationalRate::new(3, 1).unwrap()
+    );
+    assert_eq!(
+        compressed.source_range().unwrap().duration(),
+        RationalTime::new(6, 1).unwrap()
+    );
+}
+
+/// A still image has no temporal source: resizing changes only how long it is
+/// shown, keeping its playback rate at identity.
+#[test]
+fn timeline_clip_resize_on_a_still_image_changes_display_duration_only() {
+    let mut session = fixed_session();
+    session
+        .execute_command(media_add(
+            still_media_item(MEDIA_A, "file:///missing/still.png"),
+            0,
+        ))
+        .unwrap();
+    add_track(&mut session, TRACK_A, "video").unwrap();
+    insert_clip(
+        &mut session,
+        CLIP_A,
+        TRACK_A,
+        MEDIA_A,
+        (0, 1),
+        (0, 1),
+        (5, 1),
+    )
+    .unwrap();
+
+    execute(
+        &mut session,
+        "timeline.clip.resize",
+        json!({
+            "clip_id": CLIP_A,
+            "edge": "end",
+            "timeline_time": rational_json(8, 1),
+        }),
+    )
+    .unwrap();
+    let clip = &session.project().timeline().tracks()[0].clips()[0];
+    assert_eq!(clip.timeline_duration(), RationalTime::new(8, 1).unwrap());
+    assert_eq!(
+        clip.content().playback_rate(),
+        RationalRate::new(1, 1).unwrap()
+    );
+    assert_eq!(
+        clip.source_range().unwrap(),
+        TimeRange::new(
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(8, 1).unwrap()
+        )
+        .unwrap()
+    );
+}
+
+#[test]
+fn timeline_clip_resize_refuses_empty_or_overlapping_bounds_and_keeps_neighbours() {
+    let mut session = fixed_session();
+    session
+        .execute_command(media_add(
+            media_item(MEDIA_A, "file:///missing/offline.mov"),
+            0,
+        ))
+        .unwrap();
+    add_track(&mut session, TRACK_A, "video").unwrap();
+    insert_clip(
+        &mut session,
+        CLIP_A,
+        TRACK_A,
+        MEDIA_A,
+        (2, 1),
+        (0, 1),
+        (4, 1),
+    )
+    .unwrap();
+    insert_clip(
+        &mut session,
+        CLIP_B,
+        TRACK_A,
+        MEDIA_A,
+        (8, 1),
+        (0, 1),
+        (2, 1),
+    )
+    .unwrap();
+    let before = session.project().clone();
+    let before_undo = session.history.undo.clone();
+
+    for (edge, time, expected) in [
+        (
+            "end",
+            rational_json(9, 1),
+            OperationErrorCode::TimelineOverlap,
+        ),
+        (
+            "end",
+            rational_json(2, 1),
+            OperationErrorCode::TimelineClipDurationInvalid,
+        ),
+        (
+            "end",
+            rational_json(1, 1),
+            OperationErrorCode::TimelineClipDurationInvalid,
+        ),
+        (
+            "start",
+            rational_json(-1, 1),
+            OperationErrorCode::TimelineClipStartInvalid,
+        ),
+        (
+            "start",
+            rational_json(6, 1),
+            OperationErrorCode::TimelineClipDurationInvalid,
+        ),
+    ] {
+        let error = execute(
+            &mut session,
+            "timeline.clip.resize",
+            json!({
+                "clip_id": CLIP_A,
+                "edge": edge,
+                "timeline_time": time,
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, expected, "{edge} resize to {time} must refuse");
+        assert_eq!(session.project(), &before);
+        assert_eq!(session.history.undo, before_undo);
+    }
+
+    // Growing within the gap changes only the resized clip; the neighbour
+    // stays exactly where it was and the track keeps its single history step.
+    execute(
+        &mut session,
+        "timeline.clip.resize",
+        json!({
+            "clip_id": CLIP_A,
+            "edge": "end",
+            "timeline_time": rational_json(7, 1),
+        }),
+    )
+    .unwrap();
+    let spans = clip_spans(&session, TRACK_A);
+    assert_eq!(spans[0].1, RationalTime::new(2, 1).unwrap());
+    assert_eq!(spans[0].2, RationalTime::new(5, 1).unwrap());
+    assert_eq!(spans[1].0, CLIP_B);
+    assert_eq!(spans[1].1, RationalTime::new(8, 1).unwrap());
+    assert_eq!(spans[1].2, RationalTime::new(2, 1).unwrap());
+}
+
 /// Replaces a media clip's content with an explicit rate and direction, keeping
 /// its settings. The typed command is the same one the CLI's `set-clip-playback`
 /// sends, so the test exercises the production path rather than a JSON shape.

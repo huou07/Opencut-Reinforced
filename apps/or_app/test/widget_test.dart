@@ -3993,6 +3993,62 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'double tapping a title edits its text without changing duration',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'text-edit-track',
+            kind: ProjectTimelineTrackKind.text,
+            clipCount: 1,
+          ),
+        ]
+        ..initialTimelineClips = {
+          'text-edit-track': [
+            ProjectTimelineClip(
+              clipId: 'text-edit-clip',
+              contentKind: ProjectTimelineClipContentKind.text,
+              text: 'Opening title',
+              formatting: ProjectTextFormatting.defaults,
+              timelineStart: ProjectRationalTime(BigInt.zero, 1),
+              timelineDuration: ProjectRationalTime(BigInt.from(7), 2),
+            ),
+          ],
+        };
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/text-double-tap.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Double tap text');
+
+      final clip = find.byKey(const ValueKey('timeline-clip-text-edit-clip'));
+      await tester.tap(clip);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(clip);
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Title'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('timeline-text-content')),
+        'Edited title',
+      );
+      await tester.tap(find.byKey(const ValueKey('timeline-save-text')));
+      await tester.pumpAndSettle();
+
+      expect(gateway.updateTimelineTextClipCalls, 1);
+      expect(gateway.lastTextContent?.text, 'Edited title');
+      expect(
+        gateway.lastTextTimelineDuration!.canonical,
+        '7/2',
+        reason: 'editing the words must not change how long the title shows',
+      );
+      final updated = gateway.lastSession!.clips['text-edit-track']!.single;
+      expect(updated.text, 'Edited title');
+      expect(updated.timelineDuration.canonical, '7/2');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('a project created nowhere says why on the page', (tester) async {
     // The page's save picker throws UnsupportedError and the flow used to say
     // "The new project could not be created", as if the host had refused it.
@@ -4655,6 +4711,8 @@ void main() {
     final clip = ProjectTimelineClip(
       clipId: 'copy-clip',
       mediaId: 'copy-media',
+      playbackRate: const ProjectRationalRate(3, 2),
+      reversed: true,
       timelineStart: ProjectRationalTime(BigInt.zero, 1),
       sourceStart: ProjectRationalTime(BigInt.zero, 1),
       timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
@@ -4673,6 +4731,14 @@ void main() {
     final picker = _FakeProjectPicker()..savePath = '/tmp/timeline-copy.orproj';
     await _mount(tester, gateway: gateway, picker: picker);
     await _createProject(tester, 'Timeline copy');
+    gateway.lastSession!.visualSettings['copy-clip'] =
+        ProjectTimelineVisualSettings.identity.copyWith(
+          xMilliCanvas: 125,
+          yMilliCanvas: -75,
+          scaleXMilli: 1500,
+          scaleYMilli: 1750,
+          rotationMilliDegrees: 30000,
+        );
 
     await tester.tap(find.byKey(const ValueKey('timeline-clip-copy-clip')));
     await tester.pumpAndSettle();
@@ -4682,30 +4748,127 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(find.text('Clip copied.'), findsOneWidget);
+    expect(gateway.getTimelineClipSnapshotCalls, 1);
+    expect(gateway.lastSnapshotTrackId, 'copy-track');
+    expect(gateway.lastSnapshotClipId, 'copy-clip');
     expect(gateway.insertTimelineClipCalls, 0);
 
-    // The eye moved, so the paste lands where the playhead is.
+    // The playhead is at zero and stays there: paste lands exactly at it.
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
 
-    expect(gateway.insertTimelineClipCalls, 1);
-    expect(gateway.lastInsertTrackId, 'copy-track');
-    // The playhead never moved, so the paste anchors after the copied clip.
+    expect(gateway.insertTimelineClipSnapshotCalls, 1);
+    expect(gateway.lastSnapshotInsertTrackId, 'copy-track');
     expect(
       _sameRational(
-        gateway.lastInsertTimelineStart!,
-        ProjectRationalTime(BigInt.from(2), 1),
+        gateway.lastSnapshotInsertStart!,
+        ProjectRationalTime(BigInt.zero, 1),
       ),
       isTrue,
     );
     expect(
-      _sameRational(gateway.lastInsertDuration!, clip.timelineDuration),
+      _sameRational(gateway.lastSnapshotInsertDuration!, clip.timelineDuration),
       isTrue,
     );
+    // The whole clip snapshot travels verbatim, transform and playback state
+    // included.
+    expect(
+      gateway.lastSnapshotInsertContentJson,
+      gateway.lastSnapshotContentJson,
+    );
+    expect(
+      gateway.lastSnapshotInsertSettingsJson,
+      gateway.lastSnapshotSettingsJson,
+    );
+    final settings = jsonDecode(
+      gateway.lastSnapshotInsertSettingsJson!,
+    ) as Map<String, Object?>;
+    final transform =
+        ((settings['value'] as Map<String, Object?>)['transform']
+            as Map<String, Object?>);
+    expect(transform['x_milli_canvas'], 125);
+    expect(transform['y_milli_canvas'], -75);
+    expect(transform['scale_x_milli'], 1500);
+    expect(transform['rotation_milli_degrees'], 30000);
+    final content = jsonDecode(
+      gateway.lastSnapshotInsertContentJson!,
+    ) as Map<String, Object?>;
+    expect(content['playback_rate'], {'numerator': 3, 'denominator': 2});
+    expect(content['reversed'], isTrue);
     expect(gateway.lastSession!.clips['copy-track'], hasLength(2));
+    expect(gateway.lastSession!.clips['copy-track']!.first.clipId, 'copy-clip');
+    final pastedId = gateway.lastSnapshotInsertClipId!;
+    expect(
+      tester
+          .getSemantics(find.byKey(ValueKey('timeline-clip-$pastedId')))
+          .flagsCollection
+          .isSelected,
+      ui.Tristate.isTrue,
+      reason: 'a pasted clip is selected so editing can continue immediately',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pasting a video clip onto an audio track is refused by name', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'gated-clip',
+      mediaId: 'gated-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'gated-video',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+        ProjectTimelineTrack(
+          trackId: 'gated-audio',
+          kind: ProjectTimelineTrackKind.audio,
+          clipCount: 0,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'gated-video': [clip],
+      };
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: _FakeProjectPicker()..savePath = '/tmp/timeline-gated.orproj',
+    );
+    await _createProject(tester, 'Timeline gated');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-gated-clip')));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('Clip copied.'), findsOneWidget);
+
+    await tester.tap(find.text('A1'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(gateway.insertTimelineClipSnapshotCalls, 0);
+    expect(
+      find.text(
+        'This clip belongs on a video track. Select a video track to paste it.',
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -12148,37 +12311,79 @@ void main() {
     );
     await _createProject(tester, 'Pointer trim');
 
+    // Dragging the start handle right shortens the clip: never snapped, and it
+    // commits a resize that keeps the end fixed.
     await tester.drag(
       find.byKey(ValueKey('timeline-trim-handle-start-trim-pointer-clip')),
       const Offset(32, 0),
     );
     await tester.pumpAndSettle();
-    expect(gateway.lastSnapOperation, ProjectTimelineSnapOperation.trimStart);
-    expect(gateway.lastTrimEdge, ProjectTimelineTrimEdge.start);
+    expect(gateway.resolveTimelineSnapCalls, 0);
+    expect(gateway.resizeTimelineClipCalls, 1);
+    expect(gateway.lastResizeEdge, ProjectTimelineTrimEdge.start);
     expect(
       _sameRational(
-        gateway.lastTrimTimelineTime!,
+        gateway.lastResizeTimelineTime!,
         ProjectRationalTime(BigInt.from(5), 2),
       ),
       isTrue,
     );
+    expect(gateway.trimTimelineClipCalls, 0);
     expect(gateway.moveTimelineClipCalls, 0);
 
+    // Dragging it left extends the clip, which may snap through the existing
+    // snap path.
+    await tester.drag(
+      find.byKey(ValueKey('timeline-trim-handle-start-trim-pointer-clip')),
+      const Offset(-32, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.resolveTimelineSnapCalls, 1);
+    expect(gateway.lastSnapOperation, ProjectTimelineSnapOperation.trimStart);
+    expect(gateway.resizeTimelineClipCalls, 2);
+    expect(
+      _sameRational(
+        gateway.lastResizeTimelineTime!,
+        ProjectRationalTime(BigInt.from(2), 1),
+      ),
+      isTrue,
+    );
+
+    // Dragging the end handle right extends and may snap.
     await tester.drag(
       find.byKey(const ValueKey('timeline-trim-handle-end-trim-pointer-clip')),
       const Offset(32, 0),
     );
     await tester.pumpAndSettle();
+    expect(gateway.resolveTimelineSnapCalls, 2);
     expect(gateway.lastSnapOperation, ProjectTimelineSnapOperation.trimEnd);
-    expect(gateway.lastTrimEdge, ProjectTimelineTrimEdge.end);
+    expect(gateway.resizeTimelineClipCalls, 3);
+    expect(gateway.lastResizeEdge, ProjectTimelineTrimEdge.end);
     expect(
       _sameRational(
-        gateway.lastTrimTimelineTime!,
+        gateway.lastResizeTimelineTime!,
         ProjectRationalTime(BigInt.from(17), 2),
       ),
       isTrue,
     );
-    expect(gateway.trimTimelineClipCalls, 2);
+
+    // Dragging the end handle left shortens: the snap path is not consulted.
+    await tester.drag(
+      find.byKey(const ValueKey('timeline-trim-handle-end-trim-pointer-clip')),
+      const Offset(-32, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.resolveTimelineSnapCalls, 2);
+    expect(gateway.resizeTimelineClipCalls, 4);
+    expect(gateway.lastResizeEdge, ProjectTimelineTrimEdge.end);
+    expect(
+      _sameRational(
+        gateway.lastResizeTimelineTime!,
+        ProjectRationalTime(BigInt.from(8), 1),
+      ),
+      isTrue,
+    );
+    expect(gateway.trimTimelineClipCalls, 0);
   });
 
   testWidgets('move stays on same-kind lanes and rejects opposite-kind drops', (
@@ -18946,6 +19151,23 @@ class _FakeProjectGateway implements ProjectGateway {
   ProjectRationalTime? lastMoveTimelineStart;
   int deleteTimelineClipCalls = 0;
   int trimTimelineClipCalls = 0;
+  int resizeTimelineClipCalls = 0;
+  String? lastResizeClipId;
+  ProjectTimelineTrimEdge? lastResizeEdge;
+  ProjectRationalTime? lastResizeTimelineTime;
+  int getTimelineClipSnapshotCalls = 0;
+  String? lastSnapshotTrackId;
+  String? lastSnapshotClipId;
+  String? lastSnapshotContentJson;
+  String? lastSnapshotSettingsJson;
+  ProjectRationalTime? lastSnapshotDuration;
+  int insertTimelineClipSnapshotCalls = 0;
+  String? lastSnapshotInsertTrackId;
+  String? lastSnapshotInsertClipId;
+  ProjectRationalTime? lastSnapshotInsertStart;
+  ProjectRationalTime? lastSnapshotInsertDuration;
+  String? lastSnapshotInsertContentJson;
+  String? lastSnapshotInsertSettingsJson;
   int moveTimelineTrackCalls = 0;
   int cleanUpAudioCalls = 0;
   String? lastCleanUpSource;
@@ -19541,7 +19763,7 @@ class _FakeProjectGateway implements ProjectGateway {
     final trackExists = session.tracks.any(
       (track) =>
           track.trackId == trackId &&
-          track.kind == ProjectTimelineTrackKind.video,
+          track.kind != ProjectTimelineTrackKind.audio,
     );
     final clipExists = (session.clips[trackId] ?? const <ProjectTimelineClip>[])
         .any((clip) => clip.clipId == clipId);
@@ -20574,6 +20796,232 @@ class _FakeProjectGateway implements ProjectGateway {
     }
     final moved = session.tracks.removeAt(index);
     session.tracks.insert(toIndex, moved);
+    _timelineChanged(session);
+    return ProjectActionResult(succeeded: true, view: session.view);
+  }
+
+  @override
+  Future<ProjectActionResult> resizeTimelineClip(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectTimelineTrimEdge edge,
+    required ProjectRationalTime timelineTime,
+  }) async {
+    resizeTimelineClipCalls++;
+    lastResizeClipId = clipId;
+    lastResizeEdge = edge;
+    lastResizeTimelineTime = timelineTime;
+    final session = _session(handle);
+    final failure = _timelineFailure();
+    if (failure != null) return failure;
+    if (current.revision != session.view.revision) return _revisionConflict();
+    for (final entry in session.clips.entries) {
+      final index = entry.value.indexWhere((clip) => clip.clipId == clipId);
+      if (index < 0) continue;
+      final clip = entry.value[index];
+      final currentEdge = edge == ProjectTimelineTrimEdge.start
+          ? clip.timelineStart
+          : clip.timelineEnd;
+      if (_sameRational(currentEdge, timelineTime)) {
+        return ProjectActionResult(succeeded: true, view: session.view);
+      }
+      final duration = edge == ProjectTimelineTrimEdge.start
+          ? _subtractRational(clip.timelineEnd, timelineTime)
+          : _subtractRational(timelineTime, clip.timelineStart);
+      entry.value[index] = ProjectTimelineClip(
+        clipId: clip.clipId,
+        contentKind: clip.contentKind,
+        playbackRate: clip.playbackRate,
+        reversed: clip.reversed,
+        hasAudio: clip.hasAudio,
+        frozen: clip.frozen,
+        mediaId: clip.mediaId,
+        mediaName: clip.mediaName,
+        text: clip.text,
+        formatting: clip.formatting,
+        timelineStart: edge == ProjectTimelineTrimEdge.start
+            ? timelineTime
+            : clip.timelineStart,
+        timelineDuration: duration,
+        sourceStart: clip.sourceStart,
+        animated: clip.animated,
+        link: clip.link,
+        sequenceId: clip.sequenceId,
+        sequenceName: clip.sequenceName,
+      );
+      _timelineChanged(session);
+      return ProjectActionResult(succeeded: true, view: session.view);
+    }
+    return _timelineOperationFailure('TIMELINE_CLIP_NOT_FOUND');
+  }
+
+  @override
+  Future<ProjectTimelineClipSnapshot> getTimelineClipSnapshot(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+  }) async {
+    getTimelineClipSnapshotCalls++;
+    lastSnapshotTrackId = trackId;
+    lastSnapshotClipId = clipId;
+    final session = _session(handle);
+    final clips = session.clips[trackId] ?? const <ProjectTimelineClip>[];
+    final clip = clips.where((item) => item.clipId == clipId).firstOrNull;
+    if (clip == null) {
+      throw const ProjectGatewayException(
+        'TIMELINE_CLIP_NOT_FOUND',
+        'the clip is not on that track',
+      );
+    }
+    final settings =
+        session.visualSettings[clipId] ??
+        ProjectTimelineVisualSettings.identity;
+    Map<String, Object?> time(ProjectRationalTime value) => {
+      'numerator': value.numerator.toInt(),
+      'denominator': value.denominator,
+    };
+    final content = <String, Object?>{
+      'type': switch (clip.contentKind) {
+        ProjectTimelineClipContentKind.media => 'media',
+        ProjectTimelineClipContentKind.text => 'text',
+        ProjectTimelineClipContentKind.caption => 'caption',
+        ProjectTimelineClipContentKind.compound => 'compound',
+      },
+      if (clip.mediaId != null) 'media_id': clip.mediaId,
+      if (clip.sourceStart != null)
+        'source_range': {
+          'start': time(clip.sourceStart!),
+          'duration': time(clip.timelineDuration),
+        },
+      if (clip.contentKind == ProjectTimelineClipContentKind.media)
+        'playback_rate': {
+          'numerator': clip.playbackRate.numerator,
+          'denominator': clip.playbackRate.denominator,
+        },
+      if (clip.reversed) 'reversed': true,
+      if (clip.frozen) 'frozen': true,
+      if (clip.text != null) 'text': clip.text,
+      if (clip.sequenceId != null) 'sequence': clip.sequenceId,
+    };
+    final settingsJson = jsonEncode({
+      'kind': 'visual',
+      'value': {
+        'transform': {
+          'x_milli_canvas': settings.xMilliCanvas,
+          'y_milli_canvas': settings.yMilliCanvas,
+          'scale_x_milli': settings.scaleXMilli,
+          'scale_y_milli': settings.scaleYMilli,
+          'rotation_milli_degrees': settings.rotationMilliDegrees,
+          'anchor_x_basis_points': settings.anchorXBasisPoints,
+          'anchor_y_basis_points': settings.anchorYBasisPoints,
+        },
+        'opacity': {'basis_points': settings.opacityBasisPoints},
+      },
+    });
+    final contentJson = jsonEncode(content);
+    final snapshot = ProjectTimelineClipSnapshot(
+      contentJson: contentJson,
+      settingsJson: settingsJson,
+      timelineDuration: clip.timelineDuration,
+    );
+    lastSnapshotContentJson = contentJson;
+    lastSnapshotSettingsJson = settingsJson;
+    lastSnapshotDuration = clip.timelineDuration;
+    return snapshot;
+  }
+
+  @override
+  Future<ProjectActionResult> insertTimelineClipSnapshot(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String contentJson,
+    required String settingsJson,
+  }) async {
+    insertTimelineClipSnapshotCalls++;
+    lastSnapshotInsertTrackId = trackId;
+    lastSnapshotInsertClipId = clipId;
+    lastSnapshotInsertStart = timelineStart;
+    lastSnapshotInsertDuration = timelineDuration;
+    lastSnapshotInsertContentJson = contentJson;
+    lastSnapshotInsertSettingsJson = settingsJson;
+    final session = _session(handle);
+    final failure = _timelineFailure();
+    if (failure != null) return failure;
+    if (current.revision != session.view.revision) return _revisionConflict();
+    final track = session.tracks.where((item) => item.trackId == trackId);
+    if (track.isEmpty) {
+      return _timelineOperationFailure('TIMELINE_TRACK_NOT_FOUND');
+    }
+    final content = jsonDecode(contentJson);
+    if (content is! Map<String, Object?>) {
+      return _timelineOperationFailure('INVALID_CLIP_SNAPSHOT');
+    }
+    ProjectRationalTime? readTime(Object? raw) {
+      if (raw is! Map<String, Object?>) return null;
+      final numerator = raw['numerator'];
+      final denominator = raw['denominator'];
+      if (numerator is! int || denominator is! int || denominator <= 0) {
+        return null;
+      }
+      return ProjectRationalTime(BigInt.from(numerator), denominator);
+    }
+
+    final kind = switch (content['type']) {
+      'text' => ProjectTimelineClipContentKind.text,
+      'caption' => ProjectTimelineClipContentKind.caption,
+      'compound' => ProjectTimelineClipContentKind.compound,
+      _ => ProjectTimelineClipContentKind.media,
+    };
+    final rate = content['playback_rate'];
+    final source = content['source_range'];
+    final sourceStart = source is Map<String, Object?>
+        ? readTime(source['start'])
+        : null;
+    final clips = session.clips.putIfAbsent(trackId, () => []);
+    clips.add(
+      ProjectTimelineClip(
+        clipId: clipId,
+        contentKind: kind,
+        playbackRate: rate is Map<String, Object?>
+            ? ProjectRationalRate(
+                rate['numerator'] as int? ?? 1,
+                rate['denominator'] as int? ?? 1,
+              )
+            : const ProjectRationalRate(1, 1),
+        reversed: content['reversed'] == true,
+        frozen: content['frozen'] == true,
+        mediaId: content['media_id'] as String?,
+        text: content['text'] as String?,
+        formatting:
+            kind == ProjectTimelineClipContentKind.text ||
+                kind == ProjectTimelineClipContentKind.caption
+            ? ProjectTextFormatting.defaults
+            : null,
+        timelineStart: timelineStart,
+        timelineDuration: timelineDuration,
+        sourceStart: sourceStart,
+        sequenceId: content['sequence'] as String?,
+      ),
+    );
+    clips.sort((a, b) => _compareRational(a.timelineStart, b.timelineStart));
+    session.tracks = [
+      for (final item in session.tracks)
+        if (item.trackId == trackId)
+          ProjectTimelineTrack(
+            trackId: item.trackId,
+            kind: item.kind,
+            clipCount: clips.length,
+            state: item.state,
+          )
+        else
+          item,
+    ];
     _timelineChanged(session);
     return ProjectActionResult(succeeded: true, view: session.view);
   }
