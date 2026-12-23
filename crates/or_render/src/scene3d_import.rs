@@ -258,10 +258,7 @@ fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<Lo
                 "glTF extension '{extension}' is not supported and was approximated or ignored"
             )));
         }
-        if extensions_required.contains(extension)
-            && !supported_gltf_extension(extension)
-            && !extension.starts_with("KHR_materials_")
-        {
+        if extensions_required.contains(extension) && !supported_gltf_extension(extension) {
             warnings.push(diag(format!(
                 "glTF requires extension '{extension}' which this importer cannot evaluate"
             )));
@@ -314,10 +311,7 @@ fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<Lo
 fn supported_gltf_extension(extension: &str) -> bool {
     matches!(
         extension,
-        "KHR_materials_emissive_strength"
-            | "KHR_materials_unlit"
-            | "KHR_materials_ior"
-            | "KHR_materials_specular"
+        "KHR_materials_emissive_strength" | "KHR_materials_unlit"
     )
 }
 
