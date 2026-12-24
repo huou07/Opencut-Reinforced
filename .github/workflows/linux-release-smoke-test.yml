@@ -90,8 +90,15 @@ jobs:
           test -x /opt/opencut-reinforced/ffprobe
           test -s /usr/share/applications/io.github.huou07.or_app.desktop
           desktop-file-validate /usr/share/applications/io.github.huou07.or_app.desktop
-          test -s /usr/share/doc/opencut-reinforced/copyright
-          test -s /usr/share/doc/opencut-reinforced/SOURCE.txt
+          # Some runner images exclude /usr/share/doc from the filesystem install;
+          # the package manifest still proves the documentation is shipped.
+          package_files="$(dpkg-query -L opencut-reinforced)"
+          for entry in \
+            /usr/share/doc/opencut-reinforced/copyright \
+            /usr/share/doc/opencut-reinforced/SOURCE.txt \
+            /usr/share/applications/io.github.huou07.or_app.desktop; do
+            grep -Fx "$entry" <<<"$package_files"
+          done
 
       - name: Verify shared-library cleanliness and the packaged core
         run: |
