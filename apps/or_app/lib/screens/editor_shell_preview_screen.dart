@@ -18,6 +18,7 @@ import 'editor_media_library.dart';
 import 'editor_media_preview.dart';
 import 'editor_viewer_panel.dart';
 import '../support/timeline_labels.dart';
+import '../support/web_keyboard_inset.dart';
 import 'editor_inspector_panel.dart';
 import 'editor_panel_header.dart';
 import 'editor_timeline_dialogs.dart';
@@ -805,7 +806,8 @@ const _editorTools = [
   _EditorTool('Levels', Icons.graphic_eq),
 ];
 
-class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
+class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
+    with WidgetsBindingObserver {
   // The keyboard layer sits above both panels, so a command stays reachable
   // from whichever panel holds focus, while each command still runs through
   // the panel that owns the state it changes.
@@ -879,6 +881,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _motionLibrary = createMotionLibraryController(
       insertLog: widget.motionInsertLog,
     );
@@ -1279,7 +1282,19 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   }
 
   @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    // The keyboard opening/closing changes the layout viewport height. The
+    // Assistant sheet reads the live MediaQuery height, so nudge its builder
+    // after the new metrics have settled without rebuilding the editor.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scheduleMobileSheetRefresh();
+    });
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.assistant?.removeListener(_onAssistantChanged);
     _compositionWatch.stop();
     _mediaSearchController.dispose();
@@ -3711,12 +3726,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         final short =
             constraints.maxHeight < 420 &&
             MediaQuery.textScalerOf(context).scale(1) > 1.3;
-        // A tall portrait touch screen has vertical room but no width: give
-        // the timeline enough height to show several tracks instead of the old
-        // 4:2 split that left it with roughly two rows under the toolbar.
-        final tallPortrait =
-            constraints.maxHeight > constraints.maxWidth &&
-            constraints.maxHeight >= 600;
+        // Phone-width screens get the tall-portrait split. Orientation is a
+        // width breakpoint, never `width > height`: the virtual keyboard only
+        // changes height and must not flip the layout tree while typing.
+        final phoneWidth = constraints.maxWidth < 480;
+        final tallPortrait = phoneWidth && constraints.maxHeight >= 600;
         final viewerFlex = short ? 1 : (tallPortrait ? 5 : 4);
         final timelineFlex = short ? 2 : (tallPortrait ? 6 : 2);
         // A vertical left tool rail mirrors the desktop window and keeps every
@@ -4049,7 +4063,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       unawaited(_loadMasterSettings());
       unawaited(_reloadCompositionsByHand());
     }
-    final height = MediaQuery.of(context).size.height * 0.82;
     await showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
@@ -4058,6 +4071,21 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       builder: (sheetContext) => AnimatedBuilder(
         animation: _mobileSheetRevision,
         builder: (context, child) {
+          // Read the live viewport on every rebuild: capturing the height when
+          // the sheet opened left it sized for the pre-keyboard/layout viewport
+          // after the mobile keyboard closed or the window rotated.
+          //
+          // On the web `interactive-widget=resizes-content` already makes the
+          // layout viewport exclude the keyboard, so subtracting
+          // `viewInsets.bottom` again (and padding by it) reserved the keyboard
+          // a second time and left the Assistant floating with a black band
+          // when an Android close did not blur the input. Web uses the layout
+          // viewport alone; native still shifts above the keyboard inset.
+          final media = MediaQuery.of(context);
+          final keyboardInset = kIsWeb ? 0.0 : media.viewInsets.bottom;
+          final height =
+              (media.size.height - keyboardInset).clamp(0.0, double.infinity) *
+              0.82;
           void onClose() => Navigator.of(sheetContext).pop();
 
           final selectedTrack = _selectedInspectorTrack;
@@ -4166,12 +4194,35 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             );
           }
           if (tool == 'Assistant' && widget.assistant != null) {
-            return SizedBox(
-              height: height,
-              child: AssistantPanel(
-                controller: widget.assistant!,
-                compact: true,
-              ),
+            return ValueListenableBuilder<double>(
+              valueListenable: webKeyboardOverlayInset,
+              builder: (context, webOverlayInset, _) {
+                final liveMedia = MediaQuery.of(context);
+                // Single padding source: Flutter's own viewInsets on native
+                // (or a browser that reports them) wins; on web the fallback
+                // visualViewport delta lifts the sheet only when
+                // resizes-content was ignored by the browser.
+                final bottomInset = effectiveKeyboardBottomInset(
+                  viewInsetsBottom: liveMedia.viewInsets.bottom,
+                  webOverlayInset: webOverlayInset,
+                );
+                final liveHeight =
+                    (liveMedia.size.height - bottomInset).clamp(
+                      0.0,
+                      double.infinity,
+                    ) *
+                    0.82;
+                return Padding(
+                  padding: EdgeInsets.only(bottom: bottomInset),
+                  child: SizedBox(
+                    height: liveHeight,
+                    child: AssistantPanel(
+                      controller: widget.assistant!,
+                      compact: true,
+                    ),
+                  ),
+                );
+              },
             );
           }
           // Levels and Scopes belong to this list for the same reason Media

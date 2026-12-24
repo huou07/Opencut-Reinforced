@@ -102,6 +102,10 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
+    // Never consume IME composition keys; they belong to the search field.
+    if (key == LogicalKeyboardKey.process || _query.value.composing.isValid) {
+      return KeyEventResult.ignored;
+    }
     if (key == LogicalKeyboardKey.arrowDown ||
         key == LogicalKeyboardKey.arrowUp) {
       if (matches.isEmpty) return KeyEventResult.ignored;

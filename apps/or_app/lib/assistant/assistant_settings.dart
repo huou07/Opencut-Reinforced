@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:path_provider/path_provider.dart';
 
 import '../support/atomic_file.dart';
@@ -58,7 +59,27 @@ extension AssistantHarnessKindLabel on AssistantHarnessKind {
     AssistantHarnessKind.opencode => 'opencode',
     AssistantHarnessKind.antigravity => 'antigravity',
     AssistantHarnessKind.pi => 'pi',
-    AssistantHarnessKind.auto || AssistantHarnessKind.custom => null,
+    AssistantHarnessKind.auto => null,
+    AssistantHarnessKind.custom => 'custom',
+  };
+}
+
+/// Reads the host's persisted harness preference.
+///
+/// The host stores the wire spelling (`command-code`, `claude-code`, ...), and
+/// older or hand-edited files may carry the enum spelling (`commandCode`).
+/// Unknown values fall back to [AssistantHarnessKind.auto] for display without
+/// rewriting the file, so a newer harness name is never silently erased.
+AssistantHarnessKind assistantHarnessKindFromPreference(Object? raw) {
+  final value = raw is String ? raw.trim() : '';
+  if (value.isEmpty) return AssistantHarnessKind.auto;
+  for (final kind in AssistantHarnessKind.values) {
+    if (kind.name == value || kind.wireName == value) return kind;
+  }
+  return switch (value) {
+    'deepseek-harness' || 'deepseek' => AssistantHarnessKind.dsh,
+    'cmd' => AssistantHarnessKind.commandCode,
+    _ => AssistantHarnessKind.auto,
   };
 }
 
@@ -198,6 +219,36 @@ class AssistantSettings {
     );
   }
 
+  /// Builds the browser's view of the assistant settings from the host's
+  /// `/api/assistant/status` answer.
+  ///
+  /// The host owns the harness and workspace preference file in web mode, so a
+  /// reload has to start from the persisted values rather than a fresh default
+  /// that Auto-detect could overwrite.
+  static AssistantSettings fromRemoteStatus(Map<String, Object?> status) {
+    final rawMode = status['workspace_mode'];
+    final workspaceMode = AssistantWorkspaceMode.values.firstWhere(
+      (mode) => mode.name == rawMode,
+      orElse: () => AssistantWorkspaceMode.agent,
+    );
+    final workspacePath = status['workspace_path'];
+    final preferred = status.containsKey('preferred_harness')
+        ? status['preferred_harness']
+        : status['selected_harness'];
+    final harnessPath = status['preferred_harness_path'];
+    return AssistantSettings(
+      harnessKind: assistantHarnessKindFromPreference(preferred),
+      harnessPath: harnessPath is String
+          ? harnessPath
+          : (status['harness_path'] is String
+                ? status['harness_path'] as String
+                : ''),
+      workspaceMode: workspaceMode,
+      workspacePath: workspacePath is String ? workspacePath : '',
+      autoApprove: true,
+    );
+  }
+
   /// Reads the stored mode. Settings written before modes existed keep a custom
   /// folder when they had one, and otherwise adopt the agent workspace default.
   static AssistantWorkspaceMode _workspaceMode(
@@ -230,24 +281,66 @@ class AssistantSettingsStore {
   AssistantSettings _lastLoaded = const AssistantSettings();
   Future<void> _writeChain = Future.value();
 
+  /// Only a real native app shares the Rust core's host preference file;
+  /// widget tests and the browser keep their own stores.
+  bool get _hostConfigAvailable =>
+      !kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST');
+
   Future<File> _file() async => File(
     '${(await _supportDirectory()).path}${Platform.pathSeparator}'
     'assistant${Platform.pathSeparator}settings.v1.json',
   );
 
+  Future<void> _writeHostHarness(AssistantSettings settings) async {
+    final kind = settings.harnessKind == AssistantHarnessKind.custom
+        ? 'custom'
+        : (settings.harnessKind.wireName ?? 'auto');
+    await rust.setAssistantHostHarness(kind: kind, path: settings.harnessPath);
+  }
+
+  Future<AssistantSettings> _loadHostHarness(AssistantSettings local) async {
+    try {
+      final raw = await rust.assistantHostPreferences();
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return local;
+      final rawKind = decoded['harness_kind'];
+      final rawPath = decoded['harness_path'];
+      final hostKind = rawKind is String ? rawKind.trim() : '';
+      final hostPath = rawPath is String ? rawPath.trim() : '';
+      if (hostKind.isNotEmpty || hostPath.isNotEmpty) {
+        return local.copyWith(
+          harnessKind: assistantHarnessKindFromPreference(hostKind),
+          harnessPath: hostPath,
+        );
+      }
+      // First run after the host preference store exists: migrate the desktop
+      // choice before any Auto-detect path can overwrite it.
+      if (local.harnessKind != AssistantHarnessKind.auto ||
+          local.harnessPath.isNotEmpty) {
+        await _writeHostHarness(local);
+      }
+      return local;
+    } catch (_) {
+      return local;
+    }
+  }
+
   Future<AssistantSettings> load() async {
     final file = await _file();
-    if (!await file.exists() || await file.length() > 64 * 1024) {
-      _lastLoaded = const AssistantSettings();
-      return _lastLoaded;
+    var loaded = const AssistantSettings();
+    if (await file.exists() && await file.length() <= 64 * 1024) {
+      try {
+        loaded = AssistantSettings.fromJson(
+          jsonDecode(await file.readAsString()),
+        );
+      } catch (_) {
+        loaded = const AssistantSettings();
+      }
     }
-    try {
-      _lastLoaded = AssistantSettings.fromJson(
-        jsonDecode(await file.readAsString()),
-      );
-    } catch (_) {
-      _lastLoaded = const AssistantSettings();
+    if (_hostConfigAvailable) {
+      loaded = await _loadHostHarness(loaded);
     }
+    _lastLoaded = loaded;
     return _lastLoaded;
   }
 
@@ -272,6 +365,14 @@ class AssistantSettingsStore {
     final next = _writeChain.then((_) async {
       final file = await _file();
       await writeJsonAtomically(file, settings.toJson());
+      if (_hostConfigAvailable) {
+        try {
+          await _writeHostHarness(settings);
+        } catch (_) {
+          // The local settings file still holds the choice; a host write
+          // failure must not lose the dialog's save.
+        }
+      }
     });
     _writeChain = next.catchError((Object _) {});
     return next;

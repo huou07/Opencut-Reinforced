@@ -703,9 +703,20 @@ struct Core {
     /// "project" or "custom"). Empty means "agent".
     workspace_mode: String,
     workspace_path: String,
+    /// The harness the person chose on this host (a HARNESSES wire kind), empty
+    /// for auto-detect. Stored in the same host preference file as the
+    /// workspace so it survives a host restart.
+    preferred_harness: String,
+    /// The custom harness path (desktop-only surface, kept for the shared
+    /// preference shape so a value is not lost).
+    preferred_harness_path: String,
     /// Sessions recorded from earlier hosts (harness switch or restart): listed
     /// read-only so a conversation title, model and history pointer survive.
     saved_sessions: Vec<Value>,
+    /// Whether this core came from the persisted host config and can watch it
+    /// for updates written by the desktop bridge.
+    prefs_loaded: bool,
+    prefs_stamp: Option<std::time::SystemTime>,
 }
 
 impl Core {
@@ -806,15 +817,51 @@ fn workspace_prefs_path() -> Option<PathBuf> {
     app_support_root().map(|root| root.join("assistant").join("host-workspace.v1.json"))
 }
 
-fn load_workspace_prefs() -> (String, String) {
-    let Some(path) = workspace_prefs_path() else {
-        return ("agent".to_owned(), String::new());
+/// The one assistant preference file the Web host owns: workspace and harness
+/// choice live together, in the same app-support directory as the desktop's
+/// assistant settings.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct HostWorkspacePrefs {
+    mode: String,
+    path: String,
+    harness_kind: String,
+    harness_path: String,
+}
+
+/// Normalises a harness choice to the wire spelling used by HARNESSES.
+/// Empty or `auto` means auto-detect; an unknown value is an error, so a typo
+/// is refused rather than silently resetting a saved choice.
+fn normalize_harness_kind(raw: &str) -> Result<String, FrameError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+        return Ok(String::new());
+    }
+    let normalized = match trimmed {
+        "dsh" | "deepseek" | "deepseek-harness" => "dsh",
+        "command-code" | "commandCode" | "cmd" => "command-code",
+        "claude-code" | "claudeCode" => "claude-code",
+        "codex" => "codex",
+        "opencode" => "opencode",
+        "antigravity" => "antigravity",
+        "pi" => "pi",
+        "custom" => "custom",
+        other => {
+            return Err(assistant_error(
+                "ASSISTANT_HARNESS_UNKNOWN",
+                &format!("The assistant harness `{other}` is not supported."),
+            ));
+        }
     };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return ("agent".to_owned(), String::new());
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&text) else {
-        return ("agent".to_owned(), String::new());
+    Ok(normalized.to_owned())
+}
+
+fn stored_harness_kind(raw: &str) -> String {
+    normalize_harness_kind(raw).unwrap_or_default()
+}
+
+fn parse_workspace_prefs(text: &str) -> HostWorkspacePrefs {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return HostWorkspacePrefs::default();
     };
     let mode = value
         .get("mode")
@@ -828,10 +875,47 @@ fn load_workspace_prefs() -> (String, String) {
         .unwrap_or("")
         .trim()
         .to_owned();
-    (mode, path)
+    let harness_kind = value
+        .get("harness_kind")
+        .or_else(|| value.get("harness"))
+        .and_then(Value::as_str)
+        .map(stored_harness_kind)
+        .unwrap_or_default();
+    let harness_path = value
+        .get("harness_path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    HostWorkspacePrefs {
+        mode,
+        path,
+        harness_kind,
+        harness_path,
+    }
 }
 
-fn save_workspace_prefs(mode: &str, path: &str) -> Result<(), FrameError> {
+fn load_workspace_prefs() -> HostWorkspacePrefs {
+    let Some(path) = workspace_prefs_path() else {
+        return HostWorkspacePrefs {
+            mode: "agent".to_owned(),
+            ..HostWorkspacePrefs::default()
+        };
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return HostWorkspacePrefs {
+            mode: "agent".to_owned(),
+            ..HostWorkspacePrefs::default()
+        };
+    };
+    let mut prefs = parse_workspace_prefs(&text);
+    if prefs.mode.is_empty() {
+        prefs.mode = "agent".to_owned();
+    }
+    prefs
+}
+
+fn save_workspace_prefs(prefs: &HostWorkspacePrefs) -> Result<(), FrameError> {
     let Some(file) = workspace_prefs_path() else {
         return Ok(());
     };
@@ -844,8 +928,10 @@ fn save_workspace_prefs(mode: &str, path: &str) -> Result<(), FrameError> {
         })?;
     }
     let body = serde_json::to_vec_pretty(&json!({
-        "mode": mode,
-        "path": path,
+        "mode": prefs.mode,
+        "path": prefs.path,
+        "harness_kind": prefs.harness_kind,
+        "harness_path": prefs.harness_path,
     }))
     .map_err(|error| assistant_error("ASSISTANT_WORKSPACE_UNWRITABLE", &error.to_string()))?;
     let temporary = file.with_extension(format!("tmp-{}", std::process::id()));
@@ -862,6 +948,53 @@ fn save_workspace_prefs(mode: &str, path: &str) -> Result<(), FrameError> {
             &format!("The workspace preference could not be saved: {error}"),
         )
     })
+}
+
+/// Reads the host-owned assistant preferences as JSON for the desktop bridge.
+pub fn host_preferences() -> Value {
+    let prefs = load_workspace_prefs();
+    json!({
+        "version": 1,
+        "mode": prefs.mode,
+        "path": prefs.path,
+        "harness_kind": prefs.harness_kind,
+        "harness_path": prefs.harness_path,
+    })
+}
+
+/// Persists the chosen ACP harness (or custom command path) into the host
+/// preference file, keeping the workspace choice that is already stored.
+pub fn set_host_harness_preferences(
+    harness_kind: &str,
+    harness_path: &str,
+) -> Result<Value, FrameError> {
+    let mut prefs = load_workspace_prefs();
+    prefs.harness_kind = normalize_harness_kind(harness_kind)?;
+    prefs.harness_path = harness_path.trim().to_owned();
+    save_workspace_prefs(&prefs)?;
+    Ok(host_preferences())
+}
+
+fn workspace_prefs_stamp() -> Option<std::time::SystemTime> {
+    workspace_prefs_path()
+        .and_then(|path| std::fs::metadata(path).ok())
+        .and_then(|metadata| metadata.modified().ok())
+}
+
+fn sync_preferences_from_disk(core: &mut Core) {
+    if !core.prefs_loaded {
+        return;
+    }
+    let stamp = workspace_prefs_stamp();
+    if stamp == core.prefs_stamp {
+        return;
+    }
+    let prefs = load_workspace_prefs();
+    core.workspace_mode = prefs.mode;
+    core.workspace_path = prefs.path;
+    core.preferred_harness = prefs.harness_kind;
+    core.preferred_harness_path = prefs.harness_path;
+    core.prefs_stamp = stamp;
 }
 
 fn resolve_workspace(
@@ -1004,6 +1137,12 @@ fn session_payload(core: &Core, session_id: &str, event_sequence: u64) -> Value 
         "workspace": core.state.workspace,
         "workspace_mode": workspace_mode_name(&core.workspace_mode),
         "workspace_path": core.workspace_path,
+        "preferred_harness": if core.preferred_harness.is_empty() {
+            Value::Null
+        } else {
+            json!(core.preferred_harness)
+        },
+        "preferred_harness_path": core.preferred_harness_path,
         "project_name": core.state.project_name,
         "error": core.state.error,
     })
@@ -1030,10 +1169,14 @@ impl Drop for AssistantService {
 impl AssistantService {
     pub fn new() -> Self {
         let mut core = Core::default();
-        let (workspace_mode, workspace_path) = load_workspace_prefs();
-        core.workspace_mode = workspace_mode;
-        core.workspace_path = workspace_path;
+        let prefs = load_workspace_prefs();
+        core.workspace_mode = prefs.mode;
+        core.workspace_path = prefs.path;
+        core.preferred_harness = prefs.harness_kind;
+        core.preferred_harness_path = prefs.harness_path;
         core.saved_sessions = load_saved_sessions();
+        core.prefs_loaded = true;
+        core.prefs_stamp = workspace_prefs_stamp();
         Self {
             core: Arc::new(Mutex::new(core)),
             next_id: AtomicI64::new(1),
@@ -1042,21 +1185,37 @@ impl AssistantService {
 
     pub fn status(&self, target: Option<&AssistantTarget>) -> Value {
         let core = self.core.lock();
-        let (state, sessions, saved_sessions, active, workspace_mode, workspace_path) = match core {
-            Ok(core) => (
-                core.state_snapshot(),
-                core.session_summaries(),
-                core.saved_sessions.clone(),
-                core.state.session_id.clone(),
-                workspace_mode_name(&core.workspace_mode).to_owned(),
-                core.workspace_path.clone(),
-            ),
+        let (
+            state,
+            sessions,
+            saved_sessions,
+            active,
+            workspace_mode,
+            workspace_path,
+            preferred_harness,
+            preferred_harness_path,
+        ) = match core {
+            Ok(mut core) => {
+                sync_preferences_from_disk(&mut core);
+                (
+                    core.state_snapshot(),
+                    core.session_summaries(),
+                    core.saved_sessions.clone(),
+                    core.state.session_id.clone(),
+                    workspace_mode_name(&core.workspace_mode).to_owned(),
+                    core.workspace_path.clone(),
+                    core.preferred_harness.clone(),
+                    core.preferred_harness_path.clone(),
+                )
+            }
             Err(_) => (
                 StateSnapshot::unavailable(),
                 Vec::new(),
                 Vec::new(),
                 None,
                 "agent".to_owned(),
+                String::new(),
+                String::new(),
                 String::new(),
             ),
         };
@@ -1085,6 +1244,12 @@ impl AssistantService {
             "workspace": state.workspace,
             "workspace_mode": workspace_mode,
             "workspace_path": workspace_path,
+            "preferred_harness": if preferred_harness.is_empty() {
+                Value::Null
+            } else {
+                json!(preferred_harness)
+            },
+            "preferred_harness_path": preferred_harness_path,
             "agent_workspace": agent_workspace,
             "project_workspace": project_workspace,
             "project_name": state.project_name,
@@ -1172,6 +1337,7 @@ impl AssistantService {
         &self,
         target: Option<AssistantTarget>,
         wanted: Option<&str>,
+        harness_path: Option<&str>,
     ) -> Result<Value, FrameError> {
         let create_new = {
             let core = self.core.lock().map_err(|_| {
@@ -1204,7 +1370,51 @@ impl AssistantService {
             return self.new_session(target);
         }
 
-        let harness = find_requested_harness(wanted)?;
+        let (requested_kind, custom_path) = {
+            let mut core = self.core.lock().map_err(|_| {
+                assistant_error(
+                    "ASSISTANT_STATE_UNAVAILABLE",
+                    "the assistant state is unavailable",
+                )
+            })?;
+            sync_preferences_from_disk(&mut core);
+            let explicit = match wanted {
+                Some(raw) => Some(normalize_harness_kind(raw)?),
+                None => None,
+            };
+            let next_path = match harness_path {
+                Some(value) => value.trim().to_owned(),
+                None => core.preferred_harness_path.clone(),
+            };
+            if explicit.is_some() || harness_path.is_some() {
+                let next_kind = explicit
+                    .clone()
+                    .unwrap_or_else(|| core.preferred_harness.clone());
+                let prefs = HostWorkspacePrefs {
+                    mode: core.workspace_mode.clone(),
+                    path: core.workspace_path.clone(),
+                    harness_kind: next_kind.clone(),
+                    harness_path: next_path.clone(),
+                };
+                save_workspace_prefs(&prefs)?;
+                core.preferred_harness = next_kind;
+                core.preferred_harness_path = next_path.clone();
+                core.prefs_stamp = workspace_prefs_stamp();
+            }
+            let requested = match explicit {
+                Some(kind) if kind.is_empty() => None,
+                Some(kind) => Some(kind),
+                None => {
+                    if core.preferred_harness.is_empty() {
+                        None
+                    } else {
+                        Some(core.preferred_harness.clone())
+                    }
+                }
+            };
+            (requested, next_path)
+        };
+        let harness = find_requested_harness(requested_kind.as_deref(), &custom_path)?;
         let or_cli = find_or_cli().ok_or_else(|| {
             assistant_error(
                 "ASSISTANT_OR_CLI_MISSING",
@@ -1249,7 +1459,7 @@ impl AssistantService {
         };
         let mut launch_arguments: Vec<String> = HARNESSES
             .iter()
-            .find(|item| item.kind == harness.kind)
+            .find(|item| item.kind == harness.kind.as_str())
             .map(|item| {
                 item.arguments
                     .iter()
@@ -1275,8 +1485,8 @@ impl AssistantService {
             core.set_active(None);
             core.state = ConnectionState {
                 connecting: true,
-                selected: Some(harness.kind.to_owned()),
-                harness_label: Some(harness.label.to_owned()),
+                selected: Some(harness.kind.clone()),
+                harness_label: Some(harness.label.clone()),
                 harness_path: Some(harness.path.to_string_lossy().into_owned()),
                 provider: overlay.as_ref().map(|overlay| overlay.provider.clone()),
                 model: overlay.as_ref().map(|overlay| overlay.model.clone()),
@@ -2072,6 +2282,7 @@ impl AssistantService {
         &self,
         target: Option<AssistantTarget>,
         wanted: Option<&str>,
+        harness_path: Option<&str>,
         mode: &str,
         path: &str,
     ) -> Result<Value, FrameError> {
@@ -2088,8 +2299,14 @@ impl AssistantService {
         } else {
             String::new()
         };
-        save_workspace_prefs(normalized_mode, &stored_path)?;
-        let (connected, previous_harness) = {
+        // `None` means the request did not carry a harness field (an older
+        // workspace-only call): keep the stored preference. `Some("")` / auto
+        // is an explicit reset to auto-detect.
+        let explicit_harness = match wanted {
+            Some(raw) => Some(normalize_harness_kind(raw)?),
+            None => None,
+        };
+        let (connected, preferred_harness, preferred_harness_path) = {
             let mut core = self.core.lock().map_err(|_| {
                 assistant_error(
                     "ASSISTANT_STATE_UNAVAILABLE",
@@ -2102,15 +2319,45 @@ impl AssistantService {
                     "An assistant session is still starting.",
                 ));
             }
+            let next_harness = explicit_harness
+                .clone()
+                .unwrap_or_else(|| core.preferred_harness.clone());
+            let next_harness_path = match harness_path {
+                Some(value) => value.trim().to_owned(),
+                None => core.preferred_harness_path.clone(),
+            };
+            core.preferred_harness = next_harness.clone();
+            core.preferred_harness_path = next_harness_path.clone();
+            (core.state.connected, next_harness, next_harness_path)
+        };
+        save_workspace_prefs(&HostWorkspacePrefs {
+            mode: normalized_mode.to_owned(),
+            path: stored_path.clone(),
+            harness_kind: preferred_harness.clone(),
+            harness_path: preferred_harness_path.clone(),
+        })?;
+        if let Ok(mut core) = self.core.lock() {
+            core.prefs_stamp = workspace_prefs_stamp();
+        }
+        {
+            let mut core = self.core.lock().map_err(|_| {
+                assistant_error(
+                    "ASSISTANT_STATE_UNAVAILABLE",
+                    "the assistant state is unavailable",
+                )
+            })?;
             core.workspace_mode = normalized_mode.to_owned();
             core.workspace_path = stored_path.clone();
             core.state.workspace = Some(resolved_text.clone());
-            (core.state.connected, core.state.selected.clone())
-        };
+        }
         if connected {
             let _ = self.disconnect();
-            let harness = wanted.or(previous_harness.as_deref());
-            return self.connect(target, harness);
+            let harness = if preferred_harness.is_empty() {
+                None
+            } else {
+                Some(preferred_harness.as_str())
+            };
+            return self.connect(target, harness, Some(&preferred_harness_path));
         }
         Ok(json!({
             "session_id": null,
@@ -2120,6 +2367,12 @@ impl AssistantService {
             "workspace": resolved_text,
             "workspace_mode": normalized_mode,
             "workspace_path": stored_path,
+            "preferred_harness": if preferred_harness.is_empty() {
+                Value::Null
+            } else {
+                json!(preferred_harness)
+            },
+            "preferred_harness_path": preferred_harness_path,
         }))
     }
 
@@ -2723,8 +2976,37 @@ fn harnesses() -> Vec<Value> {
         .collect()
 }
 
-fn find_requested_harness(wanted: Option<&str>) -> Result<HarnessInfo, FrameError> {
+fn find_requested_harness(
+    wanted: Option<&str>,
+    custom_path: &str,
+) -> Result<HarnessInfo, FrameError> {
     let requested = wanted.filter(|value| !value.trim().is_empty());
+    if requested == Some("custom") {
+        let trimmed = custom_path.trim();
+        if trimmed.is_empty() {
+            return Err(assistant_error(
+                "ASSISTANT_HARNESS_NOT_FOUND",
+                "The custom ACP command path is empty.",
+            ));
+        }
+        let direct = PathBuf::from(trimmed);
+        let path = if direct.is_file() {
+            Some(direct)
+        } else {
+            find_executable(trimmed)
+        };
+        let Some(path) = path else {
+            return Err(assistant_error(
+                "ASSISTANT_HARNESS_NOT_FOUND",
+                &format!("The custom ACP command `{trimmed}` was not found on this host."),
+            ));
+        };
+        return Ok(HarnessInfo {
+            kind: "custom".to_owned(),
+            label: "Custom ACP command".to_owned(),
+            path,
+        });
+    }
     let mut candidates: Vec<&Harness> = Vec::new();
     if let Some(kind) = requested {
         if let Some(harness) = HARNESSES.iter().find(|harness| harness.kind == kind) {
@@ -2741,8 +3023,8 @@ fn find_requested_harness(wanted: Option<&str>) -> Result<HarnessInfo, FrameErro
     for harness in candidates {
         if let Some(path) = find_harness(harness) {
             return Ok(HarnessInfo {
-                kind: harness.kind,
-                label: harness.label,
+                kind: harness.kind.to_owned(),
+                label: harness.label.to_owned(),
                 path,
             });
         }
@@ -2754,8 +3036,8 @@ fn find_requested_harness(wanted: Option<&str>) -> Result<HarnessInfo, FrameErro
 }
 
 struct HarnessInfo {
-    kind: &'static str,
-    label: &'static str,
+    kind: String,
+    label: String,
     path: PathBuf,
 }
 
@@ -4055,5 +4337,66 @@ mod session_usage_tests {
         assert_eq!(summary["context_used"], 4096);
         assert_eq!(summary["context_size"], 128000);
         assert_eq!(summary["reasoning_name"], "High");
+    }
+    #[test]
+    fn host_preferences_round_trip_and_keep_old_workspace_files() {
+        let old = r#"{"mode":"custom","path":"/tmp/project"}"#;
+        let parsed = parse_workspace_prefs(old);
+        assert_eq!(parsed.mode, "custom");
+        assert_eq!(parsed.path, "/tmp/project");
+        assert_eq!(parsed.harness_kind, "");
+        assert_eq!(parsed.harness_path, "");
+
+        let full = r#"{"mode":"project","path":"","harness_kind":"opencode","harness_path":"/opt/opencode"}"#;
+        assert_eq!(
+            parse_workspace_prefs(full),
+            HostWorkspacePrefs {
+                mode: "project".to_owned(),
+                path: String::new(),
+                harness_kind: "opencode".to_owned(),
+                harness_path: "/opt/opencode".to_owned(),
+            }
+        );
+        // Unknown harness names are preserved on disk but display as auto; the
+        // loader never rewrites the file just because a build does not know it.
+        assert_eq!(stored_harness_kind("future-harness"), "");
+        assert_eq!(
+            parse_workspace_prefs(r#"{"harness_kind":"future-harness"}"#).harness_kind,
+            ""
+        );
+    }
+
+    #[test]
+    fn harness_preferences_accept_wire_and_enum_spellings() {
+        assert_eq!(normalize_harness_kind("auto").unwrap(), "");
+        assert_eq!(normalize_harness_kind("").unwrap(), "");
+        assert_eq!(normalize_harness_kind("dsh").unwrap(), "dsh");
+        assert_eq!(
+            normalize_harness_kind("commandCode").unwrap(),
+            "command-code"
+        );
+        assert_eq!(
+            normalize_harness_kind("claude-code").unwrap(),
+            "claude-code"
+        );
+        assert_eq!(normalize_harness_kind("pi").unwrap(), "pi");
+        assert_eq!(normalize_harness_kind("custom").unwrap(), "custom");
+        assert!(normalize_harness_kind("not-a-harness").is_err());
+    }
+
+    #[test]
+    fn status_reports_the_stored_harness_preference() {
+        let core = Core {
+            preferred_harness: "opencode".to_owned(),
+            preferred_harness_path: "/opt/opencode".to_owned(),
+            ..Default::default()
+        };
+        let service = AssistantService {
+            core: Arc::new(Mutex::new(core)),
+            next_id: AtomicI64::new(1),
+        };
+        let status = service.status(None);
+        assert_eq!(status["preferred_harness"], "opencode");
+        assert_eq!(status["preferred_harness_path"], "/opt/opencode");
     }
 }

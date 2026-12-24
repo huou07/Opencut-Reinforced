@@ -9,6 +9,7 @@
 import 'api.dart';
 import 'api/ai_models.dart';
 import 'api/asset_library.dart';
+import 'api/assistant_host.dart';
 import 'api/beats.dart';
 import 'api/effect_library.dart';
 import 'api/external_tools.dart';

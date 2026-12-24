@@ -391,6 +391,19 @@ Map<ShortcutActivator, Intent> orShellShortcuts({
   return shortcuts;
 }
 
+/// Keeps the shell's global shortcuts away from focused text fields and IME
+/// composition even if the focus-change rebuild has not landed yet.
+class _GuardedShellShortcutManager extends ShortcutManager {
+  @override
+  KeyEventResult handleKeypress(BuildContext context, KeyEvent event) {
+    if (event.logicalKey == LogicalKeyboardKey.process) {
+      return KeyEventResult.ignored;
+    }
+    if (orTextFieldHasFocus()) return KeyEventResult.ignored;
+    return super.handleKeypress(context, event);
+  }
+}
+
 class _AppShellState extends State<AppShell> {
   late final AssistantController _assistant =
       widget.assistantController ?? AssistantController();
@@ -1684,6 +1697,7 @@ class _AppShellState extends State<AppShell> {
     _mediaPreviewUpdates.dispose();
     FocusManager.instance.removeListener(_handleFocusChange);
     _shellFocus.dispose();
+    _shortcutManager.dispose();
     _autosave.stop();
     for (final flow in _exports.values) {
       flow.dispose();
@@ -1734,11 +1748,12 @@ class _AppShellState extends State<AppShell> {
             ? (_activeProject?.name ?? 'Opening project…')
             : _destination.label;
 
-        return Shortcuts(
-          shortcuts: orShellShortcuts(
-            textInputFocused: _textInputFocused,
-            shellRouteIsCurrent: _shellRouteIsCurrent,
-          ),
+        _shortcutManager.shortcuts = orShellShortcuts(
+          textInputFocused: _textInputFocused,
+          shellRouteIsCurrent: _shellRouteIsCurrent,
+        );
+        return Shortcuts.manager(
+          manager: _shortcutManager,
           child: Actions(
             actions: {
               OpenCommandPaletteIntent:
@@ -2064,6 +2079,10 @@ class _AppShellState extends State<AppShell> {
                 onReverseClip: () =>
                     _editorKey.currentState?.toggleSelectedClipReverse(),
                 child: Scaffold(
+                  // Web resizes the layout viewport itself via
+                  // interactive-widget=resizes-content; adding viewInsets a
+                  // second time here would reserve the keyboard twice.
+                  resizeToAvoidBottomInset: !kIsWeb,
                   body: SafeArea(
                     bottom: false,
                     child: Column(
@@ -2215,6 +2234,8 @@ class _AppShellState extends State<AppShell> {
   /// `C` for the blade tool reached no handler at all and the keystroke was
   /// silently dropped.
   final FocusNode _shellFocus = FocusNode(debugLabel: 'or shell');
+  late final _GuardedShellShortcutManager _shortcutManager =
+      _GuardedShellShortcutManager();
 
   /// Whether the shell's own route is the one currently on top.
   ///

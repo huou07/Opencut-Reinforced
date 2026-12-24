@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import '../support/assistant_draft.dart';
 import '../support/host_platform.dart';
+import '../support/or_scroll_behavior.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
@@ -48,6 +49,13 @@ class _AssistantPanelState extends State<AssistantPanel> {
   String _scrollSessionId = '';
   final Map<String, double> _sessionOffsets = {};
   bool _restoringScroll = false;
+  Timer? _draftWriteTimer;
+  String? _pendingDraftSessionId;
+  bool _inputHasText = false;
+  bool _scrollToEndScheduled = false;
+  final ValueNotifier<int> _transcriptRevision = ValueNotifier(0);
+  final Map<String, ({int fingerprint, Widget widget})> _entryWidgetCache = {};
+  int _uiSignature = 0;
 
   AssistantController get controller => widget.controller;
 
@@ -58,6 +66,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     _input.addListener(_onInputChanged);
     _scroll.addListener(_onScroll);
     _scrollSessionId = controller.activeSessionId;
+    _uiSignature = _computeUiSignature();
     unawaited(controller.initialize());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -71,11 +80,67 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   @override
   void dispose() {
+    _flushDraftWrite();
     controller.removeListener(_onChanged);
+    _transcriptRevision.dispose();
     _input.dispose();
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  int _computeUiSignature() {
+    final contextInfo = controller.context;
+    final usage = controller.tokenUsage;
+    final permission = controller.pendingPermission;
+    final sessions = controller.sessions;
+    final active = sessions.where((session) => session.active).firstOrNull;
+    return Object.hashAll([
+      controller.state,
+      controller.busy,
+      controller.settingsReady,
+      controller.errorMessage,
+      controller.errorHint,
+      permission?.id,
+      permission?.title,
+      sessions.length,
+      controller.activeSessionId,
+      controller.activeSessionName,
+      active?.name,
+      active?.offline,
+      active?.busy,
+      active?.status,
+      controller.selectedModel,
+      controller.selectedReasoning,
+      Object.hashAll(
+        controller.modelChoices.map(
+          (choice) =>
+              Object.hash(choice.value, choice.name, choice.description),
+        ),
+      ),
+      Object.hashAll(
+        controller.reasoningChoices.map(
+          (choice) => Object.hash(choice.value, choice.name),
+        ),
+      ),
+      controller.workspace,
+      controller.selectionError,
+      controller.usageSize,
+      controller.usageUsed,
+      contextInfo.clipId,
+      contextInfo.clipLabel,
+      contextInfo.trackKind,
+      contextInfo.playheadSeconds,
+      usage.inputTokens,
+      usage.outputTokens,
+      usage.totalTokens,
+      usage.thoughtTokens,
+      usage.cachedReadTokens,
+      usage.cachedWriteTokens,
+      controller.canSend,
+      controller.entries.isEmpty,
+      controller.entries.length,
+    ]);
   }
 
   void _onChanged() {
@@ -83,7 +148,16 @@ class _AssistantPanelState extends State<AssistantPanel> {
     _restoreDraftForActiveSession();
     _handleSessionScrollChange();
     final follow = _followLatest;
-    setState(() {});
+    // Streaming mutates the last entry dozens of times a second. Rebuilding
+    // only the transcript for those updates keeps the header, selectors and
+    // composer out of the hot path; structural or connection changes still
+    // rebuild the whole panel.
+    _transcriptRevision.value++;
+    final signature = _computeUiSignature();
+    if (signature != _uiSignature) {
+      _uiSignature = signature;
+      setState(() {});
+    }
     if (follow) _scrollToEnd();
   }
 
@@ -115,6 +189,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     }
     final previous = _scrollSessionId;
     _scrollSessionId = session;
+    _entryWidgetCache.clear();
     final saved = _sessionOffsets[session];
     _followLatest = saved == null;
     if (saved != null) {
@@ -137,18 +212,46 @@ class _AssistantPanelState extends State<AssistantPanel> {
     }
   }
 
+  void _writeDraft(String sessionId, String text) {
+    if (text.isEmpty) {
+      _draftStore.clear(sessionId);
+    } else {
+      _draftStore.write(sessionId, text);
+    }
+  }
+
+  void _flushDraftWrite() {
+    _draftWriteTimer?.cancel();
+    _draftWriteTimer = null;
+    final sessionId = _pendingDraftSessionId;
+    _pendingDraftSessionId = null;
+    if (sessionId != null && sessionId.isNotEmpty) {
+      _writeDraft(sessionId, _input.text);
+    }
+  }
+
   void _onInputChanged() {
     // Persist the prompt draft per session (web: localStorage) so a sudden
-    // refresh does not lose what is being typed in the composer.
+    // refresh does not lose what is being typed in the composer. Writing on
+    // every keystroke blocked the UI thread in localStorage; debounce it and
+    // only rebuild when the send button's enabled state actually changes.
     final sessionId = controller.activeSessionId;
+    final hasText = _input.text.trim().isNotEmpty;
     if (sessionId.isNotEmpty) {
-      if (_input.text.isEmpty) {
-        _draftStore.clear(sessionId);
-      } else {
-        _draftStore.write(sessionId, _input.text);
-      }
+      _pendingDraftSessionId = sessionId;
+      _draftWriteTimer?.cancel();
+      _draftWriteTimer = Timer(const Duration(milliseconds: 220), () {
+        _draftWriteTimer = null;
+        final pending = _pendingDraftSessionId;
+        _pendingDraftSessionId = null;
+        if (pending != null && pending.isNotEmpty) {
+          _writeDraft(pending, _input.text);
+        }
+      });
     }
-    if (mounted) setState(() {});
+    if (mounted && hasText != _inputHasText) {
+      setState(() => _inputHasText = hasText);
+    }
   }
 
   /// Restores the saved draft when the active session changes.
@@ -166,14 +269,21 @@ class _AssistantPanelState extends State<AssistantPanel> {
     // Jump on the next layout rather than starting a new animation per token:
     // continuous streaming restarted the 120 ms animation before it could land,
     // so the view never reached the bottom and the scroll listener concluded
-    // the user had scrolled away.
+    // the user had scrolled away. Coalesce several tokens arriving in one
+    // frame into a single jump.
+    if (_scrollToEndScheduled) return;
+    _scrollToEndScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollToEndScheduled = false;
       if (!mounted || !_scroll.hasClients || !_followLatest) return;
       final target = _scroll.position.maxScrollExtent;
       if ((target - _scroll.position.pixels).abs() < 1) return;
       _restoringScroll = true;
       _scroll.jumpTo(target);
       _restoringScroll = false;
+      // A lazily built new entry can extend the bottom after this jump;
+      // one more frame settles on the true bottom.
+      if (!_scrollToEndScheduled) _scrollToEnd();
     });
   }
 
@@ -183,6 +293,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     _scroll.jumpTo(_scroll.position.maxScrollExtent);
     _restoringScroll = false;
     if (!_followLatest) setState(() => _followLatest = true);
+    _scrollToEnd();
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
@@ -329,76 +440,85 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final shortHeight =
-            constraints.hasBoundedHeight && constraints.maxHeight < 520;
-        final singleRow =
-            constraints.hasBoundedHeight &&
-            constraints.maxHeight < 400 &&
-            controller.modelChoices.isEmpty &&
-            controller.selectedModel.isEmpty;
-        final textScale = MediaQuery.textScalerOf(context).scale(1);
-        final largeText = textScale > 1.7;
-        final contextBar = _contextBar(
-          context,
-          shortHeight: shortHeight,
-          singleRow: singleRow,
-          largeText: largeText,
-        );
-        return Container(
-          key: const ValueKey('assistant-panel'),
-          color: OrColors.background,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _header(context),
-              if (largeText)
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: constraints.hasBoundedHeight
-                        ? math.min(120, constraints.maxHeight * 0.25)
-                        : 140,
+    return RepaintBoundary(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final shortHeight =
+              constraints.hasBoundedHeight && constraints.maxHeight < 520;
+          final singleRow =
+              constraints.hasBoundedHeight &&
+              constraints.maxHeight < 400 &&
+              controller.modelChoices.isEmpty &&
+              controller.selectedModel.isEmpty;
+          final textScale = MediaQuery.textScalerOf(context).scale(1);
+          final largeText = textScale > 1.7;
+          final contextBar = _contextBar(
+            context,
+            shortHeight: shortHeight,
+            singleRow: singleRow,
+            largeText: largeText,
+          );
+          return Container(
+            key: const ValueKey('assistant-panel'),
+            color: OrColors.background,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _header(context),
+                if (largeText)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: constraints.hasBoundedHeight
+                          ? math.min(120, constraints.maxHeight * 0.25)
+                          : 140,
+                    ),
+                    child: SingleChildScrollView(child: contextBar),
+                  )
+                else
+                  contextBar,
+                const Divider(height: 1),
+                if (controller.pendingPermission != null)
+                  _PermissionCard(
+                    request: controller.pendingPermission!,
+                    onAnswer: (optionId) =>
+                        unawaited(controller.answerPermission(optionId)),
                   ),
-                  child: SingleChildScrollView(child: contextBar),
-                )
-              else
-                contextBar,
-              const Divider(height: 1),
-              if (controller.pendingPermission != null)
-                _PermissionCard(
-                  request: controller.pendingPermission!,
-                  onAnswer: (optionId) =>
-                      unawaited(controller.answerPermission(optionId)),
+                Expanded(
+                  child:
+                      controller.state == AssistantConnectionState.idle ||
+                          controller.state ==
+                              AssistantConnectionState.connecting
+                      ? _WaitingState(controller: controller)
+                      : controller.state == AssistantConnectionState.error &&
+                            controller.entries.isEmpty
+                      ? _ErrorState(
+                          controller: controller,
+                          onRetry: () => unawaited(controller.connect()),
+                          onSettings: _openSettings,
+                        )
+                      : controller.entries.isEmpty
+                      ? _EmptyState(
+                          onExample: (prompt) {
+                            _input.text = prompt;
+                            _focus.requestFocus();
+                            setState(() {});
+                          },
+                        )
+                      : ValueListenableBuilder<int>(
+                          valueListenable: _transcriptRevision,
+                          builder: (context, _, _) => _transcript(context),
+                        ),
                 ),
-              Expanded(
-                child:
-                    controller.state == AssistantConnectionState.idle ||
-                        controller.state == AssistantConnectionState.connecting
-                    ? _WaitingState(controller: controller)
-                    : controller.state == AssistantConnectionState.error &&
-                          controller.entries.isEmpty
-                    ? _ErrorState(
-                        controller: controller,
-                        onRetry: () => unawaited(controller.connect()),
-                        onSettings: _openSettings,
-                      )
-                    : controller.entries.isEmpty
-                    ? _EmptyState(
-                        onExample: (prompt) {
-                          _input.text = prompt;
-                          _focus.requestFocus();
-                          setState(() {});
-                        },
-                      )
-                    : _transcript(context),
-              ),
-              _statusRow(context, largeText: largeText),
-              _composer(context),
-            ],
-          ),
-        );
-      },
+                _statusRow(context, largeText: largeText),
+                KeyedSubtree(
+                  key: const ValueKey('assistant-composer-slot'),
+                  child: _composer(context),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -625,7 +745,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
             const Padding(
               padding: EdgeInsets.only(top: OrSpacing.x1),
               child: Text(
-                'Saved from an earlier run · usage is preserved, prompt input is read-only.',
+                'Saved from an earlier run · usage is preserved. Drafting still works; reconnect before sending.',
                 key: ValueKey('assistant-offline-note'),
                 softWrap: true,
                 style: TextStyle(
@@ -640,24 +760,58 @@ class _AssistantPanelState extends State<AssistantPanel> {
     );
   }
 
+  int _entryFingerprint(AssistantEntry entry) => Object.hash(
+    entry.kind,
+    entry.state,
+    entry.text,
+    entry.title,
+    entry.toolName,
+    entry.toolKind,
+    entry.detail,
+    entry.images.length,
+    entry.expanded,
+  );
+
+  Widget _buildTranscriptEntry(BuildContext context, int index) {
+    final entries = controller.entries;
+    if (index < 0 || index >= entries.length) {
+      return const SizedBox.shrink();
+    }
+    final entry = entries[index];
+    final fingerprint = _entryFingerprint(entry);
+    final cached = _entryWidgetCache[entry.id];
+    if (cached != null && cached.fingerprint == fingerprint) {
+      return cached.widget;
+    }
+    final widget = _EntryView(entry: entry);
+    _entryWidgetCache[entry.id] = (fingerprint: fingerprint, widget: widget);
+    if (_entryWidgetCache.length > entries.length + 128) {
+      final live = {for (final item in entries) item.id};
+      _entryWidgetCache.removeWhere((key, _) => !live.contains(key));
+    }
+    return widget;
+  }
+
   Widget _transcript(BuildContext context) {
     return Stack(
       children: [
-        NotificationListener<ScrollNotification>(
-          onNotification: _onScrollNotification,
-          child: ListView.builder(
-            key: const ValueKey('assistant-transcript'),
-            controller: _scroll,
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(
-              OrSpacing.x3,
-              OrSpacing.x2,
-              OrSpacing.x3,
-              OrSpacing.x2,
+        ScrollConfiguration(
+          behavior: const OrPanScrollBehavior(),
+          child: NotificationListener<ScrollNotification>(
+            onNotification: _onScrollNotification,
+            child: ListView.builder(
+              key: const ValueKey('assistant-transcript'),
+              controller: _scroll,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(
+                OrSpacing.x3,
+                OrSpacing.x2,
+                OrSpacing.x3,
+                OrSpacing.x2,
+              ),
+              itemCount: controller.entries.length,
+              itemBuilder: _buildTranscriptEntry,
             ),
-            itemCount: controller.entries.length,
-            itemBuilder: (context, index) =>
-                _EntryView(entry: controller.entries[index]),
           ),
         ),
         if (!_followLatest)
@@ -912,6 +1066,9 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   Widget _composer(BuildContext context) {
+    final offline = controller.sessions.any(
+      (session) => session.active && session.offline,
+    );
     return Container(
       decoration: const BoxDecoration(
         border: Border(top: BorderSide(color: OrColors.border)),
@@ -945,10 +1102,11 @@ class _AssistantPanelState extends State<AssistantPanel> {
                   skipTraversal: true,
                   onKeyEvent: (node, event) {
                     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-                    // An IME uses Enter to commit a composition (Vietnamese
-                    // Telex/VNI input does this); sending here would split the
-                    // word and dispatch a half-written prompt.
-                    if (_input.value.composing.isValid) {
+                    // An IME uses Enter/Process to commit a composition
+                    // (Vietnamese Telex/VNI input does this); sending here
+                    // would split the word and dispatch a half-written prompt.
+                    if (event.logicalKey == LogicalKeyboardKey.process ||
+                        _input.value.composing.isValid) {
                       return KeyEventResult.ignored;
                     }
                     final isEnter =
@@ -1014,9 +1172,25 @@ class _AssistantPanelState extends State<AssistantPanel> {
                       )
                     else
                       _SendButton(
-                        enabled:
-                            controller.canSend && _input.text.trim().isNotEmpty,
+                        enabled: controller.canSend && _inputHasText,
                         onPressed: _send,
+                        disabledTooltip: !controller.settingsReady
+                            ? 'Loading assistant settings…'
+                            : controller.state ==
+                                  AssistantConnectionState.connecting
+                            ? 'Connecting to the assistant…'
+                            : controller.state == AssistantConnectionState.error
+                            ? 'The assistant is unavailable. Retry or check settings.'
+                            : controller.state ==
+                                  AssistantConnectionState.stopped
+                            ? 'The assistant stopped. Reconnect to send.'
+                            : offline
+                            ? 'This session is offline. Reconnect to send.'
+                            : !_inputHasText
+                            ? 'Type a message first.'
+                            : controller.canSend
+                            ? 'Send'
+                            : 'Sending is unavailable right now.',
                       ),
                   ],
                 ),
@@ -1108,10 +1282,15 @@ class _IconButton extends StatelessWidget {
 }
 
 class _SendButton extends StatelessWidget {
-  const _SendButton({required this.enabled, required this.onPressed});
+  const _SendButton({
+    required this.enabled,
+    required this.onPressed,
+    this.disabledTooltip = 'Send',
+  });
 
   final bool enabled;
   final VoidCallback onPressed;
+  final String disabledTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -1124,7 +1303,7 @@ class _SendButton extends StatelessWidget {
         minimumSize: const Size(28, 28),
         padding: EdgeInsets.zero,
       ),
-      tooltip: 'Send',
+      tooltip: enabled ? 'Send' : disabledTooltip,
       onPressed: enabled ? onPressed : null,
     );
   }
@@ -2588,7 +2767,11 @@ class _AssistantSessionsSheetState extends State<_AssistantSessionsSheet> {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+          // Web resizes the layout viewport itself, so only native needs the
+          // keyboard inset here too.
+          padding: EdgeInsets.only(
+            bottom: kIsWeb ? 0 : media.viewInsets.bottom,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

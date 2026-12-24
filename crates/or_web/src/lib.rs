@@ -13,7 +13,9 @@ mod http;
 mod server;
 mod tts;
 
-pub use assistant::{AssistantService, app_support_root};
+pub use assistant::{
+    AssistantService, app_support_root, host_preferences, set_host_harness_preferences,
+};
 pub use http::{
     MAX_BODY_BYTES, MAX_HEAD_BYTES, MAX_UPLOAD_BYTES, RangeError, Request, RequestError, Response,
     content_type_for, parse_range, percent_decode, percent_encode, read_request, write_response,

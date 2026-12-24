@@ -10,6 +10,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../support/byte_size.dart';
+import '../support/editable_focus.dart';
 import '../support/web_preview_quality.dart';
 import '../widgets/preview_still_image.dart';
 import '../project/project_error_message.dart';
@@ -615,7 +616,10 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
 
   void _startTimer(int epoch) {
     if (_timer != null || !_applicationResumed) return;
-    _timer = Timer.periodic(Duration(milliseconds: kIsWeb ? 8 : 16), (_) {
+    // 60 Hz is enough for the browser: the gateway already paces host ticks
+    // to the selected preview fps, and an 8 ms timer woke the UI thread twice
+    // per frame for no visible gain on a phone.
+    _timer = Timer.periodic(const Duration(milliseconds: 16), (_) {
       if (!_isCurrent(epoch) || _tickInFlight || _busy) return;
       unawaited(_tick(epoch));
     });
@@ -1537,7 +1541,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                     ],
                   ),
                 ),
-              Expanded(child: _buildViewerSurface()),
+              Expanded(child: RepaintBoundary(child: _buildViewerSurface())),
               if (!surfaceOnly)
                 Container(
                   key: const ValueKey('editor-viewer-transport'),
@@ -2366,18 +2370,27 @@ class _FullscreenPreviewState extends State<_FullscreenPreview> {
 
   @override
   Widget build(BuildContext context) {
+    bool allowed() => !orEditableHasFocus();
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.space): widget.onPlayPause,
-        const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-            widget.onSeekBy(-1),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-            widget.onSeekBy(1),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true): () =>
-            widget.onSeekBy(-5),
-        const SingleActivator(LogicalKeyboardKey.arrowRight, shift: true): () =>
-            widget.onSeekBy(5),
+        const SingleActivator(LogicalKeyboardKey.space): () {
+          if (allowed()) widget.onPlayPause();
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (allowed()) widget.onClose();
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
+          if (allowed()) widget.onSeekBy(-1);
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () {
+          if (allowed()) widget.onSeekBy(1);
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true): () {
+          if (allowed()) widget.onSeekBy(-5);
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowRight, shift: true): () {
+          if (allowed()) widget.onSeekBy(5);
+        },
       },
       child: Focus(
         autofocus: true,

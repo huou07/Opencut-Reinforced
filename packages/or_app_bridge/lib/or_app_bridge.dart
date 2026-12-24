@@ -1,5 +1,7 @@
 export 'src/rust/api.dart'
     show AppInfo, Capability, HealthStatus, appInfo, capabilities, health;
+export 'src/rust/api/assistant_host.dart'
+    show assistantHostPreferences, setAssistantHostHarness;
 export 'src/rust/api/ai_models.dart'
     show
         AiModelActionResult,

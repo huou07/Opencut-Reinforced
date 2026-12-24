@@ -13255,6 +13255,94 @@ void main() {
     },
   );
 
+  testWidgets('mobile portrait hides the track gutter behind sticky pills', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(390, 844));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'pill-video',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+        ProjectTimelineTrack(
+          trackId: 'pill-audio',
+          kind: ProjectTimelineTrackKind.audio,
+          clipCount: 0,
+        ),
+      ];
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/timeline-pills.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Track pills');
+
+    final videoPill = find.byKey(
+      const ValueKey('timeline-track-pill-pill-video'),
+    );
+    expect(videoPill, findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('timeline-track-pill-pill-audio')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('timeline-track-enabled-pill-video')),
+      findsNothing,
+      reason: 'the full header column must be hidden on mobile portrait',
+    );
+    final laneWidth = tester
+        .getSize(find.byKey(const ValueKey('timeline-pan-pill-video')))
+        .width;
+    expect(
+      laneWidth,
+      greaterThan(340),
+      reason: 'hiding the gutter leaves nearly the whole screen to clips',
+    );
+
+    await tester.tap(videoPill);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('track-pill-sheet-pill-video')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('track-pill-toggle-enabled-pill-video')),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.lastTrackState?.visible, isFalse);
+    await tester.tap(
+      find.byKey(const ValueKey('track-pill-rename-pill-video')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('track-rename-field')),
+      'Dialogue',
+    );
+    await tester.tap(find.byKey(const ValueKey('track-rename-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('Dialogue'), findsWidgets);
+    await tester.tap(
+      find.byKey(const ValueKey('track-pill-sheet-close-pill-video')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Dialogue'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-track-header-toggle')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('timeline-track-enabled-pill-video')),
+      findsOneWidget,
+      reason: 'the toolbar toggle restores the full header column',
+    );
+    expect(
+      find.byKey(const ValueKey('timeline-track-pill-pill-video')),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('compact real timeline does not overflow', (tester) async {
     _setViewport(tester, const Size(390, 844));
     final clip = ProjectTimelineClip(
@@ -14381,6 +14469,74 @@ void main() {
       await tester.pumpAndSettle();
       expect(panel.timelineScrollPixels, 0);
       expect(verticalController.offset, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'timeline wheel maps vertical to horizontal time and ctrl wheel zooms',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      const trackId = 'wheel-track-0';
+      final gateway = _FakeProjectGateway()
+        ..preview = ProjectPreviewState(
+          position: ProjectRationalTime(BigInt.zero, 1),
+          contentEnd: ProjectRationalTime(BigInt.from(120), 1),
+          sequenceFrameRate: const ProjectRationalRate(24, 1),
+          playing: false,
+          generation: BigInt.zero,
+          frameSequence: BigInt.zero,
+          width: 0,
+          height: 0,
+        )
+        ..initialTimelineTracks = [
+          const ProjectTimelineTrack(
+            trackId: trackId,
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 0,
+          ),
+        ];
+      final picker = _FakeProjectPicker()..savePath = '/tmp/wheel.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Wheel');
+      await tester.pumpAndSettle();
+
+      final panel = tester.state<EditorTimelinePanelState>(
+        find.byType(EditorTimelinePanel),
+      );
+      final vertical = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('timeline-vertical-scroll')),
+      );
+      final verticalController = vertical.controller!;
+      final lane = find.byKey(const ValueKey('timeline-pan-$trackId'));
+      final laneRect = tester.getRect(lane);
+      final position = Offset(
+        laneRect.left + 120,
+        laneRect.top + laneRect.height / 2,
+      );
+
+      GestureBinding.instance.handlePointerEvent(
+        PointerScrollEvent(
+          position: position,
+          scrollDelta: const Offset(0, 160),
+        ),
+      );
+      await tester.pump();
+      expect(panel.timelineScrollPixels, greaterThan(0));
+      expect(verticalController.offset, 0);
+
+      final zoomBefore = panel.timelineZoom;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      GestureBinding.instance.handlePointerEvent(
+        PointerScrollEvent(
+          position: position,
+          scrollDelta: const Offset(0, -80),
+        ),
+      );
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(panel.timelineZoom, greaterThan(zoomBefore));
+      expect(panel.timelineScrollPixels, greaterThan(0));
       expect(tester.takeException(), isNull);
     },
   );

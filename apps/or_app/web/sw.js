@@ -7,7 +7,7 @@
  */
 'use strict';
 
-const VERSION = 'or-flutter-shell-20261220-2';
+const VERSION = 'or-flutter-shell-20261225-4';
 const SHELL_CACHE = `${VERSION}-shell`;
 const MAX_SHELL_ENTRIES = 96;
 const SHELL = [

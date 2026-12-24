@@ -69,6 +69,13 @@ mod tests {
 
 pub mod ai_models;
 pub mod asset_library;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android"
+))]
+pub mod assistant_host;
 pub mod beats;
 pub mod effect_library;
 pub mod external_tools;

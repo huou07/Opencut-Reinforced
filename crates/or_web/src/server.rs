@@ -4055,16 +4055,24 @@ fn assistant_body(request: &Request) -> Option<serde_json::Value> {
     request.json().or_else(|| Some(serde_json::json!({})))
 }
 
+fn assistant_harness_field(body: &serde_json::Value) -> Option<&str> {
+    body.get("harness_kind")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| body.get("harness").and_then(serde_json::Value::as_str))
+}
+
 fn assistant_connect(request: &Request, context: &Context) -> Response {
     let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
-    let wanted = body.get("harness").and_then(serde_json::Value::as_str);
+    let wanted = assistant_harness_field(&body);
+    let harness_path = body.get("harness_path").and_then(serde_json::Value::as_str);
     let target = context.projects.assistant_target();
-    assistant_result(context.assistant.connect(target, wanted))
+    assistant_result(context.assistant.connect(target, wanted, harness_path))
 }
 
 fn assistant_workspace(request: &Request, context: &Context) -> Response {
     let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
-    let wanted = body.get("harness").and_then(serde_json::Value::as_str);
+    let wanted = assistant_harness_field(&body);
+    let harness_path = body.get("harness_path").and_then(serde_json::Value::as_str);
     let mode = body
         .get("mode")
         .and_then(serde_json::Value::as_str)
@@ -4074,7 +4082,11 @@ fn assistant_workspace(request: &Request, context: &Context) -> Response {
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
     let target = context.projects.assistant_target();
-    assistant_result(context.assistant.set_workspace(target, wanted, mode, path))
+    assistant_result(
+        context
+            .assistant
+            .set_workspace(target, wanted, harness_path, mode, path),
+    )
 }
 
 fn assistant_session_id(body: &serde_json::Value) -> Option<&str> {

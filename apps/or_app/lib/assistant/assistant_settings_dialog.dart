@@ -18,6 +18,11 @@ Future<void> showAssistantSettingsDialog({
   required BuildContext context,
   required AssistantController controller,
 }) async {
+  // The stored harness must be loaded before the selector renders and before
+  // detection runs, otherwise Auto-detect can read a default and overwrite the
+  // person's saved choice.
+  if (!controller.settingsReady) await controller.initialize();
+  if (!context.mounted) return;
   await showDialog<void>(
     context: context,
     builder: (context) => AssistantSettingsDialog(controller: controller),
@@ -143,11 +148,12 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
     setState(() {
       _detecting = false;
       if (launch != null) {
-        _harness.text = launch.executable;
         if (_harnessKind == AssistantHarnessKind.auto) {
-          _harnessKind = launch.kind;
+          _detection = 'Found ${launch.kind.label}. Auto-detect will use it.';
+        } else {
+          _harness.text = launch.executable;
+          _detection = 'Found ${launch.kind.label}.';
         }
-        _detection = 'Found ${launch.kind.label}.';
       } else if (_harnessKind == AssistantHarnessKind.auto) {
         _detection = 'No ACP harness was found. Set the executable below.';
       } else {

@@ -87,6 +87,78 @@ void main() {
     expect(field.controller?.text, 'xin chà');
   });
 
+  testWidgets(
+    'the composer keeps its element, focus and text across viewport changes',
+    (tester) async {
+      final controller = AssistantController()
+        ..debugSeedConversation(state: AssistantConnectionState.ready);
+      addTearDown(controller.dispose);
+      final height = ValueNotifier<double>(720);
+      addTearDown(height.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OrTheme.dark,
+          home: Scaffold(
+            body: ValueListenableBuilder<double>(
+              valueListenable: height,
+              builder: (context, value, _) => SizedBox(
+                width: 320,
+                height: value,
+                child: AssistantPanel(controller: controller),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final composer = find.byKey(const ValueKey('assistant-composer'));
+      await tester.tap(composer);
+      await tester.pump();
+      await tester.enterText(composer, 'xin chào');
+      await tester.pump();
+      final textState = tester.state(
+        find.descendant(of: composer, matching: find.byType(EditableText)),
+      );
+      final focusNode = tester.widget<TextField>(composer).focusNode;
+      expect(focusNode?.hasFocus, isTrue);
+
+      // The virtual keyboard shrinks the viewport like resizes-content does.
+      height.value = 360;
+      await tester.pump();
+      expect(
+        tester.state(
+          find.descendant(of: composer, matching: find.byType(EditableText)),
+        ),
+        same(textState),
+        reason: 'the text editing DOM/state must not be remounted',
+      );
+      expect(focusNode?.hasFocus, isTrue);
+      expect(tester.widget<TextField>(composer).controller?.text, 'xin chào');
+
+      // A streaming update rebuilds the transcript and header but not the
+      // composer element or its focus.
+      controller.debugSeedConversation(
+        state: AssistantConnectionState.ready,
+        entries: [
+          AssistantEntry(
+            id: 'streamed',
+            kind: AssistantEntryKind.assistant,
+            text: 'first',
+          ),
+        ],
+      );
+      await tester.pump();
+      expect(
+        tester.state(
+          find.descendant(of: composer, matching: find.byType(EditableText)),
+        ),
+        same(textState),
+      );
+      expect(focusNode?.hasFocus, isTrue);
+      expect(tester.widget<TextField>(composer).controller?.text, 'xin chào');
+    },
+  );
+
   testWidgets('a failed connection explains the fix instead of an empty rail', (
     tester,
   ) async {

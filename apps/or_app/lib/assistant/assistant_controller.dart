@@ -137,6 +137,7 @@ class AssistantController extends ChangeNotifier {
   AssistantConnectionState _state = AssistantConnectionState.idle;
   AssistantSettings _settings = const AssistantSettings();
   Future<void>? _loadingSettings;
+  bool _settingsReady = false;
   final List<_Conversation> _conversations = [];
   _Conversation? _active;
   int _sessionNumber = 0;
@@ -215,6 +216,7 @@ class AssistantController extends ChangeNotifier {
 
   AssistantConnectionState get state => _state;
   AssistantSettings get settings => _settings;
+  bool get settingsReady => _settingsReady;
   bool get busy => _current.busy;
   String? get errorMessage => _errorMessage ?? _current.errorMessage;
   String? get errorHint => _errorHint;
@@ -1125,22 +1127,40 @@ class AssistantController extends ChangeNotifier {
       _choicesFor(_current, _reasoningOptionId(_current));
 
   Future<void> initialize() {
-    return _loadingSettings ??= _loadSettings();
+    final existing = _loadingSettings;
+    if (existing != null) return existing;
+    final future = _loadSettings();
+    _loadingSettings = future;
+    return future.catchError((Object error, StackTrace stack) {
+      if (identical(_loadingSettings, future)) _loadingSettings = null;
+      Error.throwWithStackTrace(error, stack);
+    });
   }
 
   Future<void> _loadSettings() async {
     if (kIsWeb) {
-      // The host owns the harness and the workspace; a browser cannot read the
-      // app support directory. Keeping the panel's model and reasoning choices
-      // in memory for this page is the whole preference surface it needs. The
-      // host enforces OR's full-access Assistant policy; autoApprove mirrors it
-      // here so the page never blocks a turn on a permission prompt.
-      _settings = const AssistantSettings(autoApprove: true);
+      // The host owns the harness and the workspace preferences; a browser
+      // cannot read the app support directory. Ask the host before rendering
+      // the selector or connecting, so a saved harness is never replaced by
+      // the Auto-detect default on a fresh page load.
+      var loaded = const AssistantSettings(autoApprove: true);
+      try {
+        final status = await detectRemoteAssistant();
+        if (status.isNotEmpty) {
+          loaded = AssistantSettings.fromRemoteStatus(status);
+        }
+      } catch (_) {
+        // An unreachable host still lets the panel show its connection error;
+        // the defaults here are only for this failed read.
+      }
+      _settings = loaded;
+      _settingsReady = true;
       _notify();
       return;
     }
     _settings = await _settingsStore.load();
     await _ensureAgentWorkspace();
+    _settingsReady = true;
     _notify();
   }
 
@@ -1309,8 +1329,8 @@ class AssistantController extends ChangeNotifier {
     _errorMessage = null;
     _errorHint = null;
     _notify();
-    await initialize();
     try {
+      await initialize();
       final directory = await _assistantDirectory();
       final patchFile = File(
         '${directory.path}${Platform.pathSeparator}harness.patch.yml',
@@ -1459,8 +1479,8 @@ class AssistantController extends ChangeNotifier {
     _errorMessage = null;
     _errorHint = null;
     _notify();
-    await initialize();
     try {
+      await initialize();
       final client = _clientFactory(
         onUpdate: _onUpdate,
         onPermissionRequest: _onPermissionRequest,

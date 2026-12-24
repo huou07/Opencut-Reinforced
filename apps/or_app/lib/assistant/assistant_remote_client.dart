@@ -114,6 +114,9 @@ class RemoteAssistantClient implements AssistantClient {
       answer = await transport.post('/api/assistant/connect', {
         if (_requestedKind != null && _requestedKind!.isNotEmpty)
           'harness': _requestedKind,
+        'harness_kind': _requestedKind?.isNotEmpty == true
+            ? _requestedKind
+            : 'auto',
         if (_requestedPath != null && _requestedPath!.isNotEmpty)
           'harness_path': _requestedPath,
       });
@@ -351,6 +354,9 @@ class RemoteAssistantClient implements AssistantClient {
         'path': path,
         if (_requestedKind != null && _requestedKind!.isNotEmpty)
           'harness': _requestedKind,
+        'harness_kind': _requestedKind?.isNotEmpty == true
+            ? _requestedKind
+            : 'auto',
         if (_requestedPath != null && _requestedPath!.isNotEmpty)
           'harness_path': _requestedPath,
       });
