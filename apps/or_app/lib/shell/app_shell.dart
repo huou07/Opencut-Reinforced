@@ -70,6 +70,7 @@ import '../production/welcome_store.dart';
 import '../screens/creative_direction_editor_dialog.dart';
 import '../screens/edit_style_plan_dialog.dart';
 import '../screens/editor_shell_preview_screen.dart';
+import '../screens/editor_timeline_dialogs.dart';
 import '../library/template_previews.dart';
 import '../screens/library_screen.dart';
 import '../screens/home_screen.dart';
@@ -93,6 +94,7 @@ import '../screens/agent_plan_dialog.dart';
 import 'command_palette.dart';
 import 'shortcut_sheet.dart';
 import 'autosave_controller.dart';
+import '../project/project_diagnostics.dart';
 import '../project/project_error_message.dart';
 import '../project/timeline_drop.dart';
 import 'project_recovery.dart';
@@ -2370,6 +2372,10 @@ class _AppShellState extends State<AppShell> {
       // already uses.
       pickCompanionInput: (label, extensions) => widget.projectFilePicker
           .openCompanionInput(label: label, extensions: extensions),
+      pickModelFile: () => widget.projectFilePicker.openCompanionInput(
+        label: 'AI model',
+        extensions: const ['onnx'],
+      ),
       onImportCompanionOutput: _activeSession == null
           ? null
           : _importCompanionOutput,
@@ -2491,6 +2497,7 @@ class _AppShellState extends State<AppShell> {
               onAddSequenceTrack: _addSequenceTrack,
               onRemoveSequenceClip: _removeSequenceClip,
               onInsertSequenceTitle: _insertSequenceTitle,
+              onInsertSequenceMediaClip: _insertSequenceMediaClip,
               onInsertSequenceCaption: _insertSequenceCaption,
               onEditSequenceMarker: _editSequenceMarker,
               onAskMoveSequenceClip: _moveSequenceClip,
@@ -5438,6 +5445,67 @@ class _AppShellState extends State<AppShell> {
   Future<void> _startExport() async {
     final session = _activeSession;
     if (session == null) return;
+    if (widget.projectGateway case final ProjectDiagnosticsGateway diagnostics) {
+      try {
+        final result = await diagnostics.loadProjectDiagnostics(session);
+        if (result.errors.isNotEmpty && mounted) {
+          final proceed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              key: const ValueKey('export-preflight-dialog'),
+              title: const Text('Project needs attention before export'),
+              content: SizedBox(
+                width: 440,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '${result.errors.length} error'
+                        '${result.errors.length == 1 ? '' : 's'} '
+                        '${result.errors.length == 1 ? 'was' : 'were'} found. '
+                        'Exporting now may fail or produce an incomplete file.',
+                        style: const TextStyle(color: OrColors.warning),
+                      ),
+                      const SizedBox(height: OrSpacing.x2),
+                      for (final error in result.errors.take(8))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+                          child: Text('• ${error.message}'),
+                        ),
+                      if (result.errors.length > 8)
+                        Text('…and ${result.errors.length - 8} more.'),
+                      const SizedBox(height: OrSpacing.x2),
+                      const Text(
+                        'Use “Check project” on the timeline to review every '
+                        'finding before exporting.',
+                        style: TextStyle(color: OrColors.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  key: const ValueKey('export-preflight-cancel'),
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('Go back'),
+                ),
+                FilledButton(
+                  key: const ValueKey('export-preflight-continue'),
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: const Text('Export anyway'),
+                ),
+              ],
+            ),
+          );
+          if (proceed != true) return;
+        }
+      } catch (_) {
+        // A check that cannot run must not block an export the person asked for.
+      }
+    }
     await _exportFor(session).start(session);
   }
 
@@ -8083,6 +8151,40 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  Future<String?> _insertSequenceMediaClip(
+    String sequenceId,
+    String trackId,
+    String mediaId,
+    ProjectRationalTime timelineStart,
+    ProjectRationalTime sourceStart,
+    ProjectRationalTime duration,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
+    try {
+      final result = await widget.projectGateway.insertSequenceMediaClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: trackId,
+        mediaId: mediaId,
+        timelineStart: timelineStart,
+        sourceStart: sourceStart,
+        duration: duration,
+      );
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
+    }
+  }
+
   /// Takes a clip out of a held sequence, answering whether it landed.
   Future<String?> _removeSequenceClip(String sequenceId, String clipId) async {
     final session = _activeSession;
@@ -8506,57 +8608,9 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     if (!mounted) return;
-    var decibels = (current.gainMilliDecibels / 1000).clamp(-24.0, 12.0);
-    final chosen = await showDialog<double>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          // Value, slider and the quiet-until line: short at 100 %, taller than
-          // a phone's dialog box at 200 %.
-          scrollable: true,
-          title: const Text('Clip volume'),
-          content: SizedBox(
-            width: 340,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '${decibels.toStringAsFixed(1)} dB',
-                  key: const ValueKey('timeline-volume-value'),
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Slider(
-                  key: const ValueKey('timeline-volume-slider'),
-                  value: decibels,
-                  min: -24,
-                  max: 12,
-                  divisions: 72,
-                  label: '${decibels.toStringAsFixed(1)} dB',
-                  onChanged: (value) => setDialogState(() => decibels = value),
-                ),
-                Text(
-                  '0 dB is the original level. −12 dB is a quiet background.',
-                  style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              key: const ValueKey('timeline-volume-save'),
-              onPressed: () => Navigator.of(context).pop(decibels),
-              child: const Text('Apply'),
-            ),
-          ],
-        ),
-      ),
+    final chosen = await showClipVolumeDialog(
+      context,
+      current.gainMilliDecibels / 1000,
     );
     if (chosen == null || !mounted) return;
     await _runProjectActionAtSnapshot(

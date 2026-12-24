@@ -15,6 +15,7 @@ import '../production/narration_settings_dialog.dart';
 import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_settings_dialog.dart';
 import '../assistant/assistant_settings.dart';
+import '../project/ai_models.dart';
 import '../project/project_gateway.dart';
 import '../support/web_low_data.dart';
 import '../support/web_preview_quality.dart';
@@ -22,6 +23,7 @@ import '../updates/export_capability_panel.dart';
 import '../updates/performance_panel.dart';
 import '../updates/system_check_panel.dart';
 import '../updates/resource_center_panel.dart';
+import '../updates/ai_models_panel.dart';
 import '../updates/external_tools_panel.dart';
 import '../updates/runtime_setup_panel.dart';
 import '../widgets/or_widgets.dart';
@@ -56,6 +58,7 @@ class SettingsScreen extends StatefulWidget {
     this.assistant,
     this.pickCompanionInput,
     this.onImportCompanionOutput,
+    this.pickModelFile,
     this.projectGateway,
     this.session,
   });
@@ -101,6 +104,9 @@ class SettingsScreen extends StatefulWidget {
   /// offering a button that could never finish.
   final Future<String?> Function(String label, List<String> extensions)?
   pickCompanionInput;
+
+  /// Picks the ONNX file for an optional local AI model on this host.
+  final Future<String?> Function()? pickModelFile;
 
   /// Imports a companion job's finished output and places it on the timeline.
   ///
@@ -354,6 +360,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               currentVersion: version,
               onManageSpeechModels: widget.onManageSpeechModels,
             ),
+            if (widget.projectGateway
+                case final ProjectAiModelGateway models) ...[
+              const SizedBox(height: OrSpacing.x3),
+              AiModelsPanel(gateway: models, pickFile: widget.pickModelFile),
+            ],
             const SizedBox(height: OrSpacing.x3),
             const SystemCheckPanel(),
             const SizedBox(height: OrSpacing.x3),

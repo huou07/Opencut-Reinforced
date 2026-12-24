@@ -82,12 +82,7 @@ const _folderMediaExtensions = {
   'aiff',
   'aif',
   'avi',
-  'mts',
-  'm2ts',
-  'ts',
   '3gp',
-  'mxf',
-  'wmv',
   'mka',
   'opus',
 };

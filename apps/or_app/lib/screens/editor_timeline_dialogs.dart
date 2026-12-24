@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
@@ -8,6 +9,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../project/project_gateway.dart';
+import '../project/track_effect_fields.dart';
 import '../widgets/or_color_field.dart';
 import 'effect_browser_panel.dart';
 import '../support/timeline_labels.dart';
@@ -64,97 +66,262 @@ String playbackSpeedLabel(ProjectRationalRate rate) {
   return '${value.toStringAsFixed(value == value.roundToDouble() ? 0 : 2)}×';
 }
 
-Future<ProjectRationalRate?> showPlaybackSpeedDialog(
+/// The playback-rate range the core accepts: 1/16× through 16×.
+bool _playbackRateInBounds(ProjectRationalRate rate) =>
+    rate.numerator > 0 &&
+    rate.denominator > 0 &&
+    rate.numerator <= 16 * rate.denominator &&
+    rate.denominator <= 16 * rate.numerator;
+
+ProjectRationalRate? _parsePlaybackRate(String text) {
+  final raw = text.trim().replaceAll('×', '').replaceAll('x', '');
+  if (raw.isEmpty) return null;
+  int? numerator;
+  int? denominator;
+  final slash = raw.indexOf('/');
+  if (slash >= 0) {
+    numerator = int.tryParse(raw.substring(0, slash).trim());
+    denominator = int.tryParse(raw.substring(slash + 1).trim());
+  } else {
+    final value = double.tryParse(raw);
+    if (value == null || !value.isFinite || value <= 0) return null;
+    var decimals = 0;
+    final dot = raw.indexOf('.');
+    if (dot >= 0) decimals = raw.length - dot - 1;
+    final scale = math.pow(10, decimals.clamp(0, 6)).toInt();
+    numerator = (value * scale).round();
+    denominator = scale;
+  }
+  if (numerator == null ||
+      denominator == null ||
+      numerator <= 0 ||
+      denominator <= 0) {
+    return null;
+  }
+  final divisor = greatestCommonDivisor(numerator, denominator);
+  final rate = ProjectRationalRate(
+    numerator ~/ divisor,
+    denominator ~/ divisor,
+  );
+  return _playbackRateInBounds(rate) ? rate : null;
+}
+
+String _playbackRateText(ProjectRationalRate rate) {
+  final value = rate.numerator / rate.denominator;
+  if (rate.denominator == 1) return '${rate.numerator}';
+  return value.toStringAsFixed(4).replaceFirst(RegExp(r'\.?0+$'), '');
+}
+
+Future<double?> showClipVolumeDialog(
   BuildContext context,
-  ProjectRationalRate initial,
+  double initialDecibels,
 ) async {
-  const presets = [
-    ProjectRationalRate(1, 4),
-    ProjectRationalRate(1, 2),
-    ProjectRationalRate(1, 1),
-    ProjectRationalRate(3, 2),
-    ProjectRationalRate(2, 1),
-    ProjectRationalRate(4, 1),
-  ];
-  var value = initial.numerator / initial.denominator;
-  value = value.clamp(0.25, 4.0).toDouble();
-  return showDialog<ProjectRationalRate>(
+  var decibels = initialDecibels.clamp(-24.0, 12.0).toDouble();
+  return showDialog<double>(
     context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (dialogContext, setDialogState) => AlertDialog(
-        // The family rule every dialog here follows: a `Column` of fields long
-        // enough to outgrow a short window scrolls instead of clipping. Measured
-        // 2026-12-07 with the swept 200 % text setting, this form is only just
-        // short enough at 320x440 — one more field would have been the difference
-        // between reachable and drawn past the bottom.
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        // Value, slider and the quiet-until line: short at 100 %, taller than
+        // a phone's dialog box at 200 %.
         scrollable: true,
-        title: const Text('Clip speed'),
+        title: const Text('Clip volume'),
         content: SizedBox(
-          width: 360,
+          width: 340,
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                '${value.toStringAsFixed(2)}×',
-                key: const ValueKey('timeline-speed-value'),
-                textAlign: TextAlign.center,
+                '${decibels.toStringAsFixed(1)} dB',
+                key: const ValueKey('timeline-volume-value'),
                 style: const TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.w600,
                 ),
               ),
               Slider(
-                key: const ValueKey('timeline-speed-slider'),
-                value: value,
-                min: 0.25,
-                max: 4,
-                divisions: 75,
-                label: '${value.toStringAsFixed(2)}×',
-                onChanged: (next) => setDialogState(() => value = next),
+                key: const ValueKey('timeline-volume-slider'),
+                value: decibels,
+                min: -24,
+                max: 12,
+                divisions: 72,
+                label: '${decibels.toStringAsFixed(1)} dB',
+                onChanged: (value) => setDialogState(() => decibels = value),
               ),
-              Wrap(
-                spacing: OrSpacing.x1,
-                alignment: WrapAlignment.center,
-                children: [
-                  for (final rate in presets)
-                    ChoiceChip(
-                      key: ValueKey(
-                        'timeline-speed-preset-${rate.numerator}-${rate.denominator}',
-                      ),
-                      label: Text(playbackSpeedLabel(rate)),
-                      selected:
-                          (rate.numerator / rate.denominator - value).abs() <
-                          0.001,
-                      onSelected: (_) => setDialogState(
-                        () => value = rate.numerator / rate.denominator,
-                      ),
-                    ),
-                ],
+              Text(
+                '0 dB is the original level. −12 dB is a quiet background.',
+                style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
               ),
             ],
           ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
+            onPressed: () => Navigator.of(context).pop(),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            key: const ValueKey('timeline-speed-save'),
-            onPressed: () {
-              final hundredths = (value * 100).round();
-              final divisor = greatestCommonDivisor(hundredths, 100);
-              Navigator.of(
-                dialogContext,
-              ).pop(ProjectRationalRate(hundredths ~/ divisor, 100 ~/ divisor));
-            },
+            key: const ValueKey('timeline-volume-save'),
+            onPressed: () => Navigator.of(context).pop(decibels),
             child: const Text('Apply'),
           ),
         ],
       ),
     ),
   );
+}
+
+Future<ProjectRationalRate?> showPlaybackSpeedDialog(
+  BuildContext context,
+  ProjectRationalRate initial,
+) => showDialog<ProjectRationalRate>(
+  context: context,
+  builder: (_) => _PlaybackSpeedDialog(initial: initial),
+);
+
+class _PlaybackSpeedDialog extends StatefulWidget {
+  const _PlaybackSpeedDialog({required this.initial});
+
+  final ProjectRationalRate initial;
+
+  @override
+  State<_PlaybackSpeedDialog> createState() => _PlaybackSpeedDialogState();
+}
+
+class _PlaybackSpeedDialogState extends State<_PlaybackSpeedDialog> {
+  static const _presets = [
+    ProjectRationalRate(1, 16),
+    ProjectRationalRate(1, 8),
+    ProjectRationalRate(1, 4),
+    ProjectRationalRate(1, 2),
+    ProjectRationalRate(1, 1),
+    ProjectRationalRate(3, 2),
+    ProjectRationalRate(2, 1),
+    ProjectRationalRate(4, 1),
+    ProjectRationalRate(8, 1),
+    ProjectRationalRate(16, 1),
+  ];
+
+  late ProjectRationalRate _rate = _playbackRateInBounds(widget.initial)
+      ? widget.initial
+      : const ProjectRationalRate(1, 1);
+  late double _value = (_rate.numerator / _rate.denominator)
+      .clamp(1 / 16, 16.0)
+      .toDouble();
+  late final TextEditingController _controller = TextEditingController(
+    text: _playbackRateText(_rate),
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _setRate(ProjectRationalRate next) {
+    setState(() {
+      _rate = next;
+      _value = (next.numerator / next.denominator)
+          .clamp(1 / 16, 16.0)
+          .toDouble();
+      _controller.text = _playbackRateText(next);
+      _error = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      // The family rule every dialog here follows: a `Column` of fields long
+      // enough to outgrow a short window scrolls instead of clipping.
+      scrollable: true,
+      title: const Text('Clip speed'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${_playbackRateText(_rate)}×',
+              key: const ValueKey('timeline-speed-value'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+            ),
+            Slider(
+              key: const ValueKey('timeline-speed-slider'),
+              value: _value,
+              min: 1 / 16,
+              max: 16,
+              divisions: 255,
+              label: '${_value.toStringAsFixed(2)}×',
+              onChanged: (next) => _setRate(
+                _parsePlaybackRate(next.toStringAsFixed(4)) ?? _rate,
+              ),
+            ),
+            TextField(
+              key: const ValueKey('timeline-speed-exact'),
+              controller: _controller,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: 'Exact speed (e.g. 1.5 or 5/2)',
+                isDense: true,
+                errorText: _error,
+                helperText: 'Between 1/16× and 16×. Fractions stay exact.',
+              ),
+              onChanged: (text) {
+                final parsed = _parsePlaybackRate(text);
+                setState(() {
+                  if (parsed == null) {
+                    _error = 'Enter a speed from 0.0625 to 16 (or a fraction).';
+                  } else {
+                    _rate = parsed;
+                    _value = (parsed.numerator / parsed.denominator)
+                        .clamp(1 / 16, 16.0)
+                        .toDouble();
+                    _error = null;
+                  }
+                });
+              },
+            ),
+            const SizedBox(height: OrSpacing.x1),
+            Wrap(
+              spacing: OrSpacing.x1,
+              alignment: WrapAlignment.center,
+              children: [
+                for (final preset in _presets)
+                  ChoiceChip(
+                    key: ValueKey(
+                      'timeline-speed-preset-${preset.numerator}-${preset.denominator}',
+                    ),
+                    label: Text(playbackSpeedLabel(preset)),
+                    selected:
+                        preset.numerator * _rate.denominator ==
+                        _rate.numerator * preset.denominator,
+                    onSelected: (_) => _setRate(preset),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('timeline-speed-save'),
+          onPressed: _error != null
+              ? null
+              : () => Navigator.of(context).pop(_rate),
+          child: const Text('Apply'),
+        ),
+      ],
+    );
+  }
 }
 
 Widget textStyleSlider({
@@ -226,6 +393,8 @@ Future<TimelineTextClipEdit?> showTimelineTextClipDialog({
   var backgroundRed = formatting.background?.color.red ?? 0;
   var backgroundGreen = formatting.background?.color.green ?? 0;
   var backgroundBlue = formatting.background?.color.blue ?? 0;
+  var backgroundPadding =
+      (formatting.background?.paddingMilliPoints ?? 8000) / 1000.0;
   bool fieldsAreValid() {
     final durationValue = ProjectRationalTime.tryParse(durationController.text);
     final sizePoints = double.tryParse(sizeController.text.trim());
@@ -509,6 +678,17 @@ Future<TimelineTextClipEdit?> showTimelineTextClipDialog({
                     onChanged: (value) =>
                         setDialogState(() => backgroundPercent = value),
                   ),
+                if (backgroundEnabled)
+                  textStyleSlider(
+                    keyName: 'timeline-text-background-padding',
+                    label: 'Box padding',
+                    value: backgroundPadding.clamp(0.0, 200.0),
+                    min: 0,
+                    max: 200,
+                    display: '${backgroundPadding.toStringAsFixed(1)} pt',
+                    onChanged: (value) =>
+                        setDialogState(() => backgroundPadding = value),
+                  ),
                 const SizedBox(height: OrSpacing.x1),
                 const Text(
                   'New clips start at the preview playhead.',
@@ -564,6 +744,8 @@ Future<TimelineTextClipEdit?> showTimelineTextClipDialog({
                                       blue: backgroundBlue,
                                       alpha: (backgroundPercent * 2.55).round(),
                                     ),
+                                    paddingMilliPoints:
+                                        (backgroundPadding * 1000).round(),
                                   )
                                 : null,
                           ),
@@ -1240,11 +1422,16 @@ Future<void> showTrackEffectsDialog({
   // a dialog that silently applies a DIFFERENT effect is a picture nobody asked
   // for and no message to explain it.
   String? notice;
+  final invalidFields = <String>{};
 
   String summaryOf(List<ProjectTrackEffect> effects) {
     if (effects.isEmpty) return 'No effects on this track';
     final names = effects
-        .map((effect) => effect.bypassed ? '${effect.id} (off)' : effect.id)
+        .map(
+          (effect) => effect.bypassed
+              ? '${trackEffectLabel(effect.id)} (off)'
+              : trackEffectLabel(effect.id),
+        )
         .join(', ');
     return names;
   }
@@ -1287,38 +1474,171 @@ Future<void> showTrackEffectsDialog({
                   ),
                 const SizedBox(height: OrSpacing.x2),
                 for (final (index, effect) in state.effects.indexed)
-                  Row(
+                  Padding(
                     key: ValueKey('timeline-track-effect-${effect.id}'),
-                    children: [
-                      Expanded(child: Text(effect.id)),
-                      // A bypass keeps the entry and its value but stops it
-                      // drawing, which is the difference between "not wanted" and
-                      // "not wanting it yet".
-                      TextButton(
-                        key: ValueKey(
-                          'timeline-track-effect-bypass-${effect.id}',
+                    padding: const EdgeInsets.only(bottom: OrSpacing.x2),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                trackEffectLabel(effect.id),
+                                style: const TextStyle(
+                                  color: OrColors.text,
+                                  fontSize: OrType.metadataSize,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              key: ValueKey(
+                                'timeline-track-effect-up-${effect.id}',
+                              ),
+                              tooltip: 'Move earlier',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: index == 0
+                                  ? null
+                                  : () => setState(() {
+                                      final next = [...state.effects];
+                                      final moved = next.removeAt(index);
+                                      next.insert(index - 1, moved);
+                                      invalidFields.clear();
+                                      state = state.copyWith(effects: next);
+                                    }),
+                              icon: const Icon(Icons.arrow_upward, size: 15),
+                            ),
+                            IconButton(
+                              key: ValueKey(
+                                'timeline-track-effect-down-${effect.id}',
+                              ),
+                              tooltip: 'Move later',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: index == state.effects.length - 1
+                                  ? null
+                                  : () => setState(() {
+                                      final next = [...state.effects];
+                                      final moved = next.removeAt(index);
+                                      next.insert(index + 1, moved);
+                                      invalidFields.clear();
+                                      state = state.copyWith(effects: next);
+                                    }),
+                              icon: const Icon(Icons.arrow_downward, size: 15),
+                            ),
+                            // A bypass keeps the entry and its value but stops it
+                            // drawing, which is the difference between "not wanted" and
+                            // "not wanting it yet".
+                            TextButton(
+                              key: ValueKey(
+                                'timeline-track-effect-bypass-${effect.id}',
+                              ),
+                              onPressed: () => setState(() {
+                                final next = [...state.effects];
+                                next[index] = state.effects[index].copyWith(
+                                  bypassed: !state.effects[index].bypassed,
+                                );
+                                state = state.copyWith(effects: next);
+                              }),
+                              child: Text(
+                                effect.bypassed ? 'Turn on' : 'Turn off',
+                              ),
+                            ),
+                            IconButton(
+                              key: ValueKey(
+                                'timeline-track-effect-remove-${effect.id}',
+                              ),
+                              tooltip: 'Remove ${trackEffectLabel(effect.id)}',
+                              onPressed: () => setState(() {
+                                final next = [...state.effects]
+                                  ..removeAt(index);
+                                invalidFields.clear();
+                                state = state.copyWith(effects: next);
+                              }),
+                              icon: const Icon(Icons.close, size: 16),
+                            ),
+                          ],
                         ),
-                        onPressed: () => setState(() {
-                          final next = [...state.effects];
-                          next[index] = effect.copyWith(
-                            bypassed: !effect.bypassed,
-                          );
-                          state = state.copyWith(effects: next);
-                        }),
-                        child: Text(effect.bypassed ? 'Turn on' : 'Turn off'),
-                      ),
-                      IconButton(
-                        key: ValueKey(
-                          'timeline-track-effect-remove-${effect.id}',
-                        ),
-                        tooltip: 'Remove ${effect.id}',
-                        onPressed: () => setState(() {
-                          final next = [...state.effects]..removeAt(index);
-                          state = state.copyWith(effects: next);
-                        }),
-                        icon: const Icon(Icons.close, size: 16),
-                      ),
-                    ],
+                        if (trackEffectFields(effect.id) == null)
+                          Text(
+                            'This effect keeps its stored values; this build '
+                            'has no parameter editor for it.',
+                            style: TextStyle(
+                              color: OrColors.textMuted,
+                              fontSize: OrType.tinySize,
+                            ),
+                          )
+                        else
+                          Wrap(
+                            spacing: OrSpacing.x2,
+                            runSpacing: OrSpacing.x1,
+                            children: [
+                              for (final spec in trackEffectFields(effect.id)!)
+                                SizedBox(
+                                  width: 190,
+                                  child: TextFormField(
+                                    key: ValueKey(
+                                      'timeline-track-effect-${effect.id}-${spec.storageName}-$index',
+                                    ),
+                                    initialValue: trackEffectFieldText(
+                                      spec,
+                                      switch (spec.slot) {
+                                        'amount' => effect.amountMilli,
+                                        'radius' => effect.radiusMilli,
+                                        'levels' => effect.levels,
+                                        _ => null,
+                                      }?.toString(),
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText: spec.label,
+                                      isDense: true,
+                                    ),
+                                    style: const TextStyle(
+                                      fontSize: OrType.tinySize,
+                                    ),
+                                    onChanged: (text) {
+                                      final parsed = parseTrackEffectField(
+                                        spec,
+                                        text,
+                                      );
+                                      final fieldKey =
+                                          '$index:${effect.id}:${spec.storageName}';
+                                      if (parsed == null) {
+                                        setState(() {
+                                          invalidFields.add(fieldKey);
+                                          notice =
+                                              '${spec.label} must be between '
+                                              '${spec.min.toStringAsFixed(0)} and '
+                                              '${spec.max.toStringAsFixed(0)}.';
+                                        });
+                                        return;
+                                      }
+                                      setState(() {
+                                        invalidFields.remove(fieldKey);
+                                        notice = null;
+                                        final next = [...state.effects];
+                                        final current = next[index];
+                                        next[index] = switch (spec.slot) {
+                                          'amount' => current.copyWith(
+                                            amountMilli: parsed,
+                                          ),
+                                          'radius' => current.copyWith(
+                                            radiusMilli: parsed,
+                                          ),
+                                          'levels' => current.copyWith(
+                                            levels: parsed,
+                                          ),
+                                          _ => current,
+                                        };
+                                        state = state.copyWith(effects: next);
+                                      });
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
+                      ],
+                    ),
                   ),
                 if (state.effects.isEmpty)
                   Text(
@@ -1380,6 +1700,7 @@ Future<void> showTrackEffectsDialog({
                       ];
                       setState(() {
                         state = state.copyWith(effects: next);
+                        invalidFields.clear();
                         notice = null;
                       });
                     },
@@ -1406,10 +1727,12 @@ Future<void> showTrackEffectsDialog({
           ),
           FilledButton(
             key: const ValueKey('timeline-track-effects-apply'),
-            onPressed: () async {
-              Navigator.of(dialogContext).pop();
-              await onSetState(project, track, state);
-            },
+            onPressed: invalidFields.isNotEmpty
+                ? null
+                : () async {
+                    Navigator.of(dialogContext).pop();
+                    await onSetState(project, track, state);
+                  },
             child: const Text('Apply'),
           ),
         ],

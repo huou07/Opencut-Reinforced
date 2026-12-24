@@ -10,6 +10,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../motion/motion_library_models.dart';
+import '../project/project_diagnostics.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_widgets.dart';
@@ -21,12 +22,14 @@ import 'editor_panel_header.dart';
 import 'editor_rational_time.dart';
 import 'editor_timeline_actions.dart';
 import 'editor_timeline_dialogs.dart';
+import 'project_diagnostics_dialog.dart';
 import 'timeline_edit_target.dart';
 import 'timeline_menu_rule.dart';
 import 'timeline_project_identity.dart';
 import 'editor_timeline_painters.dart';
 import '../support/timeline_labels.dart';
 import '../support/timeline_snap.dart';
+import '../support/uuid_v4.dart';
 import 'editor_timeline_shared.dart';
 
 /// Number of `EditorTimelinePanel` builds, for rebuild-cost tests.
@@ -410,6 +413,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
 
   /// True while a staggered entrance is being written clip by clip.
   bool _staggering = false;
+  bool _batchBusy = false;
   bool _fitTimelineToView = false;
   int _gestureToken = 0;
 
@@ -1348,6 +1352,33 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         !widget.busy &&
         widget.project != null &&
         widget.onDeleteClip != null;
+    final selectedEntries = _selectedClipEntries();
+    final hasSelectedMedia = selectedEntries.any(
+      (entry) => entry.$2.contentKind == ProjectTimelineClipContentKind.media,
+    );
+    final hasSelectedAudioMedia = selectedEntries.any(
+      (entry) =>
+          entry.$2.contentKind == ProjectTimelineClipContentKind.media &&
+          (entry.$2.hasAudio ||
+              entry.$1.kind == ProjectTimelineTrackKind.audio),
+    );
+    final hasSelectedVisualMedia = selectedEntries.any(
+      (entry) =>
+          entry.$2.contentKind == ProjectTimelineClipContentKind.media &&
+          entry.$1.kind != ProjectTimelineTrackKind.audio,
+    );
+    final hasLiveGateway =
+        widget.gateway != null &&
+        widget.session != null &&
+        widget.project != null;
+    var speedLabelRate =
+        selectedClip?.playbackRate ?? const ProjectRationalRate(1, 1);
+    for (final entry in selectedEntries) {
+      if (entry.$2.contentKind == ProjectTimelineClipContentKind.media) {
+        speedLabelRate = entry.$2.playbackRate;
+        break;
+      }
+    }
     return Container(
       key: const ValueKey('timeline-toolbar'),
       height: widget.compact ? 46 : 42,
@@ -1409,22 +1440,68 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
               ),
               IconButton(
                 key: const ValueKey('timeline-selection-duplicate'),
-                tooltip: 'Duplicate clip (${shortcutLabel('D')})',
+                tooltip: _selectedClipIds.length > 1
+                    ? 'Duplicate selected clips'
+                    : 'Duplicate clip (${shortcutLabel('D')})',
                 visualDensity: VisualDensity.compact,
-                onPressed: canDuplicate ? _duplicateSelectedClip : null,
+                onPressed: canDuplicate && !_batchBusy
+                    ? () {
+                        if (_selectedClipIds.length > 1) {
+                          unawaited(_duplicateSelectedClips());
+                        } else {
+                          _duplicateSelectedClip();
+                        }
+                      }
+                    : null,
                 icon: const Icon(Icons.content_copy_outlined, size: 15),
               ),
               IconButton(
                 key: const ValueKey('timeline-selection-delete'),
-                tooltip: 'Delete clip (${deleteShortcutLabel()})',
+                tooltip: _selectedClipIds.length > 1
+                    ? 'Delete selected clips (${deleteShortcutLabel()})'
+                    : 'Delete clip (${deleteShortcutLabel()})',
                 visualDensity: VisualDensity.compact,
-                onPressed: canDelete
+                onPressed: canDelete && !_batchBusy
                     ? () => unawaited(
-                        widget.onDeleteClip!(widget.project!, selectedClip),
+                        _selectedClipIds.length > 1
+                            ? _deleteSelectedClips()
+                            : widget.onDeleteClip!(
+                                widget.project!,
+                                selectedClip,
+                              ),
                       )
                     : null,
                 icon: const Icon(Icons.delete_outline, size: 16),
               ),
+              if (_selectedClipIds.length > 1 && hasLiveGateway)
+                TextButton.icon(
+                  key: const ValueKey('timeline-selection-ripple-delete'),
+                  onPressed: _batchBusy
+                      ? null
+                      : () => unawaited(_rippleDeleteSelectedClips()),
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 15),
+                  label: const Text('Ripple delete'),
+                ),
+              if (_selectedClipIds.length > 1 && hasLiveGateway)
+                TextButton.icon(
+                  key: const ValueKey('timeline-selection-trim'),
+                  onPressed: _batchBusy
+                      ? null
+                      : () => unawaited(_trimSelectedClips()),
+                  icon: const Icon(Icons.straighten, size: 15),
+                  label: const Text('Trim'),
+                ),
+              if (_selectedClipIds.length > 1 &&
+                  hasSelectedVisualMedia &&
+                  hasLiveGateway)
+                TextButton.icon(
+                  key: const ValueKey('timeline-selection-background-removal'),
+                  onPressed: _batchBusy
+                      ? null
+                      : () => unawaited(_batchBackgroundRemoval()),
+                  icon: const Icon(Icons.person_remove_outlined, size: 15),
+                  label: const Text('Background'),
+                ),
               if (_selectedClipIds.length > 1 &&
                   widget.gateway != null &&
                   widget.session != null)
@@ -1458,50 +1535,31 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   icon: const Icon(Icons.animation, size: 15),
                   label: const Text('Stagger'),
                 ),
-              if (selectedTrack != null &&
-                  selectedTrack.kind == ProjectTimelineTrackKind.audio &&
-                  selectedClip.contentKind ==
-                      ProjectTimelineClipContentKind.media &&
-                  widget.project != null &&
-                  widget.onAdjustClipVolume != null)
+              if (hasSelectedAudioMedia &&
+                  (hasLiveGateway ||
+                      (selectedTrack?.kind == ProjectTimelineTrackKind.audio &&
+                          widget.project != null &&
+                          widget.onAdjustClipVolume != null)))
                 TextButton.icon(
                   key: const ValueKey('timeline-selection-volume'),
-                  onPressed: widget.busy
+                  onPressed: widget.busy || _batchBusy
                       ? null
-                      : () => unawaited(
-                          widget.onAdjustClipVolume!(
-                            widget.project!,
-                            selectedTrack.trackId,
-                            selectedClip.clipId,
-                          ),
-                        ),
+                      : () => unawaited(_changeSelectedVolume()),
                   icon: const Icon(Icons.volume_up_outlined, size: 15),
                   label: const Text('Volume'),
                 ),
-              if (selectedClip.contentKind ==
-                      ProjectTimelineClipContentKind.media &&
-                  selectedTrack != null &&
-                  widget.project != null &&
-                  widget.onUpdatePlaybackRate != null)
+              if (hasSelectedMedia &&
+                  (hasLiveGateway ||
+                      (selectedTrack != null &&
+                          widget.project != null &&
+                          widget.onUpdatePlaybackRate != null)))
                 TextButton.icon(
                   key: const ValueKey('timeline-selection-speed'),
-                  onPressed: widget.busy
+                  onPressed: widget.busy || _batchBusy
                       ? null
-                      : () async {
-                          final rate = await showPlaybackSpeedDialog(
-                            context,
-                            selectedClip.playbackRate,
-                          );
-                          if (rate == null || !context.mounted) return;
-                          await widget.onUpdatePlaybackRate!(
-                            widget.project!,
-                            selectedTrack.trackId,
-                            selectedClip.clipId,
-                            rate,
-                          );
-                        },
+                      : () => unawaited(_changeSelectedSpeed()),
                   icon: const Icon(Icons.speed, size: 15),
-                  label: Text(playbackSpeedLabel(selectedClip.playbackRate)),
+                  label: Text(playbackSpeedLabel(speedLabelRate)),
                 ),
               // The clip menu opens a compound clip's contents, and a double-tap
               // does too. The selection strip keeps a primary-tap route so the
@@ -1694,6 +1752,19 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                     borderRadius: BorderRadius.circular(OrRadii.small),
                   ),
                 ),
+              ),
+            ],
+            if (widget.gateway is ProjectDiagnosticsGateway &&
+                widget.session != null &&
+                widget.project != null) ...[
+              IconButton(
+                key: const ValueKey('timeline-diagnostics'),
+                tooltip: 'Check project (validation and timeline problems)',
+                style: _compactIconStyle,
+                onPressed: widget.busy
+                    ? null
+                    : () => unawaited(_checkProject()),
+                icon: const Icon(Icons.fact_check_outlined, size: 16),
               ),
             ],
             if (widget.isProjectWorkspace && !_menuItems.isEmpty) ...[
@@ -2069,6 +2140,10 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   }
 
   void duplicateSelectedClip() {
+    if (_selectedClipIds.length > 1) {
+      unawaited(_duplicateSelectedClips());
+      return;
+    }
     final project = widget.project;
     final clip = _selectedClip;
     final track = _selectedTrack;
@@ -2105,32 +2180,620 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     return null;
   }
 
+  List<(ProjectTimelineTrack, ProjectTimelineClip)> _selectedClipEntries() {
+    final result = <(ProjectTimelineTrack, ProjectTimelineClip)>[];
+    for (final track
+        in widget.tracks?.items ?? const <ProjectTimelineTrack>[]) {
+      final page = widget.clipPages[track.trackId];
+      if (page == null) continue;
+      for (final clip in page.items) {
+        if (_selectedClipIds.contains(clip.clipId)) {
+          result.add((track, clip));
+        }
+      }
+    }
+    return result;
+  }
+
+  void _reportBatchFailure(Object error) {
+    if (!mounted) return;
+    final message = error is ProjectGatewayException
+        ? projectErrorMessage(error)
+        : 'The timeline action could not be completed.';
+    widget.onTimelineEditError?.call(message);
+  }
+
+  void _ensureActionResult(ProjectActionResult result) {
+    if (!result.succeeded) {
+      throw ProjectGatewayException(result.errorCode, result.message);
+    }
+  }
+
+  static ProjectRationalTime _timeFromSeconds(double seconds) =>
+      ProjectRationalTime(
+        BigInt.from((seconds * 1_000_000).round()),
+        1_000_000,
+      );
+
+  static ProjectRationalTime? _parseSignedTime(String text) {
+    final trimmed = text.trim();
+    final direct = ProjectRationalTime.tryParse(trimmed);
+    if (direct != null) return direct;
+    final seconds = double.tryParse(trimmed);
+    if (seconds == null || !seconds.isFinite) return null;
+    return _timeFromSeconds(seconds);
+  }
+
   /// Deletes every selected clip, in order, without a dialog per clip: the owner
   /// already said what they meant by selecting the set.
   Future<void> _deleteSelectedClips() async {
     final project = widget.project;
-    final onDelete = widget.onDeleteClip;
-    if (project == null || onDelete == null) return;
-    var refusedByLock = false;
-    for (final id in _selectedClipIds.toList(growable: false)) {
-      final clip = _clipById(id);
-      final track = _trackForClipId(id);
-      if (clip == null || track == null) continue;
-      if (track.state.locked) {
-        // A selection that spans a locked track used to lose that clip without a
-        // word: the loop skipped it and the strip cleared as if it had gone.
-        refusedByLock = true;
-        continue;
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (project == null) return;
+    if (gateway == null || session == null) {
+      final onDelete = widget.onDeleteClip;
+      if (onDelete == null) return;
+      var refusedByLock = false;
+      for (final id in _selectedClipIds.toList(growable: false)) {
+        final clip = _clipById(id);
+        final track = _trackForClipId(id);
+        if (clip == null || track == null) continue;
+        if (track.state.locked) {
+          refusedByLock = true;
+          continue;
+        }
+        await onDelete(project, clip);
       }
-      await onDelete(project, clip);
+      if (refusedByLock && mounted) _showLockedTrackNotice();
+      if (!mounted) return;
+      setState(() {
+        _selectedClipIds.clear();
+        _selectedClipId = null;
+      });
+      widget.onClipSelectionChanged?.call(null, null, null);
+      return;
     }
-    if (refusedByLock && mounted) _showLockedTrackNotice();
-    if (!mounted) return;
-    setState(() {
-      _selectedClipIds.clear();
-      _selectedClipId = null;
-    });
-    widget.onClipSelectionChanged?.call(null, null, null);
+    final entries = _selectedClipEntries();
+    final locked = entries.any((entry) => entry.$1.state.locked);
+    final deletable = [
+      for (final entry in entries)
+        if (!entry.$1.state.locked) entry,
+    ];
+    if (deletable.isEmpty) {
+      _showLockedTrackNotice();
+      return;
+    }
+    setState(() => _batchBusy = true);
+    try {
+      final ordered = [...deletable]
+        ..sort(
+          (a, b) =>
+              compareProjectRational(b.$2.timelineStart, a.$2.timelineStart),
+        );
+      for (final entry in ordered) {
+        final current = await gateway.summary(session);
+        final result = await gateway.deleteTimelineClip(
+          session,
+          current,
+          entry.$2.clipId,
+        );
+        _ensureActionResult(result);
+      }
+      if (locked && mounted) _showLockedTrackNotice();
+      if (!mounted) return;
+      setState(() {
+        _selectedClipIds.clear();
+        _selectedClipId = null;
+      });
+      widget.onClipSelectionChanged?.call(null, null, null);
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _duplicateSelectedClips() async {
+    final entries = _selectedClipEntries();
+    if (entries.length < 2) {
+      _duplicateSelectedClip();
+      return;
+    }
+    final gateway = widget.gateway;
+    final session = widget.session;
+    final project = widget.project;
+    if (gateway == null || session == null || project == null) return;
+    final locked = entries.any((entry) => entry.$1.state.locked);
+    if (locked) {
+      _showLockedTrackNotice();
+      return;
+    }
+    setState(() => _batchBusy = true);
+    try {
+      final snapshots =
+          <
+            (
+              ProjectTimelineTrack,
+              ProjectTimelineClip,
+              ProjectTimelineClipSnapshot,
+            )
+          >[];
+      for (final (track, clip) in entries) {
+        final snapshot = await gateway.getTimelineClipSnapshot(
+          session,
+          project,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+        );
+        snapshots.add((track, clip, snapshot));
+      }
+      var minStart = entries.first.$2.timelineStart;
+      var maxEnd = entries.first.$2.timelineEnd;
+      for (final (_, clip) in entries) {
+        if (clip.timelineStart.compareTo(minStart) < 0) {
+          minStart = clip.timelineStart;
+        }
+        if (clip.timelineEnd.compareTo(maxEnd) > 0) maxEnd = clip.timelineEnd;
+      }
+      final offset = _timeFromSeconds(
+        maxEnd.secondsForDisplay - minStart.secondsForDisplay,
+      );
+      snapshots.sort(
+        (a, b) =>
+            compareProjectRational(a.$2.timelineStart, b.$2.timelineStart),
+      );
+      for (final (track, clip, snapshot) in snapshots) {
+        final current = await gateway.summary(session);
+        final target = clip.timelineStart.add(offset);
+        final result = await gateway.insertTimelineClipSnapshot(
+          session,
+          current,
+          trackId: track.trackId,
+          clipId: uuidV4(),
+          timelineStart: target,
+          timelineDuration: snapshot.timelineDuration,
+          contentJson: snapshot.contentJson,
+          settingsJson: snapshot.settingsJson,
+        );
+        _ensureActionResult(result);
+      }
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _rippleDeleteSelectedClips() async {
+    final entries = _selectedClipEntries();
+    if (entries.isEmpty) return;
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway == null || session == null) return;
+    if (entries.any((entry) => entry.$1.state.locked)) {
+      _showLockedTrackNotice();
+      return;
+    }
+    setState(() => _batchBusy = true);
+    try {
+      final ordered = [...entries]
+        ..sort(
+          (a, b) =>
+              compareProjectRational(b.$2.timelineStart, a.$2.timelineStart),
+        );
+      for (final entry in ordered) {
+        final current = await gateway.summary(session);
+        final result = await gateway.rippleDeleteTimelineClip(
+          session,
+          current,
+          entry.$2.clipId,
+        );
+        _ensureActionResult(result);
+      }
+      if (!mounted) return;
+      setState(() {
+        _selectedClipIds.clear();
+        _selectedClipId = null;
+      });
+      widget.onClipSelectionChanged?.call(null, null, null);
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _changeSelectedSpeed() async {
+    final entries = _selectedClipEntries();
+    final media = [
+      for (final entry in entries)
+        if (entry.$2.contentKind == ProjectTimelineClipContentKind.media) entry,
+    ];
+    if (media.isEmpty) return;
+    if (media.length == 1 &&
+        widget.project != null &&
+        widget.onUpdatePlaybackRate != null) {
+      final (track, clip) = media.single;
+      final rate = await showPlaybackSpeedDialog(context, clip.playbackRate);
+      if (rate == null || !mounted) return;
+      await widget.onUpdatePlaybackRate!(
+        widget.project!,
+        track.trackId,
+        clip.clipId,
+        rate,
+      );
+      return;
+    }
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway == null || session == null) return;
+    if (media.any((entry) => entry.$1.state.locked)) {
+      _showLockedTrackNotice();
+      return;
+    }
+    final rate = await showPlaybackSpeedDialog(
+      context,
+      media.first.$2.playbackRate,
+    );
+    if (rate == null || !mounted) return;
+    setState(() => _batchBusy = true);
+    try {
+      for (final (track, clip) in media) {
+        final current = await gateway.summary(session);
+        final result = await gateway.updateTimelineClipPlaybackRate(
+          session,
+          current,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+          rate: rate,
+        );
+        _ensureActionResult(result);
+      }
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _changeSelectedVolume() async {
+    final entries = _selectedClipEntries();
+    final media = [
+      for (final entry in entries)
+        if (entry.$2.contentKind == ProjectTimelineClipContentKind.media &&
+            (entry.$2.hasAudio ||
+                entry.$1.kind == ProjectTimelineTrackKind.audio))
+          entry,
+    ];
+    if (media.isEmpty) return;
+    if (media.length == 1 &&
+        media.single.$1.kind == ProjectTimelineTrackKind.audio &&
+        widget.project != null &&
+        widget.onAdjustClipVolume != null) {
+      final (track, clip) = media.single;
+      await widget.onAdjustClipVolume!(
+        widget.project!,
+        track.trackId,
+        clip.clipId,
+      );
+      return;
+    }
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway == null || session == null) return;
+    if (media.any((entry) => entry.$1.state.locked)) {
+      _showLockedTrackNotice();
+      return;
+    }
+    setState(() => _batchBusy = true);
+    try {
+      final current = await gateway.summary(session);
+      final (firstTrack, firstClip) = media.first;
+      final firstSettings = await gateway.getTimelineClipAudioSettings(
+        session,
+        current,
+        trackId: firstTrack.trackId,
+        clipId: firstClip.clipId,
+      );
+      if (!mounted) return;
+      final chosen = await showClipVolumeDialog(
+        context,
+        firstSettings.gainMilliDecibels / 1000,
+      );
+      if (chosen == null || !mounted) return;
+      for (final (track, clip) in media) {
+        final latest = await gateway.summary(session);
+        final settings = await gateway.getTimelineClipAudioSettings(
+          session,
+          latest,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+        );
+        final result = await gateway.updateTimelineClipAudioSettings(
+          session,
+          latest,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+          settings: settings.copyWith(
+            gainMilliDecibels: (chosen * 1000).round(),
+          ),
+        );
+        _ensureActionResult(result);
+      }
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _batchBackgroundRemoval() async {
+    final entries = [
+      for (final entry in _selectedClipEntries())
+        if (entry.$2.contentKind == ProjectTimelineClipContentKind.media &&
+            entry.$1.kind != ProjectTimelineTrackKind.audio)
+          entry,
+    ];
+    if (entries.isEmpty) return;
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway == null || session == null) return;
+    if (entries.any((entry) => entry.$1.state.locked)) {
+      _showLockedTrackNotice();
+      return;
+    }
+    var choice = 'u2netp';
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          key: const ValueKey('timeline-batch-background-dialog'),
+          title: Text('Background on ${entries.length} clips'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Applies the same background-removal model to every selected '
+                  'video or image clip. Edge shift and feather stay at zero; '
+                  'tune a clip in the Inspector afterwards.',
+                  style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+                ),
+                const SizedBox(height: OrSpacing.x2),
+                Wrap(
+                  spacing: OrSpacing.x1,
+                  runSpacing: OrSpacing.x1,
+                  children: [
+                    for (final (value, label) in const [
+                      ('u2netp', 'U2-Netp'),
+                      ('isnet-general', 'IS-Net'),
+                      ('off', 'Off'),
+                    ])
+                      ChoiceChip(
+                        key: ValueKey('batch-background-$value'),
+                        label: Text(label),
+                        selected: choice == value,
+                        onSelected: (_) => setDialogState(() => choice = value),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('timeline-batch-background-apply'),
+              onPressed: () => Navigator.of(dialogContext).pop(choice),
+              child: const Text('Apply'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    setState(() => _batchBusy = true);
+    try {
+      for (final (track, clip) in entries) {
+        final current = await gateway.summary(session);
+        final settings = await gateway.getTimelineClipVisualSettings(
+          session,
+          current,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+        );
+        final updated = settings.copyWith(
+          backgroundRemoval: chosen == 'off'
+              ? null
+              : ProjectTimelineBackgroundRemoval(
+                  modelId: chosen,
+                  edgeShiftBasisPoints: 0,
+                  featherBasisPoints: 0,
+                ),
+          clearBackgroundRemoval: chosen == 'off',
+          updateBackgroundRemoval: true,
+        );
+        final result = await gateway.updateTimelineClipVisualSettings(
+          session,
+          current,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+          settings: updated,
+        );
+        _ensureActionResult(result);
+      }
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _trimSelectedClips() async {
+    final entries = _selectedClipEntries();
+    if (entries.isEmpty) return;
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway == null || session == null) return;
+    if (entries.any((entry) => entry.$1.state.locked)) {
+      _showLockedTrackNotice();
+      return;
+    }
+    var edge = ProjectTimelineTrimEdge.end;
+    var ripple = true;
+    final controller = TextEditingController(text: '1');
+    final request =
+        await showDialog<
+          ({
+            ProjectTimelineTrimEdge edge,
+            ProjectRationalTime delta,
+            bool ripple,
+          })
+        >(
+          context: context,
+          builder: (dialogContext) => StatefulBuilder(
+            builder: (dialogContext, setDialogState) {
+              final delta = _parseSignedTime(controller.text);
+              return AlertDialog(
+                key: const ValueKey('timeline-multi-trim-dialog'),
+                title: Text('Trim ${entries.length} selected clips'),
+                content: SizedBox(
+                  width: 380,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DropdownButtonFormField<ProjectTimelineTrimEdge>(
+                        key: const ValueKey('timeline-multi-trim-edge'),
+                        initialValue: edge,
+                        decoration: const InputDecoration(
+                          labelText: 'Edge',
+                          isDense: true,
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: ProjectTimelineTrimEdge.start,
+                            child: Text('Start'),
+                          ),
+                          DropdownMenuItem(
+                            value: ProjectTimelineTrimEdge.end,
+                            child: Text('End'),
+                          ),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) setDialogState(() => edge = value);
+                        },
+                      ),
+                      const SizedBox(height: OrSpacing.x1),
+                      TextField(
+                        key: const ValueKey('timeline-multi-trim-delta'),
+                        controller: controller,
+                        autofocus: true,
+                        decoration: const InputDecoration(
+                          labelText:
+                              'Move edge by (seconds, negative trims inward)',
+                          isDense: true,
+                        ),
+                        onChanged: (_) => setDialogState(() {}),
+                      ),
+                      const SizedBox(height: OrSpacing.x1),
+                      CheckboxListTile(
+                        key: const ValueKey('timeline-multi-trim-ripple'),
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text('Close the gap (ripple)'),
+                        value: ripple,
+                        onChanged: (value) =>
+                            setDialogState(() => ripple = value ?? false),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    key: const ValueKey('timeline-multi-trim-apply'),
+                    onPressed: delta == null || delta.numerator == BigInt.zero
+                        ? null
+                        : () => Navigator.of(dialogContext)
+                              .pop((edge: edge, delta: delta, ripple: ripple)),
+                    child: const Text('Trim clips'),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+    controller.dispose();
+    if (request == null || !mounted) return;
+    setState(() => _batchBusy = true);
+    var trimmed = 0;
+    String? failure;
+    try {
+      final ordered = [...entries]
+        ..sort(
+          (a, b) =>
+              compareProjectRational(b.$2.timelineStart, a.$2.timelineStart),
+        );
+      for (final (_, clip) in ordered) {
+        final target = request.edge == ProjectTimelineTrimEdge.start
+            ? clip.timelineStart.add(request.delta)
+            : clip.timelineEnd.add(request.delta);
+        if (request.edge == ProjectTimelineTrimEdge.start) {
+          if (target.numerator < BigInt.zero ||
+              target.compareTo(clip.timelineEnd) >= 0) {
+            failure ??= 'One or more clips are too short for that trim.';
+            continue;
+          }
+        } else if (target.compareTo(clip.timelineStart) <= 0) {
+          failure ??= 'One or more clips are too short for that trim.';
+          continue;
+        }
+        final current = await gateway.summary(session);
+        final result = await gateway.trimTimelineClip(
+          session,
+          current,
+          clipId: clip.clipId,
+          edge: request.edge,
+          timelineTime: target,
+          ripple: request.ripple ? true : null,
+        );
+        if (!result.succeeded) {
+          throw ProjectGatewayException(result.errorCode, result.message);
+        }
+        trimmed += 1;
+      }
+      if (failure != null && trimmed == 0) {
+        _reportBatchFailure(ProjectGatewayException('TRIM_INVALID', failure));
+      }
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
   }
 
   /// The selected clips on visual tracks, in the order a cascade follows.
@@ -2347,6 +3010,10 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
 
   /// Ripple delete: removes the clip and closes the gap in one command.
   void rippleDeleteSelectedClip() {
+    if (_selectedClipIds.length > 1) {
+      unawaited(_rippleDeleteSelectedClips());
+      return;
+    }
     final project = widget.project;
     final clip = _selectedClip;
     final track = _selectedTrack;
@@ -2719,6 +3386,30 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       return;
     }
     unawaited(onDuplicate(project, track, clip));
+  }
+
+  Future<void> _checkProject() async {
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway is! ProjectDiagnosticsGateway || session == null) return;
+    final diagnosticsGateway = gateway as ProjectDiagnosticsGateway;
+    try {
+      final diagnostics = await diagnosticsGateway.loadProjectDiagnostics(
+        session,
+      );
+      if (!mounted) return;
+      await showProjectDiagnosticsDialog(
+        context: context,
+        diagnostics: diagnostics,
+        onRefresh: () => diagnosticsGateway.loadProjectDiagnostics(session),
+      );
+    } on ProjectGatewayException catch (error) {
+      if (mounted) OrSnackBar.show(context, projectErrorMessage(error));
+    } catch (_) {
+      if (mounted) {
+        OrSnackBar.show(context, 'The project check could not run.');
+      }
+    }
   }
 
   /// The track the paste command targets: the explicitly selected track, or

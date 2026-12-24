@@ -73,6 +73,12 @@
       }
     },
     {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-clip-duration-apply"
+      }
+    },
+    {
       "op": "pump",
       "ms": 800
     },

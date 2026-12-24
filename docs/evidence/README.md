@@ -1,6 +1,6 @@
 # Evidence — routing
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-24
 
 Scope: dated receipts, measurements, verification claims and investigation history.
 Everything here is a record of what was observed at a revision, on a host, at a
@@ -23,7 +23,7 @@ newest entries is worse than one that is merely long.
 
 | Month | Days | What is in it |
 |---|---|---|
-| [2026-12](2026-12/README.md) | 17 | day 20, 19, 18, 17, 16, 15, 14, 13, 10, 09, 08, 06, 05, 04, 03, 02, 01 |
+| [2026-12](2026-12/README.md) | 18 | day 24, 20, 19, 18, 17, 16, 15, 14, 13, 10, 09, 08, 06, 05, 04, 03, 02, 01 |
 | [2026-11](2026-11/README.md) | 22 | day 30, 29, 28, 27, 26, 25 … |
 
 The rule is in [operations/docs-maintenance.md](../operations/docs-maintenance.md);

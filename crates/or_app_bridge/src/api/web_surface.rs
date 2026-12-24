@@ -698,6 +698,141 @@ fn action_value(result: ProjectActionResult) -> serde_json::Value {
 }
 
 impl WebProjectActions for SurfaceProjectActions {
+    fn list_luts(&self) -> Result<serde_json::Value, FrameError> {
+        let luts = self.host.list_luts();
+        Ok(serde_json::json!({
+            "luts": luts
+                .into_iter()
+                .map(|lut| serde_json::json!({
+                    "name": lut.name,
+                    "size": lut.size,
+                    "is_3d": lut.is_3d,
+                }))
+                .collect::<Vec<_>>(),
+        }))
+    }
+
+    fn import_lut(&self, path: &str, name: &str) -> Result<serde_json::Value, FrameError> {
+        let result = self.host.import_lut(path.to_owned(), name.to_owned());
+        Ok(serde_json::json!({
+            "ok": result.ok,
+            "code": result.code,
+            "message": result.message,
+            "name": result.name,
+            "size": result.size,
+            "is_3d": result.is_3d,
+        }))
+    }
+
+    fn remove_lut(&self, name: &str) -> Result<serde_json::Value, FrameError> {
+        Ok(serde_json::json!({
+            "removed": self.host.remove_lut(name.to_owned()),
+        }))
+    }
+
+    fn list_transition_presets(&self) -> Result<serde_json::Value, FrameError> {
+        let presets = crate::api::effect_library::list_transition_presets();
+        Ok(serde_json::json!({
+            "presets": presets
+                .into_iter()
+                .map(|preset| serde_json::json!({
+                    "name": preset.name,
+                    "slug": preset.slug,
+                    "kind": preset.kind,
+                    "kind_label": preset.kind_label,
+                    "duration_numerator": preset.duration_numerator,
+                    "duration_denominator": preset.duration_denominator,
+                    "easing": preset.easing,
+                    "easing_label": preset.easing_label,
+                    "summary": preset.summary,
+                    "side": preset.side,
+                    "side_label": preset.side_label,
+                    "licence": preset.licence,
+                    "needs_credit": preset.needs_credit,
+                    "commercial_use": preset.commercial_use,
+                    "author": preset.author,
+                    "origin": preset.origin,
+                    "source": preset.source,
+                    "attribution": preset.attribution,
+                }))
+                .collect::<Vec<_>>(),
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn save_transition_preset(
+        &self,
+        track_id: &str,
+        clip_id: &str,
+        name: &str,
+        outgoing: bool,
+        licence: &str,
+        author: &str,
+        origin: &str,
+        source: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let result = crate::api::effect_library::save_transition_preset(
+            &self.host,
+            track_id.to_owned(),
+            clip_id.to_owned(),
+            name.to_owned(),
+            outgoing,
+            crate::api::effect_library::PresetTermsInput {
+                licence: licence.to_owned(),
+                author: author.to_owned(),
+                origin: origin.to_owned(),
+                source: source.to_owned(),
+            },
+        );
+        Ok(serde_json::json!({
+            "ok": result.ok,
+            "code": result.code,
+            "message": result.message,
+            "file": result.file,
+        }))
+    }
+
+    fn delete_transition_preset(&self, name: &str) -> Result<serde_json::Value, FrameError> {
+        Ok(serde_json::json!({
+            "deleted": crate::api::effect_library::delete_transition_preset(
+                name.to_owned(),
+            ),
+        }))
+    }
+
+    fn ai_model_catalog(&self) -> Result<serde_json::Value, FrameError> {
+        Ok(crate::api::ai_models::ai_models_json())
+    }
+
+    fn install_ai_model(
+        &self,
+        model_id: &str,
+        source_path: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let result =
+            crate::api::ai_models::install_ai_model(model_id.to_owned(), source_path.to_owned());
+        if result.ok {
+            Ok(crate::api::ai_models::model_action_json(result))
+        } else {
+            Err(FrameError {
+                code: result.code,
+                message: result.message,
+            })
+        }
+    }
+
+    fn remove_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let result = crate::api::ai_models::remove_ai_model(model_id.to_owned());
+        if result.ok {
+            Ok(crate::api::ai_models::model_action_json(result))
+        } else {
+            Err(FrameError {
+                code: result.code,
+                message: result.message,
+            })
+        }
+    }
+
     fn scene3d_preview(
         &self,
         scene_json: &str,

@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-24
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-24
+
+| Receipt | Read it when | File |
+|---|---|---|
+| OR — GUI/UX feature gap audit | you are planning GUI parity work, choosing what to expose next, or checking desktop/Web gaps across media processing, timeline editing, text/captions, MotionScene, 3D, effects/compositing, project/export and Assistant/CLI-only workflows | `docs/evidence/2026-12-24/gui-ux-feature-gap-audit.md` |
 
 ## 2026-12-20
 

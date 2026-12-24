@@ -65,6 +65,70 @@ void main() {
     expect((waveChannel['target'] as Map)['path'], 'translation');
   });
 
+  Map<String, dynamic> sceneWithKind(String kind) => {
+    'format': 'or.scene3d/1',
+    'name': 'Kinds',
+    'width': 640,
+    'height': 360,
+    'fps': 30,
+    'duration_ms': 4000,
+    'camera': {
+      'fov_degrees': 40.0,
+      'near': 0.1,
+      'far': 500.0,
+      'keyframes': [
+        {
+          'at_ms': 0,
+          'position': [0.0, 2.0, 6.0],
+          'target': [0.0, 0.0, 0.0],
+        },
+      ],
+    },
+    'environment': {
+      'sky_top': [0.0, 0.0, 0.0],
+      'sky_horizon': [0.0, 0.0, 0.0],
+      'ground_color': [0.0, 0.0, 0.0],
+      'sun_direction': [0.0, 1.0, 0.0],
+      'sun_color': [1.0, 1.0, 1.0],
+      'sun_intensity': 1.0,
+      'ambient_intensity': 0.5,
+      'fog_color': [0.0, 0.0, 0.0],
+      'fog_density': 0.0,
+      'exposure': 1.0,
+    },
+    'objects': [
+      {
+        'id': 'object',
+        'kind': kind,
+        'transform': {
+          'position': [0.0, 0.0, 0.0],
+          'rotation': [0.0, 0.0, 0.0],
+          'scale': [1.0, 1.0, 1.0],
+        },
+      },
+    ],
+  };
+
+  test('the add-object kinds match the native scene schema', () {
+    expect(supportedThreeDObjectKinds, contains('car'));
+    expect(supportedThreeDObjectKinds, contains('building'));
+    expect(supportedThreeDObjectKinds, isNot(contains('torus')));
+    expect(supportedThreeDObjectKinds, isNot(contains('capsule')));
+    for (final kind in supportedThreeDObjectKinds) {
+      final issues = validateThreeDSceneDocument(sceneWithKind(kind));
+      expect(
+        issues.where((issue) => issue.code == 'INVALID_OBJECT'),
+        isEmpty,
+        reason: kind,
+      );
+    }
+    final invalid = validateThreeDSceneDocument(sceneWithKind('torus'));
+    expect(
+      invalid.where((issue) => issue.code == 'INVALID_OBJECT'),
+      isNotEmpty,
+    );
+  });
+
   test('each shape produces non-empty geometry with enough indices', () {
     for (final shape in const ['cube', 'sphere', 'torus']) {
       final doc = jsonDecode(

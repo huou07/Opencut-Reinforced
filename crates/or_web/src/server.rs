@@ -167,6 +167,97 @@ pub trait WebTranscriptionControl: Send + Sync {
 /// The default methods make a surface that has no such work fail honestly rather
 /// than pretending the action succeeded.
 pub trait WebProjectActions: Send + Sync {
+    /// The optional local AI models (matting, beats) and their installed state.
+    fn ai_model_catalog(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot manage local AI models".to_owned(),
+        })
+    }
+
+    /// Installs one local AI model from a file on the host.
+    fn install_ai_model(
+        &self,
+        model_id: &str,
+        source_path: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (model_id, source_path);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot install local AI models".to_owned(),
+        })
+    }
+
+    /// Removes one installed local AI model.
+    fn remove_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = model_id;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot remove local AI models".to_owned(),
+        })
+    }
+
+    /// Project lookup tables stored beside the open project.
+    fn list_luts(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot list lookup tables".to_owned(),
+        })
+    }
+
+    fn import_lut(&self, path: &str, name: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = (path, name);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot import lookup tables".to_owned(),
+        })
+    }
+
+    fn remove_lut(&self, name: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = name;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot remove lookup tables".to_owned(),
+        })
+    }
+
+    /// Saved transition presets, shared with the desktop window's store.
+    fn list_transition_presets(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot list transition presets".to_owned(),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn save_transition_preset(
+        &self,
+        track_id: &str,
+        clip_id: &str,
+        name: &str,
+        outgoing: bool,
+        licence: &str,
+        author: &str,
+        origin: &str,
+        source: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (
+            track_id, clip_id, name, outgoing, licence, author, origin, source,
+        );
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot save transition presets".to_owned(),
+        })
+    }
+
+    fn delete_transition_preset(&self, name: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = name;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot delete transition presets".to_owned(),
+        })
+    }
+
     fn clean_audio(
         &self,
         source: &str,
@@ -1906,6 +1997,11 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/tts/engines" => return Route::Respond(crate::tts::local_engines()),
             "/api/transcription/model" => return Route::Respond(transcription_model(context)),
             "/api/transcription/models" => return Route::Respond(transcription_models(context)),
+            "/api/ai-models" => return Route::Respond(ai_models_catalog(context)),
+            "/api/luts" => return Route::Respond(lut_catalog(context)),
+            "/api/effects/transitions" => {
+                return Route::Respond(transition_preset_catalog(context));
+            }
             "/api/events" => return Route::Events,
             "/api/assistant/status" => {
                 let target = context.projects.assistant_target();
@@ -2027,6 +2123,16 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/tts/engine/install" => Route::Respond(crate::tts::local_engine_install(request)),
             "/api/tts/engine/start" => Route::Respond(crate::tts::local_engine_start(request)),
             "/api/tts/engine/stop" => Route::Respond(crate::tts::local_engine_stop(request)),
+            "/api/ai-models/install" => Route::Respond(ai_model_install_action(request, context)),
+            "/api/ai-models/remove" => Route::Respond(ai_model_remove_action(request, context)),
+            "/api/luts/import" => Route::Respond(lut_import_action(request, context)),
+            "/api/luts/remove" => Route::Respond(lut_remove_action(request, context)),
+            "/api/effects/transitions/save" => {
+                Route::Respond(transition_preset_save_action(request, context))
+            }
+            "/api/effects/transitions/delete" => {
+                Route::Respond(transition_preset_delete_action(request, context))
+            }
             "/api/transcription/model/select" => {
                 Route::Respond(transcription_model_action(request, context, 0))
             }
@@ -3352,7 +3458,272 @@ fn upload_media(
     }
 }
 
-/// The one shape an import answer takes on the wire.
+fn ai_models_catalog(context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot manage local AI models",
+        );
+    };
+    match actions.ai_model_catalog() {
+        Ok(catalog) => json_response(catalog),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+fn ai_model_install_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot install local AI models",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must name a model and file",
+        );
+    };
+    let model_id = body
+        .get("model_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let source_path = body
+        .get("source_path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let (Some(model_id), Some(source_path)) = (model_id, source_path) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "model_id and source_path are required",
+        );
+    };
+    match actions.install_ai_model(model_id, source_path) {
+        Ok(result) => json_response(result),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+fn ai_model_remove_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot remove local AI models",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a model");
+    };
+    let Some(model_id) = body
+        .get("model_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "model_id is required");
+    };
+    match actions.remove_ai_model(model_id) {
+        Ok(result) => json_response(result),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+fn lut_catalog(context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot list lookup tables",
+        );
+    };
+    match actions.list_luts() {
+        Ok(value) => json_response(value),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+fn lut_import_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot import lookup tables",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a table file");
+    };
+    let Some(path) = body
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "path is required");
+    };
+    let name = body
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    match actions.import_lut(path, name) {
+        Ok(value) => json_response(value),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+fn lut_remove_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot remove lookup tables",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a table");
+    };
+    let Some(name) = body
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "name is required");
+    };
+    match actions.remove_lut(name) {
+        Ok(value) => json_response(value),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+fn transition_preset_catalog(context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot list transition presets",
+        );
+    };
+    match actions.list_transition_presets() {
+        Ok(value) => json_response(value),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+fn transition_preset_save_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot save transition presets",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a transition");
+    };
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+    };
+    let (track_id, clip_id, name) = (text("track_id"), text("clip_id"), text("name"));
+    if track_id.is_empty() || clip_id.is_empty() || name.is_empty() {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "track_id, clip_id and name are required",
+        );
+    }
+    let outgoing = body
+        .get("outgoing")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    match actions.save_transition_preset(
+        track_id,
+        clip_id,
+        name,
+        outgoing,
+        text("licence"),
+        text("author"),
+        text("origin"),
+        text("source"),
+    ) {
+        Ok(value) => json_response(value),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+fn transition_preset_delete_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot delete transition presets",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a preset");
+    };
+    let Some(name) = body
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "name is required");
+    };
+    match actions.delete_transition_preset(name) {
+        Ok(value) => json_response(value),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+/// The transcription model catalog and its install state.
 fn transcription_models(context: &Context) -> Response {
     let Some(service) = transcription_service(context) else {
         return Response::error(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:or_viewer_texture/or_viewer_texture.dart';
 
+import 'ai_models.dart';
+import 'project_diagnostics.dart';
 import 'project_gateway.dart';
 
 class RustProjectGateway
@@ -15,7 +18,9 @@ class RustProjectGateway
         ProjectPreviewScopesGateway,
         DetachedWebSurfaceGateway,
         ProjectSaveAsGateway,
-        ProjectAiGenerationGateway {
+        ProjectAiGenerationGateway,
+        ProjectDiagnosticsGateway,
+        ProjectAiModelGateway {
   const RustProjectGateway();
 
   /// Runs one bridge call and turns the bridge's own exception into the window's.
@@ -401,6 +406,95 @@ class RustProjectGateway
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectDiagnostics> loadProjectDiagnostics(
+    ProjectSessionHandle session,
+  ) async {
+    final raw = await _converted(() => _host(session).projectDiagnosticsJson());
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'PROJECT_VALIDATE_UNREADABLE',
+        'the host did not describe the project validation result',
+      );
+    }
+    return ProjectDiagnostics.fromQueryResult(decoded);
+  }
+
+  @override
+  Future<ProjectAiModelCatalog> aiModels() async {
+    final catalog = await _converted(rust.aiModels);
+    return ProjectAiModelCatalog(
+      storeRoot: catalog.storeRoot,
+      models: [
+        for (final model in catalog.models)
+          ProjectAiModel(
+            modelId: model.modelId,
+            label: model.label,
+            task: model.task,
+            taskLabel: model.taskLabel,
+            summary: model.summary,
+            license: model.license,
+            provenance: model.provenance,
+            source: model.source,
+            sizeBytes: model.sizeBytes.toInt(),
+            sha256: model.sha256,
+            installed: model.installed,
+          ),
+      ],
+    );
+  }
+
+  @override
+  Future<ProjectAiModelActionResult> installAiModel({
+    required String modelId,
+    required String sourcePath,
+  }) async {
+    try {
+      final result = await rust.installAiModel(
+        modelId: modelId,
+        sourcePath: sourcePath,
+      );
+      return ProjectAiModelActionResult(
+        ok: result.ok,
+        modelId: result.modelId,
+        installed: result.installed,
+        code: result.code,
+        message: result.message,
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      return ProjectAiModelActionResult(
+        ok: false,
+        modelId: modelId,
+        installed: false,
+        code: error.code,
+        message: error.message,
+      );
+    }
+  }
+
+  @override
+  Future<ProjectAiModelActionResult> removeAiModel(String modelId) async {
+    try {
+      final result = await rust.removeAiModel(modelId: modelId);
+      return ProjectAiModelActionResult(
+        ok: result.ok,
+        modelId: result.modelId,
+        installed: result.installed,
+        code: result.code,
+        message: result.message,
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      return ProjectAiModelActionResult(
+        ok: false,
+        modelId: modelId,
+        installed: true,
+        code: error.code,
+        message: error.message,
+      );
     }
   }
 
@@ -2174,6 +2268,33 @@ class RustProjectGateway
       timelineDurationNumerator: timelineDuration.numerator.toInt(),
       timelineDurationDenominator: timelineDuration.denominator,
       text: text,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> insertSequenceMediaClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required String mediaId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime sourceStart,
+    required ProjectRationalTime duration,
+  }) async => _action(
+    await _host(session).insertSequenceMediaClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+      mediaId: mediaId,
+      timelineStartNumerator: timelineStart.numerator.toInt(),
+      timelineStartDenominator: timelineStart.denominator,
+      sourceStartNumerator: sourceStart.numerator.toInt(),
+      sourceStartDenominator: sourceStart.denominator,
+      durationNumerator: duration.numerator.toInt(),
+      durationDenominator: duration.denominator,
     ),
   );
 

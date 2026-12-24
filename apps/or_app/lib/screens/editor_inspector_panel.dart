@@ -12,6 +12,7 @@ import '../design/or_typography.dart';
 import '../production/effect_kind_naming.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
+import '../widgets/or_color_field.dart';
 import '../widgets/or_widgets.dart';
 import 'clip_animation_panel.dart';
 import 'clip_layout_presets.dart';
@@ -662,10 +663,18 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     if (_catalog.isNotEmpty) return;
     try {
       final entries = await rust.listEffects(query: '');
-      final ProjectLutHandle? luts = widget.session is ProjectLutHandle
-          ? widget.session! as ProjectLutHandle
-          : null;
-      if (luts != null) {
+      if (!mounted) return;
+      setState(() => _catalog = entries);
+    } catch (_) {
+      // A catalogue that cannot be read (notably on the served Web, where the
+      // native catalogue binding is absent) leaves the fields usable and must
+      // not prevent the host-backed LUT and shader libraries from loading.
+    }
+    final ProjectLutHandle? luts = widget.session is ProjectLutHandle
+        ? widget.session! as ProjectLutHandle
+        : null;
+    if (luts != null) {
+      try {
         final names = await luts.listLuts();
         final shaders = await luts.listShaders();
         if (mounted) {
@@ -676,12 +685,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             _shaders = shaders;
           });
         }
+      } catch (_) {
+        // The LUT/shader lists are optional picker sources; a read failure
+        // leaves the fields on their existing values.
       }
-      if (!mounted) return;
-      setState(() => _catalog = entries);
-    } catch (_) {
-      // A catalogue that cannot be read leaves the fields usable; it does not
-      // take the inspector down with it.
     }
   }
 
@@ -2493,6 +2500,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         clip: clip,
         startRate: choice.start,
         endRate: choice.end,
+        segments: choice.segments,
       );
       if (!mounted) return;
       setState(() {
@@ -5961,13 +5969,32 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                         const _KeySwatches(),
                         const SizedBox(width: OrSpacing.x1),
                         Text(
-                          'Keyed colour',
+                          'Quick keyed colours',
                           style: TextStyle(
                             color: OrColors.textSecondary,
                             fontSize: OrType.tinySize,
                           ),
                         ),
                       ],
+                    ),
+                    OrColorField(
+                      key: const ValueKey('inspector-key-colour'),
+                      label: 'Keyed colour',
+                      color: ProjectTextColor(
+                        red: _chromaKey!.red,
+                        green: _chromaKey!.green,
+                        blue: _chromaKey!.blue,
+                        alpha: 255,
+                      ),
+                      allowAlpha: false,
+                      onChanged: (value) => setState(() {
+                        final current = _chromaKey!;
+                        _chromaKey = current.copyWith(
+                          red: value.red,
+                          green: value.green,
+                          blue: value.blue,
+                        );
+                      }),
                     ),
                     const SizedBox(height: OrSpacing.x1),
                     _pair(
@@ -6473,9 +6500,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
 
 /// The three screen colours a key is most often set to.
 ///
-/// They are swatches rather than a colour picker because a green screen is a
-/// physical decision made once on set: the person knows which colour is behind
-/// them, and three taps beat opening a picker for it.
+/// They are quick swatches; the custom colour field above them handles a lit or
+/// off-standard screen without falling back to the CLI.
 class _KeySwatches extends StatelessWidget {
   const _KeySwatches();
 

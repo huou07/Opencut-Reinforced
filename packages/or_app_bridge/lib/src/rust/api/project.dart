@@ -430,6 +430,28 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String text,
   });
 
+  /// Puts a MEDIA clip inside a held sequence.
+  ///
+  /// The sequence panel could create tracks and title/caption clips, but a video or audio
+  /// sequence still had no way to receive its actual footage from the GUI. This is the same
+  /// `timeline.clip.insert` verb the root timeline uses, scoped through the one sequence
+  /// command door; the arguments come from the engine's own envelope so a field added to
+  /// the root insert cannot drift from this scoped insert.
+  Future<ProjectActionResult> insertSequenceMediaClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required String mediaId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 sourceStartNumerator,
+    required int sourceStartDenominator,
+    required PlatformInt64 durationNumerator,
+    required int durationDenominator,
+  });
+
   /// Puts a TEXT clip inside a held sequence.
   ///
   /// The gap this closes: the window could make a sequence, add a track to it and take
@@ -782,6 +804,14 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// a person reads is the one the licence states and a correction in a later
   /// build reaches this list too.
   Future<List<String>> projectAssetCredits();
+
+  /// Read-only project and timeline diagnostics as the JSON query result.
+  ///
+  /// Returns the same validated `project.validate` answer the CLI and Assistant
+  /// read, so a GUI check cannot disagree with them about a missing medium or an
+  /// overlapping clip. The shape is carried as JSON to keep this small bridge
+  /// door from becoming a second copy of every diagnostic field.
+  Future<String> projectDiagnosticsJson();
 
   /// Every sequence the project holds, for a picker to choose from.
   ///

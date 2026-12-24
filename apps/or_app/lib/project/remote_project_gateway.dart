@@ -13,7 +13,10 @@ import '../support/web_media_cache.dart';
 import '../support/web_surface_origin.dart';
 import 'project_error_message.dart';
 import 'local_tts_engine_gateway.dart';
+import 'ai_models.dart';
+import 'project_diagnostics.dart';
 import 'project_gateway.dart';
+import 'track_effect_fields.dart';
 import 'web_media_import.dart';
 
 /// The largest page the host answers.
@@ -167,8 +170,77 @@ Future<RemoteProjectGateway> attachToHostSurface(
 ///
 /// It carries the gateway rather than a second copy of the identifiers, so there is
 /// one place that knows which revision the next command is written against.
-class RemoteProjectSession implements ProjectSessionHandle {
+class RemoteProjectSession
+    implements ProjectSessionHandle, ProjectLutHandle, ProjectTransitionHandle {
   const RemoteProjectSession(this.gateway, {this.id = ''});
+
+  @override
+  Future<List<String>> listLuts() => gateway.listLuts();
+
+  @override
+  Future<ProjectLutImport> importLut({
+    required String path,
+    String name = '',
+  }) => gateway.importLut(path: path, name: name);
+
+  @override
+  Future<bool> removeLut(String name) => gateway.removeLut(name);
+
+  @override
+  Future<List<ProjectTransitionPreset>> listTransitionPresets() =>
+      gateway.listTransitionPresets();
+
+  @override
+  Future<ProjectTransitionSave> saveTransitionPreset({
+    required String trackId,
+    required String clipId,
+    required String name,
+    required bool outgoing,
+    ProjectPresetLicence licence = const ProjectPresetLicence(),
+  }) => gateway.saveTransitionPreset(
+    trackId: trackId,
+    clipId: clipId,
+    name: name,
+    outgoing: outgoing,
+    licence: licence,
+  );
+
+  @override
+  Future<bool> deleteTransitionPreset(String name) =>
+      gateway.deleteTransitionPreset(name);
+
+  @override
+  Future<List<ProjectShaderSummary>> listShaders() => gateway.listShaders();
+
+  @override
+  Future<ProjectActionResult> addShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required String source,
+  }) => gateway.addShader(session, current, name: name, source: source);
+
+  @override
+  Future<ProjectActionResult> updateShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+    required String name,
+    required String source,
+  }) => gateway.updateShader(
+    session,
+    current,
+    shaderId: shaderId,
+    name: name,
+    source: source,
+  );
+
+  @override
+  Future<ProjectActionResult> removeShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+  }) => gateway.removeShader(session, current, shaderId: shaderId);
 
   final RemoteProjectGateway gateway;
 
@@ -219,7 +291,9 @@ class RemoteProjectGateway
         ProjectSaveAsGateway,
         LocalTtsEngineGateway,
         HostRecentProjects,
-        ProjectAiGenerationGateway {
+        ProjectAiGenerationGateway,
+        ProjectDiagnosticsGateway,
+        ProjectAiModelGateway {
   RemoteProjectGateway({
     required this.transport,
     this.projectId = '',
@@ -629,23 +703,23 @@ class RemoteProjectGateway
   /// back what it read, and the parameter names are the engine's to choose.
   List<ProjectTrackEffect> _trackEffects(Object? value) {
     if (value is! List<Object?>) return const [];
-    return [
-      for (final entry in value)
-        if (entry is Map<String, Object?>)
-          ProjectTrackEffect(
-            id: _string(entry, 'kind'),
-            amountMilli: _parameters(entry)['amount_milli'] is int
-                ? _parameters(entry)['amount_milli']! as int
-                : null,
-            radiusMilli: _parameters(entry)['radius_milli'] is int
-                ? _parameters(entry)['radius_milli']! as int
-                : null,
-            levels: _parameters(entry)['levels'] is int
-                ? _parameters(entry)['levels']! as int
-                : null,
-            parameters: _parameters(entry),
-          ),
-    ];
+    final effects = <ProjectTrackEffect>[];
+    for (final entry in value) {
+      if (entry is! Map<String, Object?>) continue;
+      final id = _string(entry, 'kind');
+      final parameters = _parameters(entry);
+      final slots = trackEffectSlots(id, parameters);
+      effects.add(
+        ProjectTrackEffect(
+          id: id,
+          amountMilli: slots.amount,
+          radiusMilli: slots.radius,
+          levels: slots.levels,
+          parameters: parameters,
+        ),
+      );
+    }
+    return effects;
   }
 
   Map<String, Object?> _parameters(Map<String, Object?> entry) {
@@ -841,6 +915,277 @@ class RemoteProjectGateway
           ? masterMap['ceiling_millidecibels']! as int
           : null,
     );
+  }
+
+  @override
+  Future<ProjectDiagnostics> loadProjectDiagnostics(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final result = await query('project.validate');
+    _takeRevision(result);
+    return ProjectDiagnostics.fromQueryResult(result);
+  }
+
+  @override
+  Future<ProjectAiModelCatalog> aiModels() async {
+    await ensureAttached();
+    final answer = await transport.get('/api/ai-models');
+    return ProjectAiModelCatalog.fromMap(answer);
+  }
+
+  @override
+  Future<ProjectAiModelActionResult> installAiModel({
+    required String modelId,
+    required String sourcePath,
+  }) async {
+    try {
+      await ensureAttached();
+      final answer = await transport.post('/api/ai-models/install', {
+        'model_id': modelId,
+        'source_path': sourcePath,
+      });
+      return parseAiModelActionResult(answer);
+    } on ProjectGatewayException catch (error) {
+      return ProjectAiModelActionResult(
+        ok: false,
+        modelId: modelId,
+        installed: false,
+        code: error.code,
+        message: error.message,
+      );
+    }
+  }
+
+  @override
+  Future<ProjectAiModelActionResult> removeAiModel(String modelId) async {
+    try {
+      await ensureAttached();
+      final answer = await transport.post('/api/ai-models/remove', {
+        'model_id': modelId,
+      });
+      return parseAiModelActionResult(answer);
+    } on ProjectGatewayException catch (error) {
+      return ProjectAiModelActionResult(
+        ok: false,
+        modelId: modelId,
+        installed: true,
+        code: error.code,
+        message: error.message,
+      );
+    }
+  }
+
+  Future<List<String>> listLuts() async {
+    await ensureAttached();
+    final answer = await transport.get('/api/luts');
+    final raw = answer['luts'];
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map<String, Object?> && item['name'] is String)
+          item['name']! as String,
+    ];
+  }
+
+  Future<ProjectLutImport> importLut({
+    required String path,
+    String name = '',
+  }) async {
+    try {
+      await ensureAttached();
+      final answer = await transport.post('/api/luts/import', {
+        'path': path,
+        'name': name,
+      });
+      return ProjectLutImport(
+        ok: answer['ok'] == true,
+        code: answer['code']?.toString() ?? '',
+        message: answer['message']?.toString() ?? '',
+        name: answer['name']?.toString() ?? '',
+        size: answer['size'] is int ? answer['size']! as int : 0,
+        is3d: answer['is_3d'] == true,
+      );
+    } on ProjectGatewayException catch (error) {
+      return ProjectLutImport(
+        ok: false,
+        code: error.code,
+        message: error.message,
+        name: '',
+        size: 0,
+        is3d: false,
+      );
+    }
+  }
+
+  Future<bool> removeLut(String name) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/luts/remove', {'name': name});
+    return answer['removed'] == true;
+  }
+
+  Future<List<ProjectTransitionPreset>> listTransitionPresets() async {
+    await ensureAttached();
+    final answer = await transport.get('/api/effects/transitions');
+    final raw = answer['presets'];
+    if (raw is! List) return const [];
+    int intValue(Object? value) => value is int
+        ? value
+        : value is BigInt
+        ? value.toInt()
+        : int.tryParse('$value') ?? 0;
+    ProjectTimelineTransitionEasing easing(Object? value) =>
+        switch (intValue(value)) {
+          1 => ProjectTimelineTransitionEasing.accelerating,
+          2 => ProjectTimelineTransitionEasing.settling,
+          3 => ProjectTimelineTransitionEasing.deliberate,
+          _ => ProjectTimelineTransitionEasing.steady,
+        };
+    return [
+      for (final item in raw)
+        if (item is Map<String, Object?>)
+          ProjectTransitionPreset(
+            name: item['name']?.toString() ?? '',
+            slug: item['slug']?.toString() ?? '',
+            kind: item['kind']?.toString() ?? '',
+            kindLabel: item['kind_label']?.toString() ?? '',
+            duration: ProjectRationalTime(
+              BigInt.from(intValue(item['duration_numerator'])),
+              intValue(item['duration_denominator']) <= 0
+                  ? 1
+                  : intValue(item['duration_denominator']),
+            ),
+            summary: item['summary']?.toString() ?? '',
+            easing: easing(item['easing']),
+            side: ProjectTransitionSide.fromWireName(item['side']?.toString()),
+            licence: item['licence']?.toString() ?? '',
+            needsCredit: item['needs_credit'] == true,
+            commercialUse: item['commercial_use'] == true,
+            author: item['author']?.toString() ?? '',
+            origin: item['origin']?.toString() ?? '',
+            source: item['source']?.toString() ?? '',
+            attribution: item['attribution']?.toString() ?? '',
+          ),
+    ];
+  }
+
+  Future<ProjectTransitionSave> saveTransitionPreset({
+    required String trackId,
+    required String clipId,
+    required String name,
+    required bool outgoing,
+    ProjectPresetLicence licence = const ProjectPresetLicence(),
+  }) async {
+    try {
+      await ensureAttached();
+      final answer = await transport.post('/api/effects/transitions/save', {
+        'track_id': trackId,
+        'clip_id': clipId,
+        'name': name,
+        'outgoing': outgoing,
+        'licence': licence.licence,
+        'author': licence.author,
+        'origin': licence.origin,
+        'source': licence.source,
+      });
+      return ProjectTransitionSave(
+        ok: answer['ok'] == true,
+        code: answer['code']?.toString() ?? '',
+        message: answer['message']?.toString() ?? '',
+      );
+    } on ProjectGatewayException catch (error) {
+      return ProjectTransitionSave(
+        ok: false,
+        code: error.code,
+        message: error.message,
+      );
+    }
+  }
+
+  Future<bool> deleteTransitionPreset(String name) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/effects/transitions/delete', {
+      'name': name,
+    });
+    return answer['deleted'] == true;
+  }
+
+  Future<List<ProjectShaderSummary>> listShaders() async {
+    await ensureAttached();
+    final result = await query('project.shaders');
+    _takeRevision(result);
+    final raw = result['project_shaders'];
+    if (raw is! List) return const [];
+    return [
+      for (final entry in raw)
+        if (entry is Map<String, Object?>)
+          ProjectShaderSummary(
+            id: entry['id']?.toString() ?? '',
+            name: entry['name']?.toString() ?? '',
+            source: entry['source']?.toString() ?? '',
+          ),
+    ];
+  }
+
+  Future<ProjectActionResult> addShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required String source,
+  }) async {
+    try {
+      return await _actionFromCommand('shader.add', {
+        'shader_id': uuidV4(),
+        'name': name,
+        'source': source,
+      }, session);
+    } on ProjectGatewayException catch (error) {
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: error.code,
+        message: error.message,
+      );
+    }
+  }
+
+  Future<ProjectActionResult> updateShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+    required String name,
+    required String source,
+  }) async {
+    try {
+      return await _actionFromCommand('shader.update', {
+        'shader_id': shaderId,
+        'name': name,
+        'source': source,
+      }, session);
+    } on ProjectGatewayException catch (error) {
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: error.code,
+        message: error.message,
+      );
+    }
+  }
+
+  Future<ProjectActionResult> removeShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+  }) async {
+    try {
+      return await _actionFromCommand('shader.remove', {
+        'shader_id': shaderId,
+      }, session);
+    } on ProjectGatewayException catch (error) {
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: error.code,
+        message: error.message,
+      );
+    }
   }
 
   @override
@@ -1455,6 +1800,27 @@ class RemoteProjectGateway
   /// two is the pair rule the engine applies and not a different document: the bridge's
   /// caption door writes the same default formatting its text door does
   /// (`crates/or_app_bridge/src/api/timeline.rs:2171`).
+  @override
+  Future<ProjectActionResult> insertSequenceMediaClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required String mediaId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime sourceStart,
+    required ProjectRationalTime duration,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clip.insert', {
+    'clip_id': uuidV4(),
+    'track_id': trackId,
+    'media_id': mediaId,
+    'timeline_start': _timeArguments(timelineStart),
+    'source_range': {
+      'start': _timeArguments(sourceStart),
+      'duration': _timeArguments(duration),
+    },
+  });
+
   @override
   Future<ProjectActionResult> insertSequenceCaptionClip(
     ProjectSessionHandle session,

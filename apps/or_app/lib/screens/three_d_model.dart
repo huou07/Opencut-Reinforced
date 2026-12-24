@@ -590,6 +590,41 @@ const _supportedDocGeometry = {
   'transform',
 };
 
+/// Object kinds accepted by the native `or.scene3d/1` schema.
+///
+/// The add-object menu and this validator must agree with Rust's
+/// `SceneObjectKind`; torus and capsule are geometry overrides on a primitive,
+/// not object kinds of their own.
+const supportedThreeDObjectKinds = [
+  'box',
+  'sphere',
+  'cylinder',
+  'cone',
+  'group',
+  'model',
+  'car',
+  'road',
+  'scenery',
+  'tree',
+  'mountain',
+  'building',
+];
+
+const threeDObjectKindLabels = {
+  'box': 'Box',
+  'sphere': 'Sphere',
+  'cylinder': 'Cylinder',
+  'cone': 'Cone',
+  'group': 'Group',
+  'model': 'Model (glTF/GLB/OBJ/STL/PLY)',
+  'car': 'Car assembly',
+  'road': 'Road assembly',
+  'scenery': 'Scenery assembly',
+  'tree': 'Tree assembly',
+  'mountain': 'Mountain assembly',
+  'building': 'Building assembly',
+};
+
 const _supportedDocModelExtensions = ['glb', 'gltf', 'obj', 'stl', 'ply'];
 
 bool _docFiniteList(dynamic value, int length, {bool nonzero = false}) {
@@ -612,10 +647,12 @@ List<ThreeDDocumentIssue> validateThreeDSceneDocument(
   Map<String, dynamic> document,
 ) {
   final issues = <ThreeDDocumentIssue>[];
-  void error(String code, String message) =>
-      issues.add(ThreeDDocumentIssue(error: true, code: code, message: message));
-  void warn(String code, String message) =>
-      issues.add(ThreeDDocumentIssue(error: false, code: code, message: message));
+  void error(String code, String message) => issues.add(
+    ThreeDDocumentIssue(error: true, code: code, message: message),
+  );
+  void warn(String code, String message) => issues.add(
+    ThreeDDocumentIssue(error: false, code: code, message: message),
+  );
 
   if (document['format'] != 'or.scene3d/1') {
     error('UNSUPPORTED_FORMAT', 'format must be or.scene3d/1');
@@ -633,7 +670,8 @@ List<ThreeDDocumentIssue> validateThreeDSceneDocument(
   if (!_docNumberInRange(document['fps'], 1, 120)) {
     error('INVALID_FIELD', 'fps must be between 1 and 120');
   }
-  if (!(document['duration_ms'] is num && (document['duration_ms'] as num) > 0)) {
+  if (!(document['duration_ms'] is num &&
+      (document['duration_ms'] as num) > 0)) {
     error('INVALID_FIELD', 'duration_ms must be positive');
   }
 
@@ -720,6 +758,11 @@ List<ThreeDDocumentIssue> validateThreeDSceneDocument(
       final kind = raw['kind'];
       if (kind is! String || kind.isEmpty) {
         error('INVALID_OBJECT', 'object "$id" needs a kind');
+      } else if (!supportedThreeDObjectKinds.contains(kind)) {
+        error(
+          'INVALID_OBJECT',
+          'object "$id" has unsupported kind "$kind"; use one of ${supportedThreeDObjectKinds.join(', ')}',
+        );
       }
       final transform = raw['transform'];
       if (transform is! Map<String, dynamic>) {
@@ -732,7 +775,10 @@ List<ThreeDDocumentIssue> validateThreeDSceneDocument(
           error('INVALID_TRANSFORM', 'object "$id" rotation is invalid');
         }
         if (!_docFiniteList(transform['scale'], 3, nonzero: true)) {
-          error('INVALID_TRANSFORM', 'object "$id" scale must be finite and nonzero');
+          error(
+            'INVALID_TRANSFORM',
+            'object "$id" scale must be finite and nonzero',
+          );
         }
       }
       final model = raw['model'];
@@ -744,7 +790,10 @@ List<ThreeDDocumentIssue> validateThreeDSceneDocument(
             model.startsWith('\\') ||
             model.contains('://') ||
             model.split('/').any((part) => part == '..')) {
-          error('INVALID_MODEL_PATH', 'model "$model" must be a relative path inside the scene folder');
+          error(
+            'INVALID_MODEL_PATH',
+            'model "$model" must be a relative path inside the scene folder',
+          );
         }
         final dot = model.lastIndexOf('.');
         final extension = dot < 0 ? '' : model.substring(dot + 1).toLowerCase();
@@ -762,7 +811,10 @@ List<ThreeDDocumentIssue> validateThreeDSceneDocument(
         } else {
           final type = geometry['type'];
           if (type is! String || !_supportedDocGeometry.contains(type)) {
-            error('INVALID_GEOMETRY', 'object "$id" has unsupported geometry type "$type"');
+            error(
+              'INVALID_GEOMETRY',
+              'object "$id" has unsupported geometry type "$type"',
+            );
           }
         }
       }

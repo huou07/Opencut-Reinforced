@@ -6994,6 +6994,10 @@ void main() {
     await _tapTimelineCreate(tester, 'Add sequence clip…');
     await tester.tap(find.textContaining('Long shot'));
     await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-clip-duration-apply')),
+    );
+    await tester.pumpAndSettle();
 
     expect(gateway.placedCompoundClips.length, 1);
     // The shot holds 12 + 8 seconds. The clip used to be written five seconds long for
@@ -7037,9 +7041,61 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Shot A'));
     await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-clip-duration-apply')),
+    );
+    await tester.pumpAndSettle();
 
     expect(gateway.createdSequences, ['Shot A']);
     expect(gateway.placedCompoundClips.length, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a new sequence can be made when one already exists and its '
+      'clip duration can be chosen', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'video-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ]
+      ..sequenceSummaries = const [
+        ProjectSequenceSummary(
+          id: 'sequence-a',
+          name: 'Existing shot',
+          tracks: 1,
+          clips: 1,
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.tap(find.byKey(const ValueKey('sequence-picker-new')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-name-field')),
+      'Second shot',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-name-create')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-clip-duration-field')),
+      '2.5',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-clip-duration-apply')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(gateway.createdSequences, ['Second shot']);
+    expect(gateway.placedCompoundClips.single.$3, '5/2');
     expect(tester.takeException(), isNull);
   });
 
@@ -7292,6 +7348,10 @@ void main() {
     await _tapTimelineCreate(tester, 'Add sequence clip…');
     await tester.tap(find.textContaining('Shot A'));
     await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-clip-duration-apply')),
+    );
+    await tester.pumpAndSettle();
 
     // The media dialog has always created the track its insert needs. This one
     // answered "Add an unlocked video track first", which is a chore named instead
@@ -7327,6 +7387,10 @@ void main() {
 
     await _tapTimelineCreate(tester, 'Add sequence clip…');
     await tester.tap(find.textContaining('Fresh shot'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-clip-duration-apply')),
+    );
     await tester.pumpAndSettle();
 
     // Empty is the state every sequence starts in, and a zero-length clip is one the
@@ -18931,6 +18995,18 @@ class _FakeProjectGateway implements ProjectGateway {
     required ProjectRationalTime timelineStart,
     required ProjectRationalTime timelineDuration,
     required String text,
+  }) async => const ProjectActionResult(succeeded: true);
+
+  @override
+  Future<ProjectActionResult> insertSequenceMediaClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required String mediaId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime sourceStart,
+    required ProjectRationalTime duration,
   }) async => const ProjectActionResult(succeeded: true);
 
   /// How many times a SEQUENCE-scoped deletion was asked for, and for which sequence.

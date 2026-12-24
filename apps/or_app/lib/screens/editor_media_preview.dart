@@ -130,7 +130,18 @@ String mediaDisplayName(String sourceUri) {
   if (sourceUri == 'or-scene3d://') return '3D scene';
   final uri = Uri.tryParse(sourceUri);
   if (uri != null && uri.pathSegments.isNotEmpty) {
-    return uri.pathSegments.last;
+    return _stripProjectMediaPrefix(uri.pathSegments.last);
   }
-  return fileNameOf(sourceUri);
+  return _stripProjectMediaPrefix(fileNameOf(sourceUri));
+}
+
+/// Project-owned audio is stored as `<media-id>_<original-name>` beside the
+/// project so two imports of the same file cannot collide. The id is useful on
+/// disk and noise in a library row, so the name a person reads drops only that
+/// generated prefix.
+String _stripProjectMediaPrefix(String name) {
+  final match = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}_(.+)$',
+  ).firstMatch(name);
+  return match?.group(1) ?? name;
 }

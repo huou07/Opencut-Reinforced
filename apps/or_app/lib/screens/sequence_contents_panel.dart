@@ -72,6 +72,7 @@ class SequenceContentsPanel extends StatelessWidget {
     this.onEditOutput,
     this.onAskTitle,
     this.onAskCaption,
+    this.onAskMedia,
     this.onAskMove,
     this.onTrimClip,
     this.busy = false,
@@ -154,6 +155,9 @@ class SequenceContentsPanel extends StatelessWidget {
   /// screen asks WHAT — the difference between the two is the track kind and the content kind,
   /// both of which the caller derives from the track it was given.
   final Future<void> Function(ProjectSequenceTitleTarget target)? onAskCaption;
+
+  /// Opens the media picker and inserts a chosen media clip into this sequence.
+  final Future<void> Function()? onAskMedia;
 
   /// Asks where a clip should start, then moves it there.
   ///
@@ -262,7 +266,9 @@ class SequenceContentsPanel extends StatelessWidget {
         vertical: OrSpacing.x1,
       ),
       children: [
-        if (_titleOffer(read) != null || _captionOffer(read) != null)
+        if (_titleOffer(read) != null ||
+            _captionOffer(read) != null ||
+            onAskMedia != null)
           Padding(
             padding: const EdgeInsets.only(
               left: OrSpacing.x2,
@@ -273,6 +279,13 @@ class SequenceContentsPanel extends StatelessWidget {
               spacing: OrSpacing.x2,
               runSpacing: OrSpacing.x2,
               children: [
+                if (onAskMedia != null)
+                  OutlinedButton.icon(
+                    key: const ValueKey('sequence-insert-media'),
+                    onPressed: busy ? null : () => onAskMedia!(),
+                    icon: const Icon(Icons.movie_outlined, size: 16),
+                    label: const Text('Add media…'),
+                  ),
                 if (_titleOffer(read) != null) _titleOffer(read)!,
                 if (_captionOffer(read) != null) _captionOffer(read)!,
               ],

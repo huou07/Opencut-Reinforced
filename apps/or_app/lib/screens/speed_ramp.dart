@@ -29,7 +29,7 @@ class SpeedRampOutcome {
 /// stale, and it stages the pieces out of the way while their lengths change so
 /// no intermediate layout overlaps.
 ///
-/// The rates are snapped to whole quarter-steps, which keeps every duration an
+/// The rates are snapped to whole sixteenth-steps, which keeps every duration an
 /// exact rational the engine can validate instead of a repeating decimal.
 Future<SpeedRampOutcome> applySegmentedSpeedRamp({
   required ProjectGateway gateway,
@@ -276,11 +276,17 @@ SpeedRampOutcome _fromError(ProjectGatewayException error) => SpeedRampOutcome(
 
 ProjectRationalRate _rateFor(double value) {
   final clamped = value.clamp(1 / 16, 16);
-  final quarters = (clamped * 4).round().clamp(1, 64);
-  if (quarters % 4 == 0) {
-    return ProjectRationalRate(quarters ~/ 4, 1);
+  final sixteenths = (clamped * 16).round().clamp(1, 256);
+  if (sixteenths % 16 == 0) {
+    return ProjectRationalRate(sixteenths ~/ 16, 1);
   }
-  return ProjectRationalRate(quarters, 4);
+  var numerator = sixteenths;
+  var denominator = 16;
+  while (numerator.isEven && denominator.isEven) {
+    numerator ~/= 2;
+    denominator ~/= 2;
+  }
+  return ProjectRationalRate(numerator, denominator);
 }
 
 ProjectRationalTime _time(double seconds) =>

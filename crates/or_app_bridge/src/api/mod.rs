@@ -67,6 +67,7 @@ mod tests {
     }
 }
 
+pub mod ai_models;
 pub mod asset_library;
 pub mod beats;
 pub mod effect_library;

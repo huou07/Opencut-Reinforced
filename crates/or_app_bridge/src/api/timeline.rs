@@ -2449,6 +2449,82 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Puts a MEDIA clip inside a held sequence.
+    ///
+    /// The sequence panel could create tracks and title/caption clips, but a video or audio
+    /// sequence still had no way to receive its actual footage from the GUI. This is the same
+    /// `timeline.clip.insert` verb the root timeline uses, scoped through the one sequence
+    /// command door; the arguments come from the engine's own envelope so a field added to
+    /// the root insert cannot drift from this scoped insert.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_sequence_media_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        track_id: String,
+        media_id: String,
+        timeline_start_numerator: i64,
+        timeline_start_denominator: u32,
+        source_start_numerator: i64,
+        source_start_denominator: u32,
+        duration_numerator: i64,
+        duration_denominator: u32,
+    ) -> ProjectActionResult {
+        let track_id = match TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        let media_id = match MediaId::from_str(&media_id) {
+            Ok(media_id) => media_id,
+            Err(error) => return invalid_timeline_id("INVALID_MEDIA_ID", error.to_string()),
+        };
+        let timeline_start =
+            match RationalTime::new(timeline_start_numerator, timeline_start_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let source_start = match RationalTime::new(source_start_numerator, source_start_denominator)
+        {
+            Ok(time) => time,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let duration = match RationalTime::new(duration_numerator, duration_denominator) {
+            Ok(time) => time,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let source_range = match TimeRange::new(source_start, duration) {
+            Ok(range) => range,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::insert_timeline_clip_with_mode(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            ClipId::generate(),
+            track_id,
+            media_id,
+            timeline_start,
+            source_range,
+            or_core::TimelineEditMode::Insert,
+            None,
+        )
+        .arguments;
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.clip.insert".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
     /// Moves a clip INSIDE a held sequence.
     ///
     /// The inner call's arguments are taken from the engine's own envelope for the same verb

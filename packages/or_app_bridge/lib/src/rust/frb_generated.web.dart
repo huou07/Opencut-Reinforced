@@ -7,6 +7,7 @@
 // ignore_for_file: argument_type_not_assignable
 
 import 'api.dart';
+import 'api/ai_models.dart';
 import 'api/asset_library.dart';
 import 'api/beats.dart';
 import 'api/effect_library.dart';
@@ -104,6 +105,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Object? dco_decode_SerdeJsonValue(dynamic raw);
+
+  @protected
   RustStreamSink<MediaArtifactEventView>
   dco_decode_StreamSink_media_artifact_event_view_Sse(dynamic raw);
 
@@ -113,6 +117,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String dco_decode_String(dynamic raw);
+
+  @protected
+  AiModelActionResult dco_decode_ai_model_action_result(dynamic raw);
+
+  @protected
+  AiModelCatalogView dco_decode_ai_model_catalog_view(dynamic raw);
+
+  @protected
+  AiModelInfoView dco_decode_ai_model_info_view(dynamic raw);
 
   @protected
   AppInfo dco_decode_app_info(dynamic raw);
@@ -128,6 +141,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AiModelActionResult dco_decode_box_autoadd_ai_model_action_result(
+    dynamic raw,
+  );
 
   @protected
   AssetBytesView dco_decode_box_autoadd_asset_bytes_view(dynamic raw);
@@ -343,6 +361,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AiModelInfoView> dco_decode_list_ai_model_info_view(dynamic raw);
 
   @protected
   List<AssetEntryView> dco_decode_list_asset_entry_view(dynamic raw);
@@ -1100,6 +1121,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Object? sse_decode_SerdeJsonValue(SseDeserializer deserializer);
+
+  @protected
   RustStreamSink<MediaArtifactEventView>
   sse_decode_StreamSink_media_artifact_event_view_Sse(
     SseDeserializer deserializer,
@@ -1115,6 +1139,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AiModelActionResult sse_decode_ai_model_action_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AiModelCatalogView sse_decode_ai_model_catalog_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AiModelInfoView sse_decode_ai_model_info_view(SseDeserializer deserializer);
+
+  @protected
   AppInfo sse_decode_app_info(SseDeserializer deserializer);
 
   @protected
@@ -1128,6 +1165,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AiModelActionResult sse_decode_box_autoadd_ai_model_action_result(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AssetBytesView sse_decode_box_autoadd_asset_bytes_view(
@@ -1401,6 +1443,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AiModelInfoView> sse_decode_list_ai_model_info_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<AssetEntryView> sse_decode_list_asset_entry_view(
@@ -2359,6 +2406,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_SerdeJsonValue(Object? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_StreamSink_media_artifact_event_view_Sse(
     RustStreamSink<MediaArtifactEventView> self,
     SseSerializer serializer,
@@ -2372,6 +2422,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ai_model_action_result(
+    AiModelActionResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ai_model_catalog_view(
+    AiModelCatalogView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ai_model_info_view(
+    AiModelInfoView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_app_info(AppInfo self, SseSerializer serializer);
@@ -2393,6 +2461,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_ai_model_action_result(
+    AiModelActionResult self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_asset_bytes_view(
@@ -2731,6 +2805,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_ai_model_info_view(
+    List<AiModelInfoView> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_asset_entry_view(

@@ -78,6 +78,12 @@
       }
     },
     {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-clip-duration-apply"
+      }
+    },
+    {
       "op": "wait_label",
       "label_regex": "V1, 1 clip",
       "budget_ms": 30000

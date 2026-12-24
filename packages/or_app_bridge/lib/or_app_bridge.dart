@@ -1,5 +1,13 @@
 export 'src/rust/api.dart'
     show AppInfo, Capability, HealthStatus, appInfo, capabilities, health;
+export 'src/rust/api/ai_models.dart'
+    show
+        AiModelActionResult,
+        AiModelCatalogView,
+        AiModelInfoView,
+        aiModels,
+        installAiModel,
+        removeAiModel;
 export 'src/rust/api/asset_library.dart'
     show
         AssetBytesView,

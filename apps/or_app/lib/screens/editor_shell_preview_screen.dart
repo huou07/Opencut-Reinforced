@@ -15,7 +15,9 @@ import '../motion/motion_insert_log.dart';
 import '../motion/motion_insert.dart';
 import '../motion/motion_render_failure.dart';
 import 'editor_media_library.dart';
+import 'editor_media_preview.dart';
 import 'editor_viewer_panel.dart';
+import '../support/timeline_labels.dart';
 import 'editor_inspector_panel.dart';
 import 'editor_panel_header.dart';
 import 'editor_timeline_dialogs.dart';
@@ -44,8 +46,6 @@ import '../project/project_error_message.dart';
 import '../project/timeline_drop.dart';
 import 'viewer_transform_overlay.dart';
 import '../widgets/or_widgets.dart';
-
-import '../support/timeline_labels.dart';
 
 /// What to do with a materialised motion clip: put it on the timeline.
 ///
@@ -150,6 +150,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onRemoveSequenceClip,
     this.onAddSequenceMarker,
     this.onInsertSequenceTitle,
+    this.onInsertSequenceMediaClip,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
     this.onUpdateSequenceTextClip,
@@ -479,6 +480,17 @@ class EditorShellPreviewScreen extends StatefulWidget {
     String text,
   )?
   onInsertSequenceTitle;
+
+  /// Places a media clip inside a held sequence, answering a refusal sentence.
+  final Future<String?> Function(
+    String sequenceId,
+    String trackId,
+    String mediaId,
+    ProjectRationalTime timelineStart,
+    ProjectRationalTime sourceStart,
+    ProjectRationalTime duration,
+  )?
+  onInsertSequenceMediaClip;
 
   /// Moves a clip inside a held sequence, answering a sentence when it was refused.
   ///
@@ -2125,6 +2137,266 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// knows WHAT. A button that inserted a clip called "Title" would be a title nobody
   /// asked for, and the text field that would fix it lives in the timeline this panel has
   /// not swapped to.
+  Future<void> _askForSequenceMedia() async {
+    final open = _openSequence;
+    final insert = widget.onInsertSequenceMediaClip;
+    final mediaItems = widget.mediaPage?.items ?? const <ProjectMediaItem>[];
+    if (open == null || insert == null) return;
+    if (mediaItems.isEmpty) {
+      _showTimelineEditError(
+        'Import media into the project before adding it to a sequence.',
+      );
+      return;
+    }
+    final tracks = [
+      for (final track in open.tracks)
+        if ((track.kind == ProjectTimelineTrackKind.video ||
+                track.kind == ProjectTimelineTrackKind.audio) &&
+            !track.state.locked)
+          track,
+    ];
+    if (tracks.isEmpty) {
+      _showTimelineEditError(
+        'Add an unlocked video or audio track inside the sequence first.',
+      );
+      return;
+    }
+    ProjectRationalTime endOfSequence(ProjectSequenceTimeline sequence) {
+      var end = ProjectRationalTime(BigInt.zero, 1);
+      for (final track in sequence.tracks) {
+        for (final clip in track.clips) {
+          if (clip.timelineEnd.compareTo(end) > 0) end = clip.timelineEnd;
+        }
+      }
+      return end;
+    }
+
+    ProjectRationalTime? parseTime(String text) {
+      final direct = ProjectRationalTime.tryParse(text.trim());
+      if (direct != null) return direct;
+      final seconds = double.tryParse(text.trim());
+      if (seconds == null || !seconds.isFinite || seconds <= 0) return null;
+      return ProjectRationalTime(
+        BigInt.from((seconds * 1_000_000).round()),
+        1_000_000,
+      );
+    }
+
+    ProjectRationalTime mediaDuration(
+      ProjectMediaItem media,
+      ProjectTimelineTrackKind kind,
+    ) {
+      final isStill = media.formatNames.any(
+        (format) => const {
+          'image2',
+          'image2pipe',
+          'jpeg_pipe',
+          'png_pipe',
+          'webp_pipe',
+        }.contains(format),
+      );
+      if (kind == ProjectTimelineTrackKind.video && isStill) {
+        return ProjectRationalTime(BigInt.from(5), 1);
+      }
+      return (kind == ProjectTimelineTrackKind.audio
+              ? media.firstAudioDuration
+              : media.firstVideoDuration) ??
+          media.containerDuration ??
+          ProjectRationalTime(BigInt.from(5), 1);
+    }
+
+    ProjectSequenceTrack compatibleTrack(
+      ProjectMediaItem media,
+      List<ProjectSequenceTrack> candidates,
+    ) {
+      for (final track in candidates) {
+        if (track.kind == ProjectTimelineTrackKind.video && media.hasVideo) {
+          return track;
+        }
+        if (track.kind == ProjectTimelineTrackKind.audio && media.hasAudio) {
+          return track;
+        }
+      }
+      return candidates.first;
+    }
+
+    var media = mediaItems.firstWhere(
+      (item) => tracks.any(
+        (track) =>
+            (track.kind == ProjectTimelineTrackKind.video && item.hasVideo) ||
+            (track.kind == ProjectTimelineTrackKind.audio && item.hasAudio),
+      ),
+      orElse: () => mediaItems.first,
+    );
+    var track = compatibleTrack(media, tracks);
+    var startText = endOfSequence(open).canonical;
+    var durationText = mediaDuration(media, track.kind).canonical;
+    final labels = timelineTrackLabels(
+      SequenceTimelineView.of(open).tracks.items,
+    );
+    final values =
+        await showDialog<
+          ({
+            ProjectMediaItem media,
+            ProjectSequenceTrack track,
+            ProjectRationalTime start,
+            ProjectRationalTime duration,
+          })
+        >(
+          context: context,
+          builder: (dialogContext) => StatefulBuilder(
+            builder: (dialogContext, setDialogState) {
+              final start = parseTime(startText);
+              final duration = parseTime(durationText);
+              final valid = start != null && duration != null;
+              return AlertDialog(
+                key: const ValueKey('sequence-media-dialog'),
+                title: const Text('Add media to sequence'),
+                content: SizedBox(
+                  width: 420,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DropdownButtonFormField<String>(
+                        key: const ValueKey('sequence-media-source'),
+                        initialValue: media.mediaId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Media',
+                          isDense: true,
+                        ),
+                        items: [
+                          for (final item in mediaItems)
+                            DropdownMenuItem(
+                              value: item.mediaId,
+                              child: Text(
+                                mediaDisplayName(item.sourceUri),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) {
+                          if (value == null) return;
+                          final next = mediaItems.firstWhere(
+                            (item) => item.mediaId == value,
+                          );
+                          setDialogState(() {
+                            media = next;
+                            track = compatibleTrack(next, tracks);
+                            durationText = mediaDuration(
+                              next,
+                              track.kind,
+                            ).canonical;
+                          });
+                        },
+                      ),
+                      const SizedBox(height: OrSpacing.x1),
+                      DropdownButtonFormField<String>(
+                        key: const ValueKey('sequence-media-track'),
+                        initialValue: track.trackId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Track inside sequence',
+                          isDense: true,
+                        ),
+                        items: [
+                          for (final candidate in tracks)
+                            DropdownMenuItem(
+                              value: candidate.trackId,
+                              child: Text(
+                                '${labels[candidate.trackId] ?? candidate.trackId} · '
+                                '${trackKindLabel(candidate.kind)}',
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) {
+                          if (value == null) return;
+                          final next = tracks.firstWhere(
+                            (candidate) => candidate.trackId == value,
+                          );
+                          setDialogState(() {
+                            track = next;
+                            durationText = mediaDuration(
+                              media,
+                              next.kind,
+                            ).canonical;
+                          });
+                        },
+                      ),
+                      const SizedBox(height: OrSpacing.x1),
+                      TextFormField(
+                        key: const ValueKey('sequence-media-start'),
+                        initialValue: startText,
+                        decoration: const InputDecoration(
+                          labelText: 'Start in sequence (seconds or N/D)',
+                          isDense: true,
+                        ),
+                        onChanged: (value) {
+                          startText = value;
+                          setDialogState(() {});
+                        },
+                      ),
+                      const SizedBox(height: OrSpacing.x1),
+                      KeyedSubtree(
+                        key: ValueKey(
+                          'sequence-media-duration-${media.mediaId}-${track.trackId}',
+                        ),
+                        child: TextFormField(
+                          key: const ValueKey('sequence-media-duration'),
+                          initialValue: durationText,
+                          decoration: const InputDecoration(
+                            labelText: 'Duration (seconds or N/D)',
+                            isDense: true,
+                          ),
+                          onChanged: (value) {
+                            durationText = value;
+                            setDialogState(() {});
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    key: const ValueKey('sequence-media-apply'),
+                    onPressed: valid
+                        ? () => Navigator.of(dialogContext).pop((
+                            media: media,
+                            track: track,
+                            start: start,
+                            duration: duration,
+                          ))
+                        : null,
+                    child: const Text('Add to sequence'),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+    if (values == null || !mounted) return;
+    final refusal = await insert(
+      open.sequenceId,
+      values.track.trackId,
+      values.media.mediaId,
+      values.start,
+      ProjectRationalTime(BigInt.zero, 1),
+      values.duration,
+    );
+    if (!mounted) return;
+    if (refusal != null) {
+      _showTimelineEditError(refusal);
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   Future<void> _askForSequenceTitle(ProjectSequenceTitleTarget target) async {
     final ask = widget.onAskTitleText;
     final insert = widget.onInsertSequenceTitle;
@@ -2982,6 +3254,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                       widget.onAskTitleText == null || _openSequence == null
                       ? null
                       : _addCaptionInsideOpenSequence,
+                  onAskSequenceMedia:
+                      widget.onInsertSequenceMediaClip == null ||
+                          _openSequence == null
+                      ? null
+                      : _askForSequenceMedia,
                   onEditSequenceOutput:
                       widget.onSetSequenceOutput == null ||
                           _openSequence == null
@@ -4099,10 +4376,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       return;
     }
     var sequences = read;
-    // An empty project is not a dead end: the picker offers to MAKE one, because
-    // telling somebody to go elsewhere and create it is an instruction about the code
-    // rather than about their edit. The name is asked for here because a sequence's
-    // name is the only thing that tells two of them apart in the list.
+    const newSequenceChoice = '__new_sequence__';
     if (sequences.isEmpty) {
       final name = await _askForSequenceName();
       if (name == null || !mounted) return;
@@ -4118,6 +4392,57 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       sequences = listed;
       if (sequences.isEmpty) return;
     }
+    if (!mounted) return;
+    final picked = await showDialog<Object>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Place a sequence clip'),
+        children: [
+          for (final sequence in sequences)
+            SimpleDialogOption(
+              key: ValueKey('sequence-picker-${sequence.id}'),
+              onPressed: () => Navigator.of(dialogContext).pop(sequence),
+              child: Text('${sequence.name} · ${sequence.clips} clip(s)'),
+            ),
+          const Divider(height: 1),
+          SimpleDialogOption(
+            key: const ValueKey('sequence-picker-new'),
+            onPressed: () => Navigator.of(dialogContext).pop(newSequenceChoice),
+            child: const Row(
+              children: [
+                Icon(Icons.add, size: 18),
+                SizedBox(width: 8),
+                Text('New sequence…'),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    ProjectSequenceSummary? chosen;
+    if (picked is ProjectSequenceSummary) {
+      chosen = picked;
+    } else if (picked == newSequenceChoice) {
+      final name = await _askForSequenceName();
+      if (name == null || !mounted) return;
+      final made = await onCreateSequence?.call(name);
+      if (made == null || !mounted) return;
+      final (listed, refusal) = made;
+      if (listed == null) {
+        if (mounted) {
+          _showTimelineEditError(refusal ?? 'That sequence could not be made.');
+        }
+        return;
+      }
+      sequences = listed;
+      if (sequences.isEmpty) return;
+      chosen = sequences.firstWhere(
+        (sequence) => sequence.name.trim() == name.trim(),
+        orElse: () => sequences.last,
+      );
+    }
+    if (chosen == null) return;
     ProjectTimelineTrack? track = _firstVideoTrack(
       widget.timelineTracks?.items,
     );
@@ -4154,35 +4479,27 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (!mounted) return;
     final start =
         _previewState.value?.position ?? ProjectRationalTime(BigInt.zero, 1);
-    final chosen = await showDialog<ProjectSequenceSummary>(
-      context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: const Text('Place a sequence clip'),
-        children: [
-          for (final sequence in sequences)
-            SimpleDialogOption(
-              onPressed: () => Navigator.of(dialogContext).pop(sequence),
-              child: Text('${sequence.name} · ${sequence.clips} clip(s)'),
-            ),
-        ],
-      ),
-    );
-    if (chosen == null || !mounted) return;
-    // How long the clip is decides how much of the shot a person gets, and it used to
-    // be the number five — for every sequence, whatever it held. A compound clip's
-    // window CUTS the nested programme, so placing a 20-second shot wrote five seconds
-    // of it and the other fifteen were silently dropped: the clip looked right on the
-    // timeline and the export was short. The length is now read from the shot itself.
-    final duration = await _sequenceContentLength(chosen);
+    // How long the clip is decides how much of the shot a person gets. The content
+    // length is the default, and the person can shorten or extend this placement
+    // without changing the nested sequence itself.
+    final contentLength = await _sequenceContentLength(chosen);
+    if (contentLength == null || !mounted) return;
+    final duration = await _askSequenceClipDuration(contentLength);
     if (duration == null || !mounted) return;
     // Re-read rather than reuse the snapshot taken on entry: MAKING a sequence from
-    // this picker's own empty state bumps the project's revision, so the snapshot from
-    // before that call was refused as a revision conflict and the shot was never
-    // placed — the person answered two questions and the timeline stayed empty.
+    // this picker bumps the project's revision, so the snapshot from before that call
+    // was refused as a revision conflict and the shot was never placed.
     final latest = widget.project;
     if (latest == null) return;
     await onInsert(latest, track, start, duration, chosen.id);
   }
+
+  Future<ProjectRationalTime?> _askSequenceClipDuration(
+    ProjectRationalTime contentLength,
+  ) => showDialog<ProjectRationalTime>(
+    context: context,
+    builder: (_) => _SequenceClipDurationDialog(contentLength: contentLength),
+  );
 
   /// The first video track a compound clip may land on, if any.
   ///
@@ -4512,6 +4829,96 @@ class _ToolTabs extends StatelessWidget {
   }
 }
 
+class _SequenceClipDurationDialog extends StatefulWidget {
+  const _SequenceClipDurationDialog({required this.contentLength});
+
+  final ProjectRationalTime contentLength;
+
+  @override
+  State<_SequenceClipDurationDialog> createState() =>
+      _SequenceClipDurationDialogState();
+}
+
+class _SequenceClipDurationDialogState
+    extends State<_SequenceClipDurationDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.contentLength.canonical,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  ProjectRationalTime? _parse() {
+    final text = _controller.text.trim();
+    final direct = ProjectRationalTime.tryParse(text);
+    if (direct != null) return direct.isPositive ? direct : null;
+    final seconds = double.tryParse(text);
+    if (seconds == null || !seconds.isFinite || seconds <= 0) return null;
+    return ProjectRationalTime(
+      BigInt.from((seconds * 1_000_000).round()),
+      1_000_000,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final parsed = _parse();
+    return AlertDialog(
+      key: const ValueKey('sequence-clip-duration-dialog'),
+      scrollable: true,
+      title: const Text('Sequence clip duration'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'The sequence itself is ${widget.contentLength.secondsForDisplay.toStringAsFixed(2)} s. '
+              'This controls how much of it the placed clip shows; the shot is not changed.',
+              style: const TextStyle(
+                color: OrColors.textSecondary,
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(height: OrSpacing.x2),
+            TextField(
+              key: const ValueKey('sequence-clip-duration-field'),
+              controller: _controller,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Clip duration (seconds or N/D)',
+                isDense: true,
+              ),
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) {
+                final value = _parse();
+                if (value != null) Navigator.of(context).pop(value);
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('sequence-clip-duration-apply'),
+          onPressed: parsed == null
+              ? null
+              : () => Navigator.of(context).pop(parsed),
+          child: const Text('Place clip'),
+        ),
+      ],
+    );
+  }
+}
+
 class _EditorToolPanel extends StatelessWidget {
   const _EditorToolPanel({
     required this.selectedTool,
@@ -4576,6 +4983,7 @@ class _EditorToolPanel extends StatelessWidget {
     this.onRenameOpenSequence,
     this.onAskSequenceTitle,
     this.onAskSequenceCaption,
+    this.onAskSequenceMedia,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
     this.onEditSequenceOutput,
@@ -4644,6 +5052,9 @@ class _EditorToolPanel extends StatelessWidget {
 
   /// Asks for a caption's words inside the open sequence.
   final Future<void> Function(ProjectSequenceTitleTarget)? onAskSequenceCaption;
+
+  /// Opens the media picker for the open sequence.
+  final Future<void> Function()? onAskSequenceMedia;
 
   /// Asks the screen where a clip inside the sequence should start.
   ///
@@ -4837,6 +5248,7 @@ class _EditorToolPanel extends StatelessWidget {
         onRemove: onRemoveOpenSequence,
         onAskTitle: onAskSequenceTitle,
         onAskCaption: onAskSequenceCaption,
+        onAskMedia: onAskSequenceMedia,
         onAskMove: onAskMoveSequenceClip,
         onTrimClip: onTrimSequenceClip,
         onEditOutput: onEditSequenceOutput == null || sequence == null

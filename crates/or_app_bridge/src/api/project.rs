@@ -1757,6 +1757,28 @@ impl ProjectHostHandle {
         Ok(timeline_marker_page_view(&result, page))
     }
 
+    /// Read-only project and timeline diagnostics as the JSON query result.
+    ///
+    /// Returns the same validated `project.validate` answer the CLI and Assistant
+    /// read, so a GUI check cannot disagree with them about a missing medium or an
+    /// overlapping clip. The shape is carried as JSON to keep this small bridge
+    /// door from becoming a second copy of every diagnostic field.
+    pub fn project_diagnostics_json(&self) -> Result<String, ProjectBridgeError> {
+        let described = self.host.describe().map_err(host_error)?;
+        let request = QueryEnvelope {
+            query_id: "project.validate".to_owned(),
+            schema_version: 1,
+            project_id: described.summary.project_id,
+            project_instance_id: described.summary.project_instance_id,
+            arguments: serde_json::json!({}),
+        };
+        let result = self.query(request)?;
+        serde_json::to_string(&result).map_err(|error| ProjectBridgeError {
+            code: "DIAGNOSTICS_ENCODE_FAILED".to_owned(),
+            message: error.to_string(),
+        })
+    }
+
     /// Every shader the project holds, for the editor's picker and its source field.
     pub fn project_shaders(&self) -> Result<ProjectShaderListView, ProjectBridgeError> {
         let described = self.host.describe().map_err(host_error)?;

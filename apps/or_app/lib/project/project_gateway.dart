@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'project_error_message.dart';
+import 'track_effect_fields.dart';
 import '../support/file_name.dart';
 
 abstract interface class ProjectSessionHandle {}
@@ -1975,14 +1976,34 @@ class ProjectTrackEffect {
   /// a write says so rather than guessing.
   final Map<String, Object?>? parameters;
 
-  ProjectTrackEffect copyWith({bool? bypassed}) => ProjectTrackEffect(
-    id: id,
-    amountMilli: amountMilli,
-    radiusMilli: radiusMilli,
-    levels: levels,
-    bypassed: bypassed ?? this.bypassed,
-    parameters: parameters,
-  );
+  ProjectTrackEffect copyWith({
+    bool? bypassed,
+    int? amountMilli,
+    int? radiusMilli,
+    int? levels,
+  }) {
+    final nextAmount = amountMilli ?? this.amountMilli;
+    final nextRadius = radiusMilli ?? this.radiusMilli;
+    final nextLevels = levels ?? this.levels;
+    final valuesChanged =
+        amountMilli != null || radiusMilli != null || levels != null;
+    final nextParameters = valuesChanged && parameters != null
+        ? trackEffectParameters(
+            id: id,
+            amountMilli: nextAmount,
+            radiusMilli: nextRadius,
+            levels: nextLevels,
+          )
+        : parameters;
+    return ProjectTrackEffect(
+      id: id,
+      amountMilli: nextAmount,
+      radiusMilli: nextRadius,
+      levels: nextLevels,
+      bypassed: bypassed ?? this.bypassed,
+      parameters: nextParameters,
+    );
+  }
 
   /// Equal when the VALUES match, whichever parameter names carried them.
   ///
@@ -5168,6 +5189,18 @@ abstract interface class ProjectGateway {
     required ProjectRationalTime timelineStart,
     required ProjectRationalTime timelineDuration,
     required String text,
+  });
+
+  /// Places a media clip inside a held sequence, through the scoped timeline verb.
+  Future<ProjectActionResult> insertSequenceMediaClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required String mediaId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime sourceStart,
+    required ProjectRationalTime duration,
   });
 
   Future<ProjectActionResult> removeSequenceClip(

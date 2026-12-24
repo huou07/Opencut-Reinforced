@@ -19,16 +19,7 @@ const _docColors = [
   ('Silver', 0xE5E7EB),
 ];
 
-const _docKinds = [
-  'box',
-  'sphere',
-  'cylinder',
-  'cone',
-  'torus',
-  'capsule',
-  'group',
-  'model',
-];
+const _docKinds = supportedThreeDObjectKinds;
 
 const _docViews = {
   'current': 'Current camera',
@@ -103,7 +94,8 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
   void initState() {
     super.initState();
     _document = _decodeDocument(widget.initialDocumentJson);
-    _jsonController.text = const JsonEncoder.withIndent('  ').convert(_document);
+    _jsonController.text = const JsonEncoder.withIndent('  ')
+        .convert(_document);
     final nodes = _flatNodes();
     if (nodes.isNotEmpty) {
       _selectedId = nodes.first.id;
@@ -235,12 +227,6 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
     return null;
   }
 
-  void _addObjectTo(dynamic list, Map<String, dynamic> object) {
-    if (list is List<dynamic>) {
-      list.add(object);
-    }
-  }
-
   void _syncGeometryText() {
     final node = _node(_selectedId);
     final geometry = node?.object['geometry'];
@@ -283,27 +269,17 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
       'height': 1.0,
       'segments': 32,
     },
-    'torus' => <String, dynamic>{
-      'type': 'torus',
-      'major_radius': 1.0,
-      'minor_radius': 0.25,
-      'major_segments': 32,
-      'minor_segments': 16,
-    },
-    'capsule' => <String, dynamic>{
-      'type': 'capsule',
-      'radius': 0.3,
-      'height': 1.0,
-      'segments': 24,
-      'rings': 8,
-    },
     _ => null,
   };
 
   void _addObject({required bool asChild}) {
     final kind = _newKind;
     final id = _uniqueId(
-      kind == 'model' ? 'model' : kind == 'group' ? 'group' : kind,
+      kind == 'model'
+          ? 'model'
+          : kind == 'group'
+          ? 'group'
+          : kind,
     );
     final object = <String, dynamic>{
       'id': id,
@@ -368,8 +344,7 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
     if (id == null) return;
     final node = _node(id);
     if (node == null) return;
-    final copy =
-        jsonDecode(jsonEncode(node.object)) as Map<String, dynamic>;
+    final copy = jsonDecode(jsonEncode(node.object)) as Map<String, dynamic>;
     _assignFreshIds(copy);
     final list = _siblingList(_document['objects'], id);
     if (list == null) return;
@@ -438,7 +413,11 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
     });
   }
 
-  List<dynamic> _vec3(Map<String, dynamic> map, String key, List<double> fallback) {
+  List<dynamic> _vec3(
+    Map<String, dynamic> map,
+    String key,
+    List<double> fallback,
+  ) {
     final existing = map[key];
     if (existing is List && existing.length == 3) return existing;
     final created = <dynamic>[fallback[0], fallback[1], fallback[2]];
@@ -675,7 +654,11 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
 
   Map<String, dynamic> _keyframe(int index) {
     final keys = _keyframes();
-    final safe = index < 0 ? 0 : index >= keys.length ? keys.length - 1 : index;
+    final safe = index < 0
+        ? 0
+        : index >= keys.length
+        ? keys.length - 1
+        : index;
     final key = keys[safe];
     if (key is Map<String, dynamic>) return key;
     final created = <String, dynamic>{
@@ -697,13 +680,6 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
         value,
         field == 'position' ? [0.0, 2.0, 6.0] : [0.0, 0.0, 0.0],
       );
-    });
-  }
-
-  void _setKeyframeFov(int index, double value) {
-    setState(() {
-      final key = _keyframe(index);
-      key['fov_degrees'] = value;
     });
   }
 
@@ -730,8 +706,7 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
     setState(() {
       final keys = _keyframes();
       final last = _keyframe(keys.length - 1);
-      final copy =
-          jsonDecode(jsonEncode(last)) as Map<String, dynamic>;
+      final copy = jsonDecode(jsonEncode(last)) as Map<String, dynamic>;
       copy['at_ms'] = (_num(_document['duration_ms'], 4000)).round();
       keys.add(copy);
     });
@@ -746,8 +721,7 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
 
   String _documentJsonForView(String view) {
     if (view == 'current') return _json();
-    final copy =
-        jsonDecode(_json()) as Map<String, dynamic>;
+    final copy = jsonDecode(_json()) as Map<String, dynamic>;
     final camera = copy['camera'];
     if (camera is! Map<String, dynamic>) return jsonEncode(copy);
     final keys = camera['keyframes'];
@@ -756,7 +730,10 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
     if (first is! Map<String, dynamic>) return jsonEncode(copy);
     final position = first['position'];
     final target = first['target'];
-    if (position is! List || target is! List || position.length < 3 || target.length < 3) {
+    if (position is! List ||
+        target is! List ||
+        position.length < 3 ||
+        target.length < 3) {
       return jsonEncode(copy);
     }
     final p = [
@@ -772,9 +749,7 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
     final dx = p[0] - t[0];
     final dy = p[1] - t[1];
     final dz = p[2] - t[2];
-    final distance = math
-        .sqrt(dx * dx + dy * dy + dz * dz)
-        .clamp(0.5, 500.0);
+    final distance = math.sqrt(dx * dx + dy * dy + dz * dz).clamp(0.5, 500.0);
     final offset = switch (view) {
       'front' => [0.0, 0.0, distance],
       'back' => [0.0, 0.0, -distance],
@@ -787,11 +762,7 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
     camera['keyframes'] = <dynamic>[
       <String, dynamic>{
         'at_ms': 0,
-        'position': [
-          t[0] + offset[0],
-          t[1] + offset[1],
-          t[2] + offset[2],
-        ],
+        'position': [t[0] + offset[0], t[1] + offset[1], t[2] + offset[2]],
         'target': t,
         'fov_degrees': _num(camera['fov_degrees'], 40.0),
         'easing': 'linear',
@@ -1209,7 +1180,10 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
         padding: EdgeInsets.only(top: OrSpacing.x2),
         child: Text(
           'Select an object in the hierarchy or add one above.',
-          style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
         ),
       );
     }
@@ -1312,18 +1286,21 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
           maximum: 20,
           onChanged: (value) => _setTransformAxis('scale', 2, value),
         ),
-        SwitchListTile(
-          key: const ValueKey('three-d-doc-visible'),
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: const Text(
-            'Visible',
-            style: TextStyle(fontSize: OrType.tinySize),
+        Material(
+          color: Colors.transparent,
+          child: SwitchListTile(
+            key: const ValueKey('three-d-doc-visible'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Visible',
+              style: TextStyle(fontSize: OrType.tinySize),
+            ),
+            value: visible,
+            onChanged: _busy
+                ? null
+                : (value) => setState(() => object['visible'] = value),
           ),
-          value: visible,
-          onChanged: _busy
-              ? null
-              : (value) => setState(() => object['visible'] = value),
         ),
         TextFormField(
           key: ValueKey('three-d-doc-role-$_selectedId-$generation'),
@@ -1354,7 +1331,8 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
                     labelText: 'Model path (relative to scene)',
                     isDense: true,
                   ),
-                  onChanged: (value) => setState(() => object['model'] = value.trim()),
+                  onChanged: (value) =>
+                      setState(() => object['model'] = value.trim()),
                 ),
               ),
               const SizedBox(width: OrSpacing.x1),
@@ -1368,9 +1346,9 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
           const SizedBox(height: OrSpacing.x1),
         ],
         if (geometry != null) ...[
-          _sectionTitle('Geometry · ${
-              geometry['type'] is String ? geometry['type'] : ''
-          }'),
+          _sectionTitle(
+            'Geometry · ${geometry['type'] is String ? geometry['type'] : ''}',
+          ),
           _geometryControls(geometry),
           const SizedBox(height: OrSpacing.x1),
           TextField(
@@ -1448,46 +1426,51 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
           children: [
             for (final option in _docColors)
               ChoiceChip(
-                key: ValueKey(
-                  'three-d-doc-color-${option.$1.toLowerCase()}',
-                ),
+                key: ValueKey('three-d-doc-color-${option.$1.toLowerCase()}'),
                 label: Text(option.$1),
                 selected: _materialColorRgb() == option.$2,
-                onSelected: _busy
-                    ? null
-                    : (_) => _setMaterialColor(option.$2),
+                onSelected: _busy ? null : (_) => _setMaterialColor(option.$2),
               ),
           ],
         ),
-        SwitchListTile(
-          key: const ValueKey('three-d-doc-double-sided'),
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: const Text(
-            'Double sided',
-            style: TextStyle(fontSize: OrType.tinySize),
+        Material(
+          color: Colors.transparent,
+          child: SwitchListTile(
+            key: const ValueKey('three-d-doc-double-sided'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Double sided',
+              style: TextStyle(fontSize: OrType.tinySize),
+            ),
+            value:
+                (_selected()?['material'] is Map<String, dynamic>) &&
+                ((_selected()!['material']
+                        as Map<String, dynamic>)['double_sided'] ==
+                    true),
+            onChanged: _busy
+                ? null
+                : (value) => _setMaterialBool('double_sided', value),
           ),
-          value:
-              (_selected()?['material'] is Map<String, dynamic>) &&
-              ((_selected()!['material'] as Map<String, dynamic>)['double_sided']
-                      == true),
-          onChanged: _busy
-              ? null
-              : (value) => _setMaterialBool('double_sided', value),
         ),
-        SwitchListTile(
-          key: const ValueKey('three-d-doc-unlit'),
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: const Text(
-            'Unlit',
-            style: TextStyle(fontSize: OrType.tinySize),
+        Material(
+          color: Colors.transparent,
+          child: SwitchListTile(
+            key: const ValueKey('three-d-doc-unlit'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Unlit',
+              style: TextStyle(fontSize: OrType.tinySize),
+            ),
+            value:
+                (_selected()?['material'] is Map<String, dynamic>) &&
+                ((_selected()!['material'] as Map<String, dynamic>)['unlit'] ==
+                    true),
+            onChanged: _busy
+                ? null
+                : (value) => _setMaterialBool('unlit', value),
           ),
-          value:
-              (_selected()?['material'] is Map<String, dynamic>) &&
-              ((_selected()!['material'] as Map<String, dynamic>)['unlit'] ==
-                  true),
-          onChanged: _busy ? null : (value) => _setMaterialBool('unlit', value),
         ),
         TextFormField(
           key: ValueKey('three-d-doc-texture-base-$_selectedId-$generation'),
@@ -1510,7 +1493,9 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
           onChanged: (value) => _setTexture('normal_texture', value),
         ),
         TextFormField(
-          key: ValueKey('three-d-doc-texture-emissive-$_selectedId-$generation'),
+          key: ValueKey(
+            'three-d-doc-texture-emissive-$_selectedId-$generation',
+          ),
           initialValue: _textureValue('emissive_texture'),
           enabled: !_busy,
           decoration: const InputDecoration(
@@ -1609,9 +1594,7 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
         _sectionTitle('Camera · ${keys.length} keyframe(s)'),
         Row(
           children: [
-            Expanded(
-              child: Text('Editing keyframe 0 and ${keys.length - 1}'),
-            ),
+            Expanded(child: Text('Editing keyframe 0 and ${keys.length - 1}')),
             TextButton(
               key: const ValueKey('three-d-doc-add-keyframe'),
               onPressed: _busy ? null : _addKeyframe,
@@ -1882,7 +1865,10 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
         if (nodes.isEmpty)
           const Text(
             'No objects yet. Add one below.',
-            style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+            style: TextStyle(
+              color: OrColors.textMuted,
+              fontSize: OrType.tinySize,
+            ),
           )
         else
           Column(
@@ -1943,7 +1929,10 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
                 ),
                 items: [
                   for (final kind in _docKinds)
-                    DropdownMenuItem(value: kind, child: Text(kind)),
+                    DropdownMenuItem(
+                      value: kind,
+                      child: Text(threeDObjectKindLabels[kind] ?? kind),
+                    ),
                 ],
                 onChanged: _busy
                     ? null
@@ -2015,48 +2004,51 @@ class _ThreeDDocumentPanelState extends State<ThreeDDocumentPanel> {
           ],
         ),
         const SizedBox(height: OrSpacing.x1),
-        ExpansionTile(
-          key: const ValueKey('three-d-doc-json-panel'),
-          tilePadding: EdgeInsets.zero,
-          title: const Text(
-            'Scene JSON (paste or inspect)',
-            style: TextStyle(fontSize: OrType.tinySize),
+        Material(
+          color: Colors.transparent,
+          child: ExpansionTile(
+            key: const ValueKey('three-d-doc-json-panel'),
+            tilePadding: EdgeInsets.zero,
+            title: const Text(
+              'Scene JSON (paste or inspect)',
+              style: TextStyle(fontSize: OrType.tinySize),
+            ),
+            children: [
+              TextField(
+                key: const ValueKey('three-d-doc-json'),
+                controller: _jsonController,
+                maxLines: 8,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: OrType.tinySize,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'or.scene3d/1 JSON',
+                  isDense: true,
+                ),
+              ),
+              Row(
+                children: [
+                  TextButton(
+                    key: const ValueKey('three-d-doc-load-json'),
+                    onPressed: _busy ? null : _loadJson,
+                    child: const Text('Load JSON'),
+                  ),
+                  TextButton(
+                    key: const ValueKey('three-d-doc-refresh-json'),
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                            _jsonController.text = const JsonEncoder.withIndent(
+                              '  ',
+                            ).convert(_document);
+                          }),
+                    child: const Text('Refresh JSON'),
+                  ),
+                ],
+              ),
+            ],
           ),
-          children: [
-            TextField(
-              key: const ValueKey('three-d-doc-json'),
-              controller: _jsonController,
-              maxLines: 8,
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontSize: OrType.tinySize,
-              ),
-              decoration: const InputDecoration(
-                labelText: 'or.scene3d/1 JSON',
-                isDense: true,
-              ),
-            ),
-            Row(
-              children: [
-                TextButton(
-                  key: const ValueKey('three-d-doc-load-json'),
-                  onPressed: _busy ? null : _loadJson,
-                  child: const Text('Load JSON'),
-                ),
-                TextButton(
-                  key: const ValueKey('three-d-doc-refresh-json'),
-                  onPressed: _busy
-                      ? null
-                      : () => setState(() {
-                          _jsonController.text =
-                              const JsonEncoder.withIndent('  ')
-                                  .convert(_document);
-                        }),
-                  child: const Text('Refresh JSON'),
-                ),
-              ],
-            ),
-          ],
         ),
         if (_busy) ...[
           const SizedBox(height: OrSpacing.x1),

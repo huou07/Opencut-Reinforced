@@ -277,4 +277,60 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('track effect parameters can be edited and reordered', (
+    tester,
+  ) async {
+    ProjectTimelineTrackState? written;
+    await _open(
+      tester,
+      entries: () => [_entry('brightness'), _entry('contrast')],
+      onWrite: (state) => written = state,
+      track: ProjectTimelineTrack(
+        trackId: 'track-a',
+        kind: ProjectTimelineTrackKind.video,
+        clipCount: 3,
+        state: ProjectTimelineTrackState(
+          locked: false,
+          visible: true,
+          muted: false,
+          solo: false,
+          effects: const [
+            ProjectTrackEffect(id: 'brightness', amountMilli: 0),
+            ProjectTrackEffect(id: 'contrast', amountMilli: 1000),
+          ],
+        ),
+      ),
+    );
+
+    final brightness = find.byKey(
+      const ValueKey('timeline-track-effect-brightness-amount_milli-0'),
+    );
+    await tester.ensureVisible(brightness);
+    await tester.pumpAndSettle();
+    await tester.enterText(brightness, '25');
+    await tester.pump();
+
+    final moveDown = find.byKey(
+      const ValueKey('timeline-track-effect-down-brightness'),
+    );
+    await tester.ensureVisible(moveDown);
+    await tester.pumpAndSettle();
+    await tester.tap(moveDown);
+    await tester.pumpAndSettle();
+
+    final apply = find.byKey(const ValueKey('timeline-track-effects-apply'));
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+
+    expect(written, isNotNull);
+    expect(written!.effects.map((effect) => effect.id), [
+      'contrast',
+      'brightness',
+    ]);
+    expect(written!.effects.last.amountMilli, 250);
+    expect(tester.takeException(), isNull);
+  });
 }
