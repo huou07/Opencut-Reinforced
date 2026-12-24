@@ -5,6 +5,7 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../project/ai_models.dart';
 import '../project/project_gateway.dart';
+import '../project/project_error_message.dart';
 import '../support/byte_size.dart';
 import '../widgets/or_widgets.dart';
 
@@ -53,7 +54,7 @@ class _AiModelsPanelState extends State<AiModelsPanel> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = error.message;
+        _error = projectErrorMessage(error);
       });
     } catch (_) {
       if (!mounted) return;
@@ -365,6 +366,7 @@ class _InstallModelDialogState extends State<_InstallModelDialog> {
     final model = widget.model;
     return AlertDialog(
       key: const ValueKey('ai-model-install-dialog'),
+      scrollable: true,
       title: Text('Install ${model.label}'),
       content: SizedBox(
         width: 460,

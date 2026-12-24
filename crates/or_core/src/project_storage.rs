@@ -72,7 +72,7 @@ pub fn save_project_file_atomic(
         });
     }
 
-    atomic_replace_bytes(path.as_ref(), encoded.as_bytes())
+    atomic_replace_bytes(path, encoded.as_bytes())
 }
 
 /// Creates a new project file without replacing a destination created by another process.

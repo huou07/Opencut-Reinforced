@@ -115,21 +115,3 @@ TextAlign _align(ProjectTextAlignment alignment) => switch (alignment) {
   ProjectTextAlignment.center => TextAlign.center,
   ProjectTextAlignment.end => TextAlign.right,
 };
-
-/// Kept as a helper for callers that only have the canvas-space box and a
-/// displayed frame size.
-Rect textClipBoxInDisplay(
-  Size canvasSize,
-  Size display,
-  ProjectTimelineClip clip,
-) {
-  final box = textClipBoxInCanvas(canvasSize, clip);
-  final scaleX = display.width / math.max(canvasSize.width, 1);
-  final scaleY = display.height / math.max(canvasSize.height, 1);
-  return Rect.fromLTRB(
-    box.left * scaleX,
-    box.top * scaleY,
-    box.right * scaleX,
-    box.bottom * scaleY,
-  );
-}

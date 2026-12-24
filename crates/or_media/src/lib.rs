@@ -3,6 +3,7 @@ pub mod audio_export;
 mod decoder;
 pub mod denoise;
 mod encoder;
+pub mod gif;
 pub mod inventory;
 pub mod matting;
 mod probe;
@@ -26,6 +27,12 @@ pub use encoder::{
     FfmpegExportWriter, FfmpegSoftwareExportWriter, MatroskaFfv1PcmS16leWriter,
     SoftwareExportProfile, check_export_destination, container_is_writable, copy_packets_until,
     describe_export_capability, keyframe_interval_frames, probe_h264_encoders,
+};
+pub use gif::{
+    GifAnimation, GifConversion, GifConvertOptions, GifError, GifOutputFormat,
+    convert_animation as convert_gif_animation, convert_bytes as convert_gif_bytes,
+    convert_file as convert_gif_file, decode as decode_gif, matroska_alpha_supported,
+    resolve_output_format as resolve_gif_output_format, webm_alpha_supported,
 };
 pub use sequence_export::{
     PngSequenceExportWriter, SequenceContents, check_sequence_destination,

@@ -1,6 +1,6 @@
 # Feature — Media Library and Import
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-24
 
 Scope: bringing media into a project, showing it, replacing it, and telling the
 user precisely what is wrong when it cannot be used.
@@ -8,9 +8,10 @@ user precisely what is wrong when it cannot be used.
 ## Import
 
 - Desktop: multiple selected local files and bounded recursive folders.
-- Web: single files upload through the page's file dialog, a host path can be
-  imported, and one host folder can be imported through the host's bounded folder
-  reader into the same `media.add` path.
+- Web: browser media files upload into the project's own `media/` folder through
+  the resumable upload queue (progress, cancel, retry and SHA-256 verification),
+  a host path can be imported, and one host folder can be imported through the
+  host's bounded folder reader into the same `media.add` path.
 - Android: persistable SAF tree/document grants, bounded by depth and entry
   count, with an app-private working copy.
 - Each successful source enters canonical state only through `media.add`.
@@ -46,6 +47,15 @@ Supported profile: Matroska and WebM with AV1, VP8/VP9, H.264, H.265, FFV1,
 ProRes, MJPEG, MPEG-4 and similar video codecs plus AAC, Opus, Vorbis, FLAC, ALAC,
 AC-3/E-AC-3 and PCM audio; MOV/MP4/M4V with H.264/H.265/AAC; WAV, MP3, Ogg, FLAC,
 AIFF and AVI single-container files; PNG, JPEG, WebP, TIFF and OpenEXR stills.
+GIF is converted before import rather than admitted as a native clip: the in-process
+decoder preserves frame delays, disposal, loop metadata and transparency, and writes
+an ordinary project-owned video (`media/<name>-gif.<ext>`) that enters the library
+through the normal `media.add` path. Opaque GIFs become MP4; transparent GIFs become
+lossless alpha Matroska when supported (or WebM alpha when chosen), otherwise they
+are flattened onto a chosen background with the loss stated in the dialog. Output
+resolution, frame rate and play count are configurable; project save writes the
+converted asset as a relative `project_file` reference so reopening and moving the
+project keep it portable.
 Rejected
 containers stay named, and a codec the *running build* cannot decode is refused at
 import with `UNSUPPORTED_CODEC` rather than admitted and failing at the first

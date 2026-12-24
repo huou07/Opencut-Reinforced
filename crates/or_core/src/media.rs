@@ -808,9 +808,25 @@ impl MediaItem {
         }
     }
 
-    /// The relative path and actual file for project-owned audio.
-    pub fn project_audio_file(&self, project_dir: &Path) -> Option<(String, PathBuf)> {
-        let relative = self.project_audio_relative_path(project_dir)?;
+    /// The project-relative `media/...` path when these bytes are any
+    /// project-owned media (audio, video or still), originally copied into
+    /// the project's own `media/` folder or generated there by a converter.
+    pub fn project_owned_media_relative_path(&self, project_dir: &Path) -> Option<String> {
+        match &self.source {
+            MediaSourceRef::ProjectFile { uri } => {
+                is_valid_project_media_path(uri).then(|| uri.clone())
+            }
+            MediaSourceRef::FileUri { .. } => {
+                let path = self.source.to_file_path().ok()?;
+                project_relative_media_path(&path, project_dir)
+            }
+            MediaSourceRef::AndroidSafDocumentUri { .. } | MediaSourceRef::Scene3d { .. } => None,
+        }
+    }
+
+    /// The relative path and actual file for any project-owned media.
+    pub fn project_owned_media_file(&self, project_dir: &Path) -> Option<(String, PathBuf)> {
+        let relative = self.project_owned_media_relative_path(project_dir)?;
         let path = absolute_project_dir(project_dir).join(&relative);
         Some((relative, path))
     }

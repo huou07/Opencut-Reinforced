@@ -481,7 +481,7 @@ impl CpuMesh {
     /// Flip triangle winding for a contiguous index range (used when the model
     /// transform mirrors the geometry).
     fn flip_range(&mut self, start: usize) {
-        for tri in self.indices[start..].chunks_exact_mut(3) {
+        for tri in self.indices[start..].as_chunks_mut::<3>().0 {
             tri.swap(1, 2);
         }
     }
@@ -1331,8 +1331,8 @@ impl CpuMesh {
         let mut grid_pos = Vec::with_capacity((ring_count + 1) * sides as usize);
         let mut grid_uv = Vec::with_capacity((ring_count + 1) * sides as usize);
         for (r, ring) in stations.iter().enumerate() {
-            for s in 0..sides as usize {
-                grid_pos.push(ring[s]);
+            for (s, point) in ring.iter().take(sides as usize).enumerate() {
+                grid_pos.push(*point);
                 grid_uv.push([s as f32 / sides as f32, r as f32 / ring_count.max(1) as f32]);
             }
         }
@@ -1595,7 +1595,7 @@ impl CpuMesh {
         let count = self.vertices.len();
         let mut tan = vec![Vec3::new(0.0, 0.0, 0.0); count];
         let mut bitan = vec![Vec3::new(0.0, 0.0, 0.0); count];
-        for tri in self.indices.chunks_exact(3) {
+        for tri in self.indices.as_chunks::<3>().0 {
             let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
             if i0 >= count || i1 >= count || i2 >= count {
                 continue;
@@ -1706,7 +1706,7 @@ impl CpuMesh {
             remap.push(index);
         }
         let mut indices = Vec::with_capacity(self.indices.len());
-        for tri in self.indices.chunks_exact(3) {
+        for tri in self.indices.as_chunks::<3>().0 {
             let (a, b, c) = (
                 remap[tri[0] as usize],
                 remap[tri[1] as usize],
@@ -1721,7 +1721,7 @@ impl CpuMesh {
                 break;
             }
             let mut edges: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
-            for tri in indices.chunks_exact(3) {
+            for tri in indices.as_chunks::<3>().0 {
                 let (a, b, c) = (tri[0], tri[1], tri[2]);
                 for (u, v, opposite) in [(a, b, c), (b, c, a), (c, a, b)] {
                     let key = if u < v { (u, v) } else { (v, u) };
@@ -1798,7 +1798,7 @@ impl CpuMesh {
                 map[&key]
             };
             let mut new_indices = Vec::with_capacity(indices.len() * 4);
-            for tri in indices.chunks_exact(3) {
+            for tri in indices.as_chunks::<3>().0 {
                 let (a, b, c) = (tri[0], tri[1], tri[2]);
                 let ab = edge_index(a, b, &edge_vertex);
                 let bc = edge_index(b, c, &edge_vertex);
@@ -1869,7 +1869,7 @@ impl CpuMesh {
             return quality;
         }
         let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
-        for tri in self.indices.chunks_exact(3) {
+        for tri in self.indices.as_chunks::<3>().0 {
             let valid = tri.iter().all(|i| (*i as usize) < self.vertices.len());
             if !valid {
                 quality.invalid_indices += tri
@@ -1971,7 +1971,7 @@ impl CpuMesh {
         }
         let mut filtered = Vec::with_capacity(self.indices.len());
         let mut removed = false;
-        for tri in self.indices.chunks_exact(3) {
+        for tri in self.indices.as_chunks::<3>().0 {
             let valid = tri.iter().all(|i| (*i as usize) < self.vertices.len());
             if !valid {
                 removed = true;
@@ -1990,7 +1990,7 @@ impl CpuMesh {
         if removed {
             let mut remap: Vec<Option<u32>> = vec![None; self.vertices.len()];
             let mut vertices = Vec::new();
-            for tri in filtered.chunks_exact(3) {
+            for tri in filtered.as_chunks::<3>().0 {
                 for index in tri {
                     let slot = &mut remap[*index as usize];
                     if slot.is_none() {
@@ -2000,7 +2000,9 @@ impl CpuMesh {
                 }
             }
             let indices: Vec<u32> = filtered
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .flat_map(|tri| {
                     [
                         remap[tri[0] as usize].unwrap(),
@@ -2173,7 +2175,7 @@ fn box_project_uvs(positions: &[[f32; 3]], normals: &[[f32; 3]]) -> Vec<[f32; 2]
 
 fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
     let mut normals = vec![[0.0f32; 3]; positions.len()];
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
         if a >= positions.len() || b >= positions.len() || c >= positions.len() {
             continue;
@@ -2377,7 +2379,7 @@ mod tests {
 
     fn signed_volume(mesh: &CpuMesh) -> f32 {
         let mut volume = 0.0f32;
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let a = Vec3(mesh.vertices[tri[0] as usize].position);
             let b = Vec3(mesh.vertices[tri[1] as usize].position);
             let c = Vec3(mesh.vertices[tri[2] as usize].position);

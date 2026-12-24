@@ -879,14 +879,13 @@ impl Scene3dDocument {
         let mut ids = HashSet::new();
         let mut count = 0usize;
         validate_objects(&self.objects, 0, &mut ids, &mut count)?;
-        if let Some(brief) = &self.brief {
-            if brief.len() > 16_384
+        if let Some(brief) = &self.brief
+            && (brief.len() > 16_384
                 || brief
                     .chars()
-                    .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-            {
-                return Err(Scene3dError::InvalidField);
-            }
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')))
+        {
+            return Err(Scene3dError::InvalidField);
         }
         if self.shots.len() > 128 {
             return Err(Scene3dError::InvalidField);
@@ -1137,14 +1136,13 @@ fn validate_objects(
         if let Some(geometry) = &object.geometry {
             validate_geometry(geometry, 0)?;
         }
-        if let Some(repeat) = &object.repeat {
-            if repeat.count == 0
+        if let Some(repeat) = &object.repeat
+            && (repeat.count == 0
                 || repeat.count > MAX_SCENE3D_REPEAT
                 || !finite_vec3(repeat.step)
-                || !finite_vec3(repeat.rotate)
-            {
-                return Err(Scene3dError::InvalidField);
-            }
+                || !finite_vec3(repeat.rotate))
+        {
+            return Err(Scene3dError::InvalidField);
         }
         if let Some(animation) = &object.animation {
             if animation.keyframes.is_empty()
@@ -1160,7 +1158,7 @@ fn validate_objects(
                     || key.rotation.is_some_and(|value| !finite_rotation(value))
                     || key
                         .scale
-                        .is_some_and(|value| !finite_vec3(value) || value.iter().any(|v| *v == 0.0))
+                        .is_some_and(|value| !finite_vec3(value) || value.contains(&0.0))
                 {
                     return Err(Scene3dError::InvalidField);
                 }

@@ -53,7 +53,16 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   late AssistantWorkspaceMode _workspaceMode =
       widget.controller.settings.workspaceMode;
   late bool _autoApprove = widget.controller.settings.autoApprove;
-  late String _reasoning = widget.controller.settings.reasoningValue;
+  late String _reasoning = () {
+    final selected = widget.controller.selectedReasoning;
+    if (selected.isNotEmpty &&
+        widget.controller.reasoningChoices.any(
+          (choice) => choice.value == selected,
+        )) {
+      return selected;
+    }
+    return widget.controller.settings.reasoningValue;
+  }();
   String _detection = '';
   bool _detecting = false;
   String? _saveError;

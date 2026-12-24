@@ -1,6 +1,6 @@
 # Media capability matrix
 
-Last reviewed: 2026-11-06
+Last reviewed: 2026-12-24
 
 Scope: what media this product actually imports and decodes, per host, with the
 measurement that produced each row. A format is listed as supported only when a
@@ -36,7 +36,7 @@ single PNG/JPEG/WebP/TIFF/OpenEXR stills. Anything else is refused at the
 header, before a decoder is opened, with `UNSUPPORTED_CONTAINER` or
 `UNSUPPORTED_CODEC`.
 
-GIF is refused on purpose, and the reason is a measurement rather than a
+GIF is refused as a native clip on purpose, and the reason is a measurement rather than a
 preference: the import matrix is the format list the pinned FFmpeg build was
 compiled with. That build carries ten demuxers — `aiff`, `avi`, `flac`, `image2`,
 `image2pipe`, `matroska,webm`, `mov,mp4,m4a,3gp,3g2,mj2`, `mp3`, `ogg`, `wav` —
@@ -50,6 +50,11 @@ their two-byte-order magic and OpenEXR's, so both are admitted. Admitting a form
 cannot play; it would fail earlier, as `PROBE_FAILED` with FFmpeg's own sentence
 instead of the import matrix's clear refusal. Still images are not affected: PNG,
 JPEG and WebP arrive through `image2` and do import, as do their durations.
+
+The window's import dialog offers a GIF conversion workflow instead: an in-process
+GIF89a decoder turns it into an ordinary project-owned video before the normal probe
+and `media.add` path, so the native import matrix stays honest and no external
+converter is required.
 
 ## macOS 15 (Apple silicon), pinned FFmpeg 8.1.3
 

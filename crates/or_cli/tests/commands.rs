@@ -7502,7 +7502,7 @@ fn every_catalog_id_is_invocable_without_being_translated_by_hand() {
             .iter()
             .map(|entry| entry["id"].as_str().expect("an id").to_owned()),
     );
-    assert_eq!(ids.len(), 69, "the catalogs changed size: {ids:?}");
+    assert_eq!(ids.len(), 70, "the catalogs changed size: {ids:?}");
 
     let mut refused = Vec::new();
     for id in &ids {
@@ -7677,7 +7677,7 @@ fn every_catalog_id_answers_help_with_the_line_its_verb_prints() {
         .iter()
         .map(|entry| entry["id"].as_str().expect("an id").to_owned())
         .collect();
-    assert_eq!(ids.len(), 48, "the catalog changed size: {ids:?}");
+    assert_eq!(ids.len(), 49, "the catalog changed size: {ids:?}");
 
     for id in &ids {
         let output = spawn(&[id.as_str(), "--help"]);

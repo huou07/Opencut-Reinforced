@@ -14,6 +14,8 @@ import '../support/web_surface_origin.dart';
 import 'project_error_message.dart';
 import 'local_tts_engine_gateway.dart';
 import 'ai_models.dart';
+import 'audio_bus_level.dart';
+import 'gif_conversion.dart';
 import 'project_diagnostics.dart';
 import 'project_gateway.dart';
 import 'track_effect_fields.dart';
@@ -293,7 +295,9 @@ class RemoteProjectGateway
         HostRecentProjects,
         ProjectAiGenerationGateway,
         ProjectDiagnosticsGateway,
-        ProjectAiModelGateway {
+        ProjectAiModelGateway,
+        GifConversionGateway,
+        TimelineBusLevelGateway {
   RemoteProjectGateway({
     required this.transport,
     this.projectId = '',
@@ -952,7 +956,7 @@ class RemoteProjectGateway
         modelId: modelId,
         installed: false,
         code: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
       );
     }
   }
@@ -971,7 +975,7 @@ class RemoteProjectGateway
         modelId: modelId,
         installed: true,
         code: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
       );
     }
   }
@@ -1010,7 +1014,7 @@ class RemoteProjectGateway
       return ProjectLutImport(
         ok: false,
         code: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
         name: '',
         size: 0,
         is3d: false,
@@ -1097,7 +1101,7 @@ class RemoteProjectGateway
       return ProjectTransitionSave(
         ok: false,
         code: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
       );
     }
   }
@@ -1143,7 +1147,7 @@ class RemoteProjectGateway
       return ProjectActionResult(
         succeeded: false,
         errorCode: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
       );
     }
   }
@@ -1165,7 +1169,7 @@ class RemoteProjectGateway
       return ProjectActionResult(
         succeeded: false,
         errorCode: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
       );
     }
   }
@@ -1183,7 +1187,7 @@ class RemoteProjectGateway
       return ProjectActionResult(
         succeeded: false,
         errorCode: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
       );
     }
   }
@@ -5362,6 +5366,55 @@ class RemoteProjectGateway
     return _busWrite(session, buses, id);
   }
 
+  /// Sets a group's own fader and pan while keeping its stages and mute/solo.
+  @override
+  Future<ProjectBusResult> setTimelineBusLevel(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required int gainMillidecibels,
+    required int panBasisPoints,
+  }) async {
+    late final List<Map<String, Object?>> buses;
+    try {
+      buses = await _busesNow();
+    } on ProjectGatewayException catch (error) {
+      return ProjectBusResult(
+        succeeded: false,
+        errorCode: error.code,
+        message: projectErrorMessage(error),
+      );
+    }
+    final index = buses.indexWhere((bus) => bus['id'] == busId);
+    if (index < 0) {
+      return const ProjectBusResult(
+        succeeded: false,
+        errorCode: 'BUS_NOT_FOUND',
+        message: 'that group is not in this project',
+      );
+    }
+    if (gainMillidecibels < -24000 || gainMillidecibels > 12000) {
+      return const ProjectBusResult(
+        succeeded: false,
+        errorCode: 'INVALID_BUS_GAIN',
+        message: 'the group fader must be between -24 and +12 dB',
+      );
+    }
+    if (panBasisPoints < -10000 || panBasisPoints > 10000) {
+      return const ProjectBusResult(
+        succeeded: false,
+        errorCode: 'INVALID_BUS_PAN',
+        message: 'the group pan must be between full left and full right',
+      );
+    }
+    buses[index] = {
+      ...buses[index],
+      'gain_millidecibels': gainMillidecibels,
+      'pan_basis_points': panBasisPoints,
+    };
+    return _busWrite(session, buses, busId);
+  }
+
   /// Silences a group or auditions it, keeping everything else it holds.
   ///
   /// Mute and solo travel together because they are the two halves of one question — who is
@@ -5474,6 +5527,70 @@ class RemoteProjectGateway
     'numerator': time.numerator,
     'denominator': time.denominator,
   };
+
+  /// Reads the timing, loop and transparency facts of a GIF uploaded to the host.
+  @override
+  Future<GifInfo> inspectGif(
+    ProjectSessionHandle session,
+    String source,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/media/gif/inspect', {
+      'source_path': source,
+    });
+    if (answer['succeeded'] != true) {
+      throw ProjectGatewayException(
+        (answer['error_code'] as String?) ?? 'GIF_INVALID',
+        (answer['message'] as String?) ?? 'The GIF could not be inspected.',
+      );
+    }
+    return GifInfo(
+      width: (answer['width'] as num?)?.toInt() ?? 0,
+      height: (answer['height'] as num?)?.toInt() ?? 0,
+      frames: (answer['frames'] as num?)?.toInt() ?? 0,
+      durationMs: (answer['duration_ms'] as num?)?.toInt() ?? 0,
+      loopCount: (answer['loop_count'] as num?)?.toInt() ?? 0,
+      loopInfinite: answer['loop_infinite'] == true,
+      hasTransparency: answer['has_transparency'] == true,
+      webmAlphaSupported: answer['webm_alpha_supported'] == true,
+      matroskaAlphaSupported: answer['matroska_alpha_supported'] == true,
+    );
+  }
+
+  /// Converts an uploaded GIF on the host into an ordinary project-owned video.
+  @override
+  Future<GifConversionOutcome> convertGif(
+    ProjectSessionHandle session,
+    String source,
+    GifConvertOptions options,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/media/gif/convert', {
+      'source_path': source,
+      if (options.width != null) 'width': options.width,
+      if (options.height != null) 'height': options.height,
+      if (options.fps != null) 'fps': options.fps,
+      'loops': options.loops,
+      'format': options.format.wireName,
+      'background_rgb': options.backgroundRgb,
+      if (options.quality != null) 'quality': options.quality,
+    });
+    return GifConversionOutcome(
+      succeeded: answer['succeeded'] == true,
+      errorCode: (answer['error_code'] as String?) ?? '',
+      message: (answer['message'] as String?) ?? '',
+      destination: (answer['destination'] as String?) ?? '',
+      width: (answer['width'] as num?)?.toInt() ?? 0,
+      height: (answer['height'] as num?)?.toInt() ?? 0,
+      fps: (answer['fps'] as num?)?.toInt() ?? 0,
+      frames: (answer['frames'] as num?)?.toInt() ?? 0,
+      durationMs: (answer['duration_ms'] as num?)?.toInt() ?? 0,
+      plays: (answer['plays'] as num?)?.toInt() ?? 0,
+      hasTransparency: answer['has_transparency'] == true,
+      transparencyPreserved: answer['transparency_preserved'] == true,
+      format: (answer['format'] as String?) ?? '',
+    );
+  }
 
   /// Cleans a source file on the host. This is a file operation, not a project
   /// edit; the page then imports the returned host path as ordinary media.

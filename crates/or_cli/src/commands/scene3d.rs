@@ -3259,7 +3259,7 @@ fn run_scene_review(args: &[OsString], json: bool) -> Result<String, CliError> {
             }
         }
     }
-    let frame_ms = ((1000 + document.fps.max(1) as u64 - 1) / document.fps.max(1) as u64).max(10);
+    let frame_ms = 1000_u64.div_ceil(document.fps.max(1) as u64).max(10);
     let mut step_ms = frame_ms;
     if document.duration_ms / step_ms > 1200 {
         step_ms = (document.duration_ms / 1200).max(10);

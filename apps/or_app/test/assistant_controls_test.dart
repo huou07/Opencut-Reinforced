@@ -438,6 +438,92 @@ void main() {
   );
 
   testWidgets(
+    'reasoning shows and sends the advertised value including provider default',
+    (tester) async {
+      final (fake, controller) = await _attached();
+      addTearDown(controller.dispose);
+      await _mount(tester, controller);
+      // Simulate DSH's provider-default option alongside the advertised efforts.
+      fake.configOptions = [
+        {
+          'id': 'model',
+          'currentValue': _flash,
+          'options': [
+            {
+              'group': 'deepseek',
+              'name': 'DeepSeek',
+              'options': [
+                {'value': _flash, 'name': 'DeepSeek V4.1 Flash'},
+              ],
+            },
+          ],
+        },
+        {
+          'id': 'reasoning_effort',
+          'currentValue': '',
+          'options': [
+            {'value': '', 'name': 'Provider default'},
+            {'value': 'low', 'name': 'Low'},
+            {'value': 'medium', 'name': 'Medium'},
+            {'value': 'high', 'name': 'High'},
+          ],
+        },
+      ];
+      fake.emit(controller.activeSessionId, {
+        'sessionUpdate': 'config_option_update',
+        'configOptions': fake.configOptions,
+      });
+      await tester.pump();
+      expect(controller.selectedReasoning, '');
+      expect(find.text('Provider default'), findsOneWidget);
+      await controller.setReasoning('high');
+      await tester.pump();
+      expect(fake.configWrites, contains('reasoning_effort=high'));
+      expect(controller.selectedReasoning, 'high');
+      expect(find.text('High'), findsOneWidget);
+      expect(controller.settings.reasoningValue, 'high');
+      await tester.pump(const Duration(milliseconds: 300));
+    },
+  );
+
+  test(
+    'reasoning option is read and written through its advertised id',
+    () async {
+      final (fake, controller) = await _attached();
+      addTearDown(controller.dispose);
+      fake.configOptions = [
+        {
+          'id': 'model',
+          'currentValue': _flash,
+          'options': [
+            {'value': _flash, 'name': 'DeepSeek V4.1 Flash'},
+          ],
+        },
+        {
+          'id': 'thought_effort',
+          'category': 'thought_level',
+          'currentValue': 'low',
+          'options': [
+            {'value': 'low', 'name': 'Low'},
+            {'value': 'high', 'name': 'High'},
+          ],
+        },
+      ];
+      fake.emit(controller.activeSessionId, {
+        'sessionUpdate': 'config_option_update',
+        'configOptions': fake.configOptions,
+      });
+      expect(controller.reasoningChoices.map((choice) => choice.value), [
+        'low',
+        'high',
+      ]);
+      expect(controller.selectedReasoning, 'low');
+      await controller.setReasoning('high');
+      expect(fake.configWrites, contains('thought_effort=high'));
+    },
+  );
+
+  testWidgets(
     'a refused reasoning or model selection is reverted and reported',
     (tester) async {
       final (fake, controller) = await _attached();

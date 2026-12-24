@@ -331,7 +331,7 @@ fn scene3d_showcase_scenes_render_real_frames() {
         // A scene that renders one flat colour is not a scene.
         let mut min = 255u8;
         let mut max = 0u8;
-        for chunk in pixels.chunks_exact(4).step_by(37) {
+        for chunk in pixels.as_chunks::<4>().0.iter().step_by(37) {
             let luma =
                 ((u16::from(chunk[0]) + u16::from(chunk[1]) + u16::from(chunk[2])) / 3) as u8;
             min = min.min(luma);

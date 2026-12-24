@@ -84,6 +84,25 @@ class _Host implements RemoteProjectTransport, RemoteBinaryTransport {
       'timeline.sequence.settings': 'timeline-sequence-settings.json',
       'media.list': 'media-page.json',
     };
+    if (queryId == 'project.ai_generation') {
+      return {
+        'kind': 'query',
+        'result': {
+          'project_id': tracks['project_id'],
+          'project_instance_id': tracks['project_instance_id'],
+          'project_revision': tracks['project_revision'],
+          'project_ai_generation': {
+            'settings': null,
+            'effective': {
+              'width': 1920,
+              'height': 1080,
+              'frame_rate': {'numerator': 30, 'denominator': 1},
+            },
+            'generated_assets': [],
+          },
+        },
+      };
+    }
     final fixture = fixtures[queryId];
     if (fixture != null) {
       return {

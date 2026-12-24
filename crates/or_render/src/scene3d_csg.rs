@@ -328,7 +328,7 @@ impl Node {
 
 fn mesh_to_polygons(mesh: &CpuMesh) -> Vec<Polygon> {
     let mut polygons = Vec::with_capacity(mesh.indices.len() / 3);
-    for triangle in mesh.indices.chunks_exact(3) {
+    for triangle in mesh.indices.as_chunks::<3>().0 {
         let (i0, i1, i2) = (
             triangle[0] as usize,
             triangle[1] as usize,
@@ -424,7 +424,7 @@ mod tests {
 
     fn signed_volume(mesh: &CpuMesh) -> f32 {
         let mut volume = 0.0f32;
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let a = Vec3(mesh.vertices[tri[0] as usize].position);
             let b = Vec3(mesh.vertices[tri[1] as usize].position);
             let c = Vec3(mesh.vertices[tri[2] as usize].position);

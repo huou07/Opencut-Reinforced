@@ -65,6 +65,7 @@ class EditorTimelinePanel extends StatefulWidget {
     required this.onSetTrackState,
     required this.onCreateBus,
     this.onSetBusRoom,
+    this.onSetBusLevel,
     this.onSetBusState,
     required this.onMoveTrack,
     required this.onLoadMore,
@@ -185,6 +186,10 @@ class EditorTimelinePanel extends StatefulWidget {
 
   /// Changes the room on a group tracks already feed.
   final Future<void> Function(ProjectReadModel, String, int, int)? onSetBusRoom;
+
+  /// Changes a group's own fader/pan while keeping its stages and mute/solo.
+  final Future<void> Function(ProjectReadModel, String, int, int)?
+  onSetBusLevel;
 
   /// Silences a group, or auditions it, keeping everything else it holds.
   final Future<void> Function(ProjectReadModel, String, bool, bool)?
@@ -926,6 +931,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                 onSetState: widget.onSetTrackState,
                 onCreateBus: widget.onCreateBus,
                 onSetBusRoom: widget.onSetBusRoom,
+                onSetBusLevel: widget.onSetBusLevel,
                 onSetBusState: widget.onSetBusState,
                 onMove: widget.onMoveTrack,
                 buses: snapshot.buses,
@@ -2559,6 +2565,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
           key: const ValueKey('timeline-batch-background-dialog'),
+          scrollable: true,
           title: Text('Background on ${entries.length} clips'),
           content: SizedBox(
             width: 380,
@@ -2674,6 +2681,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
               final delta = _parseSignedTime(controller.text);
               return AlertDialog(
                 key: const ValueKey('timeline-multi-trim-dialog'),
+                scrollable: true,
                 title: Text('Trim ${entries.length} selected clips'),
                 content: SizedBox(
                   width: 380,
@@ -4452,6 +4460,7 @@ class _TimelineTrackHeader extends StatelessWidget {
     required this.onMove,
     required this.buses,
     this.onSetBusRoom,
+    this.onSetBusLevel,
     this.onSetBusState,
   });
 
@@ -4480,6 +4489,10 @@ class _TimelineTrackHeader extends StatelessWidget {
 
   /// Changes the room on a group tracks already feed.
   final Future<void> Function(ProjectReadModel, String, int, int)? onSetBusRoom;
+
+  /// Changes a group's own fader/pan while keeping its stages and mute/solo.
+  final Future<void> Function(ProjectReadModel, String, int, int)?
+  onSetBusLevel;
 
   /// Silences a group, or auditions it, keeping everything else it holds.
   final Future<void> Function(ProjectReadModel, String, bool, bool)?
@@ -4642,6 +4655,7 @@ class _TimelineTrackHeader extends StatelessWidget {
                               buses: buses,
                               onCreateBus: onCreateBus,
                               onSetBusRoom: onSetBusRoom,
+                              onSetBusLevel: onSetBusLevel,
                               onSetBusState: onSetBusState,
                               onSetState: onSetState,
                             ),
@@ -4920,6 +4934,7 @@ class _TimelineTrackHeader extends StatelessWidget {
                               buses: buses,
                               onCreateBus: onCreateBus,
                               onSetBusRoom: onSetBusRoom,
+                              onSetBusLevel: onSetBusLevel,
                               onSetBusState: onSetBusState,
                               onSetState: onSetState,
                             ),

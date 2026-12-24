@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 
 import '../support/assistant_draft.dart';
@@ -44,6 +45,9 @@ class _AssistantPanelState extends State<AssistantPanel> {
   String _draftSessionId = '';
   bool _autoStarted = false;
   bool _followLatest = true;
+  String _scrollSessionId = '';
+  final Map<String, double> _sessionOffsets = {};
+  bool _restoringScroll = false;
 
   AssistantController get controller => widget.controller;
 
@@ -53,6 +57,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     controller.addListener(_onChanged);
     _input.addListener(_onInputChanged);
     _scroll.addListener(_onScroll);
+    _scrollSessionId = controller.activeSessionId;
     unawaited(controller.initialize());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -76,17 +81,59 @@ class _AssistantPanelState extends State<AssistantPanel> {
   void _onChanged() {
     if (!mounted) return;
     _restoreDraftForActiveSession();
+    _handleSessionScrollChange();
     final follow = _followLatest;
     setState(() {});
     if (follow) _scrollToEnd();
   }
 
   void _onScroll() {
-    if (!_scroll.hasClients) return;
-    final atBottom =
-        _scroll.position.maxScrollExtent - _scroll.position.pixels < 48;
+    if (!_scroll.hasClients || _restoringScroll) return;
+    final position = _scroll.position;
+    final atBottom = position.maxScrollExtent - position.pixels < 48;
     if (atBottom != _followLatest) {
       setState(() => _followLatest = atBottom);
+    }
+    final session = controller.activeSessionId;
+    if (session.isNotEmpty) {
+      _sessionOffsets[session] = position.pixels;
+    }
+  }
+
+  /// Saves the outgoing session's offset and decides whether the incoming
+  /// session should start at its own remembered place or follow the latest
+  /// output.
+  void _handleSessionScrollChange() {
+    final session = controller.activeSessionId;
+    if (session.isEmpty || session == _scrollSessionId) return;
+    if (_scrollSessionId.isEmpty) {
+      _scrollSessionId = session;
+      return;
+    }
+    if (_scroll.hasClients) {
+      _sessionOffsets[_scrollSessionId] = _scroll.position.pixels;
+    }
+    final previous = _scrollSessionId;
+    _scrollSessionId = session;
+    final saved = _sessionOffsets[session];
+    _followLatest = saved == null;
+    if (saved != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scroll.hasClients || _scrollSessionId != session) {
+          return;
+        }
+        _restoringScroll = true;
+        final target = saved.clamp(0.0, _scroll.position.maxScrollExtent);
+        _scroll.jumpTo(target);
+        _restoringScroll = false;
+      });
+    } else if (previous.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scroll.hasClients || _scrollSessionId != session) {
+          return;
+        }
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      });
     }
   }
 
@@ -116,16 +163,47 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   void _scrollToEnd() {
+    // Jump on the next layout rather than starting a new animation per token:
+    // continuous streaming restarted the 120 ms animation before it could land,
+    // so the view never reached the bottom and the scroll listener concluded
+    // the user had scrolled away.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients || !_followLatest) return;
       final target = _scroll.position.maxScrollExtent;
       if ((target - _scroll.position.pixels).abs() < 1) return;
-      _scroll.animateTo(
-        target,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOut,
-      );
+      _restoringScroll = true;
+      _scroll.jumpTo(target);
+      _restoringScroll = false;
     });
+  }
+
+  void _jumpToLatest() {
+    if (!_scroll.hasClients) return;
+    _restoringScroll = true;
+    _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    _restoringScroll = false;
+    if (!_followLatest) setState(() => _followLatest = true);
+  }
+
+  bool _onScrollNotification(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    // Only the transcript's own scroll notifications count; nested editors and
+    // tool output keep their gestures.
+    if (notification.depth != 0) return false;
+    final atBottom =
+        notification.metrics.maxScrollExtent - notification.metrics.pixels < 48;
+    if (notification is UserScrollNotification &&
+        notification.direction != ScrollDirection.idle) {
+      final away = notification.direction == ScrollDirection.forward;
+      if (away && _followLatest) {
+        setState(() => _followLatest = false);
+      } else if (!away && atBottom && !_followLatest) {
+        setState(() => _followLatest = true);
+      }
+    } else if (!_followLatest && atBottom) {
+      setState(() => _followLatest = true);
+    }
+    return false;
   }
 
   Future<void> _send() async {
@@ -563,18 +641,44 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   Widget _transcript(BuildContext context) {
-    return ListView.builder(
-      key: const ValueKey('assistant-transcript'),
-      controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(
-        OrSpacing.x3,
-        OrSpacing.x2,
-        OrSpacing.x3,
-        OrSpacing.x2,
-      ),
-      itemCount: controller.entries.length,
-      itemBuilder: (context, index) =>
-          _EntryView(entry: controller.entries[index]),
+    return Stack(
+      children: [
+        NotificationListener<ScrollNotification>(
+          onNotification: _onScrollNotification,
+          child: ListView.builder(
+            key: const ValueKey('assistant-transcript'),
+            controller: _scroll,
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(
+              OrSpacing.x3,
+              OrSpacing.x2,
+              OrSpacing.x3,
+              OrSpacing.x2,
+            ),
+            itemCount: controller.entries.length,
+            itemBuilder: (context, index) =>
+                _EntryView(entry: controller.entries[index]),
+          ),
+        ),
+        if (!_followLatest)
+          Positioned(
+            right: OrSpacing.x2,
+            bottom: OrSpacing.x2,
+            child: Tooltip(
+              message: 'Go to the latest message',
+              child: Material(
+                color: OrColors.surface,
+                elevation: 2,
+                shape: const CircleBorder(),
+                child: IconButton(
+                  key: const ValueKey('assistant-scroll-latest'),
+                  icon: const Icon(Icons.arrow_downward, size: 18),
+                  onPressed: _jumpToLatest,
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -2023,7 +2127,9 @@ class _AssistantText extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: OrSpacing.x2),
               child: SelectableText(
-                part.text.trim(),
+                // Preserve the message's exact whitespace: trimming each fenced
+                // part rewrote intentional indentation and paragraph breaks.
+                _stripSingleEdgeNewline(part.text),
                 style: const TextStyle(
                   color: OrColors.text,
                   fontSize: OrType.metadataSize,
@@ -2043,6 +2149,24 @@ class _TextPart {
   final bool isCode;
 }
 
+/// Removes at most one boundary newline on each side of a text part. Those
+/// newlines belong to the ``` fence syntax, not to the message; everything
+/// inside the message is kept byte-for-byte.
+String _stripSingleEdgeNewline(String text) {
+  var value = text;
+  if (value.startsWith('\r\n')) {
+    value = value.substring(2);
+  } else if (value.startsWith('\n')) {
+    value = value.substring(1);
+  }
+  if (value.endsWith('\r\n')) {
+    value = value.substring(0, value.length - 2);
+  } else if (value.endsWith('\n')) {
+    value = value.substring(0, value.length - 1);
+  }
+  return value;
+}
+
 List<_TextPart> _splitFences(String text) {
   final parts = <_TextPart>[];
   final pattern = RegExp(r'```[^\n]*\n([\s\S]*?)```');
@@ -2054,7 +2178,17 @@ List<_TextPart> _splitFences(String text) {
     parts.add(_TextPart(match.group(1) ?? '', isCode: true));
     start = match.end;
   }
-  if (start < text.length) parts.add(_TextPart(text.substring(start)));
+  if (start < text.length) {
+    final rest = text.substring(start);
+    final open = RegExp(r'^```[^\n]*\n([\s\S]*)$').firstMatch(rest);
+    if (open != null) {
+      // An unfinished fence while streaming still renders as code instead of
+      // flashing back to prose and then to a code block when it closes.
+      parts.add(_TextPart(open.group(1) ?? '', isCode: true));
+    } else {
+      parts.add(_TextPart(rest));
+    }
+  }
   return parts;
 }
 

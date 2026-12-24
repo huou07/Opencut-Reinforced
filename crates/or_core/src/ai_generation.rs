@@ -104,7 +104,7 @@ pub fn resolution_for_short_side(
     }
     let long = |short: u32, num: u32, den: u32| -> u32 {
         let scaled = u128::from(short) * u128::from(num) / u128::from(den);
-        let rounded = (scaled + 1) / 2 * 2;
+        let rounded = scaled.div_ceil(2) * 2;
         u32::try_from(rounded)
             .unwrap_or(MAX_AI_VIDEO_DIMENSION)
             .clamp(MIN_AI_VIDEO_DIMENSION, MAX_AI_VIDEO_DIMENSION)

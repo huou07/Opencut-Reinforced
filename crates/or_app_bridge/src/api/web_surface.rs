@@ -420,13 +420,13 @@ struct HostFrameRelay {
 /// How one remote preview frame is encoded. The same frame and encoding asked
 /// for twice — or by two clients with the same setting — is encoded once.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum FrameEncoding {
+pub(crate) enum FrameEncoding {
     Preset(PreviewPreset),
     Legacy { max_width: u32 },
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum FrameEncodeKey {
+pub(crate) enum FrameEncodeKey {
     Paused {
         revision: u64,
         numerator: i64,
@@ -460,20 +460,11 @@ pub(crate) struct EncodedContent {
     pub(crate) last_used: u64,
 }
 
+#[derive(Default)]
 pub(crate) struct FrameEncodeCache {
     pub(crate) entries: Vec<EncodedFrame>,
     pub(crate) content_entries: Vec<EncodedContent>,
     pub(crate) clock: u64,
-}
-
-impl Default for FrameEncodeCache {
-    fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-            content_entries: Vec::new(),
-            clock: 0,
-        }
-    }
 }
 
 impl FrameEncodeCache {
@@ -588,14 +579,14 @@ impl FrameEncodeCache {
 
 fn scaled_content_hash(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        let word = u64::from_le_bytes(chunk.try_into().unwrap_or([0; 8]));
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_le_bytes(*chunk);
         hash ^= word;
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         hash ^= hash >> 29;
     }
-    for &byte in chunks.remainder() {
+    for &byte in remainder {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
@@ -934,6 +925,109 @@ impl WebProjectActions for SurfaceProjectActions {
         }
         Ok(value)
     }
+    fn inspect_gif(&self, source: &str) -> Result<serde_json::Value, FrameError> {
+        // The browser may only name a file the host already placed inside this
+        // project's own folder; it cannot read arbitrary host paths.
+        let source_path = std::path::Path::new(source);
+        let project_dir = self
+            .host
+            .project_path
+            .parent()
+            .and_then(|parent| std::fs::canonicalize(parent).ok());
+        let canonical = std::fs::canonicalize(source_path).map_err(|error| FrameError {
+            code: "GIF_UNREADABLE".to_owned(),
+            message: format!("the GIF could not be read: {error}"),
+        })?;
+        if project_dir
+            .as_ref()
+            .is_none_or(|root| !canonical.starts_with(root))
+        {
+            return Err(FrameError {
+                code: "GIF_SOURCE_OUTSIDE_PROJECT".to_owned(),
+                message: "A browser can convert only files uploaded to the open project."
+                    .to_owned(),
+            });
+        }
+        let view = self
+            .host
+            .inspect_gif(canonical.to_string_lossy().into_owned());
+        Ok(serde_json::json!({
+            "succeeded": view.succeeded,
+            "error_code": view.error_code,
+            "message": view.message,
+            "width": view.width,
+            "height": view.height,
+            "frames": view.frames,
+            "duration_ms": view.duration_ms,
+            "loop_count": view.loop_count,
+            "loop_infinite": view.loop_infinite,
+            "has_transparency": view.has_transparency,
+            "webm_alpha_supported": view.webm_alpha_supported,
+            "matroska_alpha_supported": view.matroska_alpha_supported,
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn convert_gif(
+        &self,
+        source: &str,
+        width: Option<u32>,
+        height: Option<u32>,
+        fps: Option<u32>,
+        loops: u32,
+        format: &str,
+        background_rgb: &[u8],
+        quality: Option<&str>,
+    ) -> Result<serde_json::Value, FrameError> {
+        let source_path = std::path::Path::new(source);
+        let project_dir = self
+            .host
+            .project_path
+            .parent()
+            .and_then(|parent| std::fs::canonicalize(parent).ok());
+        let canonical = std::fs::canonicalize(source_path).map_err(|error| FrameError {
+            code: "GIF_UNREADABLE".to_owned(),
+            message: format!("the GIF could not be read: {error}"),
+        })?;
+        if project_dir
+            .as_ref()
+            .is_none_or(|root| !canonical.starts_with(root))
+        {
+            return Err(FrameError {
+                code: "GIF_SOURCE_OUTSIDE_PROJECT".to_owned(),
+                message: "A browser can convert only files uploaded to the open project."
+                    .to_owned(),
+            });
+        }
+        let view = self.host.convert_gif(
+            canonical.to_string_lossy().into_owned(),
+            width,
+            height,
+            fps,
+            loops,
+            format.to_owned(),
+            background_rgb.to_vec(),
+            quality.map(str::to_owned),
+        );
+        Ok(serde_json::json!({
+            "succeeded": view.succeeded,
+            "error_code": view.error_code,
+            "message": view.message,
+            "source": view.source,
+            "destination": view.destination,
+            "width": view.width,
+            "height": view.height,
+            "fps": view.fps,
+            "frames": view.frames,
+            "duration_ms": view.duration_ms,
+            "plays": view.plays,
+            "has_transparency": view.has_transparency,
+            "transparency_preserved": view.transparency_preserved,
+            "transparent_background": view.transparent_background,
+            "format": view.format,
+        }))
+    }
+
     fn clean_audio(
         &self,
         source: &str,
@@ -1887,7 +1981,7 @@ impl MediaImportHandler for SurfaceMediaImport {
         let directory = project_path
             .parent()
             .unwrap_or_else(|| std::path::Path::new("."))
-            .join("imports");
+            .join("media");
         std::fs::create_dir_all(&directory).map_err(|error| FrameError {
             code: "WEB_IMPORT_UNWRITABLE".to_owned(),
             message: format!(
@@ -2397,6 +2491,7 @@ fn preset_dimensions(source_width: u32, source_height: u32, preset: PreviewPrese
     }
 }
 
+#[cfg(test)]
 /// Box-resamples premultiplied BGRA to tightly packed RGB for JPEG.
 ///
 /// Kept as the Windows/macOS spelling used by tests; the relay asks
@@ -2438,7 +2533,7 @@ fn scale_premultiplied_to_rgb(
             .as_chunks::<4>()
             .0
             .iter()
-            .zip(out.chunks_exact_mut(3))
+            .zip(out.as_chunks_mut::<3>().0.iter_mut())
         {
             dest[0] = source[red_index];
             dest[1] = source[1];

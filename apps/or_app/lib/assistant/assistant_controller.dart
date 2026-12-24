@@ -30,6 +30,8 @@ class _Conversation {
   int entrySequence = 0;
   String? openAssistantEntryId;
   String? openThoughtEntryId;
+  String? openAssistantMessageId;
+  String? openThoughtMessageId;
   bool localBusy = false;
   bool hostBusy = false;
   List<Map<String, Object?>> configOptions = const [];
@@ -61,6 +63,8 @@ class _Conversation {
     entries.clear();
     openAssistantEntryId = null;
     openThoughtEntryId = null;
+    openAssistantMessageId = null;
+    openThoughtMessageId = null;
     usageUsed = 0;
     usageSize = 0;
     tokenUsage = AssistantTokenUsage.empty;
@@ -355,7 +359,6 @@ class AssistantController extends ChangeNotifier {
   bool get _isConnected => _state == AssistantConnectionState.ready;
 
   void _syncSelectionFromConfig(_Conversation conversation) {
-    var sawReasoning = false;
     for (final option in conversation.configOptions) {
       if (option['id'] == 'model') {
         final value = (option['currentValue'] as String?) ?? '';
@@ -374,20 +377,52 @@ class AssistantController extends ChangeNotifier {
           }
         }
       }
-      if (option['id'] == 'reasoning_effort') {
-        sawReasoning = true;
-        final value = (option['currentValue'] as String?) ?? '';
-        conversation.selectedReasoning = value;
-        conversation.reasoning = value;
-        final choice = _choiceFor(conversation, 'reasoning_effort', value);
-        conversation.reasoningName = choice?.name ?? value;
-      }
     }
-    if (!sawReasoning) {
+    final reasoningOption = _reasoningOption(conversation);
+    if (reasoningOption != null) {
+      final id = (reasoningOption['id'] as String?) ?? 'reasoning_effort';
+      var value = (reasoningOption['currentValue'] as String?) ?? '';
+      final choices = _choicesFor(conversation, id);
+      // A provider that advertises a single effort and omits currentValue has
+      // selected that one; keep the UI honest instead of showing a blank.
+      if (value.isEmpty && choices.length == 1) {
+        value = choices.first.value;
+      }
+      conversation.selectedReasoning = value;
+      conversation.reasoning = value;
+      final choice = _choiceFor(conversation, id, value);
+      conversation.reasoningName = choice?.name ?? value;
+    } else {
       conversation.selectedReasoning = '';
       conversation.reasoning = '';
       conversation.reasoningName = '';
     }
+  }
+
+  /// The config option that carries reasoning for this session.
+  ///
+  /// DSH advertises `reasoning_effort`; other ACP harnesses may name the same
+  /// thought-level selector differently (or only mark it with the standard
+  /// `thought_level` category). Reading the option's own id keeps the UI and
+  /// the write on the same option instead of assuming one harness's spelling.
+  Map<String, Object?>? _reasoningOption(_Conversation conversation) {
+    for (final option in conversation.configOptions) {
+      if (option['id'] == 'reasoning_effort') return option;
+    }
+    for (final option in conversation.configOptions) {
+      if (option['category'] == 'thought_level') return option;
+      final id = option['id'];
+      if (id is String &&
+          (id.contains('reason') || id.contains('thought') || id == 'effort')) {
+        return option;
+      }
+    }
+    return null;
+  }
+
+  String _reasoningOptionId(_Conversation conversation) {
+    final id = _reasoningOption(conversation)?['id'];
+    return id is String && id.isNotEmpty ? id : 'reasoning_effort';
   }
 
   AssistantModelChoice? _choiceFor(
@@ -966,6 +1001,8 @@ class AssistantController extends ChangeNotifier {
     }
     conversation.openAssistantEntryId = null;
     conversation.openThoughtEntryId = null;
+    conversation.openAssistantMessageId = null;
+    conversation.openThoughtMessageId = null;
     _notify();
   }
 
@@ -1072,7 +1109,7 @@ class AssistantController extends ChangeNotifier {
   List<AssistantModelChoice> get modelChoices => _choicesFor(_current, 'model');
 
   List<AssistantModelChoice> get reasoningChoices =>
-      _choicesFor(_current, 'reasoning_effort');
+      _choicesFor(_current, _reasoningOptionId(_current));
 
   Future<void> initialize() {
     return _loadingSettings ??= _loadSettings();
@@ -1556,6 +1593,8 @@ class AssistantController extends ChangeNotifier {
     );
     conversation.openAssistantEntryId = null;
     conversation.openThoughtEntryId = null;
+    conversation.openAssistantMessageId = null;
+    conversation.openThoughtMessageId = null;
     conversation.localBusy = true;
     _notify();
     try {
@@ -1582,6 +1621,8 @@ class AssistantController extends ChangeNotifier {
       conversation.localBusy = false;
       conversation.openAssistantEntryId = null;
       conversation.openThoughtEntryId = null;
+      conversation.openAssistantMessageId = null;
+      conversation.openThoughtMessageId = null;
       conversation.updatedAt = DateTime.now().millisecondsSinceEpoch;
       _notify();
       unawaited(_persistSessions());
@@ -1634,7 +1675,10 @@ class AssistantController extends ChangeNotifier {
         conversation.configOptions = client.configOptions;
         conversation.selectionError = null;
         _syncSelectionFromConfig(conversation);
-        final reasoningChoices = _choicesFor(conversation, 'reasoning_effort');
+        final reasoningChoices = _choicesFor(
+          conversation,
+          _reasoningOptionId(conversation),
+        );
         if (reasoningChoices.any(
               (choice) => choice.value == previousReasoning,
             ) &&
@@ -1668,8 +1712,9 @@ class AssistantController extends ChangeNotifier {
       }
     }
     // A change to the file, not a copy of it: the runtime panel pins a harness
-    // path in the same file. A browser has no such file; the host keeps the
-    // live config option for this session.
+    // path in the same file. A browser keeps the same preference in memory so
+    // switching models or sessions within the page reapplies it consistently.
+    _settings = _settings.copyWith(modelValue: value);
     if (!kIsWeb) {
       unawaited(
         _settingsStore
@@ -1707,7 +1752,7 @@ class AssistantController extends ChangeNotifier {
             client.sessionId != conversation.id) {
           return;
         }
-        await client.setConfigOption('reasoning_effort', value);
+        await client.setConfigOption(_reasoningOptionId(conversation), value);
         if (!identical(_client, client) ||
             client.sessionId != conversation.id) {
           return;
@@ -1728,10 +1773,12 @@ class AssistantController extends ChangeNotifier {
     } else {
       conversation.selectedReasoning = value;
       conversation.reasoning = value;
+      final optionId = _reasoningOptionId(conversation);
       conversation.reasoningName =
-          _choiceFor(conversation, 'reasoning_effort', value)?.name ?? value;
+          _choiceFor(conversation, optionId, value)?.name ?? value;
       conversation.selectionError = null;
     }
+    _settings = _settings.copyWith(reasoningValue: value);
     if (!kIsWeb) {
       unawaited(
         _settingsStore
@@ -1937,15 +1984,23 @@ class AssistantController extends ChangeNotifier {
         final text = _contentText(update['content']);
         if (text.isEmpty) return;
         final messageId = update['messageId'] as String?;
+        // A messageId identifies the ACP message, not our local entry row.
+        // Comparing it with the entry id created a fresh row on every chunk of
+        // a real harness message, splitting one answer into fragments.
         if (conversation.openAssistantEntryId == null ||
             (messageId != null &&
-                conversation.openAssistantEntryId != messageId)) {
+                conversation.openAssistantMessageId != null &&
+                conversation.openAssistantMessageId != messageId)) {
           final entry = AssistantEntry(
             id: _nextEntryIdFor(conversation),
             kind: AssistantEntryKind.assistant,
           );
           conversation.entries.add(entry);
           conversation.openAssistantEntryId = entry.id;
+          conversation.openAssistantMessageId = messageId;
+        } else if (messageId != null &&
+            conversation.openAssistantMessageId == null) {
+          conversation.openAssistantMessageId = messageId;
         }
         _entryByIdIn(conversation, conversation.openAssistantEntryId!)?.text +=
             text;
@@ -1957,7 +2012,8 @@ class AssistantController extends ChangeNotifier {
         final messageId = update['messageId'] as String?;
         if (conversation.openThoughtEntryId == null ||
             (messageId != null &&
-                conversation.openThoughtEntryId != messageId)) {
+                conversation.openThoughtMessageId != null &&
+                conversation.openThoughtMessageId != messageId)) {
           final entry = AssistantEntry(
             id: _nextEntryIdFor(conversation),
             kind: AssistantEntryKind.thought,
@@ -1965,6 +2021,10 @@ class AssistantController extends ChangeNotifier {
           );
           conversation.entries.add(entry);
           conversation.openThoughtEntryId = entry.id;
+          conversation.openThoughtMessageId = messageId;
+        } else if (messageId != null &&
+            conversation.openThoughtMessageId == null) {
+          conversation.openThoughtMessageId = messageId;
         }
         _entryByIdIn(conversation, conversation.openThoughtEntryId!)?.text +=
             text;
@@ -1973,6 +2033,8 @@ class AssistantController extends ChangeNotifier {
       case 'tool_call':
         conversation.openAssistantEntryId = null;
         conversation.openThoughtEntryId = null;
+        conversation.openAssistantMessageId = null;
+        conversation.openThoughtMessageId = null;
         final toolCallId = update['toolCallId'] as String?;
         if (toolCallId == null) return;
         conversation.entries.add(
@@ -2077,7 +2139,9 @@ class AssistantController extends ChangeNotifier {
       _notify();
     }
     final reasoning = _settings.reasoningValue;
-    final choices = _choicesFor(conversation, 'reasoning_effort');
+    final choices = _choicesFor(conversation, _reasoningOptionId(conversation));
+    // A stored level the new model does not advertise is ignored; the
+    // backend's advertised default stays selected and is shown as such.
     if (reasoning.isNotEmpty &&
         choices.any((choice) => choice.value == reasoning) &&
         reasoning != conversation.selectedReasoning) {
@@ -2124,12 +2188,9 @@ class AssistantController extends ChangeNotifier {
     if (selectedReasoning != null) {
       conversation.selectedReasoning = selectedReasoning;
       conversation.reasoning = selectedReasoning;
+      final optionId = _reasoningOptionId(conversation);
       conversation.reasoningName =
-          _choiceFor(
-            conversation,
-            'reasoning_effort',
-            selectedReasoning,
-          )?.name ??
+          _choiceFor(conversation, optionId, selectedReasoning)?.name ??
           selectedReasoning;
     }
     if (tokenUsage != null) conversation.tokenUsage = tokenUsage;

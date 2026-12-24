@@ -336,6 +336,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FrameEncodeCache dco_decode_frame_encode_cache(dynamic raw);
 
   @protected
+  GifConversionView dco_decode_gif_conversion_view(dynamic raw);
+
+  @protected
+  GifInfoView dco_decode_gif_info_view(dynamic raw);
+
+  @protected
   HealthStatus dco_decode_health_status(dynamic raw);
 
   @protected
@@ -1416,6 +1422,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FrameEncodeCache sse_decode_frame_encode_cache(SseDeserializer deserializer);
+
+  @protected
+  GifConversionView sse_decode_gif_conversion_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GifInfoView sse_decode_gif_info_view(SseDeserializer deserializer);
 
   @protected
   HealthStatus sse_decode_health_status(SseDeserializer deserializer);
@@ -2776,6 +2790,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     FrameEncodeCache self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_gif_conversion_view(
+    GifConversionView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_gif_info_view(GifInfoView self, SseSerializer serializer);
 
   @protected
   void sse_encode_health_status(HealthStatus self, SseSerializer serializer);

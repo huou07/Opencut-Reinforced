@@ -10,10 +10,10 @@ const SOURCE_ACTIONS: [&str; 5] = ["list", "read", "write", "extract", "sync"];
 const SESSION_ACTIONS: [&str; 4] = ["list", "read", "import", "remove"];
 const BUNDLE_ACTIONS: [&str; 1] = ["verify"];
 
-fn portable_of<'a>(
-    result: &'a or_core::QueryResult,
+fn portable_of(
+    result: &or_core::QueryResult,
     json: bool,
-) -> Result<&'a PortableQueryResult, CliError> {
+) -> Result<&PortableQueryResult, CliError> {
     result.portable.as_deref().ok_or_else(|| {
         CliError::operation_message(json, "the project query returned no portable data")
     })
@@ -685,30 +685,27 @@ pub(super) fn run_project_source(args: &[OsString], json: bool) -> Result<String
                     )?;
                     media_results.push(updated);
                 }
-            } else if before_source.source.kind == BundleSourceKind::Shader {
-                if let Some(shader_id_text) = before_source.source.id.strip_prefix("shader:")
-                    && let Ok(shader_id) = shader_id_text.parse::<ShaderId>()
-                {
-                    let shaders =
-                        timeline_query(&path, attached, "project.shaders", json!({}), json)?;
-                    let name = shaders
-                        .project_shaders
-                        .as_ref()
-                        .and_then(|rows| rows.iter().find(|row| row.id == shader_id))
-                        .map(|row| row.name.clone());
-                    if let Some(name) = name {
-                        let text = std::str::from_utf8(&bytes).map_err(|_| {
-                            CliError::usage(json, "a shader source must be UTF-8 text")
-                        })?;
-                        let updated = timeline_mutation(
-                            &path,
-                            attached,
-                            "shader.update",
-                            json!({"shader_id": shader_id, "name": name, "source": text}),
-                            json,
-                        )?;
-                        media_results.push(updated);
-                    }
+            } else if before_source.source.kind == BundleSourceKind::Shader
+                && let Some(shader_id_text) = before_source.source.id.strip_prefix("shader:")
+                && let Ok(shader_id) = shader_id_text.parse::<ShaderId>()
+            {
+                let shaders = timeline_query(&path, attached, "project.shaders", json!({}), json)?;
+                let name = shaders
+                    .project_shaders
+                    .as_ref()
+                    .and_then(|rows| rows.iter().find(|row| row.id == shader_id))
+                    .map(|row| row.name.clone());
+                if let Some(name) = name {
+                    let text = std::str::from_utf8(&bytes)
+                        .map_err(|_| CliError::usage(json, "a shader source must be UTF-8 text"))?;
+                    let updated = timeline_mutation(
+                        &path,
+                        attached,
+                        "shader.update",
+                        json!({"shader_id": shader_id, "name": name, "source": text}),
+                        json,
+                    )?;
+                    media_results.push(updated);
                 }
             }
             if let (Some(project_file), Ok(source_text)) = (
@@ -723,7 +720,7 @@ pub(super) fn run_project_source(args: &[OsString], json: bool) -> Result<String
                     &bytes,
                     json,
                 )?;
-            } else if let Some(project_file) = resolve_project_file(&path, attached, json).ok() {
+            } else if let Ok(project_file) = resolve_project_file(&path, attached, json) {
                 mirror_source_write_to_origin(
                     &project_file,
                     &before_source.source,

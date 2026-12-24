@@ -120,36 +120,39 @@ final _deliberate = <String, Set<String>>{
     // needs a session is absent by design: it draws one sentence and a button.
     // Recorded exhaustively rather than by prefix, so a callback newly dropped on
     // the open-project mount cannot hide behind it.
-    'onAddAudioTrack,onAddCaptionTrack,onAddMediaToTimeline,onAddScene3dC'
-        'lip,onAddSequenceMarker,onAddSequenceTrack,onAddTextTrack,onAddTimel'
-        'ineMarker,onAddVideoTrack,onAskMoveSequenceClip,onAskTitleText,onCle'
-        'anUpAudio,onClose,onCopyClip,onCreateProjectSequence,onCreateTimelin'
-        'eBus,onDeleteTimelineClip,onDeleteTimelineMarker,onDetectMediaBeats,'
-        'onDiscardRecovery,onDuplicateTimelineClip,onEditSequenceMarker,onEns'
-        'ureTrack,onExport,onExportCaptions,onGenerateCaptions,onGenerateMusi'
-        'c,onGenerateVoiceover,onImportCaptions,onImportCompanionOutput,onImp'
-        'ortMedia,onImportMediaFolder,onInitialMotionStarterConsumed,onInsert'
-        'MotionClip,onInsertSequenceCaption,onInsertSequenceTitle,onInsertTim'
-        'elineCompoundClip,onInsertTimelineTextClip,onListProjectSequences,on'
-        'LoadMoreMedia,onLoadMoreTimelineClips,onLoadMoreTimelineMarkers,onMa'
-        'nageSpeechModel,onMoveSequenceClips,onMoveSequenceTrack,onMoveTimeli'
-        'neClip,onMoveTimelineClips,onMoveTimelineMarker,onMoveTimelineTrack,'
-        'onOpenMotion,onPasteClip,onPreviewScene3d,onPreviewSeekConsumed,onPr'
-        'ojectChanged,onReadSequenceTimeline,onRedo,onRefreshMedia,onRefreshT'
-        'imeline,onRelinkMedia,onRelinkMissingMedia,onRemoveMedia,onRemoveSeq'
-        'uence,onRemoveSequenceClip,onRemoveSequenceTrack,onRemoveTimelineTra'
-        'ck,onRename,onRenameOpenSequence,onRenameSequence,onRenameTimelineMa'
-        'rker,onResolveTimelineSnap,onRetryMediaPreview,onRippleDeleteSequenc'
-        'eClip,onRippleDeleteTimelineClip,onRollSequenceClip,onRollTimelineCl'
-        'ip,onSave,onSearchMedia,onSetSequenceFrameRate,onSetSequenceOutput,o'
-        'nSetSequenceTrackState,onSetTimelineBusRoom,onSetTimelineBusState,on'
-        'SetTimelineClipFrozen,onSetTimelineClipReversed,onSetTimelineTrackSt'
-        'ate,onSlideSequenceClip,onSlideTimelineClip,onSlipSequenceClip,onSli'
-        'pTimelineClip,onSplitSequenceClip,onSplitTimelineClip,onTimelineView'
-        'Changed,onTrimSequenceClip,onTrimTimelineClip,onUndo,onUpdateScene3d'
-        ',onUpdateSequenceTextClip,onUpdateTimelineClipAudioSettings,onUpdate'
-        'TimelineClipPlaybackRate,onUpdateTimelineClipVisualSettings,onUpdate'
-        'TimelineTextClip',
+    'onAddAudioTrack,onAddCaptionTrack,onAddMediaToTimeline,onAddScen'
+        'e3dClip,onAddSequenceMarker,onAddSequenceTrack,onAddTextTrack,on'
+        'AddTimelineMarker,onAddVideoTrack,onAskMoveSequenceClip,onAskTit'
+        'leText,onCleanUpAudio,onClose,onCopyClip,onCreateProjectSequence'
+        ',onCreateTimelineBus,onDeleteTimelineClip,onDeleteTimelineMarker'
+        ',onDetectMediaBeats,onDiscardRecovery,onDuplicateTimelineClip,on'
+        'EditSequenceMarker,onEnsureTrack,onExport,onExportCaptions,onGen'
+        'erateCaptions,onGenerateMusic,onGenerateVoiceover,onImportCaptio'
+        'ns,onImportCompanionOutput,onImportMedia,onImportMediaFolder,onI'
+        'nitialMotionStarterConsumed,onInsertMotionClip,onInsertSequenceC'
+        'aption,onInsertSequenceMediaClip,onInsertSequenceTitle,onInsertT'
+        'imelineCompoundClip,onInsertTimelineTextClip,onListProjectSequen'
+        'ces,onLoadMoreMedia,onLoadMoreTimelineClips,onLoadMoreTimelineMa'
+        'rkers,onManageSpeechModel,onMoveSequenceClips,onMoveSequenceTrac'
+        'k,onMoveTimelineClip,onMoveTimelineClips,onMoveTimelineMarker,on'
+        'MoveTimelineTrack,onOpenMotion,onPasteClip,onPreviewScene3d,onPr'
+        'eviewSeekConsumed,onProjectChanged,onReadSequenceTimeline,onRedo'
+        ',onRefreshMedia,onRefreshTimeline,onRelinkMedia,onRelinkMissingM'
+        'edia,onRemoveMedia,onRemoveSequence,onRemoveSequenceClip,onRemov'
+        'eSequenceTrack,onRemoveTimelineTrack,onRename,onRenameOpenSequen'
+        'ce,onRenameSequence,onRenameTimelineMarker,onResizeTimelineClip,'
+        'onResolveTimelineSnap,onRetryMediaPreview,onRippleDeleteSequence'
+        'Clip,onRippleDeleteTimelineClip,onRollSequenceClip,onRollTimelin'
+        'eClip,onSave,onSearchMedia,onSetSequenceFrameRate,onSetSequenceO'
+        'utput,onSetSequenceTrackState,onSetTimelineBusLevel,onSetTimelin'
+        'eBusRoom,onSetTimelineBusState,onSetTimelineClipFrozen,onSetTime'
+        'lineClipReversed,onSetTimelineTrackState,onSlideSequenceClip,onS'
+        'lideTimelineClip,onSlipSequenceClip,onSlipTimelineClip,onSplitSe'
+        'quenceClip,onSplitTimelineClip,onTimelineViewChanged,onTrimSeque'
+        'nceClip,onTrimTimelineClip,onUndo,onUpdateScene3d,onUpdateSequen'
+        'ceTextClip,onUpdateTimelineClipAudioSettings,onUpdateTimelineCli'
+        'pPlaybackRate,onUpdateTimelineClipVisualSettings,onUpdateTimelin'
+        'eTextClip',
     'onRenameOpenSequence',
   },
   '_EditorToolPanel': {
@@ -160,10 +163,10 @@ final _deliberate = <String, Set<String>>{
     // so every sequence door reaches the panel from the compact mount directly
     // rather than through this one. That is why §69 and §70 had to be fixed on
     // `SequenceContentsPanel`'s two mounts instead of here.
-    'onAddSequenceTrack,onAskMoveSequenceClip,onAskSequenceCaption,'
-        'onAskSequenceTitle,onCloseSequence,onEditSequenceOutput,onReloadSequence,'
-        'onRemoveOpenSequence,onRemoveSequenceClip,onRenameOpenSequence,'
-        'onTrimSequenceClip',
+    'onAddSequenceTrack,onAskMoveSequenceClip,onAskSequenceCaption,on'
+        'AskSequenceMedia,onAskSequenceTitle,onCloseSequence,onEditSequen'
+        'ceOutput,onReloadSequence,onRemoveOpenSequence,onRemoveSequenceC'
+        'lip,onRenameOpenSequence,onTrimSequenceClip',
   },
   '_TimelinePointerSurface': {
     // Three gestures — move, scrub and trim — each passing only what it uses. The
@@ -173,9 +176,16 @@ final _deliberate = <String, Set<String>>{
     '',
   },
   'ObjectDragDetector': {
-    // Two of the four sites are drag targets a click would mean nothing on.
-    'onTap',
+    // Two motion handles only drag; one removes both click gestures.
     '',
+    'onDoubleTap',
+    'onDoubleTap,onTap',
+  },
+  'ViewerTransformOverlay': {
+    // The caption overlay has its own edit gesture; the video overlay is a drag
+    // target that does not need preview or double-tap callbacks.
+    'onDoubleTap,onPreview',
+    'onPreview',
   },
 };
 

@@ -132,12 +132,10 @@ fn lex(input: &str) -> Vec<Tok> {
                     i += 1;
                     while i < chars.len() {
                         let ch = chars[i];
-                        if ch.is_ascii_alphanumeric() || ch == '.' {
-                            i += 1;
-                        } else if (ch == '+' || ch == '-')
+                        let exponent_sign = (ch == '+' || ch == '-')
                             && i > start
-                            && matches!(chars[i - 1], 'e' | 'E')
-                        {
+                            && matches!(chars[i - 1], 'e' | 'E');
+                        if ch.is_ascii_alphanumeric() || ch == '.' || exponent_sign {
                             i += 1;
                         } else {
                             break;
@@ -637,18 +635,17 @@ fn local_transform(prim: &Prim) -> Mat4 {
         .get("xformOp:scale")
         .and_then(as_vec3)
         .unwrap_or([1.0; 3]);
-    if let Some(orient) = prim.properties.get("xformOp:orient") {
-        if let UsdValue::Tuple(items) | UsdValue::List(items) = orient
-            && items.len() >= 4
-            && let (Some(w), Some(x), Some(y), Some(z)) = (
-                as_number(&items[0]),
-                as_number(&items[1]),
-                as_number(&items[2]),
-                as_number(&items[3]),
-            )
-        {
-            return mat4_from_trs(translation, [x, y, z, w], scale);
-        }
+    if let Some(orient) = prim.properties.get("xformOp:orient")
+        && let UsdValue::Tuple(items) | UsdValue::List(items) = orient
+        && items.len() >= 4
+        && let (Some(w), Some(x), Some(y), Some(z)) = (
+            as_number(&items[0]),
+            as_number(&items[1]),
+            as_number(&items[2]),
+            as_number(&items[3]),
+        )
+    {
+        return mat4_from_trs(translation, [x, y, z, w], scale);
     }
     let rotation = prim
         .properties
@@ -879,7 +876,7 @@ fn build_usd_mesh(
         .get("faceVertexIndices")
         .map(as_i32_list)
         .unwrap_or_default();
-    if indices.is_empty() && points.len() % 3 == 0 {
+    if indices.is_empty() && points.len().is_multiple_of(3) {
         indices = (0..points.len() as i32).collect();
         counts = vec![3; points.len() / 3];
     }

@@ -50,12 +50,11 @@ void main() {
   testWidgets(
     'a generation request carries project settings and exact rational rate',
     (tester) async {
-      final binding = tester.binding;
-      binding.window.physicalSizeTestValue = const Size(1280, 800);
-      binding.window.devicePixelRatioTestValue = 1.0;
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
-        binding.window.clearPhysicalSizeTestValue();
-        binding.window.clearDevicePixelRatioTestValue();
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
       });
       await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: SizedBox.shrink())),

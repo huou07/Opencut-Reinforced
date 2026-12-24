@@ -2018,8 +2018,8 @@ fn make_video_frame(
 /// Reuses the scaler for one conversion, building the context and output
 /// picture only when the caller's shape changed.
 #[allow(clippy::too_many_arguments)]
-fn ensure_scaler<'a>(
-    scaler: &'a mut ScalerCache,
+fn ensure_scaler(
+    scaler: &mut ScalerCache,
     input_format: Pixel,
     matrix: ColourMatrix,
     width: u32,
@@ -2029,7 +2029,7 @@ fn ensure_scaler<'a>(
     output_height: u32,
     destination_matrix: ColourMatrix,
     destination_range: i32,
-) -> Result<&'a mut ScalerState, DecodeError> {
+) -> Result<&mut ScalerState, DecodeError> {
     let matches = scaler.as_ref().is_some_and(|state| {
         state.input_format == input_format
             && state.matrix == matrix
@@ -2125,7 +2125,7 @@ fn pack_packed_rgb_frame(
                 PackedRgbSwizzle::SwapRedBlue => {
                     (word & 0xFF00_FF00) | ((word & 0x0000_00FF) << 16) | ((word >> 16) & 0xFF)
                 }
-                PackedRgbSwizzle::RotateLeft => (word >> 8) | (word << 24),
+                PackedRgbSwizzle::RotateLeft => word.rotate_right(8),
                 PackedRgbSwizzle::Reverse => word.swap_bytes(),
             };
             *target_pixel = converted.to_ne_bytes();
@@ -2249,14 +2249,18 @@ fn convert_rgb_nv12<const RI: usize, const GI: usize, const BI: usize>(
         let source_row_1 = &plane[source_base + stride..source_base + stride + width * 4];
         let chroma_row = &mut chroma[pair * width..(pair + 1) * width];
         for (((top, bottom), (luma_0, luma_1)), uv) in source_row_0
-            .chunks_exact(8)
-            .zip(source_row_1.chunks_exact(8))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .zip(source_row_1.as_chunks::<8>().0.iter())
             .zip(
                 luma_row_0
-                    .chunks_exact_mut(2)
-                    .zip(luma_row_1.chunks_exact_mut(2)),
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(luma_row_1.as_chunks_mut::<2>().0.iter_mut()),
             )
-            .zip(chroma_row.chunks_exact_mut(2))
+            .zip(chroma_row.as_chunks_mut::<2>().0.iter_mut())
         {
             let r00 = i32::from(top[RI]);
             let g00 = i32::from(top[GI]);
@@ -3266,7 +3270,6 @@ mod tests {
         let (width, height) = (64u32, 32u32);
         let mut decoded = VideoFrameBuffer::new(Pixel::BGRA, width, height);
         let stride = decoded.stride(0);
-        let row_bytes = width as usize * 4;
         {
             let data = decoded.data_mut(0);
             for row in 0..height as usize {

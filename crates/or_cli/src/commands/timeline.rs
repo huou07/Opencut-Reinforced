@@ -3505,6 +3505,34 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
             )?;
             Ok(render_timeline_command(&result, attached, json, None))
         }
+        "resize-clip" => {
+            let options = Options::parse(
+                action_args,
+                &["--project", "--attach", "--clip", "--edge", "--to"],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let clip_id = parse_clip_id(&required_name(&options, "--clip", json)?, json)?;
+            let edge = required_name(&options, "--edge", json)?;
+            if !matches!(edge.as_str(), "start" | "end") {
+                return Err(CliError::usage(json, "--edge must be start or end"));
+            }
+            let timeline_time =
+                parse_cli_rational(&required_name(&options, "--to", json)?, "--to", json)?;
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "timeline.clip.resize",
+                json!({
+                    "clip_id": clip_id,
+                    "edge": edge,
+                    "timeline_time": rational_value(timeline_time),
+                }),
+                json,
+            )?;
+            Ok(render_timeline_command(&result, attached, json, None))
+        }
         "move-track" => {
             let options = Options::parse(
                 action_args,

@@ -130,6 +130,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onSetTimelineTrackState,
     this.onCreateTimelineBus,
     this.onSetTimelineBusRoom,
+    this.onSetTimelineBusLevel,
     this.onSetTimelineBusState,
     this.onMoveTimelineTrack,
     this.onLoadMoreTimelineClips,
@@ -347,6 +348,10 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// Changes the room on a group tracks already feed.
   final Future<void> Function(ProjectReadModel, String, int, int)?
   onSetTimelineBusRoom;
+
+  /// Changes a group's own fader/pan while keeping its stages and mute/solo.
+  final Future<void> Function(ProjectReadModel, String, int, int)?
+  onSetTimelineBusLevel;
 
   /// Silences a group, or auditions it, keeping everything else it holds.
   final Future<void> Function(ProjectReadModel, String, bool, bool)?
@@ -2252,6 +2257,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
               return AlertDialog(
                 key: const ValueKey('sequence-media-dialog'),
                 title: const Text('Add media to sequence'),
+                scrollable: true,
                 content: SizedBox(
                   width: 420,
                   child: Column(
@@ -3528,6 +3534,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                       _setTrackStateInsideOpenSequence(track, state),
             onCreateBus: widget.onCreateTimelineBus,
             onSetBusRoom: widget.onSetTimelineBusRoom,
+            onSetBusLevel: widget.onSetTimelineBusLevel,
             onSetBusState: widget.onSetTimelineBusState,
             onMoveTrack: _openSequence == null
                 ? widget.onMoveTimelineTrack
@@ -3851,6 +3858,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                                 _setTrackStateInsideOpenSequence(track, state),
                       onCreateBus: widget.onCreateTimelineBus,
                       onSetBusRoom: widget.onSetTimelineBusRoom,
+                      onSetBusLevel: widget.onSetTimelineBusLevel,
                       onSetBusState: widget.onSetTimelineBusState,
                       onMoveTrack: _openSequence == null
                           ? widget.onMoveTimelineTrack
@@ -4097,6 +4105,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                     widget.onAskTitleText == null || _openSequence == null
                     ? null
                     : _addCaptionInsideOpenSequence,
+                onAskMedia:
+                    widget.onInsertSequenceMediaClip == null ||
+                        _openSequence == null
+                    ? null
+                    : _askForSequenceMedia,
                 onAskMove: _moveClipInsideOpenSequence,
                 onTrimClip: _trimClipInsideOpenSequence,
               ),

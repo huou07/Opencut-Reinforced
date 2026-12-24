@@ -298,12 +298,11 @@ impl ComponentManifest {
                 }) {
                     return Err(ManifestError::InvalidField);
                 }
-                if let Some(span) = &bounds.span {
-                    if !matches!(span.axis.as_str(), "x" | "y" | "z")
-                        || span.min.zip(span.max).is_some_and(|(min, max)| min > max)
-                    {
-                        return Err(ManifestError::InvalidField);
-                    }
+                if let Some(span) = &bounds.span
+                    && (!matches!(span.axis.as_str(), "x" | "y" | "z")
+                        || span.min.zip(span.max).is_some_and(|(min, max)| min > max))
+                {
+                    return Err(ManifestError::InvalidField);
                 }
                 for values in [
                     bounds.min_size,

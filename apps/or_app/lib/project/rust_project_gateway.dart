@@ -9,6 +9,8 @@ import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:or_viewer_texture/or_viewer_texture.dart';
 
 import 'ai_models.dart';
+import 'audio_bus_level.dart';
+import 'gif_conversion.dart';
 import 'project_diagnostics.dart';
 import 'project_gateway.dart';
 
@@ -20,7 +22,9 @@ class RustProjectGateway
         ProjectSaveAsGateway,
         ProjectAiGenerationGateway,
         ProjectDiagnosticsGateway,
-        ProjectAiModelGateway {
+        ProjectAiModelGateway,
+        GifConversionGateway,
+        TimelineBusLevelGateway {
   const RustProjectGateway();
 
   /// Runs one bridge call and turns the bridge's own exception into the window's.
@@ -1918,6 +1922,29 @@ class RustProjectGateway
   }
 
   @override
+  Future<ProjectBusResult> setTimelineBusLevel(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required int gainMillidecibels,
+    required int panBasisPoints,
+  }) async {
+    final result = await _host(session).setTimelineBusLevel(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      busId: busId,
+      gainMillidecibels: gainMillidecibels,
+      panBasisPoints: panBasisPoints,
+    );
+    return ProjectBusResult(
+      succeeded: result.succeeded,
+      errorCode: result.errorCode,
+      message: result.message,
+      busId: result.busId,
+    );
+  }
+
   @override
   Future<ProjectBusResult> setTimelineBusState(
     ProjectSessionHandle session,
@@ -2710,6 +2737,68 @@ class RustProjectGateway
       clipId: clipId,
     ),
   );
+
+  @override
+  Future<GifInfo> inspectGif(
+    ProjectSessionHandle session,
+    String source,
+  ) async {
+    final view = await _converted(
+      () => _host(session).inspectGif(source: source),
+    );
+    if (!view.succeeded) {
+      throw ProjectGatewayException(
+        view.errorCode.isEmpty ? 'GIF_INVALID' : view.errorCode,
+        view.message,
+      );
+    }
+    return GifInfo(
+      width: view.width,
+      height: view.height,
+      frames: view.frames,
+      durationMs: view.durationMs.toInt(),
+      loopCount: view.loopCount,
+      loopInfinite: view.loopInfinite,
+      hasTransparency: view.hasTransparency,
+      webmAlphaSupported: view.webmAlphaSupported,
+      matroskaAlphaSupported: view.matroskaAlphaSupported,
+    );
+  }
+
+  @override
+  Future<GifConversionOutcome> convertGif(
+    ProjectSessionHandle session,
+    String source,
+    GifConvertOptions options,
+  ) async {
+    final view = await _converted(
+      () => _host(session).convertGif(
+        source: source,
+        width: options.width,
+        height: options.height,
+        fps: options.fps,
+        loops: options.loops,
+        format: options.format.wireName,
+        backgroundRgb: options.backgroundRgb,
+        quality: options.quality,
+      ),
+    );
+    return GifConversionOutcome(
+      succeeded: view.succeeded,
+      errorCode: view.errorCode,
+      message: view.message,
+      destination: view.destination,
+      width: view.width,
+      height: view.height,
+      fps: view.fps,
+      frames: view.frames.toInt(),
+      durationMs: view.durationMs.toInt(),
+      plays: view.plays,
+      hasTransparency: view.hasTransparency,
+      transparencyPreserved: view.transparencyPreserved,
+      format: view.format,
+    );
+  }
 
   @override
   Future<AudioCleanupOutcome> cleanUpAudio(

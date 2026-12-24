@@ -455,6 +455,118 @@ impl ProjectHostHandle {
         }
     }
 
+    /// Sets a group's own fader and pan, keeping stages and mute/solo.
+    pub fn set_timeline_bus_level(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        bus_id: String,
+        gain_millidecibels: i32,
+        pan_basis_points: i32,
+    ) -> ProjectBusResult {
+        let (project_id_parsed, instance_parsed) = match (
+            ProjectId::from_str(&project_id),
+            ProjectInstanceId::from_str(&project_instance_id),
+        ) {
+            (Ok(project), Ok(instance)) => (project, instance),
+            _ => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: "INVALID_PROJECT_ID".to_owned(),
+                    message: "the project id could not be parsed".to_owned(),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        if !(-24_000..=12_000).contains(&gain_millidecibels) {
+            return ProjectBusResult {
+                succeeded: false,
+                error_code: "INVALID_BUS_GAIN".to_owned(),
+                message: "the group fader must be between -24 and +12 dB".to_owned(),
+                bus_id: String::new(),
+            };
+        }
+        let pan = i16::try_from(pan_basis_points)
+            .ok()
+            .filter(|value| (-10_000..=10_000).contains(value));
+        let Some(pan) = pan else {
+            return ProjectBusResult {
+                succeeded: false,
+                error_code: "INVALID_BUS_PAN".to_owned(),
+                message: "the group pan must be between full left and full right".to_owned(),
+                bus_id: String::new(),
+            };
+        };
+        let buses = match self.buses_now(project_id_parsed, instance_parsed) {
+            Ok(buses) => buses,
+            Err(error) => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: error.code.clone(),
+                    message: error.message.clone(),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        let target = match or_core::BusId::from_str(&bus_id) {
+            Ok(target) => target,
+            Err(_) => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: "INVALID_BUS_ID".to_owned(),
+                    message: format!("{bus_id} is not a group id"),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        let Some(index) = buses.iter().position(|bus| bus.id() == target) else {
+            return ProjectBusResult {
+                succeeded: false,
+                error_code: "BUS_NOT_FOUND".to_owned(),
+                message: "that group is not in this project".to_owned(),
+                bus_id: String::new(),
+            };
+        };
+        let mut buses = buses;
+        let existing = &buses[index];
+        let updated = or_core::AudioBus::new(
+            existing.id(),
+            existing.name().to_owned(),
+            existing.stages().clone(),
+            gain_millidecibels,
+            pan,
+        )
+        .with_mute_and_solo(existing.muted(), existing.solo());
+        if !updated.is_valid() {
+            return ProjectBusResult {
+                succeeded: false,
+                error_code: "INVALID_BUS_LEVEL".to_owned(),
+                message: "that group level is not a usable one".to_owned(),
+                bus_id: String::new(),
+            };
+        }
+        buses[index] = updated;
+        let revision = or_core::ProjectRevision::new(expected_revision);
+        let envelope = CommandEnvelope::set_timeline_buses(
+            project_id_parsed,
+            instance_parsed,
+            revision,
+            buses,
+        );
+        let outcome = self.dispatch_command(envelope);
+        ProjectBusResult {
+            succeeded: outcome.succeeded,
+            error_code: outcome.error_code,
+            message: outcome.message,
+            bus_id: if outcome.succeeded {
+                bus_id
+            } else {
+                String::new()
+            },
+        }
+    }
+
     /// Changes the room on a group both voices already feed.
     ///
     /// A read-modify-WRITE of the whole set, through the same command the picker's

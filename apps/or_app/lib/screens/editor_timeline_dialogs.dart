@@ -1749,6 +1749,7 @@ Future<void> showTrackMixDialog({
   List<ProjectAudioBus> buses = const [],
   Future<ProjectAudioBus?> Function(ProjectReadModel, String)? onCreateBus,
   Future<void> Function(ProjectReadModel, String, int, int)? onSetBusRoom,
+  Future<void> Function(ProjectReadModel, String, int, int)? onSetBusLevel,
   Future<void> Function(ProjectReadModel, String, bool, bool)? onSetBusState,
   required Future<void> Function(
     ProjectReadModel,
@@ -1769,6 +1770,8 @@ Future<void> showTrackMixDialog({
   // replace a room somebody set on the command line.
   var roomDecay = 900;
   var roomMix = 2500;
+  var busGain = 0;
+  var busPan = 0;
 
   /// The group the picker shows, refreshed in place after a write.
   ///
@@ -1787,9 +1790,21 @@ Future<void> showTrackMixDialog({
 
   void seedRoom(String? busId) {
     final selected = known.where((bus) => bus.id == busId).firstOrNull;
-    if (selected == null || !selected.hasRoom) return;
+    if (selected == null) return;
+    busGain = selected.gainMillidecibels;
+    busPan = selected.panBasisPoints;
+    if (!selected.hasRoom) return;
     roomDecay = selected.roomDecayMilliseconds;
     roomMix = selected.roomMixHundredths;
+  }
+
+  void setLevel(String busId, int gain, int pan) {
+    final index = known.indexWhere((bus) => bus.id == busId);
+    if (index < 0) return;
+    known[index] = known[index].withLevel(
+      gainMillidecibels: gain,
+      panBasisPoints: pan,
+    );
   }
 
   // Seeded on OPEN as well as on every chip press: a track that already feeds a group
@@ -2154,6 +2169,72 @@ Future<void> showTrackMixDialog({
                           ),
                         ),
                       ],
+                    ),
+                  ],
+                  // The group's own fader: individual track faders stay where
+                  // they are, and this scales everything the group feeds.
+                  if (onSetBusLevel != null && state.bus != null) ...[
+                    const SizedBox(height: OrSpacing.x3),
+                    Text(
+                      'Group level: ${gainWords(busGain)}',
+                      key: const ValueKey('timeline-track-mix-bus-level-label'),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    Wrap(
+                      spacing: OrSpacing.x1,
+                      children: [
+                        for (final (label, millidecibels) in const [
+                          ('−6 dB', -6_020),
+                          ('−12 dB', -12_040),
+                          ('Unity', 0),
+                        ])
+                          ActionChip(
+                            key: ValueKey(
+                              'timeline-track-mix-bus-level-$label',
+                            ),
+                            label: Text(
+                              label,
+                              style: const TextStyle(
+                                color: OrColors.textSecondary,
+                                fontSize: OrType.tinySize,
+                              ),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            backgroundColor: OrColors.backgroundRaised,
+                            side: const BorderSide(color: OrColors.border),
+                            onPressed: () =>
+                                setDialogState(() => busGain = millidecibels),
+                          ),
+                      ],
+                    ),
+                    Slider(
+                      key: const ValueKey('timeline-track-mix-bus-level'),
+                      value: busGain.toDouble().clamp(-24000, 12000),
+                      min: -24_000,
+                      max: 12_000,
+                      divisions: 360,
+                      label: gainWords(busGain),
+                      onChanged: (value) =>
+                          setDialogState(() => busGain = value.round()),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        key: const ValueKey(
+                          'timeline-track-mix-bus-level-apply',
+                        ),
+                        onPressed: () {
+                          final busId = state.bus!;
+                          setLevel(busId, busGain, busPan);
+                          unawaited(
+                            onSetBusLevel(project, busId, busGain, busPan),
+                          );
+                        },
+                        icon: const Icon(Icons.check, size: 14),
+                        label: const Text('Set group level'),
+                      ),
                     ),
                   ],
                   // Who is heard. Mute and solo live on the GROUP because that is

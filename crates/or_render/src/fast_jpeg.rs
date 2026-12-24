@@ -86,16 +86,10 @@ const CHROMA_AC_VALUES: [u8; 162] = [
     0xF9, 0xFA,
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Code {
     bits: u16,
     len: u8,
-}
-
-impl Default for Code {
-    fn default() -> Self {
-        Self { bits: 0, len: 0 }
-    }
 }
 
 fn canonical_codes(lengths: &[u8; 16], values: &[u8]) -> [Code; 256] {
@@ -563,7 +557,12 @@ mod tests {
         assert_eq!(decoded.dimensions(), (width, height));
         let decoded = decoded.into_raw();
         let mut total = 0u64;
-        for (left, right) in rgb.chunks_exact(3).zip(decoded.chunks_exact(3)) {
+        for (left, right) in rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(decoded.as_chunks::<3>().0.iter())
+        {
             for channel in 0..3 {
                 total += u64::from(left[channel].abs_diff(right[channel]));
             }

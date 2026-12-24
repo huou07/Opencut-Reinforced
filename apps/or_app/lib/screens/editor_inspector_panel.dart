@@ -4175,6 +4175,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Custom AI video size'),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -4232,6 +4233,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Custom AI frame rate'),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

@@ -186,7 +186,6 @@ void main() {
     },
   );
 
-
   testWidgets(
     'scene document panel edits hierarchy, transform, material and previews',
     (tester) async {
@@ -209,7 +208,8 @@ void main() {
                   previewJson = json;
                   return Uint8List.fromList(previewPng);
                 },
-                onAddScene: (json) async => '00000000-0000-4000-8000-000000000002',
+                onAddScene: (json) async =>
+                    '00000000-0000-4000-8000-000000000002',
                 onUpdateScene: (mediaId, json) async {},
               ),
             ),
@@ -255,10 +255,7 @@ void main() {
       expect((transform['position']! as List<Object?>).first, 3.5);
       final material = car['material']! as Map<String, Object?>;
       expect(material['metallic'], 0.75);
-      expect(
-        find.byKey(const ValueKey('three-d-doc-preview')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('three-d-doc-preview')), findsOneWidget);
 
       final addButton = find.byKey(const ValueKey('three-d-doc-add-object'));
       await tester.ensureVisible(addButton);

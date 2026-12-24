@@ -152,7 +152,7 @@ fn append_mesh_transformed(target: &mut CpuMesh, source: &CpuMesh, m: Mat4) {
         target.vertices.push(copy);
     }
     let flip = mat4_det3(m) < 0.0;
-    for triangle in source.indices.chunks_exact(3) {
+    for triangle in source.indices.as_chunks::<3>().0 {
         if flip {
             target
                 .indices
@@ -336,7 +336,7 @@ mod tests {
 
     fn signed_volume(mesh: &CpuMesh) -> f32 {
         let mut volume = 0.0f32;
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let a = Vec3(mesh.vertices[tri[0] as usize].position);
             let b = Vec3(mesh.vertices[tri[1] as usize].position);
             let c = Vec3(mesh.vertices[tri[2] as usize].position);

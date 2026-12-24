@@ -258,6 +258,44 @@ pub trait WebProjectActions: Send + Sync {
         })
     }
 
+    /// Reads the timing, loop and transparency facts of a GIF on the host.
+    fn inspect_gif(&self, source: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = source;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot inspect GIF files".to_owned(),
+        })
+    }
+
+    /// Converts a GIF on the host into an ordinary project-owned video.
+    #[allow(clippy::too_many_arguments)]
+    fn convert_gif(
+        &self,
+        source: &str,
+        width: Option<u32>,
+        height: Option<u32>,
+        fps: Option<u32>,
+        loops: u32,
+        format: &str,
+        background_rgb: &[u8],
+        quality: Option<&str>,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (
+            source,
+            width,
+            height,
+            fps,
+            loops,
+            format,
+            background_rgb,
+            quality,
+        );
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot convert GIF files".to_owned(),
+        })
+    }
+
     fn clean_audio(
         &self,
         source: &str,
@@ -2157,6 +2195,8 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/tts/preview" => Route::Respond(crate::tts::preview(request)),
             "/api/media/import" => Route::Respond(import_media(request, context)),
             "/api/media/cleanup" => Route::Respond(clean_audio_action(request, context)),
+            "/api/media/gif/inspect" => Route::Respond(gif_inspect_action(request, context)),
+            "/api/media/gif/convert" => Route::Respond(gif_convert_action(request, context)),
             "/api/media/relink" => Route::Respond(relink_media_action(request, context)),
             "/api/catalogue/lookup" => Route::Respond(catalogue_lookup_action(request, context)),
             "/api/captions/preview" => {
@@ -2331,6 +2371,106 @@ fn clean_audio_action(request: &Request, context: &Context) -> Response {
         },
     };
     match actions.clean_audio(source, destination, noise_floor_db, reduction_db) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn gif_inspect_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot inspect GIF files",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must JSON");
+    };
+    let Some(source) = body
+        .get("source_path")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "GIF inspection needs a source path",
+        );
+    };
+    match actions.inspect_gif(source) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn gif_convert_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot convert GIF files",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must JSON");
+    };
+    let Some(source) = body
+        .get("source_path")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "GIF conversion needs a source path",
+        );
+    };
+    let number = |key: &str| -> Option<u32> {
+        body.get(key)
+            .and_then(|value| value.as_u64())
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| *value > 0)
+    };
+    let width = number("width");
+    let height = number("height");
+    let fps = number("fps");
+    let loops = number("loops").unwrap_or(1);
+    let format = body
+        .get("format")
+        .and_then(|value| value.as_str())
+        .unwrap_or("auto");
+    let background = body
+        .get("background_rgb")
+        .and_then(|value| value.as_array())
+        .map(|channels| {
+            channels
+                .iter()
+                .filter_map(|value| value.as_u64().and_then(|number| u8::try_from(number).ok()))
+                .collect::<Vec<u8>>()
+        })
+        .unwrap_or_else(|| vec![0, 0, 0]);
+    let quality = body.get("quality").and_then(|value| value.as_str());
+    match actions.convert_gif(
+        source,
+        width,
+        height,
+        fps,
+        loops,
+        format,
+        &background,
+        quality,
+    ) {
         Ok(value) => Response::json(200, value.to_string().into_bytes()),
         Err(error) => action_error_response(error),
     }

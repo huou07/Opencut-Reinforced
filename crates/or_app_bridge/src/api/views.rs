@@ -1575,3 +1575,40 @@ pub struct ProjectLoudnessCorrectionView {
     /// The one sentence a surface shows before a person presses it.
     pub summary: String,
 }
+
+/// Metadata shown before a GIF is converted to an ordinary video.
+#[derive(Clone, Debug)]
+pub struct GifInfoView {
+    pub succeeded: bool,
+    pub error_code: String,
+    pub message: String,
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+    pub duration_ms: u64,
+    pub loop_count: u32,
+    pub loop_infinite: bool,
+    pub has_transparency: bool,
+    pub webm_alpha_supported: bool,
+    pub matroska_alpha_supported: bool,
+}
+
+/// The ordinary video produced from a GIF.
+#[derive(Clone, Debug)]
+pub struct GifConversionView {
+    pub succeeded: bool,
+    pub error_code: String,
+    pub message: String,
+    pub source: String,
+    pub destination: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub frames: u64,
+    pub duration_ms: u64,
+    pub plays: u32,
+    pub has_transparency: bool,
+    pub transparency_preserved: bool,
+    pub transparent_background: bool,
+    pub format: String,
+}

@@ -88,8 +88,17 @@ fn request(port: u16, head: &str, body: &[u8]) -> Reply {
         let (name, value) = header.split_once(':').unwrap();
         headers.push((name.trim().to_owned(), value.trim().to_owned()));
     }
+    let length = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("Content-Length"))
+        .and_then(|(_, value)| value.parse::<usize>().ok());
     let mut body = Vec::new();
-    reader.read_to_end(&mut body).unwrap();
+    if let Some(length) = length {
+        body.resize(length, 0);
+        reader.read_exact(&mut body).unwrap();
+    } else {
+        reader.read_to_end(&mut body).unwrap();
+    }
     Reply {
         status,
         headers,
@@ -319,4 +328,117 @@ fn a_tiff_and_an_exr_upload_become_library_media() {
             "{name} did not reach the library page: {body}"
         );
     }
+}
+
+#[test]
+fn a_browser_gif_upload_converts_and_imports_on_a_real_socket() {
+    let _web = web_surface_test_guard();
+    let fixture = Fixture::new("gif-upload-convert");
+    let port = fixture.start();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../or_media/tests/fixtures")
+        .canonicalize()
+        .expect("the media fixtures are in the tree");
+    let bytes = std::fs::read(fixtures.join("tiny_anim.gif")).expect("the committed GIF");
+    let head = format!(
+        "POST /api/media/upload?name=tiny_anim.gif&stage=1 HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+        bytes.len()
+    );
+    let staged = request(port, &head, &bytes);
+    assert_eq!(
+        staged.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&staged.body)
+    );
+    let staged_json: serde_json::Value = serde_json::from_slice(&staged.body).unwrap();
+    assert_eq!(staged_json["succeeded"], true, "{staged_json}");
+    let source = staged_json["source"]
+        .as_str()
+        .expect("the host path")
+        .to_owned();
+    assert!(
+        source.contains("/media/"),
+        "an upload belongs in the project's own media folder: {source}"
+    );
+
+    let inspect_body = serde_json::json!({"source_path": source}).to_string();
+    let inspect = post(port, "/api/media/gif/inspect", inspect_body.as_bytes());
+    assert_eq!(
+        inspect.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&inspect.body)
+    );
+    let info: serde_json::Value = serde_json::from_slice(&inspect.body).unwrap();
+    assert_eq!(info["succeeded"], true, "{info}");
+    assert_eq!(info["has_transparency"], true, "{info}");
+
+    let convert_body = serde_json::json!({
+        "source_path": source,
+        "width": 32,
+        "height": 32,
+        "fps": 10,
+        "loops": 2,
+        "format": "auto",
+        "background_rgb": [0, 0, 0]
+    })
+    .to_string();
+    let converted = post(port, "/api/media/gif/convert", convert_body.as_bytes());
+    assert_eq!(
+        converted.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&converted.body)
+    );
+    let outcome: serde_json::Value = serde_json::from_slice(&converted.body).unwrap();
+    assert_eq!(outcome["succeeded"], true, "{outcome}");
+    assert_eq!(outcome["transparency_preserved"], true, "{outcome}");
+    let destination = outcome["destination"]
+        .as_str()
+        .expect("the converted output path")
+        .to_owned();
+    assert!(std::path::Path::new(&destination).is_file());
+    assert!(
+        !std::path::Path::new(&source).exists(),
+        "the staged browser GIF is temporary input and should not stay beside the media"
+    );
+
+    let import_body = serde_json::json!({"path": destination}).to_string();
+    let imported = post(port, "/api/media/import", import_body.as_bytes());
+    assert_eq!(
+        imported.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&imported.body)
+    );
+    let imported_json: serde_json::Value = serde_json::from_slice(&imported.body).unwrap();
+    assert_eq!(imported_json["succeeded"], true, "{imported_json}");
+
+    let listing = request(
+        port,
+        "GET /api/media?offset=0&limit=50 HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    let listing_body = String::from_utf8_lossy(&listing.body).into_owned();
+    assert!(
+        listing_body.contains("tiny_anim-gif"),
+        "the converted video must appear in the Media Bin: {listing_body}"
+    );
+
+    let saved = post(port, "/api/save", b"");
+    assert_eq!(saved.status, 200);
+    let project_text = std::fs::read_to_string(fixture.scratch.join("remote.orproj"))
+        .expect("the saved project file");
+    let project: serde_json::Value = serde_json::from_str(&project_text).unwrap();
+    let entries = project["project"]["media"].as_array().expect("media rows");
+    assert!(
+        entries.iter().any(|entry| {
+            entry["source"]["kind"] == "project_file"
+                && entry["source"]["uri"]
+                    .as_str()
+                    .is_some_and(|uri| uri.starts_with("media/tiny_anim-gif"))
+        }),
+        "the saved project should own the converted asset portably: {project_text}"
+    );
 }

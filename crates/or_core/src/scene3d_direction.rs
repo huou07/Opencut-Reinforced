@@ -732,14 +732,14 @@ pub fn add_shot_direction(
     if scene.find_object(&direction.subject).is_none() {
         return Err(DirectionError::MissingSubject(direction.subject.clone()));
     }
-    if let Some(last) = scene.shots.last() {
-        if shot.start_ms < last.end_ms {
-            return Err(if shot.start_ms < last.start_ms {
-                DirectionError::OutOfOrder
-            } else {
-                DirectionError::Overlap
-            });
-        }
+    if let Some(last) = scene.shots.last()
+        && shot.start_ms < last.end_ms
+    {
+        return Err(if shot.start_ms < last.start_ms {
+            DirectionError::OutOfOrder
+        } else {
+            DirectionError::Overlap
+        });
     }
     let new_shot = prepare_shot(direction);
     let times = sample_times(new_shot.start_ms, new_shot.end_ms, direction.sample_ms);

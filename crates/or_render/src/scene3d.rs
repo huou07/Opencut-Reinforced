@@ -434,6 +434,7 @@ fn push_scene_objects(
     Ok(all)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_object(
     object: &SceneObject,
     parent: Mat4,
@@ -1237,6 +1238,7 @@ struct Scene3dResources {
     identity_instance_buffer: wgpu::Buffer,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_mesh_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -1696,6 +1698,7 @@ fn scene_hash(scene_json: &str) -> u64 {
     hash
 }
 
+#[allow(clippy::type_complexity)]
 fn cached_scene_meshes(key: &SceneMeshKey) -> Option<(Arc<Vec<GpuMesh>>, ([f32; 3], [f32; 3]))> {
     let mut cache = scene_mesh_cache().lock().ok()?;
     cache.clock = cache.clock.wrapping_add(1);

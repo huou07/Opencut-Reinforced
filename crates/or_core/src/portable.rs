@@ -738,10 +738,10 @@ impl ProjectAssistantSession {
         let mut previous = None;
         for entry in &self.entries {
             entry.validate()?;
-            if let Some(before) = previous {
-                if entry.sequence <= before {
-                    return Err(PortableError::InvalidSession);
-                }
+            if let Some(before) = previous
+                && entry.sequence <= before
+            {
+                return Err(PortableError::InvalidSession);
             }
             previous = Some(entry.sequence);
         }
@@ -1047,7 +1047,7 @@ fn sanitize_relative_ref(reference: &str) -> Option<String> {
             .split('/')
             .filter(|part| !part.is_empty() && *part != ".")
             .collect();
-        if parts.is_empty() || parts.iter().any(|part| *part == "..") {
+        if parts.is_empty() || parts.contains(&"..") {
             return None;
         }
         let joined = parts.join("/");
@@ -1386,10 +1386,10 @@ fn motion_dependency_paths(bytes: &[u8]) -> Vec<String> {
         let Some(path) = asset.get("path").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(clean) = sanitize_relative_ref(path) {
-            if !paths.contains(&clean) {
-                paths.push(clean);
-            }
+        if let Some(clean) = sanitize_relative_ref(path)
+            && !paths.contains(&clean)
+        {
+            paths.push(clean);
         }
     }
     paths
@@ -1410,10 +1410,10 @@ fn gltf_dependency_paths(bytes: &[u8]) -> Vec<String> {
                 {
                     continue;
                 }
-                if let Some(clean) = sanitize_relative_ref(uri) {
-                    if !paths.contains(&clean) {
-                        paths.push(clean);
-                    }
+                if let Some(clean) = sanitize_relative_ref(uri)
+                    && !paths.contains(&clean)
+                {
+                    paths.push(clean);
                 }
             }
         }
@@ -1465,7 +1465,7 @@ fn model_dependency_paths(model_path: &Path, model_name: &str, bytes: &[u8]) -> 
                 if let Some(rest) = line.strip_prefix(keyword)
                     && rest.starts_with(char::is_whitespace)
                 {
-                    let file = rest.trim().split_whitespace().last().unwrap_or("");
+                    let file = rest.split_whitespace().last().unwrap_or("");
                     if !file.is_empty() {
                         let combined = mtl_dir.join(file);
                         let candidate = combined.to_string_lossy().replace('\\', "/");
@@ -1871,7 +1871,7 @@ fn collect_bundle(
     for item in document.media_items() {
         let media_id = item.id();
         let clip_ids = clips.get(&media_id).cloned().unwrap_or_default();
-        if let Some((relative, source_path)) = item.project_audio_file(project_dir) {
+        if let Some((relative, source_path)) = item.project_owned_media_file(project_dir) {
             let source_id = format!("media:{media_id}");
             let preferred = format!("sources/{relative}");
             match read_bounded_source(&source_path) {
@@ -1965,8 +1965,7 @@ fn collect_bundle(
                                             .unwrap_or_else(|| project_dir.join(&dependency));
                                         let preferred_dep = format!(
                                             "sources/models/{}/{}",
-                                            clean_model.replace('/', "/"),
-                                            dependency
+                                            clean_model, dependency
                                         );
                                         let key = format!("modeldep:{clean_model}:{dependency}");
                                         match read_bounded_source(&dependency_path) {
@@ -2115,38 +2114,37 @@ fn collect_bundle(
                                     Some(media_id),
                                 )
                                 .is_some()
+                                && source_kind == BundleSourceKind::MotionScene
                             {
-                                if source_kind == BundleSourceKind::MotionScene {
-                                    for dependency in motion_dependency_paths(&bytes) {
-                                        let dependency_path = source_path
-                                            .parent()
-                                            .map(|parent| parent.join(&dependency))
-                                            .unwrap_or_else(|| project_dir.join(&dependency));
-                                        let preferred_dep = format!(
-                                            "sources/motion/deps/{}/{}",
-                                            sanitize_component(&file_name),
-                                            dependency
-                                        );
-                                        let key = format!("motiondep:{media_id}:{dependency}");
-                                        match read_bounded_source(&dependency_path) {
-                                            Ok(dep_bytes) => {
-                                                builder.add_source(
-                                                    key,
-                                                    BundleSourceKind::Dependency,
-                                                    &preferred_dep,
-                                                    dep_bytes,
-                                                    Some(BundleRelationRole::Dependency),
-                                                    Some(media_id),
-                                                );
-                                            }
-                                            Err(reason) => builder.add_missing(
-                                                Some(source_id.clone()),
+                                for dependency in motion_dependency_paths(&bytes) {
+                                    let dependency_path = source_path
+                                        .parent()
+                                        .map(|parent| parent.join(&dependency))
+                                        .unwrap_or_else(|| project_dir.join(&dependency));
+                                    let preferred_dep = format!(
+                                        "sources/motion/deps/{}/{}",
+                                        sanitize_component(&file_name),
+                                        dependency
+                                    );
+                                    let key = format!("motiondep:{media_id}:{dependency}");
+                                    match read_bounded_source(&dependency_path) {
+                                        Ok(dep_bytes) => {
+                                            builder.add_source(
+                                                key,
+                                                BundleSourceKind::Dependency,
+                                                &preferred_dep,
+                                                dep_bytes,
+                                                Some(BundleRelationRole::Dependency),
                                                 Some(media_id),
-                                                dependency,
-                                                "motion_dependency",
-                                                &reason,
-                                            ),
+                                            );
                                         }
+                                        Err(reason) => builder.add_missing(
+                                            Some(source_id.clone()),
+                                            Some(media_id),
+                                            dependency,
+                                            "motion_dependency",
+                                            &reason,
+                                        ),
                                     }
                                 }
                             }
@@ -2169,7 +2167,7 @@ fn collect_bundle(
                 let _ = clip_ids;
             }
             MediaSourceRef::ProjectFile { .. } => {
-                // Handled above by `project_audio_file`; a non-audio or invalid
+                // Handled above by `project_owned_media_file`; an invalid
                 // project_file is already rejected by MediaItem validation.
             }
         }
@@ -2358,7 +2356,9 @@ fn collect_bundle(
         }
         // Project-owned audio is packaged as a Media source above, including
         // when its bytes are missing and recorded as a missing dependency.
-        if item.project_audio_relative_path(project_dir).is_some()
+        if item
+            .project_owned_media_relative_path(project_dir)
+            .is_some()
             || matches!(item.source(), MediaSourceRef::ProjectFile { .. })
         {
             continue;
@@ -2395,7 +2395,7 @@ fn collect_bundle(
     }
     builder
         .external_media
-        .sort_by(|left, right| left.media_id.to_string().cmp(&right.media_id.to_string()));
+        .sort_by_key(|left| left.media_id.to_string());
 
     // Fill clip ids from the current timeline.
     for relationship in &mut builder.relationships {
@@ -2472,22 +2472,21 @@ fn preserve_old_or_missing(
     file_name: &str,
     reason: &str,
 ) -> bool {
-    if let Some(old) = builder.old_source_for_media(media_id, source_kind).cloned() {
-        if let Some(bytes) = builder
+    if let Some(old) = builder.old_source_for_media(media_id, source_kind).cloned()
+        && let Some(bytes) = builder
             .old
             .and_then(|bundle| bundle.source_bytes(&old).ok())
-        {
-            let _ = builder.add_source(
-                old.id.clone(),
-                old.kind,
-                &old.path,
-                bytes,
-                Some(BundleRelationRole::GeneratedSource),
-                Some(media_id),
-            );
-            builder.preserve_old_media_sources(media_id, Some(BundleSourceKind::Dependency));
-            return true;
-        }
+    {
+        let _ = builder.add_source(
+            old.id.clone(),
+            old.kind,
+            &old.path,
+            bytes,
+            Some(BundleRelationRole::GeneratedSource),
+            Some(media_id),
+        );
+        builder.preserve_old_media_sources(media_id, Some(BundleSourceKind::Dependency));
+        return true;
     }
     if let Some(old_bundle) = builder.old {
         let old_relation_exists = old_bundle
@@ -3092,8 +3091,7 @@ fn build_context_data(
     let mut external_media = bundle
         .map(|bundle| bundle.manifest.external_media.clone())
         .unwrap_or_default();
-    external_media
-        .sort_by(|left, right| left.media_id.to_string().cmp(&right.media_id.to_string()));
+    external_media.sort_by_key(|left| left.media_id.to_string());
 
     let mut session_summaries = Vec::new();
     for session in document.assistant_sessions() {
@@ -3875,10 +3873,10 @@ pub fn verify_bundle(
         .agent_context()
         .map(|context| context.data.render_only_media.clone())
         .unwrap_or_default();
-    if bundle.is_some() {
-        if let Some(context) = build_context_data(document, bundle).ok() {
-            render_only_media = context.render_only_media;
-        }
+    if bundle.is_some()
+        && let Ok(context) = build_context_data(document, bundle)
+    {
+        render_only_media = context.render_only_media;
     }
     let portable_complete = integrity_ok
         && missing_dependencies.is_empty()

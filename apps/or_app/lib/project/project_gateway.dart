@@ -2237,6 +2237,22 @@ class ProjectAudioBus {
         panBasisPoints: panBasisPoints,
       );
 
+  /// The same group with its own fader and pan set as given.
+  ProjectAudioBus withLevel({
+    required int gainMillidecibels,
+    required int panBasisPoints,
+  }) => ProjectAudioBus(
+    id: id,
+    name: name,
+    summary: summary,
+    roomDecayMilliseconds: roomDecayMilliseconds,
+    roomMixHundredths: roomMixHundredths,
+    muted: muted,
+    solo: solo,
+    gainMillidecibels: gainMillidecibels,
+    panBasisPoints: panBasisPoints,
+  );
+
   /// Whether the group has a room to edit.
   bool get hasRoom => roomDecayMilliseconds > 0;
 

@@ -245,6 +245,52 @@ void main() {
   };
 
   test(
+    'a messageId stream folds into one assistant entry and paragraph',
+    () async {
+      final (fake, controller) = await attached();
+      addTearDown(controller.dispose);
+      final session = controller.activeSessionId;
+      await controller.send('hello');
+      Map<String, Object?> part(String text) => {
+        'sessionUpdate': 'agent_message_chunk',
+        'messageId': 'message-1',
+        'content': {'type': 'text', 'text': text},
+      };
+      for (final text in [
+        'Hi',
+        '! I',
+        "'m here",
+        ' with you.',
+        '\n\nSecond paragraph.',
+      ]) {
+        fake.emit(session, part(text));
+      }
+      expect(
+        controller.entries
+            .where((entry) => entry.kind == AssistantEntryKind.assistant)
+            .length,
+        1,
+      );
+      expect(
+        controller.entries.last.text,
+        "Hi! I'm here with you.\n\nSecond paragraph.",
+      );
+
+      // A new messageId starts a new assistant entry instead of appending to the old one.
+      fake.emit(session, {
+        'sessionUpdate': 'agent_message_chunk',
+        'messageId': 'message-2',
+        'content': {'type': 'text', 'text': 'Another.'},
+      });
+      final assistants = controller.entries
+          .where((entry) => entry.kind == AssistantEntryKind.assistant)
+          .toList();
+      expect(assistants.length, 2);
+      expect(assistants.last.text, 'Another.');
+    },
+  );
+
+  test(
     'switching sessions keeps each transcript and the ACP context',
     () async {
       final (fake, controller) = await attached();

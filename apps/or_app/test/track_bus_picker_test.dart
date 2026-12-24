@@ -650,6 +650,59 @@ void main() {
       expect(sent, hasLength(2));
     });
 
+    testWidgets('the group fader sends its gain and pan for the chosen group', (
+      tester,
+    ) async {
+      ({String bus, int gain, int pan})? sent;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => showTrackMixDialog(
+                  context: context,
+                  project: _project,
+                  track: _track(bus: 'bus-1'),
+                  label: 'Dialogue',
+                  buses: _buses,
+                  onSetState: (_, _, _) async {},
+                  onSetBusLevel: (_, busId, gain, pan) async {
+                    sent = (bus: busId, gain: gain, pan: pan);
+                  },
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      final minusSix = find.byKey(
+        const ValueKey('timeline-track-mix-bus-level-−6 dB'),
+      );
+      await tester.ensureVisible(minusSix);
+      await tester.pumpAndSettle();
+      await tester.tap(minusSix);
+      await tester.pumpAndSettle();
+      final apply = find.byKey(
+        const ValueKey('timeline-track-mix-bus-level-apply'),
+      );
+      await tester.ensureVisible(apply);
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      expect(sent, isNotNull);
+      expect(sent!.bus, 'bus-1');
+      expect(sent!.gain, -6020);
+      expect(sent!.pan, 0);
+      expect(
+        find.textContaining('Group level: -6.0 dB'),
+        findsOneWidget,
+        reason: 'the group fader must show the value it just sent',
+      );
+    });
+
     testWidgets('a group with no mute control where a track has no group', (
       tester,
     ) async {

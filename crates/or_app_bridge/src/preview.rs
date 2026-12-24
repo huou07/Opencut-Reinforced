@@ -4004,7 +4004,7 @@ mod desktop {
         }
         let total_pixels = a.len() / 4;
         let mut changed = 0usize;
-        for (pa, pb) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+        for (pa, pb) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter()) {
             let mut differs = false;
             for channel in 0..4 {
                 let delta = pa[channel].abs_diff(pb[channel]);
@@ -4420,6 +4420,7 @@ mod desktop {
 
     /// The static form of [`clip_covers_output_at`] used by construction tests:
     /// a clip that carries any transition is never statically "covers".
+    #[cfg(test)]
     fn clip_covers_output(clip: &VideoClip) -> bool {
         clip_covers_output_base(clip)
             && clip.transition_in.is_none()

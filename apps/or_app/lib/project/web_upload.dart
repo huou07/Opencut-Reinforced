@@ -104,18 +104,26 @@ class WebUploadController extends ChangeNotifier {
 
   List<WebUploadJob> get jobs => List.unmodifiable(_jobs);
 
-  void enqueue(List<WebUploadFile> files) {
+  List<String> enqueue(List<WebUploadFile> files) {
+    final ids = <String>[];
     for (final file in files) {
       final kind = file.name.toLowerCase().endsWith('.orproj')
           ? WebUploadKind.project
           : WebUploadKind.media;
-      _jobs.add(
-        WebUploadJob(id: 'upload-${++_sequence}', file: file, kind: kind),
+      final job = WebUploadJob(
+        id: 'upload-${++_sequence}',
+        file: file,
+        kind: kind,
       );
+      _jobs.add(job);
+      ids.add(job.id);
     }
     _notify();
     _pump();
+    return ids;
   }
+
+  WebUploadJob? jobById(String id) => _job(id);
 
   Future<void> cancel(String id) async {
     final job = _job(id);

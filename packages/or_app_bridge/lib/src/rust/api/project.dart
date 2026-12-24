@@ -211,6 +211,22 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String jobId,
   });
 
+  /// Converts a GIF into a project-owned video under `<project>/media/`.
+  ///
+  /// The result is ordinary video that the normal import path can add to the
+  /// Media Bin; the original GIF is untouched unless it was a staged web
+  /// upload inside this project's own media folder.
+  Future<GifConversionView> convertGif({
+    required String source,
+    int? width,
+    int? height,
+    int? fps,
+    required int loops,
+    required String format,
+    required List<int> backgroundRgb,
+    String? quality,
+  });
+
   /// Makes a sequence, and answers the row it made.
   ///
   /// A CREATION verb rather than a field on a clip: a sequence carries a timeline of
@@ -543,6 +559,9 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String text,
     required ProjectTextFormattingView formatting,
   });
+
+  /// Reads the timing, size, loop and transparency facts of a GIF.
+  Future<GifInfoView> inspectGif({required String source});
 
   /// Puts the named clips in one group, or takes them out of any.
   ///
@@ -1192,6 +1211,16 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String sequenceId,
     required String trackId,
     required ProjectTimelineTrackStateView state,
+  });
+
+  /// Sets a group's own fader and pan, keeping stages and mute/solo.
+  Future<ProjectBusResult> setTimelineBusLevel({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required int gainMillidecibels,
+    required int panBasisPoints,
   });
 
   /// Silences a group, or auditions it, keeping everything else it holds.

@@ -374,6 +374,11 @@ fn gltf_line_and_point_primitives_are_rendered() {
     let pixels = device
         .render_scene3d(&scene.to_string(), 0.0, 128, 128, Some(dir))
         .expect("line and point primitives should render");
-    let lit = pixels.chunks_exact(4).filter(|p| p[0] > 20).count();
+    let lit = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[0] > 20)
+        .count();
     assert!(lit > 30, "expected visible line/point pixels, got {lit}");
 }

@@ -1353,10 +1353,10 @@ impl GltfCtx<'_> {
             if let Some(rotation) = transform.get("rotation").and_then(|v| v.as_f64()) {
                 slot.rotation = rotation as f32;
             }
-            if let Some(coord) = transform.get("texCoord").and_then(|v| v.as_u64()) {
-                if coord <= 1 {
-                    slot.uv_set = coord as u8;
-                }
+            if let Some(coord) = transform.get("texCoord").and_then(|v| v.as_u64())
+                && coord <= 1
+            {
+                slot.uv_set = coord as u8;
             }
         }
         let texture = info
@@ -1484,29 +1484,29 @@ impl GltfCtx<'_> {
                             .collect()
                     })
             });
-        if let Some(mesh_index) = node.get("mesh").and_then(|v| v.as_u64()) {
-            if let Some(mesh) = self.meshes.get(mesh_index as usize).cloned() {
-                let mesh_weights = mesh
-                    .get("weights")
-                    .and_then(|v| v.as_array())
-                    .map(|values| {
-                        values
-                            .iter()
-                            .filter_map(|v| v.as_f64().map(|f| f as f32))
-                            .collect::<Vec<f32>>()
-                    });
-                let weights = node_weights.or(mesh_weights);
-                let primitives = array_of(&mesh, "primitives");
-                for primitive in primitives {
-                    self.build_primitive(
-                        &primitive,
-                        world,
-                        mesh_index as usize,
-                        skin_index,
-                        weights.clone(),
-                        out,
-                    );
-                }
+        if let Some(mesh_index) = node.get("mesh").and_then(|v| v.as_u64())
+            && let Some(mesh) = self.meshes.get(mesh_index as usize).cloned()
+        {
+            let mesh_weights = mesh
+                .get("weights")
+                .and_then(|v| v.as_array())
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(|v| v.as_f64().map(|f| f as f32))
+                        .collect::<Vec<f32>>()
+                });
+            let weights = node_weights.or(mesh_weights);
+            let primitives = array_of(&mesh, "primitives");
+            for primitive in primitives {
+                self.build_primitive(
+                    &primitive,
+                    world,
+                    mesh_index as usize,
+                    skin_index,
+                    weights.clone(),
+                    out,
+                );
             }
         }
         for child in unsigned_array(&node, "children") {
@@ -1551,7 +1551,9 @@ impl GltfCtx<'_> {
             return;
         };
         let mut positions: Vec<[f32; 3]> = positions_flat
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| [c[0], c[1], c[2]])
             .collect();
         if positions.is_empty() {
@@ -1562,7 +1564,9 @@ impl GltfCtx<'_> {
             .and_then(|v| v.as_u64())
             .and_then(|v| self.read_f32(v as usize).ok())
             .map(|flat| {
-                flat.chunks_exact(3)
+                flat.as_chunks::<3>()
+                    .0
+                    .iter()
                     .map(|c| [c[0], c[1], c[2]])
                     .collect::<Vec<_>>()
             })
@@ -1577,7 +1581,9 @@ impl GltfCtx<'_> {
             .and_then(|v| v.as_u64())
             .and_then(|v| self.read_f32(v as usize).ok())
             .map(|flat| {
-                flat.chunks_exact(2)
+                flat.as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|c| [c[0], c[1]])
                     .collect::<Vec<_>>()
             })
@@ -1587,7 +1593,9 @@ impl GltfCtx<'_> {
             .and_then(|v| v.as_u64())
             .and_then(|v| self.read_f32(v as usize).ok())
             .map(|flat| {
-                flat.chunks_exact(2)
+                flat.as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|c| [c[0], c[1]])
                     .collect::<Vec<_>>()
             })
@@ -1597,7 +1605,9 @@ impl GltfCtx<'_> {
             .and_then(|v| v.as_u64())
             .and_then(|v| self.read_f32(v as usize).ok())
             .map(|flat| {
-                flat.chunks_exact(4)
+                flat.as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|c| [c[0], c[1], c[2], c[3]])
                     .collect::<Vec<_>>()
             })
@@ -1614,11 +1624,15 @@ impl GltfCtx<'_> {
                 let components = self.accessor_components(index as usize);
                 let flat = self.read_f32(index as usize).ok()?;
                 let list: Vec<[f32; 4]> = if components == 4 {
-                    flat.chunks_exact(4)
+                    flat.as_chunks::<4>()
+                        .0
+                        .iter()
                         .map(|c| [c[0], c[1], c[2], c[3]])
                         .collect()
                 } else {
-                    flat.chunks_exact(3)
+                    flat.as_chunks::<3>()
+                        .0
+                        .iter()
                         .map(|c| [c[0], c[1], c[2], 1.0])
                         .collect()
                 };
@@ -1755,7 +1769,7 @@ impl GltfCtx<'_> {
         let mut dropped = 0usize;
         match topology {
             PrimitiveTopology3d::Triangles => {
-                for tri in indices.chunks_exact(3) {
+                for tri in indices.as_chunks::<3>().0 {
                     if tri.iter().all(|i| (*i as usize) < positions.len()) {
                         valid.extend_from_slice(tri);
                     } else {
@@ -1764,7 +1778,7 @@ impl GltfCtx<'_> {
                 }
             }
             PrimitiveTopology3d::Lines => {
-                for pair in indices.chunks_exact(2) {
+                for pair in indices.as_chunks::<2>().0 {
                     if pair.iter().all(|i| (*i as usize) < positions.len()) {
                         valid.extend_from_slice(pair);
                     } else {
@@ -1807,7 +1821,9 @@ impl GltfCtx<'_> {
                     .and_then(|v| v.as_u64())
                     .and_then(|accessor| self.read_f32(accessor as usize).ok())
                     .map(|flat| {
-                        flat.chunks_exact(16)
+                        flat.as_chunks::<16>()
+                            .0
+                            .iter()
                             .map(|chunk| {
                                 let mut m = [[0.0f32; 4]; 4];
                                 for col in 0..4 {
@@ -1876,9 +1892,9 @@ impl GltfCtx<'_> {
                                 }
                             }
                             if total > 1e-8 {
-                                for col in 0..4 {
-                                    for row in 0..4 {
-                                        blended[col][row] /= total;
+                                for blended_row in &mut blended {
+                                    for value in blended_row {
+                                        *value /= total;
                                     }
                                 }
                                 positions[i] = transform_point(blended, Vec3(positions[i])).0;
@@ -2682,7 +2698,7 @@ fn parse_mtl(path: &Path, warnings: &mut Vec<String>) -> Vec<ObjMaterial> {
                 }
                 let texture = match resolve_external(base_dir, file) {
                     Ok(texture_path) => load_image_file(&texture_path),
-                    Err(error) => Err(format!("{error}")),
+                    Err(error) => Err(error.to_string()),
                 };
                 match texture {
                     Ok(texture_bytes) => match image::load_from_memory(&texture_bytes) {
@@ -2817,7 +2833,7 @@ fn load_stl(path: &Path) -> Result<LoadedModel, String> {
         return Err("STL file contains no triangles".to_owned());
     }
     // Recompute any zero normals per face so lighting stays correct.
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
         let n = Vec3(positions[b])
             .sub(Vec3(positions[a]))
@@ -3652,7 +3668,7 @@ mod tests {
             Self { bytes: Vec::new() }
         }
         fn align(&mut self) {
-            while self.bytes.len() % 4 != 0 {
+            while !self.bytes.len().is_multiple_of(4) {
                 self.bytes.push(0);
             }
         }

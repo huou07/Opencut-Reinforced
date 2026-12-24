@@ -197,17 +197,20 @@ def handle(request):
             }
         )
         message_id = f"answer-{turn}"
-        notify(
-            "session/update",
-            {
-                "sessionId": session.id,
-                "update": {
-                    "sessionUpdate": "agent_message_chunk",
-                    "messageId": message_id,
-                    "content": {"type": "text", "text": "READY"},
+        # Emit the answer in several deltas under one messageId: the UI must
+        # join them back into one paragraph, not draw each fragment separately.
+        for fragment in ("RE", "AD", "Y"):
+            notify(
+                "session/update",
+                {
+                    "sessionId": session.id,
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "messageId": message_id,
+                        "content": {"type": "text", "text": fragment},
+                    },
                 },
-            },
-        )
+            )
         used = 512 * turn
         notify(
             "session/update",

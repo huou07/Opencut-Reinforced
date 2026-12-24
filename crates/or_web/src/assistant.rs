@@ -179,39 +179,43 @@ impl EventLog {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
-                if let Some(last) = self.history.last_mut()
-                    && let Some(last_id) = last.get("message_id").and_then(Value::as_str)
-                    && Some(last_id) == message_id.as_deref()
-                {
-                    let before = last.to_string().len();
-                    if let Some(object) = last.as_object_mut() {
-                        let combined = format!(
-                            "{}{}",
-                            object
-                                .get("text")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default(),
-                            text
-                        );
-                        object.insert("text".to_owned(), Value::String(combined));
+                let last_is_same_message = self
+                    .history
+                    .last()
+                    .filter(|last| last.get("kind").and_then(Value::as_str) == Some("assistant"))
+                    .is_some_and(|last| {
+                        // A chunk with no messageId still belongs to the open
+                        // assistant message: comparing the optional ids keeps
+                        // None == None from opening a fresh row per delta.
+                        last.get("message_id").and_then(Value::as_str) == message_id.as_deref()
+                    });
+                if last_is_same_message {
+                    if let Some(last) = self.history.last_mut() {
+                        let before = last.to_string().len();
+                        if let Some(object) = last.as_object_mut() {
+                            let combined = format!(
+                                "{}{}",
+                                object
+                                    .get("text")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default(),
+                                text
+                            );
+                            object.insert("text".to_owned(), Value::String(combined));
+                        }
+                        let after = last.to_string().len();
+                        self.history_bytes = self
+                            .history_bytes
+                            .saturating_add(after.saturating_sub(before));
                     }
-                    let after = last.to_string().len();
-                    self.history_bytes = self
-                        .history_bytes
-                        .saturating_add(after.saturating_sub(before));
                     return;
                 }
-                let mut entry = json!({
+                let entry = json!({
                     "kind": "assistant",
                     "text": text,
                     "message_id": message_id,
                     "sequence": event.get("sequence").cloned().unwrap_or(Value::Null),
                 });
-                if let Some(id) = entry.get_mut("message_id")
-                    && id.is_null()
-                {
-                    let _ = id;
-                }
                 self.push_history(entry);
             }
             // Thinking deltas and usage counters are not conversation history.
@@ -2219,34 +2223,34 @@ fn handle_line(core: &Arc<Mutex<Core>>, line: &str) {
                     let persist =
                         matches!(kind, Some("usage_update") | Some("config_option_update"));
                     let now = now_millis();
-                    if let Some(id) = session_id.as_deref() {
-                        if let Some(session) = core.session_mut(Some(id)) {
-                            match kind {
-                                Some("usage_update") => {
-                                    if let Some(used) = update.get("used").and_then(Value::as_u64) {
-                                        session.context_used = Some(used);
-                                    }
-                                    if let Some(size) = update.get("size").and_then(Value::as_u64) {
-                                        session.context_size = Some(size);
-                                    }
-                                    if normalized_usage(&update).is_some() {
-                                        apply_reported_usage(session, &update, now);
-                                    }
+                    if let Some(id) = session_id.as_deref()
+                        && let Some(session) = core.session_mut(Some(id))
+                    {
+                        match kind {
+                            Some("usage_update") => {
+                                if let Some(used) = update.get("used").and_then(Value::as_u64) {
+                                    session.context_used = Some(used);
+                                }
+                                if let Some(size) = update.get("size").and_then(Value::as_u64) {
+                                    session.context_size = Some(size);
+                                }
+                                if normalized_usage(&update).is_some() {
+                                    apply_reported_usage(session, &update, now);
+                                }
+                                session.updated_at = now;
+                            }
+                            Some("config_option_update") => {
+                                if let Some(options) =
+                                    update.get("configOptions").and_then(Value::as_array)
+                                {
+                                    session.config_options = options.clone();
+                                    sync_session_config(session);
                                     session.updated_at = now;
                                 }
-                                Some("config_option_update") => {
-                                    if let Some(options) =
-                                        update.get("configOptions").and_then(Value::as_array)
-                                    {
-                                        session.config_options = options.clone();
-                                        sync_session_config(session);
-                                        session.updated_at = now;
-                                    }
-                                }
-                                _ => {}
                             }
-                            session.updated_at = now;
+                            _ => {}
                         }
+                        session.updated_at = now;
                     }
                     core.push_event(
                         session_id,
@@ -3452,6 +3456,32 @@ mod event_history_tests {
         assert_eq!(kinds, ["assistant", "tool_call", "tool_result", "user"]);
         let message = history[0]["text"].as_str().unwrap();
         assert!(message.starts_with("t0 ") && message.ends_with("t499 "));
+    }
+
+    #[test]
+    fn chunks_without_message_id_fold_into_one_history_message() {
+        let mut log = EventLog::default();
+        for text in [
+            "Hi",
+            "! I",
+            "'m here",
+            " with you.",
+            "\n\nSecond paragraph.",
+        ] {
+            log.push(json!({
+                "kind": "update",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"text": text, "type": "text"},
+                },
+            }));
+        }
+        let history = log.history_after(0);
+        assert_eq!(history.len(), 1, "one streamed answer is one history row");
+        assert_eq!(
+            history[0]["text"].as_str().unwrap(),
+            "Hi! I'm here with you.\n\nSecond paragraph."
+        );
     }
 
     #[test]

@@ -72,6 +72,7 @@ pub mod asset_library;
 pub mod beats;
 pub mod effect_library;
 pub mod external_tools;
+mod gif;
 mod media_artifact_config;
 pub mod motion;
 pub mod motion_library;

@@ -357,13 +357,13 @@ fn scene3d_benchmark_reports_real_numbers() {
     let scene_prepare_ms = load_started.elapsed().as_secs_f64() * 1000.0;
 
     let defaults = or_render::Scene3dOptions::default();
-    let hd = measure(&device, &scene, dir, 1280, 720, defaults, 24);
-    let fhd = measure(&device, &scene, dir, 1920, 1080, defaults, 24);
+    let hd = measure(device, &scene, dir, 1280, 720, defaults, 24);
+    let fhd = measure(device, &scene, dir, 1920, 1080, defaults, 24);
 
     let stress = build_stress_scene();
-    let stress_default = measure(&device, &stress, dir, 1920, 1080, defaults, 16);
+    let stress_default = measure(device, &stress, dir, 1920, 1080, defaults, 16);
     let stress_no_instancing = measure(
-        &device,
+        device,
         &stress,
         dir,
         1920,
@@ -375,7 +375,7 @@ fn scene3d_benchmark_reports_real_numbers() {
         16,
     );
     let stress_no_culling = measure(
-        &device,
+        device,
         &stress,
         dir,
         1920,
@@ -387,7 +387,7 @@ fn scene3d_benchmark_reports_real_numbers() {
         16,
     );
     let stress_no_lod = measure(
-        &device,
+        device,
         &stress,
         dir,
         1920,

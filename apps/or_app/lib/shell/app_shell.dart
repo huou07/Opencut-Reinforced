@@ -33,6 +33,7 @@ import '../project/export_capability.dart';
 import '../project/export_profile.dart';
 import '../support/byte_size.dart';
 import '../support/file_name.dart';
+import '../support/timeline_labels.dart';
 import '../support/browser_download_stub.dart'
     if (dart.library.js_interop) '../support/browser_download_web.dart';
 import '../support/browser_file_picker_stub.dart'
@@ -50,6 +51,9 @@ import 'host_project_dialog.dart';
 import 'host_project_path_dialog.dart';
 import '../project/web_files.dart';
 import '../project/web_media_import.dart';
+import '../project/audio_bus_level.dart';
+import '../project/gif_conversion.dart';
+import '../screens/gif_convert_dialog.dart';
 import '../project/web_upload.dart';
 import '../project/source_path.dart';
 import '../project/timeline_clip_clipboard.dart';
@@ -101,6 +105,8 @@ import 'project_recovery.dart';
 import 'project_recovery_dialogs.dart';
 import 'export_dialog_parts.dart';
 import 'export_flow.dart';
+import 'export_queue.dart';
+import 'batch_export_dialog.dart';
 import 'caption_import_dialog.dart';
 import 'speech_model_messages.dart';
 import 'motion_materialize_dialog.dart';
@@ -1024,6 +1030,7 @@ class _AppShellState extends State<AppShell> {
         } catch (_) {}
         if (dirty) continue;
         _exports.remove(tab.session)?.dispose();
+        unawaited(_exportQueue.removeForSession(tab.session));
         _timelineViews.remove(tab.path);
         _rememberedPlayheads.remove(tab.path);
         _selectedClipsByPath.remove(tab.path);
@@ -1137,6 +1144,7 @@ class _AppShellState extends State<AppShell> {
         } catch (_) {}
         if (dirty) continue;
         _exports.remove(tab.session)?.dispose();
+        unawaited(_exportQueue.removeForSession(tab.session));
         _timelineViews.remove(tab.path);
         _rememberedPlayheads.remove(tab.path);
         _selectedClipsByPath.remove(tab.path);
@@ -1320,6 +1328,18 @@ class _AppShellState extends State<AppShell> {
   /// tab id: a tab's id becomes the project id once a summary arrives, and
   /// re-keying a flow mid-export would lose the job it is tracking.
   final Map<ProjectSessionHandle, ExportFlow> _exports = {};
+
+  /// Sequential batch export queue, sharing the same single-export engine.
+  ExportQueueController? _exportQueueController;
+  ExportQueueController get _exportQueue =>
+      _exportQueueController ??= ExportQueueController(
+        gateway: widget.projectGateway,
+        picker: widget.projectFilePicker,
+        onProjectSummary: (session, current) {
+          if (!mounted || !identical(session, _activeSession)) return;
+          setState(() => _activeProject = current);
+        },
+      )..addListener(_handleExportQueueChanged);
 
   /// The export flow of the project in front, if it has one.
   ExportFlow? get _export {
@@ -1669,6 +1689,9 @@ class _AppShellState extends State<AppShell> {
       flow.dispose();
     }
     _exports.clear();
+    _exportQueueController?.removeListener(_handleExportQueueChanged);
+    _exportQueueController?.dispose();
+    _exportQueueController = null;
     _lifecycleListener.dispose();
     unawaited(_eventSubscription?.cancel());
     unawaited(_mediaArtifactSubscription?.cancel());
@@ -2479,6 +2502,7 @@ class _AppShellState extends State<AppShell> {
               onSetTimelineTrackState: _setTimelineTrackState,
               onCreateTimelineBus: _createTimelineBus,
               onSetTimelineBusRoom: _setTimelineBusRoom,
+              onSetTimelineBusLevel: _setTimelineBusLevel,
               onSetTimelineBusState: _setTimelineBusState,
               onMoveTimelineTrack: _moveTimelineTrack,
               onLoadMoreTimelineClips: _loadMoreTimelineClips,
@@ -5445,7 +5469,8 @@ class _AppShellState extends State<AppShell> {
   Future<void> _startExport() async {
     final session = _activeSession;
     if (session == null) return;
-    if (widget.projectGateway case final ProjectDiagnosticsGateway diagnostics) {
+    if (widget.projectGateway
+        case final ProjectDiagnosticsGateway diagnostics) {
       try {
         final result = await diagnostics.loadProjectDiagnostics(session);
         if (result.errors.isNotEmpty && mounted) {
@@ -5552,7 +5577,8 @@ class _AppShellState extends State<AppShell> {
   /// exported at some point".
   void _syncTabActivity(ProjectSessionHandle session) {
     final flow = _exports[session];
-    final busy = flow?.isActive ?? false;
+    final busy =
+        (flow?.isActive ?? false) || _exportQueue.activeForSession(session);
     final tab = _tabs.tabs
         .where((candidate) => identical(candidate.session, session))
         .firstOrNull;
@@ -5573,15 +5599,88 @@ class _AppShellState extends State<AppShell> {
   /// panel could own the answer. Rows are read from the flows the shell already
   /// holds, so the centre never asks the engine a second question and cannot
   /// disagree with the tab strip.
+  void _handleExportQueueChanged() {
+    if (!mounted) return;
+    for (final job in _exportQueue.jobs) {
+      _syncTabActivity(job.session);
+    }
+    setState(() {});
+  }
+
+  Future<void> _openBatchExport() async {
+    if (!widget.projectFilePicker.supportsExport) {
+      _showUnavailable('This surface cannot export files.');
+      return;
+    }
+    final projects = [
+      for (final tab in _tabs.tabs)
+        BatchExportProject(
+          id: tab.id,
+          name: tab.title,
+          defaultProfile: ExportProfile.defaultForPlatform,
+        ),
+    ];
+    if (projects.isEmpty) {
+      _showUnavailable('Open a project before queueing exports.');
+      return;
+    }
+    final selections = await showBatchExportDialog(context, projects: projects);
+    if (selections == null || selections.isEmpty || !mounted) return;
+    final queue = _exportQueue;
+    var queued = 0;
+    String? failure;
+    for (final selection in selections) {
+      if (!mounted) break;
+      final tab = _tabs.tabFor(selection.projectId);
+      if (tab == null) continue;
+      try {
+        final current = await widget.projectGateway.summary(tab.session);
+        final destination = await widget.projectFilePicker.saveExportPath(
+          suggestedName: selection.profile.suggestedName(current.name),
+          profile: selection.profile,
+        );
+        if (destination == null) continue;
+        queue.enqueue(
+          session: tab.session,
+          projectName: current.name.isEmpty ? tab.title : current.name,
+          profile: selection.profile,
+          quality: selection.quality,
+          destination: destination,
+        );
+        queued += 1;
+      } on ProjectGatewayException catch (error) {
+        failure = projectErrorMessage(error);
+      } catch (error) {
+        failure = '$error';
+      }
+    }
+    if (!mounted) return;
+    if (queued > 0) {
+      _showUnavailable(
+        queued == 1 ? 'Queued 1 export.' : 'Queued $queued exports.',
+      );
+    } else if (failure != null) {
+      _showUnavailable(failure);
+    }
+  }
+
   Future<void> _openJobCenter() async {
     await JobCenterDialog.show(
       context,
       jobs: _jobEntries(),
+      onBatchExport: () {
+        Navigator.of(context).pop();
+        unawaited(_openBatchExport());
+      },
       onRefresh: () {
         Navigator.of(context).pop();
         unawaited(_openJobCenter());
       },
       onCancel: (job) {
+        if (job.queueJobId != null) {
+          unawaited(_exportQueue.cancel(job.queueJobId!));
+          return;
+        }
         // By the tab's own id, never by the displayed name: two projects can be
         // called the same thing, and a cancel that guessed would stop the wrong
         // export.
@@ -5631,6 +5730,21 @@ class _AppShellState extends State<AppShell> {
           // message, so a new one is not swallowed.
           failureMessage:
               exportRefusalSentence(job.errorCode) ?? job.failureMessage,
+        ),
+      );
+    }
+    for (final job in _exportQueue.jobs) {
+      entries.add(
+        OrJobEntry(
+          projectId: _tabIdFor(job.session) ?? '',
+          projectName: job.projectName,
+          kind: 'Queued export',
+          state: job.stateWord,
+          completed: job.completed,
+          total: job.total,
+          detail: job.summaryWords,
+          failureMessage: job.error.isEmpty ? null : job.error,
+          queueJobId: job.id,
         ),
       );
     }
@@ -7734,6 +7848,34 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
+  Future<void> _setTimelineBusLevel(
+    ProjectReadModel expected,
+    String busId,
+    int gainMillidecibels,
+    int panBasisPoints,
+  ) async {
+    final gateway = widget.projectGateway;
+    if (gateway is! TimelineBusLevelGateway) {
+      _showUnavailable('This surface cannot adjust group levels.');
+      return;
+    }
+    final busGateway = gateway as TimelineBusLevelGateway;
+    await _runProjectActionAtSnapshot(expected, (session, current) async {
+      final result = await busGateway.setTimelineBusLevel(
+        session,
+        current,
+        busId: busId,
+        gainMillidecibels: gainMillidecibels,
+        panBasisPoints: panBasisPoints,
+      );
+      return ProjectActionResult(
+        succeeded: result.succeeded,
+        errorCode: result.errorCode,
+        message: result.message,
+      );
+    });
+  }
+
   Future<void> _moveTimelineTrack(
     ProjectReadModel expected,
     ProjectTimelineTrack track,
@@ -8808,12 +8950,7 @@ class _AppShellState extends State<AppShell> {
       ProjectTimelineClipContentKind.media => clip.trackKind,
     };
     if (track.kind != requiredTrack) {
-      final needed = switch (requiredTrack) {
-        ProjectTimelineTrackKind.video => 'video',
-        ProjectTimelineTrackKind.audio => 'audio',
-        ProjectTimelineTrackKind.text => 'text',
-        ProjectTimelineTrackKind.caption => 'caption',
-      };
+      final needed = trackKindLabel(requiredTrack).toLowerCase();
       _showUnavailable(
         'This clip belongs on a $needed track. Select a $needed track to paste it.',
       );
@@ -9668,6 +9805,82 @@ class _AppShellState extends State<AppShell> {
         right.endsWith('/$left');
   }
 
+  /// Converts a selected GIF into an ordinary project-owned video before the
+  /// normal import runs, asking for resolution, FPS, loop and transparency
+  /// handling. Returns the converted path, or null when cancelled/failed.
+  Future<String?> _convertGifForImport(
+    ProjectSessionHandle session,
+    String source,
+  ) async {
+    final gateway = widget.projectGateway;
+    if (gateway is! GifConversionGateway) {
+      _showUnavailable('This surface cannot convert GIF files.');
+      return null;
+    }
+    final gifGateway = gateway as GifConversionGateway;
+    final GifInfo info;
+    try {
+      info = await gifGateway.inspectGif(session, source);
+    } on ProjectGatewayException catch (error) {
+      _showUnavailable(projectErrorMessage(error));
+      return null;
+    } catch (_) {
+      _showUnavailable('The GIF could not be read.');
+      return null;
+    }
+    if (!mounted || !identical(session, _activeSession)) return null;
+    final options = await showGifConvertDialog(
+      context,
+      name: fileNameOf(source),
+      info: info,
+    );
+    if (options == null || !mounted || !identical(session, _activeSession)) {
+      return null;
+    }
+    _setImportStatus('Converting ${fileNameOf(source)}…');
+    try {
+      final outcome = await gifGateway.convertGif(session, source, options);
+      if (!outcome.succeeded) {
+        _showUnavailable(
+          outcome.message.isEmpty
+              ? 'The GIF could not be converted.'
+              : outcome.message,
+        );
+        return null;
+      }
+      if (!outcome.transparencyPreserved && info.hasTransparency) {
+        _showUnavailable(
+          'Converted ${fileNameOf(source)} to ${outcome.format.toUpperCase()} '
+          'without transparency (the selected format cannot store alpha).',
+        );
+      }
+      return outcome.destination;
+    } on ProjectGatewayException catch (error) {
+      _showUnavailable(projectErrorMessage(error));
+      return null;
+    } catch (_) {
+      _showUnavailable('The GIF could not be converted.');
+      return null;
+    } finally {
+      _setImportStatus(null);
+    }
+  }
+
+  bool _isGifName(String source) => source.toLowerCase().endsWith('.gif');
+
+  /// Shows the live queue while browser files upload to the host, with cancel
+  /// and retry. Returns when every job is finished or the person closes it.
+  Future<void> _showBrowserUploadProgress(List<String> jobIds) async {
+    final controller = _webUploads;
+    if (controller == null || jobIds.isEmpty || !mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) =>
+          _BrowserUploadProgressDialog(controller: controller, jobIds: jobIds),
+    );
+  }
+
   Future<void> _importMedia() => _importMediaSources(folder: false);
 
   Future<void> _importMediaFolder() => _importMediaSources(folder: true);
@@ -9724,9 +9937,21 @@ class _AppShellState extends State<AppShell> {
         if (!mounted || !identical(session, _activeSession)) {
           return (imported: false, failure: null, aborted: true);
         }
+        var importSource = source;
+        if (_isGifName(source)) {
+          final converted = await _convertGifForImport(session, source);
+          if (converted == null) {
+            return (
+              imported: false,
+              failure: 'GIF conversion was cancelled or failed.',
+              aborted: false,
+            );
+          }
+          importSource = converted;
+        }
         if (!kIsWeb && Platform.isAndroid) {
           final failure = await registerAndroidMediaSource(
-            source,
+            importSource,
             register: OrViewerTexture.registerMediaSourceForImport,
           );
           if (failure != null) {
@@ -9749,7 +9974,11 @@ class _AppShellState extends State<AppShell> {
             );
           }
           setState(() => _activeProject = current);
-          return widget.projectGateway.importMedia(session, current, source);
+          return widget.projectGateway.importMedia(
+            session,
+            current,
+            importSource,
+          );
         }, onFailure: (message) => failure = message);
         if (updated == null) {
           return (
@@ -9827,9 +10056,11 @@ class _AppShellState extends State<AppShell> {
       _showUnavailable('This surface cannot import media.');
       return;
     }
-    List<BrowserPickedFile> picked;
+    List<BrowserUploadFile> picked;
     try {
-      picked = await pickBrowserFiles();
+      picked = await pickBrowserUploadFiles(
+        accept: 'video/*,audio/*,image/*,.gif',
+      );
     } catch (_) {
       _showUnavailable('A media file could not be selected.');
       return;
@@ -9838,24 +10069,81 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     final uploader = gateway as WebMediaImportGateway;
+    final conversion = gateway is GifConversionGateway
+        ? gateway as GifConversionGateway
+        : null;
     var imported = 0;
     String? failure;
+    final uploadJobs = <WebUploadFile>[];
     for (final file in picked) {
       if (!mounted || !identical(session, _activeSession)) break;
-      _setImportStatus('Importing ${file.name}…');
-      final updated = await _runProjectAction(
-        (session, current) => uploader.importUploadedMedia(
-          session,
-          current,
-          file.name,
-          file.bytes,
+      if (_isGifName(file.name)) {
+        if (conversion == null) {
+          failure = 'This surface cannot convert GIF files.';
+          continue;
+        }
+        _setImportStatus('Uploading ${file.name}…');
+        final bytes = file.size > 0
+            ? await file.readRange(0, file.size)
+            : Uint8List(0);
+        if (!mounted || !identical(session, _activeSession)) break;
+        WebStagedUpload? staged;
+        try {
+          final current = await widget.projectGateway.summary(session);
+          staged = await uploader.stageUploadedMedia(
+            session,
+            current,
+            file.name,
+            bytes,
+          );
+        } catch (error) {
+          failure = error is ProjectGatewayException
+              ? projectErrorMessage(error)
+              : '$error';
+          continue;
+        }
+        if (!staged.result.succeeded || staged.source.isEmpty) {
+          failure = staged.result.message.isEmpty
+              ? 'The GIF upload was refused.'
+              : staged.result.message;
+          continue;
+        }
+        final converted = await _convertGifForImport(session, staged.source);
+        if (converted == null) continue;
+        _setImportStatus('Importing ${file.name}…');
+        final updated = await _runProjectAction(
+          (session, current) =>
+              widget.projectGateway.importMedia(session, current, converted),
+          onFailure: (message) => failure = message,
+        );
+        if (updated != null) imported += 1;
+        continue;
+      }
+      uploadJobs.add(
+        WebUploadFile(
+          name: file.name,
+          size: file.size,
+          readRange: file.readRange,
         ),
-        onFailure: (message) => failure = message,
       );
-      if (updated == null) break;
-      imported += 1;
     }
     _setImportStatus(null);
+    if (uploadJobs.isNotEmpty && _webUploads != null) {
+      final controller = _webUploads!;
+      final ids = controller.enqueue(uploadJobs);
+      await _showBrowserUploadProgress(ids);
+      for (final id in ids) {
+        final job = controller.jobById(id);
+        if (job == null) continue;
+        if (job.status == WebUploadStatus.done) {
+          imported += 1;
+        } else if (job.status == WebUploadStatus.error) {
+          failure = job.error.isEmpty ? 'A media upload failed.' : job.error;
+        } else if (job.status == WebUploadStatus.cancelled) {
+          failure ??= 'A media upload was cancelled.';
+        }
+      }
+    }
     if (!mounted) return;
     if (imported > 0) {
       _showUnavailable(
@@ -11466,6 +11754,7 @@ class _AppShellState extends State<AppShell> {
     // The exchange closed the session, so its flow can go: keeping it would hold
     // a handle to a project nobody can reach and a timer polling a dead job.
     _exports.remove(tab.session)?.dispose();
+    unawaited(_exportQueue.removeForSession(tab.session));
     _timelineViews.remove(tab.path);
     _rememberedPlayheads.remove(tab.path);
     _selectedClipsByPath.remove(tab.path);
@@ -12169,6 +12458,149 @@ class _TabGroupNameDialogState extends State<_TabGroupNameDialog> {
               child: Text(widget.confirmLabel),
             );
           },
+        ),
+      ],
+    );
+  }
+}
+
+/// Live progress for browser media uploads started from the Media Bin.
+class _BrowserUploadProgressDialog extends StatelessWidget {
+  const _BrowserUploadProgressDialog({
+    required this.controller,
+    required this.jobIds,
+  });
+
+  final WebUploadController controller;
+  final List<String> jobIds;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      key: const ValueKey('web-media-upload-dialog'),
+      title: const Text('Uploading media to host'),
+      content: SizedBox(
+        width: 460,
+        child: ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) {
+            final jobs = [for (final id in jobIds) ?controller.jobById(id)];
+            final active = jobs.any(
+              (job) =>
+                  job.status == WebUploadStatus.queued ||
+                  job.status == WebUploadStatus.starting ||
+                  job.status == WebUploadStatus.uploading ||
+                  job.status == WebUploadStatus.finishing,
+            );
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (jobs.isEmpty)
+                  const Text('Nothing is uploading.')
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: jobs.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final job = jobs[index];
+                        final percent = (job.progress * 100).round();
+                        final activeJob =
+                            job.status == WebUploadStatus.queued ||
+                            job.status == WebUploadStatus.starting ||
+                            job.status == WebUploadStatus.uploading ||
+                            job.status == WebUploadStatus.finishing;
+                        final status = switch (job.status) {
+                          WebUploadStatus.queued => 'Waiting',
+                          WebUploadStatus.starting => 'Starting…',
+                          WebUploadStatus.uploading => 'Uploading $percent%',
+                          WebUploadStatus.finishing => 'Verifying on host…',
+                          WebUploadStatus.done => 'Imported',
+                          WebUploadStatus.cancelled => 'Cancelled',
+                          WebUploadStatus.error =>
+                            job.error.isEmpty ? 'Upload failed' : job.error,
+                        };
+                        return Padding(
+                          key: ValueKey('web-media-upload-${job.id}'),
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      job.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (activeJob)
+                                    TextButton(
+                                      key: ValueKey(
+                                        'web-media-upload-cancel-${job.id}',
+                                      ),
+                                      onPressed: () =>
+                                          unawaited(controller.cancel(job.id)),
+                                      child: const Text('Cancel'),
+                                    )
+                                  else if (job.status ==
+                                          WebUploadStatus.error ||
+                                      job.status == WebUploadStatus.cancelled)
+                                    TextButton(
+                                      key: ValueKey(
+                                        'web-media-upload-retry-${job.id}',
+                                      ),
+                                      onPressed: () => controller.retry(job.id),
+                                      child: const Text('Retry'),
+                                    ),
+                                ],
+                              ),
+                              if (activeJob ||
+                                  job.status == WebUploadStatus.done)
+                                LinearProgressIndicator(
+                                  value: job.status == WebUploadStatus.done
+                                      ? 1
+                                      : job.progress,
+                                ),
+                              const SizedBox(height: 2),
+                              Text(
+                                status,
+                                style: const TextStyle(
+                                  color: OrColors.textMuted,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Text(
+                  active
+                      ? 'Uploads run in the background and appear in the Media Bin when done.'
+                      : 'Uploads finished.',
+                  style: const TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('web-media-upload-close'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
         ),
       ],
     );

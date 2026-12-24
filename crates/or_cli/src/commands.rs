@@ -4738,6 +4738,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "move-clip",
     "move-clips",
     "trim-clip",
+    "resize-clip",
     "split-clip",
     "slip-clip",
     "roll-clip",

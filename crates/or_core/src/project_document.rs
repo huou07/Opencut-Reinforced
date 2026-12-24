@@ -340,7 +340,7 @@ impl ProjectDocument {
         Ok(())
     }
 
-    /// A copy whose project-owned audio sources are written as relative
+    /// A copy whose project-owned media sources are written as relative
     /// `project_file` references, so the saved `.orproj` names no absolute
     /// machine path.
     pub(crate) fn project_media_for_storage(
@@ -352,7 +352,7 @@ impl ProjectDocument {
             if !matches!(item.source(), MediaSourceRef::FileUri { .. }) {
                 continue;
             }
-            let Some(relative) = item.project_audio_relative_path(project_dir) else {
+            let Some(relative) = item.project_owned_media_relative_path(project_dir) else {
                 continue;
             };
             let source = MediaSourceRef::project_file(relative)

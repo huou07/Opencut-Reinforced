@@ -687,6 +687,26 @@ String projectErrorMessage(
   'MOTION_OPERATION_UNKNOWN' => 'That Motion editor action is not recognised by this build. Reopen the panel and try again.',
   'MOTION_OUTPUT_UNWRITABLE' => 'The output folder could not be created. Check the destination is writable and has free space.',
   'MOTION_RESPONSE_INVALID' => 'The Motion service returned an answer this build could not read. Try again or reopen the panel.',
+  'MEDIA_STORAGE_FAILURE' => 'The media file could not be stored inside the project. Check the project folder is writable and has free space.',
+  'PORTABLE_DATA_INVALID' => 'The project\'s portable authoring data is damaged or from a newer build. Reopen the project or restore it from a backup.',
+  'AUTHORING_SOURCE_NOT_FOUND' => 'That authored source is not in the project bundle. Check the source list and try again.',
+  'ASSISTANT_SESSION_NOT_FOUND' => 'That Assistant session is no longer open. Start a new conversation or pick another saved session.',
+  'INVALID_AI_GENERATION_SETTINGS' => 'Those generated-video settings are outside what this build accepts. Choose a smaller canvas or a supported frame rate.',
+  'INVALID_GENERATION_KIND' => 'That generated-asset kind is not recognised by this build. Choose a motion scene or code source.',
+  'DIAGNOSTICS_ENCODE_FAILED' =>
+    'The project diagnostics could not be written. Try the check again.',
+  'INVALID_BUS_GAIN' => 'The group fader must be between -24 dB and +12 dB.',
+  'INVALID_BUS_PAN' =>
+    'The group pan must be between full left and full right.',
+  'INVALID_BUS_LEVEL' => 'That group level is not valid for this project. Reopen the mixer and set it again.',
+  'GIF_UNREADABLE' =>
+    'The GIF could not be read. Check the file is still there and try again.',
+  'GIF_INVALID' => 'That file is not a readable GIF. Choose another GIF or import it as a normal image.',
+  'GIF_FORMAT_INVALID' => 'That GIF output format is not recognised. Choose Automatic, MP4, WebM or Matroska.',
+  'GIF_ALPHA_UNSUPPORTED' => 'This build cannot store transparency in that format. Choose MP4 with a background, or a supported alpha format.',
+  'GIF_OUTPUT_UNWRITABLE' => 'The converted GIF could not be written into the project media folder. Check the project folder is writable.',
+  'GIF_CONVERT_FAILED' => 'The GIF could not be converted to video. Try again with a different resolution or frame rate.',
+  'GIF_SOURCE_OUTSIDE_PROJECT' => 'A browser can convert only GIF files uploaded to the open project. Upload the GIF through Import Media.',
   _ => error.message.isEmpty ? 'The project operation failed.' : error.message,
 };
 

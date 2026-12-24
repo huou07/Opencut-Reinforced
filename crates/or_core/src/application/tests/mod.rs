@@ -1,3 +1,4 @@
+pub(super) use crate::TimeRange;
 pub(super) use crate::application::timeline::{
     ensure_timeline_clip_capacity, find_timeline_track_index,
 };
