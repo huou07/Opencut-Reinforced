@@ -9,7 +9,9 @@ name: Linux release smoke test
 # packaged CLI/core and opens the 1-second sample project in the real GUI under Xvfb,
 # then validates the .flatpak bundle and installs it with --no-deps.
 #
-# Trigger: manual workflow_dispatch naming the release tag.
+# Trigger: manual workflow_dispatch naming the release tag (primary), or pushing a
+# v* tag so a release tag prepared from a branch whose workflow file is not yet on
+# the default branch can still be exercised before publication.
 on:
   workflow_dispatch:
     inputs:
@@ -17,12 +19,15 @@ on:
         description: Release tag to test (for example v0.1.32)
         required: true
         type: string
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
 
 concurrency:
-  group: linux-release-smoke-${{ github.workflow }}-${{ inputs.release_tag }}
+  group: linux-release-smoke-${{ github.workflow }}-${{ inputs.release_tag || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -34,7 +39,7 @@ jobs:
       - name: Download release assets and verify SHA-256
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           set -euo pipefail
           mkdir -p download
@@ -256,7 +261,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### Linux release smoke — ${{ inputs.release_tag }}"
+            echo "### Linux release smoke — ${{ inputs.release_tag || github.ref_name }}"
             echo
             echo "- Downloaded the .deb, .flatpak, 1-second sample project and SHA256SUMS.txt; checksums verified."
             echo "- Installed the .deb with apt on a clean Ubuntu runner; ldd clean; CLI health/version ok."
