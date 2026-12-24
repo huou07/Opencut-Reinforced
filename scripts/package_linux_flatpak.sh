@@ -66,6 +66,9 @@ trap 'rm -rf "$work"' EXIT
 src="$work/src"
 mkdir -p "$src/bundle"
 cp -a "$bundle/." "$src/bundle/"
+# Normalise owner-only build-tree directory modes so the sandboxed app can read
+# its own payload when installed for a normal user.
+chmod -R u+rwX,go+rX "$src/bundle"
 rm -f "$src/bundle/ffmpeg-link-probe"
 install -m 755 "$packaging/launcher.sh" "$src/launcher.sh"
 install -m 644 "$packaging/io.github.huou07.or_app.desktop" "$src/io.github.huou07.or_app.desktop"

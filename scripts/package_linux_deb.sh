@@ -84,6 +84,10 @@ stage="$work/debian/$package_name"
 runtime="$stage/opt/opencut-reinforced"
 mkdir -p "$stage/DEBIAN" "$stage/usr/share/applications" "$stage/usr/share/doc/$package_name" "$runtime"
 cp -a "$bundle/." "$runtime/"
+# Flutter's build tree can carry owner-only (0700) directory modes; a package
+# installed on a fresh machine must let the desktop user traverse /opt and read
+# the payload, so normalise the copied tree before building the archive.
+chmod -R u+rwX,go+rX "$runtime"
 rm -f "$runtime/ffmpeg-link-probe"
 install -m 644 "$repo_root/apps/or_app/linux/packaging/$desktop_entry" "$stage/usr/share/applications/$desktop_entry"
 install -m 644 "$repo_root/LICENSE" "$stage/usr/share/doc/$package_name/copyright"
