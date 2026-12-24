@@ -1,6 +1,6 @@
 # Feature — Assistant Panel
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-24
 
 Scope: the in-editor AI panel, its connection to a local DeepSeek Harness over
 ACP, the `or` CLI surface and MCP fallback that edit the open project, and the
@@ -52,18 +52,25 @@ connection. Architecture rationale is
   folder or a chosen folder. Changing the choice starts a new conversation; the
   workspace does not follow the project when another project opens.
 - **Model** and **reasoning effort** come from the session's advertised ACP
-  configuration options. The choice is persisted and applied to the next
-  connection and the live session.
+  configuration options, including the newer `models` object exposed by Claude
+  Code (selected through `session/set_model`) and Pi's `thought_level` option.
+  The choice is persisted and applied to the next connection and the live
+  session. Empty or malformed discovery degrades to no choices instead of
+  leaving a stale model from an earlier harness.
 - **Harness** selects which ACP harness the panel starts: Auto-detect,
-  DeepSeek Harness, Claude Code, Codex, OpenCode or a custom command. Detection
-  is one platform seam, so Windows, Linux and macOS follow the same rules: the
-  app looks for the executable of the *selected* kind — `dsh`, `claude-code-acp`,
-  `codex-acp` or `opencode` — on `PATH` (split on `;` on Windows), in the
-  per-platform install folders, in `~/.local/bin` and in the package-manager
-  roots a GUI launch does not inherit (`~/.bun/bin`, `~/.cargo/bin`,
-  `~/.npm-global/bin`, `~/.local/bin`, `~/Library/pnpm`, `%APPDATA%\npm`, and
-  the DeepSeek Harness program folders on Windows). Auto-detect tries DSH, then
-  Claude Code, Codex and OpenCode, and adopts the kind it finds.
+  DeepSeek Harness, Command Code, Claude Code, Codex, OpenCode, Antigravity, Pi
+  or a custom command. Harness names carry no redundant `(ACP)` suffix; ACP is
+  the shared transport. Detection is one platform seam, so Windows, Linux and
+  macOS follow the same rules: the app looks for the executable of the
+  *selected* kind — `dsh`, `cmd`, `claude-code-acp`, `codex-acp`, `opencode`,
+  `agy` or `pi-acp` — on `PATH` (split on `;` on Windows), in the per-platform
+  install folders, in `~/.local/bin` and in the package-manager roots a GUI
+  launch does not inherit (`~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin`,
+  `~/.local/bin`, `~/.pi/agent/bin`, `~/Library/pnpm`, `%APPDATA%\npm`, and
+  the DeepSeek Harness program folders on Windows). Antigravity launches
+  `agy acp`; Pi launches the ACP adapter `pi-acp` (which starts `pi --mode rpc`).
+  Auto-detect tries DSH, Command Code, Claude Code, Codex, OpenCode, Antigravity
+  and Pi, and adopts the kind it finds.
 - A stored path is honoured only when it plausibly belongs to the selected
   harness (judged by the executable name) or when the kind is Custom; otherwise
   it is ignored in favour of discovery, so a path detected for DSH cannot stand

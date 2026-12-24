@@ -105,6 +105,90 @@ void main() {
     },
   );
 
+  test(
+    'Antigravity and Pi are registered with clean labels and launch args',
+    () {
+      final labels = {
+        for (final kind in AssistantHarnessKind.values) kind: kind.label,
+      };
+      for (final label in labels.values) {
+        expect(label, isNot(contains('(ACP)')));
+      }
+      expect(labels[AssistantHarnessKind.antigravity], 'Antigravity');
+      expect(labels[AssistantHarnessKind.pi], 'Pi');
+      expect(labels[AssistantHarnessKind.commandCode], 'Command Code');
+      expect(labels[AssistantHarnessKind.claudeCode], 'Claude Code');
+      expect(labels[AssistantHarnessKind.codex], 'Codex');
+      expect(labels[AssistantHarnessKind.opencode], 'OpenCode');
+
+      expect(AssistantHarnessKind.antigravity.wireName, 'antigravity');
+      expect(AssistantHarnessKind.pi.wireName, 'pi');
+      expect(harnessExecutableName(AssistantHarnessKind.antigravity), 'agy');
+      expect(harnessExecutableName(AssistantHarnessKind.pi), 'pi-acp');
+      expect(harnessBaseCommandName(AssistantHarnessKind.antigravity), 'agy');
+      expect(harnessBaseCommandName(AssistantHarnessKind.pi), 'pi');
+      expect(
+        harnessDownloadUrl(AssistantHarnessKind.antigravity),
+        contains('antigravity.google'),
+      );
+      expect(harnessDownloadUrl(AssistantHarnessKind.pi), contains('pi'));
+      expect(
+        harnessKindForExecutable('/tmp/bin/agy'),
+        AssistantHarnessKind.antigravity,
+      );
+      expect(
+        harnessKindForExecutable('C:\\bin\\pi-acp.cmd'),
+        AssistantHarnessKind.pi,
+      );
+    },
+  );
+
+  test(
+    'Antigravity and Pi are detected and launched with their ACP modes',
+    () async {
+      final root = await Directory.systemTemp.createTemp('or-harness-new-');
+      addTearDown(() => root.delete(recursive: true));
+      final bin = Directory('${root.path}/bin')..createSync();
+      final host = _localHost(root, bin);
+      final agy = File(_binary(host, bin, 'agy'))..writeAsStringSync('');
+      final piAcp = File(_binary(host, bin, 'pi-acp'))..writeAsStringSync('');
+
+      final antigravity = await resolveHarnessLaunch(
+        settings: const AssistantSettings(
+          harnessKind: AssistantHarnessKind.antigravity,
+        ),
+        patchPath: '${root.path}/agents.patch.yml',
+        environment: host.environment,
+        platform: host,
+      );
+      expect(antigravity, isNotNull);
+      expect(antigravity!.executable, agy.path);
+      expect(antigravity.kind, AssistantHarnessKind.antigravity);
+      expect(antigravity.arguments, ['acp']);
+
+      final pi = await resolveHarnessLaunch(
+        settings: const AssistantSettings(harnessKind: AssistantHarnessKind.pi),
+        patchPath: '${root.path}/agents.patch.yml',
+        environment: host.environment,
+        platform: host,
+      );
+      expect(pi, isNotNull);
+      expect(pi!.executable, piAcp.path);
+      expect(pi.kind, AssistantHarnessKind.pi);
+      expect(pi.arguments, isEmpty);
+
+      final missing = await resolveHarnessLaunch(
+        settings: const AssistantSettings(
+          harnessKind: AssistantHarnessKind.antigravity,
+        ),
+        patchPath: '${root.path}/agents.patch.yml',
+        environment: {'HOME': '${root.path}/empty', 'PATH': ''},
+        platform: _localHost(root, Directory('${root.path}/empty/bin')),
+      );
+      expect(missing, isNull);
+    },
+  );
+
   test('a Windows harness path resolves with its .exe suffix', () async {
     final root = await Directory.systemTemp.createTemp('or-harness-win-');
     addTearDown(() => root.delete(recursive: true));

@@ -6,7 +6,9 @@ import 'dart:io';
 
 import 'acp_json.dart';
 import 'assistant_models.dart';
-import 'assistant_settings.dart' show assistantFullAccess;
+import 'assistant_settings.dart'
+    show assistantFullAccess, harnessSearchDirectories;
+import '../support/host_platform.dart';
 
 /// One Agent Client Protocol (ACP) session over a child process' stdio.
 ///
@@ -103,6 +105,67 @@ abstract class AssistantClient {
   }) async {}
 }
 
+/// Reads the model choices a harness advertised on `session/new`.
+///
+/// Older ACP harnesses (and Pi/Codex) publish a `model` entry in
+/// `configOptions`; newer harnesses such as Claude Code publish the standard
+/// `models: {availableModels, currentModelId}` object and select with
+/// `session/set_model`. Normalising that object into the one model config
+/// option lets the picker and controller handle every harness the same way.
+({List<Map<String, Object?>> options, bool usesModelMethod}) acpSessionConfig(
+  Map<String, Object?> created,
+) {
+  var options = asObjectMapList(created['configOptions']);
+  if (options.any((option) => option['id'] == 'model')) {
+    return (options: options, usesModelMethod: false);
+  }
+  final models = asObjectMap(created['models']);
+  final available = models['availableModels'];
+  if (available is! List) {
+    return (options: options, usesModelMethod: false);
+  }
+  final choices = <Map<String, Object?>>[];
+  for (final raw in available) {
+    if (raw is! Map) continue;
+    final item = asObjectMap(raw);
+    final id = item['modelId'] ?? item['id'] ?? item['value'];
+    if (id is! String || id.isEmpty) continue;
+    final name = item['name'] ?? item['displayName'];
+    final description = item['description'];
+    choices.add({
+      'value': id,
+      'name': name is String && name.isNotEmpty ? name : id,
+      'description': description is String ? description : '',
+    });
+  }
+  if (choices.isEmpty) {
+    return (options: options, usesModelMethod: false);
+  }
+  final rawCurrent = models['currentModelId'];
+  final current = rawCurrent is String && rawCurrent.isNotEmpty
+      ? rawCurrent
+      : choices.first['value']! as String;
+  options = [
+    ...options,
+    {
+      'id': 'model',
+      'category': 'model',
+      'name': 'Model',
+      'currentValue': current,
+      'options': choices,
+    },
+  ];
+  return (options: options, usesModelMethod: true);
+}
+
+List<Map<String, Object?>> _withModelValue(
+  List<Map<String, Object?>> options,
+  String value,
+) => [
+  for (final option in options)
+    if (option['id'] == 'model') {...option, 'currentValue': value} else option,
+];
+
 class AcpClient implements AssistantClient {
   AcpClient({this.onUpdate, this.onPermissionRequest, this.onExit});
 
@@ -114,6 +177,7 @@ class AcpClient implements AssistantClient {
 
   final Map<String, AssistantSessionSummary> _sessions = {};
   final Map<String, List<Map<String, Object?>>> _sessionConfigs = {};
+  final Set<String> _sessionUsesModelMethod = {};
   int _sessionNumber = 0;
 
   @override
@@ -173,6 +237,7 @@ class AcpClient implements AssistantClient {
     }
     _sessions.remove(sessionId);
     _sessionConfigs.remove(sessionId);
+    _sessionUsesModelMethod.remove(sessionId);
     if (sessionId == this.sessionId) {
       final remaining = _sessions.keys.toList();
       if (remaining.isEmpty) {
@@ -269,6 +334,24 @@ class AcpClient implements AssistantClient {
     }
     final environment = Map<String, String>.from(Platform.environment)
       ..removeWhere((key, _) => key.startsWith('DSH_'));
+    // A GUI-launched app does not inherit the shell's package-manager PATH.
+    // The adapters (pi-acp spawning `pi`, Claude Code's adapter, npm shims)
+    // need the same install roots detection searched, so pass them to the
+    // harness child instead of relying on the process that opened the app.
+    final host = HostPlatform.current(environment: environment);
+    final pathKey = environment.containsKey('PATH') ? 'PATH' : 'Path';
+    final seen = <String>{};
+    final pathParts = <String>[];
+    for (final entry in [
+      ...(environment[pathKey] ?? environment['PATH'] ?? '').split(
+        host.pathListSeparator,
+      ),
+      ...harnessSearchDirectories(host),
+    ]) {
+      if (entry.isEmpty || !seen.add(entry)) continue;
+      pathParts.add(entry);
+    }
+    environment[pathKey] = pathParts.join(host.pathListSeparator);
     // OR's permission policy needs no harness-specific environment or flag: the
     // ACP client below answers every `session/request_permission` with an allow
     // option, the same way for every harness.
@@ -327,7 +410,8 @@ class AcpClient implements AssistantClient {
       'mcpServers': mcpServers,
     }, timeout: const Duration(seconds: 60));
     final createdId = created['sessionId'] as String?;
-    final options = asObjectMapList(created['configOptions']);
+    final config = acpSessionConfig(created);
+    final options = config.options;
     if (createdId == null || createdId.isEmpty) {
       throw const AcpException(
         'The harness created no session.',
@@ -337,6 +421,11 @@ class AcpClient implements AssistantClient {
     sessionId = createdId;
     configOptions = options;
     _sessionConfigs[createdId] = options;
+    if (config.usesModelMethod) {
+      _sessionUsesModelMethod.add(createdId);
+    } else {
+      _sessionUsesModelMethod.remove(createdId);
+    }
     _sessionNumber++;
     final now = DateTime.now().millisecondsSinceEpoch;
     _sessions[createdId] = AssistantSessionSummary(
@@ -364,12 +453,34 @@ class AcpClient implements AssistantClient {
     if (id == null) {
       throw const AcpException('No session is open.', 'ACP_NO_SESSION');
     }
+    if (configId == 'model' && _sessionUsesModelMethod.contains(id)) {
+      await _request('session/set_model', {
+        'sessionId': id,
+        'modelId': value,
+      }, timeout: const Duration(seconds: 20));
+      configOptions = _withModelValue(configOptions, value);
+      _sessionConfigs[id] = configOptions;
+      return;
+    }
     final result = await _request('session/set_config_option', {
       'sessionId': id,
       'configId': configId,
       'value': value,
     }, timeout: const Duration(seconds: 20));
-    configOptions = asObjectMapList(result['configOptions']);
+    final updated = asObjectMapList(result['configOptions']);
+    if (updated.isNotEmpty) {
+      configOptions = updated;
+    } else {
+      // Some adapters answer without echoing configOptions; keep the known
+      // list and update the chosen value locally instead of dropping models.
+      configOptions = [
+        for (final option in configOptions)
+          if (option['id'] == configId)
+            {...option, 'currentValue': value}
+          else
+            option,
+      ];
+    }
     _sessionConfigs[id] = configOptions;
   }
 
@@ -418,6 +529,7 @@ class AcpClient implements AssistantClient {
     }
     _sessions.clear();
     _sessionConfigs.clear();
+    _sessionUsesModelMethod.clear();
     sessionId = null;
     await _stdoutSubscription?.cancel();
     await _stderrSubscription?.cancel();

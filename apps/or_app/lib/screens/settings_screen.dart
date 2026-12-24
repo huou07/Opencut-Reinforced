@@ -397,9 +397,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           const Text(
             'The AI panel starts an ACP harness installed on this computer: '
-            'DeepSeek Harness, Claude Code, Codex, OpenCode or a custom '
-            'command. Harness choice, detection and the workspace live in the '
-            'panel settings.',
+            'DeepSeek Harness, Claude Code, Codex, OpenCode, Antigravity, Pi '
+            'or a custom command. Harness choice, detection and the workspace '
+            'live in the panel settings.',
             style: TextStyle(
               color: OrColors.textSecondary,
               fontSize: OrType.metadataSize,

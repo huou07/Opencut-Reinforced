@@ -21,6 +21,8 @@ void main() {
     // three literals that happen to match today.
     expect(addresses['claudeCode'], isNot(addresses['codex']));
     expect(addresses['codex'], isNot(addresses['opencode']));
+    expect(addresses['antigravity'], isNot(addresses['pi']));
+    expect(addresses['antigravity'], contains('antigravity.google'));
     expect(addresses['dsh'], defaultAssistantInstallUrl);
     expect(addresses['auto'], defaultAssistantInstallUrl);
     expect(addresses['custom'], defaultAssistantInstallUrl);

@@ -28,6 +28,8 @@ enum AssistantHarnessKind {
   claudeCode,
   codex,
   opencode,
+  antigravity,
+  pi,
   custom,
 }
 
@@ -35,10 +37,12 @@ extension AssistantHarnessKindLabel on AssistantHarnessKind {
   String get label => switch (this) {
     AssistantHarnessKind.auto => 'Auto-detect',
     AssistantHarnessKind.dsh => 'DeepSeek Harness',
-    AssistantHarnessKind.commandCode => 'Command Code (ACP)',
-    AssistantHarnessKind.claudeCode => 'Claude Code (ACP)',
-    AssistantHarnessKind.codex => 'Codex (ACP)',
-    AssistantHarnessKind.opencode => 'OpenCode (ACP)',
+    AssistantHarnessKind.commandCode => 'Command Code',
+    AssistantHarnessKind.claudeCode => 'Claude Code',
+    AssistantHarnessKind.codex => 'Codex',
+    AssistantHarnessKind.opencode => 'OpenCode',
+    AssistantHarnessKind.antigravity => 'Antigravity',
+    AssistantHarnessKind.pi => 'Pi',
     AssistantHarnessKind.custom => 'Custom ACP command',
   };
 
@@ -52,6 +56,8 @@ extension AssistantHarnessKindLabel on AssistantHarnessKind {
     AssistantHarnessKind.claudeCode => 'claude-code',
     AssistantHarnessKind.codex => 'codex',
     AssistantHarnessKind.opencode => 'opencode',
+    AssistantHarnessKind.antigravity => 'antigravity',
+    AssistantHarnessKind.pi => 'pi',
     AssistantHarnessKind.auto || AssistantHarnessKind.custom => null,
   };
 }
@@ -69,6 +75,9 @@ String harnessDownloadUrl(AssistantHarnessKind kind) => switch (kind) {
   AssistantHarnessKind.codex => 'https://github.com/openai/codex',
   AssistantHarnessKind.opencode => 'https://opencode.ai',
   AssistantHarnessKind.commandCode => 'https://commandcode.ai',
+  AssistantHarnessKind.antigravity =>
+    'https://antigravity.google/product/antigravity-cli/',
+  AssistantHarnessKind.pi => 'https://github.com/earendil-works/pi',
   AssistantHarnessKind.auto ||
   AssistantHarnessKind.dsh ||
   AssistantHarnessKind.custom =>
@@ -341,6 +350,8 @@ Future<HarnessLaunch?> resolveHarnessLaunch({
           AssistantHarnessKind.claudeCode,
           AssistantHarnessKind.codex,
           AssistantHarnessKind.opencode,
+          AssistantHarnessKind.antigravity,
+          AssistantHarnessKind.pi,
         ]
       : <AssistantHarnessKind>[settings.harnessKind];
   for (final kind in wanted) {
@@ -363,6 +374,8 @@ String harnessExecutableName(AssistantHarnessKind kind) => switch (kind) {
   AssistantHarnessKind.claudeCode => 'claude-code-acp',
   AssistantHarnessKind.codex => 'codex-acp',
   AssistantHarnessKind.opencode => 'opencode',
+  AssistantHarnessKind.antigravity => 'agy',
+  AssistantHarnessKind.pi => 'pi-acp',
   AssistantHarnessKind.auto || AssistantHarnessKind.custom => '',
 };
 
@@ -377,6 +390,8 @@ String harnessBaseCommandName(AssistantHarnessKind kind) => switch (kind) {
   AssistantHarnessKind.claudeCode => 'claude',
   AssistantHarnessKind.codex => 'codex',
   AssistantHarnessKind.opencode => 'opencode',
+  AssistantHarnessKind.antigravity => 'agy',
+  AssistantHarnessKind.pi => 'pi',
   AssistantHarnessKind.dsh => 'dsh',
   AssistantHarnessKind.commandCode => 'cmd',
   AssistantHarnessKind.auto || AssistantHarnessKind.custom => '',
@@ -407,6 +422,8 @@ AssistantHarnessKind? harnessKindForExecutable(String executable) {
     'claude-code-acp' => AssistantHarnessKind.claudeCode,
     'codex-acp' => AssistantHarnessKind.codex,
     'opencode' => AssistantHarnessKind.opencode,
+    'agy' => AssistantHarnessKind.antigravity,
+    'pi-acp' => AssistantHarnessKind.pi,
     _ => null,
   };
 }
@@ -439,6 +456,7 @@ List<String> _harnessDirectories(HostPlatform host) {
     if (home.isNotEmpty) host.join(home, '.volta', 'bin'),
     if (home.isNotEmpty) host.join(home, '.npm-global', 'bin'),
     if (home.isNotEmpty) host.join(home, '.opencode', 'bin'),
+    if (home.isNotEmpty) host.join(home, '.pi', 'agent', 'bin'),
     if (home.isNotEmpty) host.join(home, '.claude', 'local'),
     if (home.isNotEmpty) host.join(home, '.codex', 'bin'),
     if (host.isWindows && appData.isNotEmpty) host.join(appData, 'npm'),
@@ -463,10 +481,12 @@ HarnessLaunch _launchFor(
   arguments: switch (kind) {
     AssistantHarnessKind.dsh => ['--profile', 'acp', '--patch', patchPath],
     AssistantHarnessKind.opencode ||
-    AssistantHarnessKind.commandCode => ['acp'],
+    AssistantHarnessKind.commandCode ||
+    AssistantHarnessKind.antigravity => ['acp'],
     AssistantHarnessKind.auto ||
     AssistantHarnessKind.claudeCode ||
     AssistantHarnessKind.codex ||
+    AssistantHarnessKind.pi ||
     AssistantHarnessKind.custom => const [],
   },
   kind: kind,

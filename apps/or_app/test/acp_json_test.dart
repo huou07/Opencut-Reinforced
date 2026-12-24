@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:or_app/assistant/acp_client.dart';
 import 'package:or_app/assistant/acp_json.dart';
 
 /// The conversions both assistant files used to carry.
@@ -73,5 +74,77 @@ void main() {
     expect(asText('hello'), 'hello');
     expect(asText(null), '');
     expect(asText(4), '');
+  });
+
+  test('new ACP models objects become one model config option', () {
+    final config = acpSessionConfig({
+      'sessionId': 's',
+      'models': {
+        'currentModelId': 'opus',
+        'availableModels': [
+          {'modelId': 'default', 'name': 'Default (recommended)'},
+          {'modelId': 'opus', 'name': 'Opus', 'description': 'Most capable'},
+        ],
+      },
+    });
+    expect(config.usesModelMethod, isTrue);
+    final model = config.options.singleWhere(
+      (option) => option['id'] == 'model',
+    );
+    expect(model['currentValue'], 'opus');
+    expect((model['options']! as List).length, 2);
+    expect((model['options']! as List).first['value'], 'default');
+    expect((model['options']! as List).last['name'], 'Opus');
+  });
+
+  test('harnesses with configOptions keep their existing model source', () {
+    final config = acpSessionConfig({
+      'sessionId': 's',
+      'configOptions': [
+        {
+          'id': 'model',
+          'currentValue': 'commandcode/deepseek/deepseek-v4.1-flash',
+          'options': [
+            {
+              'value': 'commandcode/deepseek/deepseek-v4.1-flash',
+              'name': 'DeepSeek V4.1 Flash',
+            },
+          ],
+        },
+      ],
+      'models': {
+        'currentModelId': 'should-be-ignored',
+        'availableModels': [
+          {'modelId': 'should-be-ignored', 'name': 'Ignored'},
+        ],
+      },
+    });
+    expect(config.usesModelMethod, isFalse);
+    expect(config.options.length, 1);
+    expect(
+      config.options.single['currentValue'],
+      'commandcode/deepseek/deepseek-v4.1-flash',
+    );
+  });
+
+  test('empty or malformed models objects create no choices', () {
+    for (final created in <Map<String, Object?>>[
+      {'models': <String, Object?>{}},
+      {
+        'models': {'availableModels': 'bad'},
+      },
+      {
+        'models': {
+          'availableModels': [
+            'not-a-map',
+            {'modelId': 4, 'name': 'wrong'},
+          ],
+        },
+      },
+    ]) {
+      final config = acpSessionConfig(created);
+      expect(config.options, isEmpty, reason: '$created');
+      expect(config.usesModelMethod, isFalse);
+    }
   });
 }

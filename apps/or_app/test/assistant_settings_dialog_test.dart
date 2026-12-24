@@ -73,4 +73,59 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(controller.settings.workspaceMode, AssistantWorkspaceMode.agent);
   });
+
+  testWidgets(
+    'settings harness menu lists new harnesses without ACP suffixes',
+    (tester) async {
+      late Directory support;
+      late AssistantController controller;
+      await tester.runAsync(() async {
+        support = await Directory.systemTemp.createTemp('or-settings-menu-');
+        controller = AssistantController(
+          supportDirectory: () async => support,
+          settingsStore: AssistantSettingsStore(
+            supportDirectory: () async => support,
+          ),
+        );
+        await controller.initialize();
+      });
+      addTearDown(() async {
+        controller.dispose();
+        try {
+          await support.delete(recursive: true);
+        } on FileSystemException {
+          // A pending preference write may land after the test ends.
+        }
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OrTheme.dark,
+          home: Builder(
+            builder: (context) => TextButton(
+              key: const ValueKey('open-settings-menu'),
+              onPressed: () => showAssistantSettingsDialog(
+                context: context,
+                controller: controller,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('open-settings-menu')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(
+        find.byKey(const ValueKey('assistant-settings-harness-kind')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('Antigravity'), findsWidgets);
+      expect(find.text('Pi'), findsWidgets);
+      expect(find.textContaining('(ACP)'), findsNothing);
+      expect(find.text('Custom ACP command'), findsOneWidget);
+    },
+  );
 }

@@ -85,7 +85,7 @@ struct Harness {
     arguments: &'static [&'static str],
 }
 
-const HARNESSES: [Harness; 5] = [
+const HARNESSES: [Harness; 7] = [
     Harness {
         kind: "dsh",
         label: "DeepSeek Harness",
@@ -97,27 +97,39 @@ const HARNESSES: [Harness; 5] = [
     // load, so OR launches the real adapter directly when it is installed.
     Harness {
         kind: "command-code",
-        label: "Command Code (ACP)",
+        label: "Command Code",
         command: "cmd",
         arguments: &["acp"],
     },
     Harness {
         kind: "claude-code",
-        label: "Claude Code (ACP)",
+        label: "Claude Code",
         command: "claude-code-acp",
         arguments: &[],
     },
     Harness {
         kind: "codex",
-        label: "Codex (ACP)",
+        label: "Codex",
         command: "codex-acp",
         arguments: &[],
     },
     Harness {
         kind: "opencode",
-        label: "OpenCode (ACP)",
+        label: "OpenCode",
         command: "opencode",
         arguments: &["acp"],
+    },
+    Harness {
+        kind: "antigravity",
+        label: "Antigravity",
+        command: "agy",
+        arguments: &["acp"],
+    },
+    Harness {
+        kind: "pi",
+        label: "Pi",
+        command: "pi-acp",
+        arguments: &[],
     },
 ];
 
@@ -328,6 +340,9 @@ struct AgentSession {
     created_at: u64,
     updated_at: u64,
     config_options: Vec<Value>,
+    /// True when this session advertised the newer `models` object and selects
+    /// with `session/set_model` instead of a model config option.
+    uses_model_method: bool,
     provider: Option<String>,
     model: Option<String>,
     model_name: Option<String>,
@@ -431,17 +446,55 @@ fn sync_session_config(session: &mut AgentSession) {
     if let Some((provider, model)) = model_from_options(&options) {
         session.provider = Some(provider);
         session.model = Some(model);
+    } else if let Some((value, _)) = option_value_name(&options, "model") {
+        session.model = Some(value);
     }
     if let Some((_, name)) = option_value_name(&options, "model") {
         session.model_name = Some(name);
     }
-    if let Some((value, name)) = option_value_name(&options, "reasoning_effort") {
+    if let Some(id) = reasoning_option_id(&options)
+        && let Some((value, name)) = option_value_name(&options, &id)
+    {
         session.reasoning = Some(value);
         session.reasoning_name = Some(name);
     } else {
         session.reasoning = None;
         session.reasoning_name = None;
     }
+}
+
+/// The config option that carries reasoning for this session.
+///
+/// DSH advertises `reasoning_effort`; other harnesses (Pi advertises
+/// `thought_level`, for example) may name it differently or only mark the
+/// standard `thought_level` category. Reading the option's own id keeps the
+/// status and UI on the same option across harnesses.
+fn reasoning_option_id(options: &[Value]) -> Option<String> {
+    let id_of = |option: &Value| {
+        option
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(option) = options
+        .iter()
+        .find(|option| option.get("id").and_then(Value::as_str) == Some("reasoning_effort"))
+        && let Some(id) = id_of(option)
+    {
+        return Some(id);
+    }
+    if let Some(option) = options
+        .iter()
+        .find(|option| option.get("category").and_then(Value::as_str) == Some("thought_level"))
+        && let Some(id) = id_of(option)
+    {
+        return Some(id);
+    }
+    options.iter().find_map(|option| {
+        let id = id_of(option)?;
+        (id.contains("reason") || id.contains("thought") || id == "effort").then_some(id)
+    })
 }
 
 fn usage_count(value: &Value, keys: &[&str]) -> Option<u64> {
@@ -1325,11 +1378,7 @@ impl AssistantService {
                 "The harness created no session.",
             ));
         };
-        let config_options = created
-            .get("configOptions")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let (config_options, uses_model_method) = session_config_from_created(&created);
         let result = {
             let mut core = self.core.lock().map_err(|_| {
                 assistant_error(
@@ -1342,6 +1391,7 @@ impl AssistantService {
             let model = core.state.model.clone();
             let mut session = AgentSession::new(session_id.to_owned(), name);
             session.config_options = config_options;
+            session.uses_model_method = uses_model_method;
             session.provider = provider;
             session.model = model;
             sync_session_config(&mut session);
@@ -1405,11 +1455,7 @@ impl AssistantService {
                 "The harness created no session.",
             ));
         };
-        let config_options = created
-            .get("configOptions")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let (config_options, uses_model_method) = session_config_from_created(&created);
         let mut core = self.core.lock().map_err(|_| {
             assistant_error(
                 "ASSISTANT_STATE_UNAVAILABLE",
@@ -1419,6 +1465,7 @@ impl AssistantService {
         let name = default_session_name(&core.sessions);
         let mut session = AgentSession::new(session_id.clone(), name);
         session.config_options = config_options;
+        session.uses_model_method = uses_model_method;
         session.provider = core.state.provider.clone();
         session.model = core.state.model.clone();
         sync_session_config(&mut session);
@@ -1882,14 +1929,32 @@ impl AssistantService {
             }
             session_id
         };
-        let result = self
-            .send_request(
+        let uses_model_method = {
+            let core = self.core.lock().map_err(|_| {
+                assistant_error(
+                    "ASSISTANT_STATE_UNAVAILABLE",
+                    "the assistant state is unavailable",
+                )
+            })?;
+            core.session_index(&session_id)
+                .map(|index| core.sessions[index].uses_model_method)
+                .unwrap_or(false)
+        };
+        let (method, params) = if config_id == "model" && uses_model_method {
+            (
+                "session/set_model",
+                json!({"sessionId": session_id, "modelId": value}),
+            )
+        } else {
+            (
                 "session/set_config_option",
                 json!({"sessionId": session_id, "configId": config_id, "value": value}),
-                Some(Duration::from_secs(20)),
             )
+        };
+        let result = self
+            .send_request(method, params, Some(Duration::from_secs(20)))
             .map_err(|message| assistant_error("ASSISTANT_CONFIG_FAILED", &message))?;
-        let options = result
+        let mut options = result
             .get("configOptions")
             .and_then(Value::as_array)
             .cloned()
@@ -1906,6 +1971,27 @@ impl AssistantService {
                 "That assistant session is no longer open.",
             ));
         };
+        if options.is_empty() {
+            let previous = core.sessions[index].config_options.clone();
+            options = if config_id == "model" {
+                update_model_option(&previous, value)
+            } else {
+                previous
+                    .iter()
+                    .map(|option| {
+                        if option.get("id").and_then(Value::as_str) == Some(config_id) {
+                            let mut next = option.clone();
+                            if let Some(object) = next.as_object_mut() {
+                                object.insert("currentValue".to_owned(), json!(value));
+                            }
+                            next
+                        } else {
+                            option.clone()
+                        }
+                    })
+                    .collect()
+            };
+        }
         core.sessions[index].config_options = options.clone();
         core.sessions[index].updated_at = now_millis();
         sync_session_config(&mut core.sessions[index]);
@@ -2412,14 +2498,23 @@ fn handle_exit(core: &Arc<Mutex<Core>>, pid: u32) {
     }
 }
 
-/// The two-part value the model picker sends, e.g. `["commandcode","model"]`.
+/// Splits the opaque model value a harness advertises into provider and model.
+///
+/// DSH and some overlays use a two-part JSON array (`["commandcode","model"]`);
+/// Pi and other ACP harnesses advertise `provider/model` (Pi may include a
+/// further slash in the model id, e.g. `commandcode/deepseek/deepseek-v4.1-flash`).
 fn model_selection(value: &str) -> Option<(String, String)> {
-    let Value::Array(parts) = serde_json::from_str::<Value>(value).ok()? else {
+    let trimmed = value.trim();
+    if let Ok(Value::Array(parts)) = serde_json::from_str::<Value>(trimmed) {
+        let provider = parts.first()?.as_str()?.to_owned();
+        let model = parts.get(1)?.as_str()?.to_owned();
+        return Some((provider, model));
+    }
+    let slash = trimmed.find('/')?;
+    if slash == 0 || slash + 1 >= trimmed.len() {
         return None;
-    };
-    let provider = parts.first()?.as_str()?.to_owned();
-    let model = parts.get(1)?.as_str()?.to_owned();
-    Some((provider, model))
+    }
+    Some((trimmed[..slash].to_owned(), trimmed[slash + 1..].to_owned()))
 }
 
 fn model_from_options(options: &[Value]) -> Option<(String, String)> {
@@ -2429,6 +2524,102 @@ fn model_from_options(options: &[Value]) -> Option<(String, String)> {
         .and_then(|option| option.get("currentValue"))
         .and_then(Value::as_str)
         .and_then(model_selection)
+}
+
+/// Normalises the model list a harness advertises on `session/new`.
+///
+/// Older harnesses (DSH, Pi, Codex, Command Code, OpenCode) publish a `model`
+/// entry in `configOptions`; newer ACP harnesses such as Claude Code publish
+/// `models: {availableModels, currentModelId}` and use `session/set_model`.
+/// Turning that object into the same model config option keeps one picker and
+/// one session model path for every harness.
+fn session_config_from_created(created: &Value) -> (Vec<Value>, bool) {
+    let options = created
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if options
+        .iter()
+        .any(|option| option.get("id").and_then(Value::as_str) == Some("model"))
+    {
+        return (options, false);
+    }
+    let Some(available) = created
+        .get("models")
+        .and_then(|models| models.get("availableModels"))
+        .and_then(Value::as_array)
+    else {
+        return (options, false);
+    };
+    let choices: Vec<Value> = available
+        .iter()
+        .filter_map(|item| {
+            let id = item
+                .get("modelId")
+                .or_else(|| item.get("id"))
+                .or_else(|| item.get("value"))
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())?;
+            let name = item
+                .get("name")
+                .or_else(|| item.get("displayName"))
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .unwrap_or(id);
+            let description = item
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Some(json!({
+                "value": id,
+                "name": name,
+                "description": description,
+            }))
+        })
+        .collect();
+    if choices.is_empty() {
+        return (options, false);
+    }
+    let current = created
+        .get("models")
+        .and_then(|models| models.get("currentModelId"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            choices[0]
+                .get("value")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        });
+    let mut normalized = options;
+    normalized.push(json!({
+        "id": "model",
+        "category": "model",
+        "name": "Model",
+        "currentValue": current,
+        "options": choices,
+    }));
+    (normalized, true)
+}
+
+fn update_model_option(options: &[Value], value: &str) -> Vec<Value> {
+    options
+        .iter()
+        .map(|option| {
+            if option.get("id").and_then(Value::as_str) == Some("model") {
+                let mut next = option.clone();
+                if let Some(object) = next.as_object_mut() {
+                    object.insert("currentValue".to_owned(), json!(value));
+                }
+                next
+            } else {
+                option.clone()
+            }
+        })
+        .collect()
 }
 
 fn write_json(stdin: &Arc<Mutex<ChildStdin>>, value: &Value) -> Result<(), String> {
@@ -2558,7 +2749,7 @@ fn find_requested_harness(wanted: Option<&str>) -> Result<HarnessInfo, FrameErro
     }
     Err(assistant_error(
         "ASSISTANT_HARNESS_NOT_FOUND",
-        "No ACP harness was found on this host. Install DeepSeek Harness, Codex ACP, Claude Code ACP or OpenCode.",
+        "No ACP harness was found on this host. Install DeepSeek Harness, Claude Code, Codex, OpenCode, Antigravity or Pi.",
     ))
 }
 
@@ -2575,6 +2766,8 @@ fn find_harness(harness: &Harness) -> Option<PathBuf> {
         "codex" => "OR_CODEX_ACP_PATH",
         "opencode" => "OR_OPENCODE_PATH",
         "command-code" => "OR_COMMAND_CODE_ACP_PATH",
+        "antigravity" => "OR_ANTIGRAVITY_PATH",
+        "pi" => "OR_PI_ACP_PATH",
         _ => "",
     };
     if !override_name.is_empty()
@@ -2632,6 +2825,7 @@ fn harness_directories() -> Vec<PathBuf> {
             ".bun/bin",
             ".cargo/bin",
             ".opencode/bin",
+            ".pi/agent/bin",
             ".npm-global/bin",
             ".volta/bin",
             ".claude/local",
@@ -3391,6 +3585,137 @@ mod full_access_tests {
         assert_eq!(status["permission_mode"], "danger-full-access");
         assert_eq!(status["approval_policy"], "never");
         assert_eq!(status["full_access"], true);
+    }
+
+    #[test]
+    fn harnesses_list_antigravity_and_pi_without_acp_suffixes() {
+        let kinds: Vec<&str> = HARNESSES.iter().map(|harness| harness.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                "dsh",
+                "command-code",
+                "claude-code",
+                "codex",
+                "opencode",
+                "antigravity",
+                "pi",
+            ]
+        );
+        for harness in HARNESSES {
+            assert!(
+                !harness.label.contains("(ACP)"),
+                "label still carries the redundant suffix: {}",
+                harness.label
+            );
+        }
+        let antigravity = HARNESSES
+            .iter()
+            .find(|harness| harness.kind == "antigravity")
+            .unwrap();
+        assert_eq!(antigravity.label, "Antigravity");
+        assert_eq!(antigravity.command, "agy");
+        assert_eq!(antigravity.arguments, ["acp"]);
+        let pi = HARNESSES
+            .iter()
+            .find(|harness| harness.kind == "pi")
+            .unwrap();
+        assert_eq!(pi.label, "Pi");
+        assert_eq!(pi.command, "pi-acp");
+        assert!(pi.arguments.is_empty());
+    }
+
+    #[test]
+    fn model_selection_reads_array_and_provider_model_identifiers() {
+        assert_eq!(
+            model_selection("[\"deepseek\",\"deepseek-v4.1-flash\"]"),
+            Some(("deepseek".to_owned(), "deepseek-v4.1-flash".to_owned()))
+        );
+        assert_eq!(
+            model_selection("commandcode/deepseek/deepseek-v4.1-flash"),
+            Some((
+                "commandcode".to_owned(),
+                "deepseek/deepseek-v4.1-flash".to_owned()
+            ))
+        );
+        assert_eq!(model_selection("plain-model"), None);
+    }
+
+    #[test]
+    fn session_config_normalises_new_acp_models_object() {
+        let created = json!({
+            "sessionId": "s",
+            "models": {
+                "currentModelId": "opus",
+                "availableModels": [
+                    {"modelId": "default", "name": "Default (recommended)"},
+                    {"modelId": "opus", "name": "Opus", "description": "Most capable"}
+                ]
+            }
+        });
+        let (options, uses_model_method) = session_config_from_created(&created);
+        assert!(uses_model_method);
+        let model = options
+            .iter()
+            .find(|option| option["id"] == "model")
+            .unwrap();
+        assert_eq!(model["currentValue"], "opus");
+        assert_eq!(model["options"][1]["value"], "opus");
+        assert_eq!(model["options"][1]["name"], "Opus");
+        let updated = update_model_option(&options, "default");
+        assert_eq!(
+            updated
+                .iter()
+                .find(|option| option["id"] == "model")
+                .unwrap()["currentValue"],
+            "default"
+        );
+
+        let existing = json!({
+            "configOptions": [{
+                "id": "model",
+                "currentValue": "commandcode/deepseek/deepseek-v4.1-flash",
+                "options": [{"value": "commandcode/deepseek/deepseek-v4.1-flash"}]
+            }]
+        });
+        let (options, uses_model_method) = session_config_from_created(&existing);
+        assert!(!uses_model_method);
+        assert_eq!(options.len(), 1);
+    }
+
+    #[test]
+    fn sync_session_config_reads_pi_thought_level_and_model() {
+        let mut session = AgentSession::new("s".to_owned(), "Session 1".to_owned());
+        session.config_options = serde_json::from_value(json!([
+            {
+                "id": "model",
+                "category": "model",
+                "currentValue": "commandcode/meta/muse-ember-1.1",
+                "options": [{
+                    "value": "commandcode/meta/muse-ember-1.1",
+                    "name": "commandcode/Muse Ember 1.1"
+                }]
+            },
+            {
+                "id": "thought_level",
+                "category": "thought_level",
+                "currentValue": "medium",
+                "options": [
+                    {"value": "off", "name": "Thinking: off"},
+                    {"value": "medium", "name": "Thinking: medium"}
+                ]
+            }
+        ]))
+        .unwrap();
+        sync_session_config(&mut session);
+        assert_eq!(session.provider.as_deref(), Some("commandcode"));
+        assert_eq!(session.model.as_deref(), Some("meta/muse-ember-1.1"));
+        assert_eq!(
+            session.model_name.as_deref(),
+            Some("commandcode/Muse Ember 1.1")
+        );
+        assert_eq!(session.reasoning.as_deref(), Some("medium"));
+        assert_eq!(session.reasoning_name.as_deref(), Some("Thinking: medium"));
     }
 
     #[test]

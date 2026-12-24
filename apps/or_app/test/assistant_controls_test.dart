@@ -20,6 +20,8 @@ class _ControlClient implements AssistantClient {
     required this.onPermissionRequest,
     this.startNumber = 1,
     this.usageQueue = const [],
+    this.initialConfigOptions,
+    this.throwOnStart,
   });
 
   final void Function(String? sessionId, Map<String, Object?> update) onUpdate;
@@ -30,6 +32,8 @@ class _ControlClient implements AssistantClient {
   onPermissionRequest;
   final int startNumber;
   final List<AssistantTokenUsage?> usageQueue;
+  final List<Map<String, Object?>>? initialConfigOptions;
+  final AcpException? throwOnStart;
   int _usageIndex = 0;
   int _number = 0;
   bool _initialized = false;
@@ -129,6 +133,8 @@ class _ControlClient implements AssistantClient {
     required String cwd,
     required List<Map<String, Object?>> mcpServers,
   }) async {
+    final failure = throwOnStart;
+    if (failure != null) throw failure;
     await newSession(cwd: cwd, mcpServers: mcpServers);
   }
 
@@ -151,7 +157,7 @@ class _ControlClient implements AssistantClient {
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     );
     sessionId = id;
-    configOptions = _configFor(_flash);
+    configOptions = initialConfigOptions ?? _configFor(_flash);
     _configs[id] = configOptions;
   }
 
@@ -549,6 +555,106 @@ void main() {
   );
 
   testWidgets(
+    'Pi-shaped model and thought options render, switch and survive malformed updates',
+    (tester) async {
+      final (fake, controller) = await _attached();
+      addTearDown(controller.dispose);
+      await _mount(tester, controller);
+      fake.configOptions = [
+        {
+          'id': 'model',
+          'category': 'model',
+          'currentValue': 'commandcode/deepseek/deepseek-v4.1-flash',
+          'options': [
+            {
+              'value': 'commandcode/deepseek/deepseek-v4.1-flash',
+              'name': 'commandcode/DeepSeek V4.1 Flash 1214',
+              'description': null,
+            },
+            {
+              'value': 'commandcode/meta/muse-ember-1.1',
+              'name': 'commandcode/Muse Ember 1.1',
+              'description': null,
+            },
+          ],
+        },
+        {
+          'id': 'thought_level',
+          'category': 'thought_level',
+          'currentValue': 'medium',
+          'options': [
+            {'value': 'off', 'name': 'Thinking: off'},
+            {'value': 'medium', 'name': 'Thinking: medium'},
+            {'value': 'high', 'name': 'Thinking: high'},
+          ],
+        },
+      ];
+      fake.emit(controller.activeSessionId, {
+        'sessionUpdate': 'config_option_update',
+        'configOptions': fake.configOptions,
+      });
+      await tester.pump();
+      expect(controller.modelChoices.map((choice) => choice.value), [
+        'commandcode/deepseek/deepseek-v4.1-flash',
+        'commandcode/meta/muse-ember-1.1',
+      ]);
+      expect(controller.reasoningChoices.map((choice) => choice.value), [
+        'off',
+        'medium',
+        'high',
+      ]);
+      expect(find.text('commandcode/DeepSeek V4.1 Flash 1214'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('assistant-model')));
+      await tester.pumpAndSettle();
+      expect(find.text('commandcode/Muse Ember 1.1'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('assistant-choice-option-1')));
+      await tester.pumpAndSettle();
+      expect(
+        fake.configWrites,
+        contains('model=commandcode/meta/muse-ember-1.1'),
+      );
+
+      // Empty, malformed and partially-shaped discovery responses degrade to
+      // no choices instead of throwing in the stream listener.
+      fake.emit(controller.activeSessionId, {
+        'sessionUpdate': 'config_option_update',
+        'configOptions': const [],
+      });
+      await tester.pump();
+      expect(controller.modelChoices, isEmpty);
+      expect(controller.selectedModel, isEmpty);
+      expect(controller.reasoningChoices, isEmpty);
+      expect(controller.selectedReasoning, isEmpty);
+
+      for (final options in <List<Map<String, Object?>>>[
+        [
+          {'id': 'model', 'currentValue': 'x', 'options': 'not-a-list'},
+        ],
+        [
+          {
+            'id': 'model',
+            'currentValue': 'x',
+            'options': [
+              'not-a-map',
+              {'value': 7, 'name': 'wrong type'},
+              {'options': 'not-a-list'},
+            ],
+          },
+        ],
+      ]) {
+        fake.emit(controller.activeSessionId, {
+          'sessionUpdate': 'config_option_update',
+          'configOptions': options,
+        });
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+    },
+  );
+
+  testWidgets(
     'session token usage accumulates, shows each turn, and survives restart',
     (tester) async {
       final support = Directory.systemTemp.createTempSync('or-usage-session-');
@@ -663,6 +769,111 @@ void main() {
       );
       expect(find.text('Not reported'), findsWidgets);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'switching harness refreshes models and a failed connect reports auth',
+    (tester) async {
+      if (Platform.isWindows) return;
+      final support = Directory.systemTemp.createTempSync('or-harness-switch-');
+      addTearDown(() {
+        if (support.existsSync()) support.deleteSync(recursive: true);
+      });
+      final bin = Directory('${support.path}/bin')..createSync();
+      final orScript = File('${bin.path}/or')
+        ..writeAsStringSync(
+          "#!/bin/sh\n"
+          "if [ \"\$1\" = version ]; then printf '{\"version\":\"0.1.2\"}\\n'; exit 0; fi\n"
+          "exit 1\n",
+        );
+      final agyScript = File('${bin.path}/agy')
+        ..writeAsStringSync('#!/bin/sh\nexit 0\n');
+      final piScript = File('${bin.path}/pi-acp')
+        ..writeAsStringSync('#!/bin/sh\nexit 0\n');
+      for (final script in [orScript, agyScript, piScript]) {
+        Process.runSync('chmod', ['+x', script.path]);
+      }
+      final store = AssistantSettingsStore(
+        supportDirectory: () async => support,
+      );
+      await tester.runAsync(
+        () => store.save(
+          AssistantSettings(
+            harnessKind: AssistantHarnessKind.custom,
+            harnessPath: Platform.resolvedExecutable,
+            orCliPath: orScript.path,
+          ),
+        ),
+      );
+      const oldModel = '["old","model-one"]';
+      const piModel = 'commandcode/deepseek/deepseek-v4.1-flash';
+      List<Map<String, Object?>> optionsFor(String value, String name) => [
+        {
+          'id': 'model',
+          'category': 'model',
+          'currentValue': value,
+          'options': [
+            {'value': value, 'name': name},
+          ],
+        },
+      ];
+      var calls = 0;
+      final controller = AssistantController(
+        supportDirectory: () async => support,
+        settingsStore: store,
+        clientFactory:
+            ({
+              required onUpdate,
+              required onPermissionRequest,
+              required onExit,
+            }) {
+              calls += 1;
+              final failure = calls == 3
+                  ? const AcpException('Authentication required', 'ACP_ERROR')
+                  : null;
+              return _ControlClient(
+                onUpdate: onUpdate,
+                onPermissionRequest: onPermissionRequest,
+                initialConfigOptions: calls == 1
+                    ? optionsFor(oldModel, 'Old model')
+                    : optionsFor(piModel, 'commandcode/DeepSeek V4.1 Flash'),
+                throwOnStart: failure,
+              );
+            },
+      );
+      addTearDown(controller.dispose);
+      await tester.runAsync(() async {
+        await controller.initialize();
+        await controller.debugAttachClient();
+        expect(controller.modelChoices.single.value, oldModel);
+
+        final switched = await controller.updateSettings(
+          (current) => current.copyWith(
+            harnessKind: AssistantHarnessKind.antigravity,
+            harnessPath: agyScript.path,
+          ),
+        );
+        expect(switched, isTrue);
+        expect(controller.state, AssistantConnectionState.ready);
+        expect(controller.modelChoices.map((choice) => choice.value), [
+          piModel,
+        ]);
+        expect(
+          controller.modelChoices.any((choice) => choice.value == oldModel),
+          isFalse,
+        );
+
+        await controller.updateSettings(
+          (current) => current.copyWith(
+            harnessKind: AssistantHarnessKind.pi,
+            harnessPath: piScript.path,
+          ),
+        );
+        expect(controller.state, AssistantConnectionState.error);
+        expect(controller.errorMessage, contains('Authentication required'));
+        expect(controller.errorHint, contains('Sign in'));
+      });
     },
   );
 }

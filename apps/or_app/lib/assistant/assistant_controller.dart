@@ -359,8 +359,10 @@ class AssistantController extends ChangeNotifier {
   bool get _isConnected => _state == AssistantConnectionState.ready;
 
   void _syncSelectionFromConfig(_Conversation conversation) {
+    var foundModel = false;
     for (final option in conversation.configOptions) {
       if (option['id'] == 'model') {
+        foundModel = true;
         final value = (option['currentValue'] as String?) ?? '';
         if (value.isNotEmpty) {
           conversation.selectedModel = value;
@@ -375,8 +377,19 @@ class AssistantController extends ChangeNotifier {
             conversation.provider = identity.providerId;
             conversation.modelName = identity.modelId;
           }
+        } else {
+          conversation.selectedModel = '';
+          conversation.model = '';
+          conversation.modelName = '';
+          conversation.provider = '';
         }
       }
+    }
+    if (!foundModel) {
+      conversation.selectedModel = '';
+      conversation.model = '';
+      conversation.modelName = '';
+      conversation.provider = '';
     }
     final reasoningOption = _reasoningOption(conversation);
     if (reasoningOption != null) {
@@ -1311,7 +1324,8 @@ class AssistantController extends ChangeNotifier {
           'No ACP harness was found where the assistant can start it.',
           hint:
               'Choose a harness in Assistant settings, install DeepSeek Harness, '
-              'Claude Code ACP, Codex ACP or OpenCode, or point at another ACP command.',
+              'Claude Code, Codex, OpenCode, Antigravity or Pi, or point at '
+              'another ACP command.',
         );
       }
       final orCli = await resolveOrCliPath(settings: _settings);
@@ -1399,7 +1413,17 @@ class AssistantController extends ChangeNotifier {
           : error is AcpException
           ? error.message
           : 'The assistant could not start: $error';
-      _errorHint = error is AssistantHarnessFailure ? error.hint : null;
+      final message = _errorMessage ?? '';
+      final authFailure =
+          error is AcpException &&
+          (message.toLowerCase().contains('authentication') ||
+              message.toLowerCase().contains('sign in') ||
+              message.toLowerCase().contains('login'));
+      _errorHint = error is AssistantHarnessFailure
+          ? error.hint
+          : authFailure
+          ? 'Sign in to the harness with its own terminal login, then retry.'
+          : null;
       _notify();
     }
   }
@@ -2082,9 +2106,9 @@ class AssistantController extends ChangeNotifier {
         _schedulePersistSessions();
         break;
       case 'config_option_update':
-        final options = asObjectMapList(update['configOptions']);
-        if (options.isNotEmpty) {
-          conversation.configOptions = options;
+        final rawOptions = update['configOptions'];
+        if (rawOptions is List) {
+          conversation.configOptions = asObjectMapList(rawOptions);
           conversation.selectionError = null;
           _syncSelectionFromConfig(conversation);
           _notify();

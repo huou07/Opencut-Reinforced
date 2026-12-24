@@ -180,6 +180,9 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
       '; install the adapter with npm i -g @zed-industries/claude-code-acp',
     AssistantHarnessKind.opencode => '; install it from opencode.ai',
     AssistantHarnessKind.commandCode => '; install it from commandcode.ai',
+    AssistantHarnessKind.antigravity => '; install it with curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    AssistantHarnessKind.pi =>
+      '; install Pi and its ACP adapter with npm i -g pi-acp',
     AssistantHarnessKind.dsh ||
     AssistantHarnessKind.auto ||
     AssistantHarnessKind.custom => '',
@@ -293,7 +296,8 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
             children: [
               const Text(
                 'The assistant runs an ACP harness locally — DSH, Command Code, '
-                'Claude Code, Codex, OpenCode or your own command — and edits '
+                'Claude Code, Codex, OpenCode, Antigravity, Pi or your own '
+                'command — and edits '
                 'the open project through its command path. It never receives '
                 'provider credentials from this app.',
                 style: TextStyle(
