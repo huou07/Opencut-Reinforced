@@ -742,17 +742,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _advancedSection() {
+    final hasOpenProject = widget.project != null && widget.session != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         OrPanel(
-          title: 'Developer Preview',
+          title: hasOpenProject ? 'Editor' : 'Developer Preview',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'The editor layout is available for visual evaluation only.',
-                style: TextStyle(
+              Text(
+                hasOpenProject
+                    ? 'Return to the open project without closing it. Its '
+                          'timeline, editor state and Assistant session stay '
+                          'as you left them.'
+                    : 'The editor layout is available for visual evaluation only.',
+                style: const TextStyle(
                   color: OrColors.textSecondary,
                   fontSize: OrType.metadataSize,
                 ),
@@ -762,7 +767,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 key: const ValueKey('settings-open-editor-preview'),
                 onPressed: widget.onOpenEditorPreview,
                 icon: const Icon(Icons.view_quilt_outlined),
-                label: const Text('Open Editor Shell Preview'),
+                label: Text(
+                  hasOpenProject
+                      ? 'Back to Editor'
+                      : 'Open Editor Shell Preview',
+                ),
               ),
             ],
           ),

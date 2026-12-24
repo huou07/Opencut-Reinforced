@@ -50,8 +50,8 @@
       }
     },
     {
-      "op": "wait",
-      "text": "fixture.wav",
+      "op": "wait_label",
+      "label_regex": "fixture\\.wav",
       "budget_ms": 20000
     },
     {
@@ -147,7 +147,7 @@
     {
       "op": "tap",
       "selector": {
-        "key_regex": "^timeline-marquee-.*$"
+        "key_regex": "^timeline-pan-.*$"
       }
     },
     {

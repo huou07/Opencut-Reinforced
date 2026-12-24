@@ -2086,9 +2086,7 @@ class _AppShellState extends State<AppShell> {
                           tabCount: _tabs.tabs.length,
                           activeTabName: _tabs.active?.title ?? '',
                           activeTabDirty: _tabs.active?.dirty ?? false,
-                          onOpenTabs: _tabs.tabs.length > 1
-                              ? () => unawaited(_openTabsSheet())
-                              : null,
+                          onOpenTabs: () => unawaited(_openTabsSheet()),
                           statusLabel: _statusLabel,
                           statusIsError: _statusIsError,
                           statusIcon: _importStatus != null
@@ -2134,9 +2132,7 @@ class _AppShellState extends State<AppShell> {
                               _select(AppDestination.settings),
                           onOpenCommandPalette: _openCommandPalette,
                           onExitEditorPreview: editor
-                              ? (_activeSession == null
-                                    ? () => _select(AppDestination.home)
-                                    : _closeProject)
+                              ? () => _select(AppDestination.home)
                               : null,
                         ),
                         Expanded(
@@ -2155,7 +2151,7 @@ class _AppShellState extends State<AppShell> {
                                 ),
                                 const VerticalDivider(width: 1),
                               ],
-                              Expanded(child: _screen()),
+                              Expanded(child: _workspaceBody()),
                             ],
                           ),
                         ),
@@ -2262,7 +2258,29 @@ class _AppShellState extends State<AppShell> {
 
   TimelineClipClipboard? _clipboardClip;
 
-  Widget _screen() => switch (_destination) {
+  /// What the workspace slot draws. While an active project exists the editor
+  /// stays mounted (offstage when Home/Settings is in front) so its timeline
+  /// playhead, selection, scroll position, right-rail tab and Assistant panel
+  /// survive ordinary navigation. Navigation never closes the project; only
+  /// Close Project unmounts it through the explicit lifecycle path.
+  Widget _workspaceBody() {
+    if (_activeSession == null) return _screen();
+    final showEditor = _destination == AppDestination.editorPreview;
+    final editor = _screen(destination: AppDestination.editorPreview);
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: showEditor ? const SizedBox.shrink() : _screen(),
+        ),
+        Positioned.fill(
+          child: Offstage(offstage: !showEditor, child: editor),
+        ),
+      ],
+    );
+  }
+
+  Widget _screen({AppDestination? destination}) => switch (destination ??
+      _destination) {
     AppDestination.home => HomeScreen(
       canPickProjects: widget.projectFilePicker.isSupported,
       recentProjects: _recentProjects,
@@ -4770,6 +4788,16 @@ class _AppShellState extends State<AppShell> {
     final current = await widget.projectGateway.summary(session);
     if (mounted && identical(session, _activeSession)) {
       setState(() => _activeProject = current);
+    }
+    if (current.dirty) {
+      // Flush the recovery sidecar before a close decision so a failed save or
+      // a cancelled close still leaves the newest revision recoverable.
+      try {
+        await _autosave.request();
+      } catch (_) {
+        // The canonical save below remains the authority; a recovery flush
+        // failure must not make closing impossible.
+      }
     }
     if (!current.dirty) {
       final path = _activeProjectPath;
@@ -11133,8 +11161,16 @@ class _AppShellState extends State<AppShell> {
   /// it are not discarded by looking at another project.
   Future<void> _activateTab(String id) async {
     final tab = _tabs.tabFor(id);
-    if (tab == null || identical(tab.session, _activeSession)) {
-      setState(() => _tabs = _tabs.activate(id));
+    if (tab == null) return;
+    if (identical(tab.session, _activeSession)) {
+      setState(() {
+        _tabs = _tabs.activate(id);
+        // Choosing the already-active tab from Home/Settings is a way back to
+        // the editor without reopening or closing the project.
+        if (_activeSession != null) {
+          _destination = AppDestination.editorPreview;
+        }
+      });
       return;
     }
     // Capture where the tab going out of front was looking before its panel is

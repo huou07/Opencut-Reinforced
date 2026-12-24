@@ -194,9 +194,12 @@ class _FakeAssistantClient implements AssistantClient {
   }
 
   @override
-  Future<void> prompt(String text) async {
+  Future<AssistantTokenUsage?> prompt(String text) async {
     prompts.add(text);
+    return promptUsage;
   }
+
+  AssistantTokenUsage? promptUsage;
 
   @override
   void cancel() {}

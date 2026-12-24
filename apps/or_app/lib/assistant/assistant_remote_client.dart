@@ -160,12 +160,36 @@ class RemoteAssistantClient implements AssistantClient {
   Future<List<AssistantSessionSummary>> listSessions() async {
     try {
       final answer = await transport.get('/api/assistant/sessions');
+      final summaries = <AssistantSessionSummary>[];
+      final seen = <String>{};
       final raw = answer['sessions'];
-      if (raw is! List) return const [];
-      return [
-        for (final item in raw)
-          if (item is Map) AssistantSessionSummary.fromJson(asObjectMap(item)),
-      ];
+      if (raw is List) {
+        for (final item in raw) {
+          if (item is! Map) continue;
+          final summary = AssistantSessionSummary.fromJson(asObjectMap(item));
+          if (summary.id.isNotEmpty) seen.add(summary.id);
+          summaries.add(summary);
+        }
+      }
+      final saved = answer['saved_sessions'];
+      if (saved is List) {
+        for (final item in saved) {
+          if (item is! Map) continue;
+          final map = asObjectMap(item);
+          final id = map['session_id'];
+          if (id is! String || id.isEmpty || seen.contains(id)) continue;
+          final archived = <String, Object?>{
+            ...map,
+            'offline': true,
+            'active': false,
+            'busy': false,
+            'status': 'offline',
+          };
+          seen.add(id);
+          summaries.add(AssistantSessionSummary.fromJson(archived));
+        }
+      }
+      return summaries;
     } on ProjectGatewayException catch (error) {
       throw AcpException(projectErrorMessage(error), error.code);
     }
@@ -286,16 +310,21 @@ class RemoteAssistantClient implements AssistantClient {
   }
 
   @override
-  Future<void> prompt(String text) async {
+  Future<AssistantTokenUsage?> prompt(String text) async {
     final active = sessionId;
+    final Map<String, Object?> answer;
     try {
-      await transport.post('/api/assistant/prompt', {
+      answer = await transport.post('/api/assistant/prompt', {
         'text': text,
         if (active != null && active.isNotEmpty) 'session_id': active,
       });
     } on ProjectGatewayException catch (error) {
       throw AcpException(projectErrorMessage(error), error.code);
     }
+    final result = answer['result'];
+    return AssistantTokenUsage.fromWire(
+      answer['usage'] ?? (result is Map ? result['usage'] : null),
+    );
   }
 
   @override

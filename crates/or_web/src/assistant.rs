@@ -326,6 +326,13 @@ struct AgentSession {
     config_options: Vec<Value>,
     provider: Option<String>,
     model: Option<String>,
+    model_name: Option<String>,
+    reasoning: Option<String>,
+    reasoning_name: Option<String>,
+    usage: Option<Value>,
+    usage_turns: Vec<Value>,
+    context_used: Option<u64>,
+    context_size: Option<u64>,
     events: EventLog,
     busy: bool,
     prompt_count: u64,
@@ -351,7 +358,7 @@ impl AgentSession {
         } else {
             "ready"
         };
-        json!({
+        let mut summary = json!({
             "session_id": self.session_id,
             "name": self.name,
             "active": active,
@@ -362,7 +369,238 @@ impl AgentSession {
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "message_count": self.prompt_count,
-        })
+        });
+        let Some(object) = summary.as_object_mut() else {
+            return summary;
+        };
+        if let Some(value) = &self.model_name {
+            object.insert("model_name".to_owned(), json!(value));
+        }
+        if let Some(value) = &self.reasoning {
+            object.insert("reasoning".to_owned(), json!(value));
+        }
+        if let Some(value) = &self.reasoning_name {
+            object.insert("reasoning_name".to_owned(), json!(value));
+        }
+        if let Some(value) = &self.usage {
+            object.insert("usage".to_owned(), value.clone());
+        }
+        if !self.usage_turns.is_empty() {
+            object.insert("usage_turns".to_owned(), json!(self.usage_turns));
+        }
+        if let Some(value) = self.context_used {
+            object.insert("context_used".to_owned(), json!(value));
+        }
+        if let Some(value) = self.context_size {
+            object.insert("context_size".to_owned(), json!(value));
+        }
+        summary
+    }
+}
+
+fn option_value_name(options: &[Value], id: &str) -> Option<(String, String)> {
+    let option = options
+        .iter()
+        .find(|option| option.get("id").and_then(Value::as_str) == Some(id))?;
+    let current = option
+        .get("currentValue")
+        .and_then(Value::as_str)?
+        .to_owned();
+    fn find(options: Option<&Value>, wanted: &str) -> Option<String> {
+        let list = options?.as_array()?;
+        for item in list {
+            if item.get("value").and_then(Value::as_str) == Some(wanted) {
+                return item.get("name").and_then(Value::as_str).map(str::to_owned);
+            }
+            if let Some(found) = find(item.get("options"), wanted) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    let name = find(option.get("options"), &current).unwrap_or_else(|| current.clone());
+    Some((current, name))
+}
+
+fn sync_session_config(session: &mut AgentSession) {
+    let options = session.config_options.clone();
+    if let Some((provider, model)) = model_from_options(&options) {
+        session.provider = Some(provider);
+        session.model = Some(model);
+    }
+    if let Some((_, name)) = option_value_name(&options, "model") {
+        session.model_name = Some(name);
+    }
+    if let Some((value, name)) = option_value_name(&options, "reasoning_effort") {
+        session.reasoning = Some(value);
+        session.reasoning_name = Some(name);
+    } else {
+        session.reasoning = None;
+        session.reasoning_name = None;
+    }
+}
+
+fn usage_count(value: &Value, keys: &[&str]) -> Option<u64> {
+    for key in keys {
+        if let Some(raw) = value.get(*key) {
+            if let Some(number) = raw.as_u64() {
+                return Some(number);
+            }
+            if let Some(number) = raw.as_i64() {
+                return Some(number.max(0) as u64);
+            }
+            if let Some(number) = raw.as_f64().filter(|value| value.is_finite()) {
+                return Some(number.max(0.0).round() as u64);
+            }
+        }
+    }
+    None
+}
+
+fn normalized_usage(value: &Value) -> Option<Value> {
+    const FIELDS: [(&str, &[&str]); 6] = [
+        (
+            "inputTokens",
+            &[
+                "inputTokens",
+                "input_tokens",
+                "promptTokens",
+                "prompt_tokens",
+            ],
+        ),
+        (
+            "outputTokens",
+            &[
+                "outputTokens",
+                "output_tokens",
+                "completionTokens",
+                "completion_tokens",
+            ],
+        ),
+        ("totalTokens", &["totalTokens", "total_tokens"]),
+        (
+            "thoughtTokens",
+            &[
+                "thoughtTokens",
+                "thought_tokens",
+                "reasoningTokens",
+                "reasoning_tokens",
+            ],
+        ),
+        (
+            "cachedReadTokens",
+            &[
+                "cachedReadTokens",
+                "cached_read_tokens",
+                "cacheReadTokens",
+                "cache_read_tokens",
+            ],
+        ),
+        (
+            "cachedWriteTokens",
+            &[
+                "cachedWriteTokens",
+                "cached_write_tokens",
+                "cacheWriteTokens",
+                "cache_write_tokens",
+            ],
+        ),
+    ];
+    let mut out = serde_json::Map::new();
+    for (name, keys) in FIELDS {
+        if let Some(count) = usage_count(value, keys) {
+            out.insert(name.to_owned(), json!(count));
+        }
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
+fn usage_field(value: Option<&Value>, key: &str) -> Option<u64> {
+    value?.get(key)?.as_u64()
+}
+
+fn reported_looks_cumulative(previous: Option<&Value>, reported: &Value) -> bool {
+    let Some(previous) = previous else {
+        return true;
+    };
+    const FIELDS: [&str; 6] = [
+        "inputTokens",
+        "outputTokens",
+        "totalTokens",
+        "thoughtTokens",
+        "cachedReadTokens",
+        "cachedWriteTokens",
+    ];
+    FIELDS.iter().all(|key| {
+        match (
+            usage_field(Some(previous), key),
+            usage_field(Some(reported), key),
+        ) {
+            (Some(before), Some(after)) => after >= before,
+            _ => true,
+        }
+    })
+}
+
+fn apply_reported_usage(session: &mut AgentSession, raw: &Value, now: u64) {
+    let Some(reported) = normalized_usage(raw) else {
+        return;
+    };
+    let previous = session.usage.clone();
+    let cumulative = reported_looks_cumulative(previous.as_ref(), &reported);
+    const FIELDS: [&str; 6] = [
+        "inputTokens",
+        "outputTokens",
+        "totalTokens",
+        "thoughtTokens",
+        "cachedReadTokens",
+        "cachedWriteTokens",
+    ];
+    let mut totals = serde_json::Map::new();
+    let mut turn = serde_json::Map::new();
+    for key in FIELDS {
+        let before = usage_field(previous.as_ref(), key);
+        let after = usage_field(Some(&reported), key);
+        if cumulative {
+            if let Some(value) = after.or(before) {
+                totals.insert(key.to_owned(), json!(value));
+            }
+            if let Some(after) = after {
+                let delta = match before {
+                    Some(before) => Some(after.saturating_sub(before)),
+                    None => Some(after),
+                };
+                if let Some(delta) = delta {
+                    turn.insert(key.to_owned(), json!(delta));
+                }
+            }
+        } else {
+            let total = match (before, after) {
+                (Some(before), Some(after)) => Some(before.saturating_add(after)),
+                (Some(before), None) => Some(before),
+                (None, Some(after)) => Some(after),
+                (None, None) => None,
+            };
+            if let Some(total) = total {
+                totals.insert(key.to_owned(), json!(total));
+            }
+            if let Some(after) = after {
+                turn.insert(key.to_owned(), json!(after));
+            }
+        }
+    }
+    let same = cumulative && previous.as_ref() == Some(&reported);
+    session.usage = Some(Value::Object(totals));
+    if same || turn.is_empty() {
+        return;
+    }
+    turn.insert("index".to_owned(), json!(session.usage_turns.len() + 1));
+    turn.insert("at".to_owned(), json!(now));
+    session.usage_turns.push(Value::Object(turn));
+    const MAX_USAGE_TURNS: usize = 256;
+    if session.usage_turns.len() > MAX_USAGE_TURNS {
+        let excess = session.usage_turns.len() - MAX_USAGE_TURNS;
+        session.usage_turns.drain(0..excess);
     }
 }
 
@@ -687,6 +925,15 @@ fn session_payload(core: &Core, session_id: &str, event_sequence: u64) -> Value 
         "config_options": session.map(|value| value.config_options.clone()).unwrap_or_default(),
         "provider": session.and_then(|value| value.provider.clone()),
         "model": session.and_then(|value| value.model.clone()),
+        "model_name": session.and_then(|value| value.model_name.clone()),
+        "reasoning": session.and_then(|value| value.reasoning.clone()),
+        "reasoning_name": session.and_then(|value| value.reasoning_name.clone()),
+        "usage": session.and_then(|value| value.usage.clone()),
+        "usage_turns": session
+            .map(|value| value.usage_turns.clone())
+            .unwrap_or_default(),
+        "context_used": session.and_then(|value| value.context_used),
+        "context_size": session.and_then(|value| value.context_size),
         "event_sequence": event_sequence,
         "sessions": core.session_summaries(),
         "active_session_id": core.state.session_id,
@@ -1093,10 +1340,7 @@ impl AssistantService {
             session.config_options = config_options;
             session.provider = provider;
             session.model = model;
-            if let Some((provider, model)) = model_from_options(&session.config_options) {
-                session.provider = Some(provider);
-                session.model = Some(model);
-            }
+            sync_session_config(&mut session);
             core.sessions.push(session);
             core.set_active(Some(session_id.to_owned()));
             core.state.agent_info = initialized.get("agentInfo").cloned();
@@ -1173,10 +1417,7 @@ impl AssistantService {
         session.config_options = config_options;
         session.provider = core.state.provider.clone();
         session.model = core.state.model.clone();
-        if let Some((provider, model)) = model_from_options(&session.config_options) {
-            session.provider = Some(provider);
-            session.model = Some(model);
-        }
+        sync_session_config(&mut session);
         core.sessions.push(session);
         core.set_active(Some(session_id.clone()));
         let payload = session_payload(&core, &session_id, 0);
@@ -1256,7 +1497,7 @@ impl AssistantService {
 
     pub fn delete_session(&self, session_id: Option<&str>) -> Result<Value, FrameError> {
         let target = {
-            let core = self.core.lock().map_err(|_| {
+            let mut core = self.core.lock().map_err(|_| {
                 assistant_error(
                     "ASSISTANT_STATE_UNAVAILABLE",
                     "the assistant state is unavailable",
@@ -1268,13 +1509,55 @@ impl AssistantService {
                 .map(str::to_owned);
             match requested {
                 Some(id) => {
-                    let Some(index) = core.session_index(&id) else {
+                    if let Some(index) = core.session_index(&id) {
+                        Some((index, id))
+                    } else if core.saved_sessions.iter().any(|saved| {
+                        saved.get("session_id").and_then(Value::as_str) == Some(id.as_str())
+                    }) {
+                        // An archived session can be forgotten even when its
+                        // ACP process is gone; the saved list and store are the
+                        // only places it still exists.
+                        core.saved_sessions.retain(|saved| {
+                            saved.get("session_id").and_then(Value::as_str) != Some(id.as_str())
+                        });
+                        save_sessions(&core);
+                        let active = core.state.session_id.clone();
+                        let payload = match active {
+                            Some(active_id) => {
+                                let sequence = core
+                                    .session(Some(&active_id))
+                                    .map(|session| session.events.sequence)
+                                    .unwrap_or(0);
+                                let mut value = session_payload(&core, &active_id, sequence);
+                                if let Some(object) = value.as_object_mut() {
+                                    object.insert("closed".to_owned(), json!(true));
+                                    object.insert("deleted_session_id".to_owned(), json!(id));
+                                }
+                                value
+                            }
+                            None => json!({
+                                "closed": true,
+                                "deleted_session_id": id,
+                                "session_id": null,
+                                "name": "",
+                                "config_options": [],
+                                "provider": null,
+                                "model": null,
+                                "event_sequence": 0,
+                                "sessions": core.session_summaries(),
+                                "saved_sessions": core.saved_sessions,
+                                "active_session_id": null,
+                                "running": core.state.connected,
+                                "error": core.state.error,
+                            }),
+                        };
+                        return Ok(payload);
+                    } else {
                         return Err(assistant_error(
                             "ASSISTANT_SESSION_UNKNOWN",
                             "That assistant session is no longer open.",
                         ));
-                    };
-                    Some((index, id))
+                    }
                 }
                 None => core
                     .state
@@ -1455,15 +1738,37 @@ impl AssistantService {
             }),
             None,
         );
-        if let Ok(mut core) = self.core.lock()
-            && let Some(session) = core.session_mut(Some(&session_id))
-        {
-            session.busy = false;
-            session.updated_at = now_millis();
-        }
+        let now = now_millis();
+        let usage = {
+            let Ok(mut core) = self.core.lock() else {
+                return Err(assistant_error(
+                    "ASSISTANT_STATE_UNAVAILABLE",
+                    "the assistant state is unavailable",
+                ));
+            };
+            let usage = if let Some(session) = core.session_mut(Some(&session_id)) {
+                session.busy = false;
+                session.updated_at = now;
+                if let Ok(result) = &response
+                    && let Some(raw) = result.get("usage")
+                {
+                    apply_reported_usage(session, raw, now);
+                }
+                session.usage.clone()
+            } else {
+                None
+            };
+            save_sessions(&core);
+            usage
+        };
         let result =
             response.map_err(|message| assistant_error("ASSISTANT_PROMPT_FAILED", &message))?;
-        Ok(json!({"ok": true, "session_id": session_id, "result": result}))
+        Ok(json!({
+            "ok": true,
+            "session_id": session_id,
+            "result": result,
+            "usage": usage,
+        }))
     }
 
     pub fn cancel(&self, session_id: Option<&str>) -> Result<Value, FrameError> {
@@ -1599,15 +1904,11 @@ impl AssistantService {
         };
         core.sessions[index].config_options = options.clone();
         core.sessions[index].updated_at = now_millis();
-        if config_id == "model"
-            && let Some((provider, model)) = model_from_options(&options)
-        {
-            core.sessions[index].provider = Some(provider);
-            core.sessions[index].model = Some(model);
-        }
+        sync_session_config(&mut core.sessions[index]);
         if core.state.session_id.as_deref() == Some(session_id.as_str()) {
             core.set_active(Some(session_id.clone()));
         }
+        save_sessions(&core);
         Ok(json!({"config_options": options, "session_id": session_id}))
     }
 
@@ -1913,13 +2214,50 @@ fn handle_line(core: &Arc<Mutex<Core>>, line: &str) {
                         .and_then(Value::as_str)
                         .map(str::to_owned)
                         .or_else(|| core.state.session_id.clone());
+                    let update = params.get("update").cloned().unwrap_or(Value::Null);
+                    let kind = update.get("sessionUpdate").and_then(Value::as_str);
+                    let persist =
+                        matches!(kind, Some("usage_update") | Some("config_option_update"));
+                    let now = now_millis();
+                    if let Some(id) = session_id.as_deref() {
+                        if let Some(session) = core.session_mut(Some(id)) {
+                            match kind {
+                                Some("usage_update") => {
+                                    if let Some(used) = update.get("used").and_then(Value::as_u64) {
+                                        session.context_used = Some(used);
+                                    }
+                                    if let Some(size) = update.get("size").and_then(Value::as_u64) {
+                                        session.context_size = Some(size);
+                                    }
+                                    if normalized_usage(&update).is_some() {
+                                        apply_reported_usage(session, &update, now);
+                                    }
+                                    session.updated_at = now;
+                                }
+                                Some("config_option_update") => {
+                                    if let Some(options) =
+                                        update.get("configOptions").and_then(Value::as_array)
+                                    {
+                                        session.config_options = options.clone();
+                                        sync_session_config(session);
+                                        session.updated_at = now;
+                                    }
+                                }
+                                _ => {}
+                            }
+                            session.updated_at = now;
+                        }
+                    }
                     core.push_event(
                         session_id,
                         json!({
                             "kind": "update",
-                            "update": params.get("update").cloned().unwrap_or(Value::Null),
+                            "update": update,
                         }),
                     );
+                    if persist {
+                        save_sessions(&core);
+                    }
                 }
             }
             "session/request_permission" => {
@@ -3221,5 +3559,146 @@ mod pointer_tests {
         assert!(root.join("project.json").exists());
         assert!(!root.join(WEB_WORKSPACE_POINTER).exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod session_usage_tests {
+    use super::*;
+
+    #[test]
+    fn config_sync_reports_exact_model_and_reasoning_names() {
+        let mut session = AgentSession::new("s1".to_owned(), "Session 1".to_owned());
+        session.config_options = json!([
+            {
+                "id": "model",
+                "currentValue": "[\"deepseek\",\"deepseek-v4.1-pro\"]",
+                "options": [{
+                    "group": "deepseek",
+                    "name": "DeepSeek",
+                    "options": [
+                        {"value": "[\"deepseek\",\"deepseek-v4.1-flash\"]", "name": "DeepSeek V4.1 Flash"},
+                        {"value": "[\"deepseek\",\"deepseek-v4.1-pro\"]", "name": "DeepSeek V4.1 Pro"}
+                    ]
+                }]
+            },
+            {
+                "id": "reasoning_effort",
+                "currentValue": "high",
+                "options": [
+                    {"value": "low", "name": "Low"},
+                    {"value": "high", "name": "High"}
+                ]
+            }
+        ])
+        .as_array()
+        .cloned()
+        .unwrap();
+        sync_session_config(&mut session);
+
+        assert_eq!(session.provider.as_deref(), Some("deepseek"));
+        assert_eq!(session.model.as_deref(), Some("deepseek-v4.1-pro"));
+        assert_eq!(session.model_name.as_deref(), Some("DeepSeek V4.1 Pro"));
+        assert_eq!(session.reasoning.as_deref(), Some("high"));
+        assert_eq!(session.reasoning_name.as_deref(), Some("High"));
+
+        let summary = session.summary(true, true);
+        assert_eq!(summary["model_name"], "DeepSeek V4.1 Pro");
+        assert_eq!(summary["reasoning"], "high");
+        assert_eq!(summary["reasoning_name"], "High");
+    }
+
+    #[test]
+    fn reported_usage_accumulates_cumulative_and_per_turn_reports() {
+        let mut session = AgentSession::new("s1".to_owned(), "Session 1".to_owned());
+        apply_reported_usage(
+            &mut session,
+            &json!({
+                "inputTokens": 100,
+                "outputTokens": 20,
+                "totalTokens": 120,
+                "thoughtTokens": 10,
+                "cachedReadTokens": 5
+            }),
+            1,
+        );
+        let first = session.usage.as_ref().unwrap();
+        assert_eq!(first["inputTokens"], 100);
+        assert_eq!(first["outputTokens"], 20);
+        assert_eq!(first["totalTokens"], 120);
+        assert_eq!(session.usage_turns.len(), 1);
+        assert_eq!(session.usage_turns[0]["totalTokens"], 120);
+
+        apply_reported_usage(
+            &mut session,
+            &json!({
+                "inputTokens": 160,
+                "outputTokens": 40,
+                "totalTokens": 200,
+                "thoughtTokens": 15,
+                "cachedReadTokens": 8
+            }),
+            2,
+        );
+        let second = session.usage.as_ref().unwrap();
+        assert_eq!(second["inputTokens"], 160);
+        assert_eq!(second["totalTokens"], 200);
+        assert_eq!(session.usage_turns.len(), 2);
+        assert_eq!(session.usage_turns[1]["inputTokens"], 60);
+        assert_eq!(session.usage_turns[1]["outputTokens"], 20);
+        assert_eq!(session.usage_turns[1]["totalTokens"], 80);
+        assert_eq!(session.usage_turns[1]["thoughtTokens"], 5);
+        assert_eq!(session.usage_turns[1]["cachedReadTokens"], 3);
+
+        // A repeated cumulative snapshot adds no phantom turn.
+        apply_reported_usage(
+            &mut session,
+            &json!({
+                "inputTokens": 160,
+                "outputTokens": 40,
+                "totalTokens": 200,
+                "thoughtTokens": 15,
+                "cachedReadTokens": 8
+            }),
+            3,
+        );
+        assert_eq!(session.usage_turns.len(), 2);
+
+        // A smaller per-turn report is accumulated, not mistaken for a reset.
+        apply_reported_usage(
+            &mut session,
+            &json!({"inputTokens": 10, "outputTokens": 5, "totalTokens": 15}),
+            4,
+        );
+        let third = session.usage.as_ref().unwrap();
+        assert_eq!(third["inputTokens"], 170);
+        assert_eq!(third["outputTokens"], 45);
+        assert_eq!(third["totalTokens"], 215);
+        assert_eq!(session.usage_turns.len(), 3);
+        assert_eq!(session.usage_turns[2]["totalTokens"], 15);
+    }
+
+    #[test]
+    fn summary_preserves_usage_and_context_for_the_session_store() {
+        let mut session = AgentSession::new("s1".to_owned(), "Session 1".to_owned());
+        session.model = Some("deepseek-v4.1-flash".to_owned());
+        session.model_name = Some("DeepSeek V4.1 Flash".to_owned());
+        session.reasoning = Some("high".to_owned());
+        session.reasoning_name = Some("High".to_owned());
+        session.context_used = Some(4096);
+        session.context_size = Some(128000);
+        apply_reported_usage(
+            &mut session,
+            &json!({"inputTokens": 100, "outputTokens": 20, "totalTokens": 120}),
+            1,
+        );
+        let summary = session.summary(false, true);
+        assert_eq!(summary["usage"]["inputTokens"], 100);
+        assert_eq!(summary["usage"]["outputTokens"], 20);
+        assert_eq!(summary["usage"]["totalTokens"], 120);
+        assert_eq!(summary["usage_turns"][0]["totalTokens"], 120);
+        assert_eq!(summary["context_used"], 4096);
+        assert_eq!(summary["context_size"], 128000);
+        assert_eq!(summary["reasoning_name"], "High");
     }
 }

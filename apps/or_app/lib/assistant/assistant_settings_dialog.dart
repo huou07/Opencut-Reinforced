@@ -10,6 +10,7 @@ import '../design/or_typography.dart';
 import '../support/host_platform.dart';
 import '../widgets/or_widgets.dart';
 import 'assistant_controller.dart';
+import 'assistant_models.dart';
 import 'assistant_settings.dart';
 import 'assistant_workspace_dialog.dart';
 
@@ -411,7 +412,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 ],
               ),
               const SizedBox(height: OrSpacing.x3),
-              if (reasoning.length > 1)
+              if (reasoning.isNotEmpty)
                 DropdownButtonFormField<String>(
                   key: const ValueKey('assistant-settings-reasoning'),
                   initialValue:
@@ -437,7 +438,20 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                   onChanged: (value) =>
                       setState(() => _reasoning = value ?? ''),
                 ),
-              if (reasoning.length > 1) const SizedBox(height: OrSpacing.x2),
+              if (reasoning.isNotEmpty) const SizedBox(height: OrSpacing.x2),
+              if (reasoning.isEmpty &&
+                  widget.controller.state == AssistantConnectionState.ready)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: OrSpacing.x2),
+                  child: Text(
+                    'The selected model does not advertise reasoning levels.',
+                    key: ValueKey('assistant-settings-reasoning-unavailable'),
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                    ),
+                  ),
+                ),
               SwitchListTile(
                 key: const ValueKey('assistant-settings-auto-approve'),
                 contentPadding: EdgeInsets.zero,

@@ -11,6 +11,7 @@ import 'acp_client.dart';
 import 'assistant_client_factory.dart';
 import 'agent_workspace.dart';
 import 'assistant_models.dart';
+import 'assistant_session_store.dart';
 import 'assistant_settings.dart';
 
 import 'acp_json.dart';
@@ -36,17 +37,23 @@ class _Conversation {
   String selectedReasoning = '';
   int usageUsed = 0;
   int usageSize = 0;
+  AssistantTokenUsage tokenUsage = AssistantTokenUsage.empty;
+  final List<AssistantUsageTurn> usageTurns = [];
   AssistantPermissionRequest? pendingPermission;
   Completer<String?>? permissionCompleter;
   int permissionSequence = 0;
   String status = 'ready';
   String hostStatus = 'ready';
   String model = '';
+  String modelName = '';
   String provider = '';
+  String reasoning = '';
+  String reasoningName = '';
   int createdAt = 0;
   int updatedAt = 0;
   int messageCount = 0;
   String? errorMessage;
+  String? selectionError;
 
   bool get busy => localBusy || hostBusy;
 
@@ -56,6 +63,9 @@ class _Conversation {
     openThoughtEntryId = null;
     usageUsed = 0;
     usageSize = 0;
+    tokenUsage = AssistantTokenUsage.empty;
+    usageTurns.clear();
+    selectionError = null;
   }
 }
 
@@ -69,6 +79,7 @@ class _Conversation {
 class AssistantController extends ChangeNotifier {
   AssistantController({
     AssistantSettingsStore? settingsStore,
+    AssistantSessionStore? sessionStore,
     Future<Directory> Function()? supportDirectory,
     AssistantClient Function({
       required void Function(String? sessionId, Map<String, Object?> update)
@@ -82,6 +93,9 @@ class AssistantController extends ChangeNotifier {
     })?
     clientFactory,
   }) : _settingsStore = settingsStore ?? AssistantSettingsStore(),
+       _sessionStore =
+           sessionStore ??
+           AssistantSessionStore(supportDirectory: supportDirectory),
        _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
        _clientFactory = clientFactory ?? _defaultClient;
 
@@ -101,6 +115,7 @@ class AssistantController extends ChangeNotifier {
   );
 
   final AssistantSettingsStore _settingsStore;
+  final AssistantSessionStore _sessionStore;
   final Future<Directory> Function() _supportDirectory;
   final AssistantClient Function({
     required void Function(String? sessionId, Map<String, Object?> update)
@@ -147,6 +162,11 @@ class AssistantController extends ChangeNotifier {
   String _lastCwd = '';
   bool _disposed = false;
   bool _closing = false;
+  List<AssistantStoredSession> _storedSessions = const [];
+  Future<void>? _storedSessionsLoad;
+  bool _storedSessionsLoaded = false;
+  Future<void> _sessionWriteChain = Future<void>.value();
+  Timer? _sessionPersistTimer;
 
   _Conversation get _current {
     final active = _active;
@@ -165,6 +185,9 @@ class AssistantController extends ChangeNotifier {
     );
   }
 
+  static bool _isLocalPlaceholderId(String id) =>
+      id == 'session-local' || id.startsWith('session-local-');
+
   _Conversation? _conversationFor(String? id) {
     if (id == null || id.isEmpty) return _active;
     for (final conversation in _conversations) {
@@ -174,8 +197,6 @@ class AssistantController extends ChangeNotifier {
   }
 
   List<AssistantEntry> get _entries => _current.entries;
-
-  List<Map<String, Object?>> get _configOptions => _current.configOptions;
 
   String get _selectedModel => _current.selectedModel;
 
@@ -237,12 +258,33 @@ class AssistantController extends ChangeNotifier {
   String? get overlayProfile => _overlayProfile;
   int get usageUsed => _usageUsed;
   int get usageSize => _usageSize;
+  AssistantTokenUsage get tokenUsage => _current.tokenUsage;
+  List<AssistantUsageTurn> get tokenUsageTurns =>
+      List.unmodifiable(_current.usageTurns);
+  String? get selectionError => _current.selectionError;
   AssistantEditorContext get context => _context;
   AssistantPermissionRequest? get pendingPermission => _pendingPermission;
   List<AssistantEntry> get entries => List.unmodifiable(_entries);
-  bool get canSend => _state == AssistantConnectionState.ready && !busy;
+  bool get canSend =>
+      _state == AssistantConnectionState.ready &&
+      !busy &&
+      _current.hostStatus != 'offline';
   String get selectedModel => _selectedModel;
   String get selectedReasoning => _selectedReasoning;
+
+  AssistantModelChoice? get selectedModelChoice {
+    for (final choice in modelChoices) {
+      if (choice.value == selectedModel) return choice;
+    }
+    return null;
+  }
+
+  AssistantModelChoice? get selectedReasoningChoice {
+    for (final choice in reasoningChoices) {
+      if (choice.value == selectedReasoning) return choice;
+    }
+    return null;
+  }
 
   /// Every conversation the panel can list, with the active one marked.
   List<AssistantSessionSummary> get sessions => [
@@ -252,7 +294,9 @@ class AssistantController extends ChangeNotifier {
         name: conversation.name,
         active: identical(conversation, _active),
         busy: conversation.busy,
-        status: !_isConnected && _state != AssistantConnectionState.connecting
+        status: conversation.hostStatus == 'offline'
+            ? 'offline'
+            : !_isConnected && _state != AssistantConnectionState.connecting
             ? 'stopped'
             : conversation.busy
             ? 'working'
@@ -260,10 +304,20 @@ class AssistantController extends ChangeNotifier {
         model: conversation.model.isNotEmpty
             ? conversation.model
             : conversation.selectedModel,
+        modelName: conversation.modelName,
         provider: conversation.provider,
+        reasoning: conversation.reasoning.isNotEmpty
+            ? conversation.reasoning
+            : conversation.selectedReasoning,
+        reasoningName: conversation.reasoningName,
         createdAt: conversation.createdAt,
         updatedAt: conversation.updatedAt,
         messageCount: conversation.messageCount,
+        usage: conversation.tokenUsage,
+        usageTurns: List.unmodifiable(conversation.usageTurns),
+        contextUsed: conversation.usageSize > 0 ? conversation.usageUsed : null,
+        contextSize: conversation.usageSize > 0 ? conversation.usageSize : null,
+        offline: conversation.hostStatus == 'offline',
       ),
   ];
 
@@ -272,37 +326,98 @@ class AssistantController extends ChangeNotifier {
   String get activeSessionName => _active?.name ?? _current.name;
 
   /// The display name for a session's model, using the live picker labels when
-  /// the session is the active one and the host's value for the rest.
+  /// the session is the active one and the stored/host name for the rest.
   String sessionModelLabel(AssistantSessionSummary session) {
     if (session.active) {
       for (final choice in modelChoices) {
         if (choice.value == selectedModel) return choice.name;
       }
     }
+    if (session.modelName.isNotEmpty) return session.modelName;
     final value = session.model;
     if (value.isEmpty) return '';
-    final slash = value.lastIndexOf('/');
-    return slash >= 0 && slash + 1 < value.length
-        ? value.substring(slash + 1)
-        : value;
+    return assistantModelIdentity(value).modelId;
+  }
+
+  String sessionModelIdentityLabel(AssistantSessionSummary session) {
+    final identity = assistantModelIdentity(session.model);
+    final provider = session.provider.isNotEmpty
+        ? session.provider
+        : identity.providerId;
+    final modelId = identity.modelId.isNotEmpty
+        ? identity.modelId
+        : session.model;
+    if (provider.isEmpty) return modelId;
+    if (modelId.isEmpty || modelId == provider) return provider;
+    return '$provider · $modelId';
   }
 
   bool get _isConnected => _state == AssistantConnectionState.ready;
 
   void _syncSelectionFromConfig(_Conversation conversation) {
+    var sawReasoning = false;
     for (final option in conversation.configOptions) {
       if (option['id'] == 'model') {
         final value = (option['currentValue'] as String?) ?? '';
         if (value.isNotEmpty) {
           conversation.selectedModel = value;
-          conversation.model = value;
+          final choice = _choiceFor(conversation, 'model', value);
+          if (choice != null) {
+            conversation.model = choice.modelIdentifier;
+            conversation.modelName = choice.name;
+            conversation.provider = choice.providerLabel;
+          } else {
+            final identity = assistantModelIdentity(value);
+            conversation.model = identity.modelId;
+            conversation.provider = identity.providerId;
+            conversation.modelName = identity.modelId;
+          }
         }
       }
       if (option['id'] == 'reasoning_effort') {
-        conversation.selectedReasoning =
-            (option['currentValue'] as String?) ?? '';
+        sawReasoning = true;
+        final value = (option['currentValue'] as String?) ?? '';
+        conversation.selectedReasoning = value;
+        conversation.reasoning = value;
+        final choice = _choiceFor(conversation, 'reasoning_effort', value);
+        conversation.reasoningName = choice?.name ?? value;
       }
     }
+    if (!sawReasoning) {
+      conversation.selectedReasoning = '';
+      conversation.reasoning = '';
+      conversation.reasoningName = '';
+    }
+  }
+
+  AssistantModelChoice? _choiceFor(
+    _Conversation conversation,
+    String optionId,
+    String value,
+  ) {
+    for (final option in conversation.configOptions) {
+      if (option['id'] != optionId) continue;
+      final choices = _flattenSelectOptions(
+        option,
+        modelOption: optionId == 'model',
+      );
+      for (final choice in choices) {
+        if (choice.value == value) return choice;
+      }
+    }
+    return null;
+  }
+
+  List<AssistantModelChoice> _choicesFor(
+    _Conversation conversation,
+    String optionId,
+  ) {
+    for (final option in conversation.configOptions) {
+      if (option['id'] == optionId) {
+        return _flattenSelectOptions(option, modelOption: optionId == 'model');
+      }
+    }
+    return const [];
   }
 
   String _titleFromPrompt(String text) {
@@ -313,6 +428,327 @@ class AssistantController extends ChangeNotifier {
     return runes.length > 48 ? '$prefix…' : prefix;
   }
 
+  Future<void> _ensureStoredSessionsLoaded() async {
+    if (kIsWeb || _storedSessionsLoaded) return;
+    final load = _storedSessionsLoad ??= () async {
+      try {
+        _storedSessions = await _sessionStore.load();
+      } catch (_) {
+        _storedSessions = const [];
+      }
+      _storedSessionsLoaded = true;
+    }();
+    await load;
+  }
+
+  void _mergeStoredConversations() {
+    if (kIsWeb || _storedSessions.isEmpty) return;
+    final existingIds = {
+      for (final conversation in _conversations) conversation.id,
+    };
+    for (final stored in _storedSessions) {
+      if (stored.id.isEmpty || _isLocalPlaceholderId(stored.id)) continue;
+      if (existingIds.contains(stored.id)) continue;
+      final conversation = _Conversation(
+        id: stored.id,
+        name: stored.name.isEmpty ? 'Session' : stored.name,
+      );
+      _hydrateConversationFromStored(conversation, stored);
+      conversation.hostStatus = 'offline';
+      conversation.hostBusy = false;
+      conversation.status = 'offline';
+      _conversations.add(conversation);
+      existingIds.add(stored.id);
+    }
+  }
+
+  void _hydrateConversationFromStored(
+    _Conversation conversation,
+    AssistantStoredSession stored,
+  ) {
+    conversation.name = stored.name.isEmpty ? conversation.name : stored.name;
+    conversation.model = stored.model;
+    conversation.modelName = stored.modelName;
+    conversation.provider = stored.provider;
+    conversation.selectedModel = stored.selectedModel;
+    conversation.reasoning = stored.reasoning;
+    conversation.reasoningName = stored.reasoningName;
+    conversation.selectedReasoning = stored.selectedReasoning;
+    conversation.createdAt = stored.createdAt;
+    conversation.updatedAt = stored.updatedAt;
+    conversation.messageCount = stored.messageCount;
+    conversation.tokenUsage = stored.usage;
+    conversation.usageTurns
+      ..clear()
+      ..addAll(
+        stored.usageTurns.take(AssistantSessionStore.maxTurnsPerSession),
+      );
+    conversation.usageUsed = stored.contextUsed ?? 0;
+    conversation.usageSize = stored.contextSize ?? 0;
+    conversation.configOptions = stored.configOptions;
+    if (conversation.configOptions.isNotEmpty) {
+      _syncSelectionFromConfig(conversation);
+    }
+  }
+
+  void _hydrateConversationFromSummary(
+    _Conversation conversation,
+    AssistantSessionSummary summary,
+  ) {
+    if (summary.name.isNotEmpty) {
+      final currentIsCustom =
+          conversation.name.isNotEmpty &&
+          !RegExp(r'^Session \d+$').hasMatch(conversation.name);
+      final incomingIsGeneric = RegExp(r'^Session \d+$').hasMatch(summary.name);
+      if (!currentIsCustom || !incomingIsGeneric) {
+        conversation.name = summary.name;
+      }
+    }
+    conversation.hostStatus = summary.offline ? 'offline' : summary.status;
+    conversation.hostBusy = summary.offline ? false : summary.busy;
+    if (summary.model.isNotEmpty) {
+      conversation.model = assistantModelIdentity(summary.model).modelId;
+    }
+    if (summary.modelName.isNotEmpty) {
+      conversation.modelName = summary.modelName;
+    } else if (conversation.modelName.isEmpty &&
+        conversation.model.isNotEmpty) {
+      conversation.modelName = conversation.model;
+    }
+    if (summary.provider.isNotEmpty) conversation.provider = summary.provider;
+    if (summary.reasoning.isNotEmpty || summary.offline) {
+      conversation.reasoning = summary.reasoning;
+    }
+    if (summary.reasoningName.isNotEmpty) {
+      conversation.reasoningName = summary.reasoningName;
+    }
+    if (summary.createdAt > 0) conversation.createdAt = summary.createdAt;
+    if (summary.updatedAt > 0) conversation.updatedAt = summary.updatedAt;
+    if (summary.messageCount > 0) {
+      conversation.messageCount = summary.messageCount;
+    }
+    if (summary.usage.isReported) conversation.tokenUsage = summary.usage;
+    if (summary.usageTurns.isNotEmpty) {
+      conversation.usageTurns
+        ..clear()
+        ..addAll(
+          summary.usageTurns.take(AssistantSessionStore.maxTurnsPerSession),
+        );
+    }
+    if (summary.contextUsed != null) {
+      conversation.usageUsed = summary.contextUsed!;
+    }
+    if (summary.contextSize != null) {
+      conversation.usageSize = summary.contextSize!;
+    }
+    if (conversation.configOptions.isEmpty && summary.model.isNotEmpty) {
+      final modelName = summary.modelName.isNotEmpty
+          ? summary.modelName
+          : assistantModelIdentity(summary.model).modelId;
+      final provider = summary.provider;
+      conversation.configOptions = [
+        {
+          'id': 'model',
+          'currentValue': summary.model,
+          'options': [
+            {
+              'group': provider,
+              'name': provider.isNotEmpty ? provider : modelName,
+              'options': [
+                {'value': summary.model, 'name': modelName},
+              ],
+            },
+          ],
+        },
+        if (summary.reasoning.isNotEmpty)
+          {
+            'id': 'reasoning_effort',
+            'currentValue': summary.reasoning,
+            'options': [
+              {
+                'value': summary.reasoning,
+                'name': summary.reasoningName.isNotEmpty
+                    ? summary.reasoningName
+                    : summary.reasoning,
+              },
+            ],
+          },
+      ];
+      _syncSelectionFromConfig(conversation);
+    }
+  }
+
+  AssistantStoredSession _storedFromConversation(_Conversation conversation) =>
+      AssistantStoredSession(
+        id: conversation.id,
+        name: conversation.name,
+        model: conversation.model,
+        modelName: conversation.modelName,
+        provider: conversation.provider,
+        reasoning: conversation.reasoning,
+        reasoningName: conversation.reasoningName,
+        selectedModel: conversation.selectedModel,
+        selectedReasoning: conversation.selectedReasoning,
+        createdAt: conversation.createdAt,
+        updatedAt: conversation.updatedAt,
+        messageCount: conversation.messageCount,
+        usage: conversation.tokenUsage,
+        usageTurns: List.unmodifiable(conversation.usageTurns),
+        contextUsed: conversation.usageSize > 0 ? conversation.usageUsed : null,
+        contextSize: conversation.usageSize > 0 ? conversation.usageSize : null,
+        configOptions: conversation.configOptions,
+      );
+
+  Future<void> _persistSessions() async {
+    if (kIsWeb) return;
+    await _ensureStoredSessionsLoaded();
+    final records = <AssistantStoredSession>[];
+    for (final conversation in _conversations) {
+      if (conversation.id.isEmpty || _isLocalPlaceholderId(conversation.id)) {
+        continue;
+      }
+      records.add(_storedFromConversation(conversation));
+    }
+    final bounded = records.length > AssistantSessionStore.maxSessions
+        ? records.sublist(records.length - AssistantSessionStore.maxSessions)
+        : records;
+    _storedSessions = List.unmodifiable(bounded);
+    final snapshot = _storedSessions;
+    final next = _sessionWriteChain
+        .then((_) => _sessionStore.save(snapshot))
+        .catchError((Object _) {});
+    _sessionWriteChain = next;
+    await next;
+  }
+
+  void _schedulePersistSessions() {
+    if (kIsWeb || _disposed) return;
+    _sessionPersistTimer?.cancel();
+    _sessionPersistTimer = Timer(const Duration(milliseconds: 250), () {
+      _sessionPersistTimer = null;
+      if (!_disposed) unawaited(_persistSessions());
+    });
+  }
+
+  int? _deltaCount(int? current, int? previous) {
+    if (current == null) return null;
+    if (previous == null) return current;
+    final delta = current - previous;
+    if (delta < 0) return null;
+    return delta;
+  }
+
+  int? _sumCount(int? previous, int? reported) {
+    if (previous == null) return reported;
+    if (reported == null) return previous;
+    return previous + reported;
+  }
+
+  bool _sameCounts(AssistantTokenUsage a, AssistantTokenUsage b) =>
+      a.inputTokens == b.inputTokens &&
+      a.outputTokens == b.outputTokens &&
+      a.totalTokens == b.totalTokens &&
+      a.thoughtTokens == b.thoughtTokens &&
+      a.cachedReadTokens == b.cachedReadTokens &&
+      a.cachedWriteTokens == b.cachedWriteTokens;
+
+  bool _reportedLooksCumulative(
+    AssistantTokenUsage previous,
+    AssistantTokenUsage reported,
+  ) {
+    if (!previous.isReported) return true;
+    bool notSmaller(int? before, int? after) =>
+        before == null || after == null || after >= before;
+    return notSmaller(previous.inputTokens, reported.inputTokens) &&
+        notSmaller(previous.outputTokens, reported.outputTokens) &&
+        notSmaller(previous.totalTokens, reported.totalTokens) &&
+        notSmaller(previous.thoughtTokens, reported.thoughtTokens) &&
+        notSmaller(previous.cachedReadTokens, reported.cachedReadTokens) &&
+        notSmaller(previous.cachedWriteTokens, reported.cachedWriteTokens);
+  }
+
+  /// Applies a provider-reported usage value to one conversation.
+  ///
+  /// ACP's `PromptResponse.usage` is documented as a session cumulative
+  /// snapshot; a harness that sends a per-turn value smaller than what we
+  /// already saw is accumulated instead of replacing the session total. A
+  /// harness that sends nothing leaves the previous totals untouched and the
+  /// UI says usage was not reported.
+  void _applyReportedUsage(
+    _Conversation conversation,
+    AssistantTokenUsage reported,
+  ) {
+    if (!reported.isReported) return;
+    final previous = conversation.tokenUsage;
+    final cumulative = _reportedLooksCumulative(previous, reported);
+    AssistantTokenUsage totals;
+    AssistantTokenUsage turn;
+    if (cumulative) {
+      totals = AssistantTokenUsage(
+        inputTokens: reported.inputTokens ?? previous.inputTokens,
+        outputTokens: reported.outputTokens ?? previous.outputTokens,
+        totalTokens: reported.totalTokens ?? previous.totalTokens,
+        thoughtTokens: reported.thoughtTokens ?? previous.thoughtTokens,
+        cachedReadTokens:
+            reported.cachedReadTokens ?? previous.cachedReadTokens,
+        cachedWriteTokens:
+            reported.cachedWriteTokens ?? previous.cachedWriteTokens,
+      );
+      turn = AssistantTokenUsage(
+        inputTokens: _deltaCount(reported.inputTokens, previous.inputTokens),
+        outputTokens: _deltaCount(reported.outputTokens, previous.outputTokens),
+        totalTokens: _deltaCount(reported.totalTokens, previous.totalTokens),
+        thoughtTokens: _deltaCount(
+          reported.thoughtTokens,
+          previous.thoughtTokens,
+        ),
+        cachedReadTokens: _deltaCount(
+          reported.cachedReadTokens,
+          previous.cachedReadTokens,
+        ),
+        cachedWriteTokens: _deltaCount(
+          reported.cachedWriteTokens,
+          previous.cachedWriteTokens,
+        ),
+      );
+    } else {
+      totals = AssistantTokenUsage(
+        inputTokens: _sumCount(previous.inputTokens, reported.inputTokens),
+        outputTokens: _sumCount(previous.outputTokens, reported.outputTokens),
+        totalTokens: _sumCount(previous.totalTokens, reported.totalTokens),
+        thoughtTokens: _sumCount(
+          previous.thoughtTokens,
+          reported.thoughtTokens,
+        ),
+        cachedReadTokens: _sumCount(
+          previous.cachedReadTokens,
+          reported.cachedReadTokens,
+        ),
+        cachedWriteTokens: _sumCount(
+          previous.cachedWriteTokens,
+          reported.cachedWriteTokens,
+        ),
+      );
+      turn = reported;
+    }
+    conversation.tokenUsage = totals;
+    if (cumulative && previous.isReported && _sameCounts(previous, reported)) {
+      return;
+    }
+    if (!turn.isReported) return;
+    conversation.usageTurns.add(
+      AssistantUsageTurn(
+        index: conversation.usageTurns.length + 1,
+        usage: turn,
+        at: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    while (conversation.usageTurns.length >
+        AssistantSessionStore.maxTurnsPerSession) {
+      conversation.usageTurns.removeAt(0);
+    }
+  }
+
   /// Merges the client's session list into the local conversation records,
   /// keeping each existing transcript by id rather than replacing it.
   Future<void> _reloadSessions({
@@ -320,6 +756,16 @@ class AssistantController extends ChangeNotifier {
     bool allowPlaceholder = true,
   }) async {
     final client = _client;
+    if (!kIsWeb) {
+      await _ensureStoredSessionsLoaded();
+      _mergeStoredConversations();
+    }
+    // A placeholder the panel read before a real session connected is not a
+    // session to keep as offline: it has never spoken to the harness.
+    _conversations.removeWhere(
+      (conversation) => _isLocalPlaceholderId(conversation.id),
+    );
+    if (_active != null && !_conversations.contains(_active)) _active = null;
     if (reset) {
       // A harness switch or reconnect starts a new client: keep the previous
       // conversations as offline records instead of dropping them, so the
@@ -360,9 +806,22 @@ class AssistantController extends ChangeNotifier {
             busy: current?.hostBusy ?? false,
             status: (current?.hostBusy ?? false) ? 'working' : 'ready',
             model: current?.model ?? '',
+            modelName: current?.modelName ?? '',
             provider: current?.provider ?? '',
+            reasoning: current?.reasoning ?? '',
+            reasoningName: current?.reasoningName ?? '',
             updatedAt: current?.updatedAt ?? 0,
             messageCount: current?.messageCount ?? 0,
+            usage: current?.tokenUsage ?? AssistantTokenUsage.empty,
+            usageTurns: current == null
+                ? const []
+                : List.unmodifiable(current.usageTurns),
+            contextUsed: (current?.usageSize ?? 0) > 0
+                ? current?.usageUsed
+                : null,
+            contextSize: (current?.usageSize ?? 0) > 0
+                ? current?.usageSize
+                : null,
           ),
         ];
       }
@@ -390,22 +849,7 @@ class AssistantController extends ChangeNotifier {
         final conversation =
             existing.remove(summary.id) ??
             _Conversation(id: summary.id, name: summary.name);
-        if (summary.name.isNotEmpty) conversation.name = summary.name;
-        conversation.hostStatus = summary.status;
-        conversation.hostBusy = summary.busy;
-        if (summary.model.isNotEmpty &&
-            (conversation.model.isEmpty ||
-                conversation.configOptions.isEmpty)) {
-          conversation.model = summary.model;
-        }
-        if (summary.provider.isNotEmpty) {
-          conversation.provider = summary.provider;
-        }
-        if (summary.createdAt > 0) conversation.createdAt = summary.createdAt;
-        if (summary.updatedAt > 0) conversation.updatedAt = summary.updatedAt;
-        if (summary.messageCount > 0) {
-          conversation.messageCount = summary.messageCount;
-        }
+        _hydrateConversationFromSummary(conversation, summary);
         merged.add(conversation);
       }
       // Conversations the current harness no longer lists (a harness switch or
@@ -530,6 +974,13 @@ class AssistantController extends ChangeNotifier {
     if (_active?.id == id) return;
     final target = _conversationFor(id);
     if (target == null) return;
+    if (target.hostStatus == 'offline') {
+      _active = target;
+      _errorMessage = null;
+      _errorHint = null;
+      _notify();
+      return;
+    }
     final client = _client;
     if (client != null && _isConnected) {
       try {
@@ -543,6 +994,7 @@ class AssistantController extends ChangeNotifier {
       }
       target.configOptions = client.configOptions;
       _syncSelectionFromConfig(target);
+      target.selectionError = null;
       _state = AssistantConnectionState.ready;
       _errorMessage = null;
     }
@@ -571,6 +1023,7 @@ class AssistantController extends ChangeNotifier {
     }
     conversation.name = trimmed;
     conversation.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    unawaited(_persistSessions());
     _notify();
     return true;
   }
@@ -596,6 +1049,9 @@ class AssistantController extends ChangeNotifier {
     conversation.permissionCompleter = null;
     conversation.pendingPermission = null;
     _conversations.remove(conversation);
+    _storedSessions = _storedSessions
+        .where((stored) => stored.id != id)
+        .toList(growable: false);
     if (identical(_active, conversation)) _active = null;
     if (client != null && _isConnected) {
       await _reloadSessions(allowPlaceholder: false);
@@ -608,25 +1064,15 @@ class AssistantController extends ChangeNotifier {
     } else if (_conversations.isNotEmpty && _active == null) {
       _active = _conversations.first;
     }
+    unawaited(_persistSessions());
     _notify();
     return true;
   }
 
-  List<AssistantModelChoice> get modelChoices {
-    for (final option in _configOptions) {
-      if (option['id'] != 'model') continue;
-      return _flattenSelectOptions(option);
-    }
-    return const [];
-  }
+  List<AssistantModelChoice> get modelChoices => _choicesFor(_current, 'model');
 
-  List<AssistantModelChoice> get reasoningChoices {
-    for (final option in _configOptions) {
-      if (option['id'] != 'reasoning_effort') continue;
-      return _flattenSelectOptions(option);
-    }
-    return const [];
-  }
+  List<AssistantModelChoice> get reasoningChoices =>
+      _choicesFor(_current, 'reasoning_effort');
 
   Future<void> initialize() {
     return _loadingSettings ??= _loadSettings();
@@ -1050,10 +1496,14 @@ class AssistantController extends ChangeNotifier {
       created.errorMessage = null;
       created.status = 'ready';
       created.hostStatus = 'ready';
+      created.createdAt = DateTime.now().millisecondsSinceEpoch;
+      created.updatedAt = created.createdAt;
+      created.messageCount = 0;
       created.configOptions = client.configOptions;
       _syncSelectionFromConfig(created);
       if (created.name.isEmpty) created.name = 'Session ${_sessionNumber + 1}';
       await _applyPreferredOptions();
+      unawaited(_persistSessions());
     } catch (error) {
       _state = AssistantConnectionState.error;
       _errorMessage =
@@ -1064,7 +1514,9 @@ class AssistantController extends ChangeNotifier {
 
   Future<void> send(String text) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty || _current.busy) return;
+    if (trimmed.isEmpty || _current.busy || _current.hostStatus == 'offline') {
+      return;
+    }
     if (!_isConnected) {
       await connect();
       if (!_isConnected) return;
@@ -1107,7 +1559,12 @@ class AssistantController extends ChangeNotifier {
     conversation.localBusy = true;
     _notify();
     try {
-      await client.prompt(trimmed + _context.toPromptAppendix());
+      final reported = await client.prompt(
+        trimmed + _context.toPromptAppendix(),
+      );
+      if (reported != null && identical(_client, client)) {
+        _applyReportedUsage(conversation, reported);
+      }
     } catch (error) {
       conversation.entries.add(
         AssistantEntry(
@@ -1127,6 +1584,7 @@ class AssistantController extends ChangeNotifier {
       conversation.openThoughtEntryId = null;
       conversation.updatedAt = DateTime.now().millisecondsSinceEpoch;
       _notify();
+      unawaited(_persistSessions());
     }
   }
 
@@ -1135,26 +1593,32 @@ class AssistantController extends ChangeNotifier {
     _client?.cancel();
   }
 
+  String _selectionFailure(Object error) {
+    if (error is AcpException) {
+      final message = error.message.trim();
+      if (message.isNotEmpty) return message;
+    }
+    return 'The selection could not be changed: $error';
+  }
+
   Future<void> setModel(String value) async {
     if (value.isEmpty || value == _selectedModel) return;
     final conversation = _current;
-    conversation.selectedModel = value;
-    conversation.model = value;
-    // A change to the file, not a copy of it: the runtime panel pins a harness
-    // path in the same file, and this cached value may predate that. A browser
-    // has no such file; the host keeps the live config option for this session.
-    if (!kIsWeb) {
-      unawaited(
-        _settingsStore
-            .update((current) => current.copyWith(modelValue: value))
-            .then((next) => _settings = next),
-      );
+    if (conversation.hostStatus == 'offline') {
+      conversation.selectionError = 'This session was saved from an earlier run. Start a new session to change its model.';
+      _notify();
+      return;
     }
-    _notify();
+    final previousSelectedModel = conversation.selectedModel;
+    final previousModel = conversation.model;
+    final previousModelName = conversation.modelName;
+    final previousProvider = conversation.provider;
+    final previousReasoning = conversation.selectedReasoning;
+    final previousConfig = conversation.configOptions;
     if (_isConnected) {
+      final client = _client;
+      if (client == null) return;
       try {
-        final client = _client;
-        if (client == null) return;
         if (client.sessionId != conversation.id) {
           await client.selectSession(conversation.id);
         }
@@ -1163,33 +1627,79 @@ class AssistantController extends ChangeNotifier {
           return;
         }
         await client.setConfigOption('model', value);
-        if (identical(_client, client) && client.sessionId == conversation.id) {
-          conversation.configOptions = client.configOptions;
-          _syncSelectionFromConfig(conversation);
-          _notify();
+        if (!identical(_client, client) ||
+            client.sessionId != conversation.id) {
+          return;
         }
-      } catch (_) {
-        // The next turn reports a real failure; the selection stays visible.
+        conversation.configOptions = client.configOptions;
+        conversation.selectionError = null;
+        _syncSelectionFromConfig(conversation);
+        final reasoningChoices = _choicesFor(conversation, 'reasoning_effort');
+        if (reasoningChoices.any(
+              (choice) => choice.value == previousReasoning,
+            ) &&
+            previousReasoning != conversation.selectedReasoning) {
+          await setReasoning(previousReasoning);
+        }
+      } catch (error) {
+        conversation.configOptions = previousConfig;
+        _syncSelectionFromConfig(conversation);
+        conversation.selectedModel = previousSelectedModel;
+        conversation.model = previousModel;
+        conversation.modelName = previousModelName;
+        conversation.provider = previousProvider;
+        conversation.selectionError = _selectionFailure(error);
+        _notify();
+        return;
+      }
+    } else {
+      conversation.selectedModel = value;
+      conversation.selectionError = null;
+      final choice = _choiceFor(conversation, 'model', value);
+      if (choice != null) {
+        conversation.model = choice.modelIdentifier;
+        conversation.modelName = choice.name;
+        conversation.provider = choice.providerLabel;
+      } else {
+        final identity = assistantModelIdentity(value);
+        conversation.model = identity.modelId;
+        conversation.modelName = identity.modelId;
+        conversation.provider = identity.providerId;
       }
     }
+    // A change to the file, not a copy of it: the runtime panel pins a harness
+    // path in the same file. A browser has no such file; the host keeps the
+    // live config option for this session.
+    if (!kIsWeb) {
+      unawaited(
+        _settingsStore
+            .update((current) => current.copyWith(modelValue: value))
+            .then((next) {
+              _settings = next;
+            })
+            .catchError((Object _) {}),
+      );
+    }
+    unawaited(_persistSessions());
+    _notify();
   }
 
   Future<void> setReasoning(String value) async {
     if (value == _selectedReasoning) return;
     final conversation = _current;
-    conversation.selectedReasoning = value;
-    if (!kIsWeb) {
-      unawaited(
-        _settingsStore
-            .update((current) => current.copyWith(reasoningValue: value))
-            .then((next) => _settings = next),
-      );
+    if (conversation.hostStatus == 'offline') {
+      conversation.selectionError = 'This session was saved from an earlier run. Start a new session to change its reasoning level.';
+      _notify();
+      return;
     }
-    _notify();
+    final previous = conversation.selectedReasoning;
+    final previousReasoning = conversation.reasoning;
+    final previousReasoningName = conversation.reasoningName;
+    final previousConfig = conversation.configOptions;
     if (_isConnected) {
+      final client = _client;
+      if (client == null) return;
       try {
-        final client = _client;
-        if (client == null) return;
         if (client.sessionId != conversation.id) {
           await client.selectSession(conversation.id);
         }
@@ -1198,15 +1708,42 @@ class AssistantController extends ChangeNotifier {
           return;
         }
         await client.setConfigOption('reasoning_effort', value);
-        if (identical(_client, client) && client.sessionId == conversation.id) {
-          conversation.configOptions = client.configOptions;
-          _syncSelectionFromConfig(conversation);
-          _notify();
+        if (!identical(_client, client) ||
+            client.sessionId != conversation.id) {
+          return;
         }
-      } catch (_) {
-        // Reasoning effort is optional; a provider may not expose it.
+        conversation.configOptions = client.configOptions;
+        conversation.selectionError = null;
+        _syncSelectionFromConfig(conversation);
+      } catch (error) {
+        conversation.configOptions = previousConfig;
+        _syncSelectionFromConfig(conversation);
+        conversation.selectedReasoning = previous;
+        conversation.reasoning = previousReasoning;
+        conversation.reasoningName = previousReasoningName;
+        conversation.selectionError = _selectionFailure(error);
+        _notify();
+        return;
       }
+    } else {
+      conversation.selectedReasoning = value;
+      conversation.reasoning = value;
+      conversation.reasoningName =
+          _choiceFor(conversation, 'reasoning_effort', value)?.name ?? value;
+      conversation.selectionError = null;
     }
+    if (!kIsWeb) {
+      unawaited(
+        _settingsStore
+            .update((current) => current.copyWith(reasoningValue: value))
+            .then((next) {
+              _settings = next;
+            })
+            .catchError((Object _) {}),
+      );
+    }
+    unawaited(_persistSessions());
+    _notify();
   }
 
   Future<void> _applyRemoteWorkspace(
@@ -1477,7 +2014,20 @@ class AssistantController extends ChangeNotifier {
       case 'usage_update':
         conversation.usageUsed = (asInt(update['used'])).clamp(0, 1 << 62);
         conversation.usageSize = (asInt(update['size'])).clamp(0, 1 << 62);
+        final reported = AssistantTokenUsage.fromWire(update);
+        if (reported != null) _applyReportedUsage(conversation, reported);
         _notify();
+        _schedulePersistSessions();
+        break;
+      case 'config_option_update':
+        final options = asObjectMapList(update['configOptions']);
+        if (options.isNotEmpty) {
+          conversation.configOptions = options;
+          conversation.selectionError = null;
+          _syncSelectionFromConfig(conversation);
+          _notify();
+          _schedulePersistSessions();
+        }
         break;
       default:
         break;
@@ -1514,8 +2064,9 @@ class AssistantController extends ChangeNotifier {
     final conversation = _current;
     conversation.selectedModel = '';
     conversation.selectedReasoning = '';
+    conversation.selectionError = null;
     _syncSelectionFromConfig(conversation);
-    final models = modelChoices;
+    final models = _choicesFor(conversation, 'model');
     final preferred = _settings.modelValue;
     if (preferred.isNotEmpty &&
         models.any((choice) => choice.value == preferred) &&
@@ -1526,7 +2077,7 @@ class AssistantController extends ChangeNotifier {
       _notify();
     }
     final reasoning = _settings.reasoningValue;
-    final choices = reasoningChoices;
+    final choices = _choicesFor(conversation, 'reasoning_effort');
     if (reasoning.isNotEmpty &&
         choices.any((choice) => choice.value == reasoning) &&
         reasoning != conversation.selectedReasoning) {
@@ -1534,20 +2085,72 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  /// Seeds a transcript for widget tests. It never starts the harness.
+  /// Seeds a transcript/config/usage for widget tests. It never starts the harness.
   @visibleForTesting
   void debugSeedConversation({
     AssistantConnectionState? state,
     List<AssistantEntry> entries = const [],
     String? error,
+    List<Map<String, Object?>> configOptions = const [],
+    String? selectedModel,
+    String? selectedReasoning,
+    String? name,
+    AssistantTokenUsage? tokenUsage,
+    List<AssistantUsageTurn> usageTurns = const [],
+    int? contextUsed,
+    int? contextSize,
   }) {
     if (state != null) _state = state;
+    final conversation = _current;
+    if (name != null) conversation.name = name;
+    if (configOptions.isNotEmpty) {
+      conversation.configOptions = configOptions;
+      _syncSelectionFromConfig(conversation);
+    }
+    if (selectedModel != null) {
+      conversation.selectedModel = selectedModel;
+      final choice = _choiceFor(conversation, 'model', selectedModel);
+      if (choice != null) {
+        conversation.model = choice.modelIdentifier;
+        conversation.modelName = choice.name;
+        conversation.provider = choice.providerLabel;
+      } else {
+        final identity = assistantModelIdentity(selectedModel);
+        conversation.model = identity.modelId;
+        conversation.modelName = identity.modelId;
+        conversation.provider = identity.providerId;
+      }
+    }
+    if (selectedReasoning != null) {
+      conversation.selectedReasoning = selectedReasoning;
+      conversation.reasoning = selectedReasoning;
+      conversation.reasoningName =
+          _choiceFor(
+            conversation,
+            'reasoning_effort',
+            selectedReasoning,
+          )?.name ??
+          selectedReasoning;
+    }
+    if (tokenUsage != null) conversation.tokenUsage = tokenUsage;
+    if (usageTurns.isNotEmpty) {
+      conversation.usageTurns
+        ..clear()
+        ..addAll(usageTurns);
+    }
+    if (contextUsed != null) conversation.usageUsed = contextUsed;
+    if (contextSize != null) conversation.usageSize = contextSize;
     _entries
       ..clear()
       ..addAll(entries);
     _errorMessage = error;
     _notify();
   }
+
+  /// Waits for queued session-metadata writes; tests use it to assert that
+  /// usage and configuration survive a restart without sleeping.
+  @visibleForTesting
+  Future<void> debugFlushSessionStore() => _persistSessions();
 
   /// Builds a client from the injected factory and attaches it as a ready
   /// session without looking for a real harness. For controller and UI tests.
@@ -1715,8 +2318,9 @@ class AssistantController extends ChangeNotifier {
   };
 
   List<AssistantModelChoice> _flattenSelectOptions(
-    Map<String, Object?> option,
-  ) {
+    Map<String, Object?> option, {
+    bool modelOption = false,
+  }) {
     final raw = option['options'];
     final choices = <AssistantModelChoice>[];
     if (raw is! List) return choices;
@@ -1724,29 +2328,43 @@ class AssistantController extends ChangeNotifier {
       if (item is! Map) continue;
       final map = asObjectMap(item);
       if (map['options'] is List) {
-        final group =
-            (map['name'] as String?) ?? (map['group'] as String?) ?? '';
+        final groupId = (map['group'] as String?) ?? '';
+        final groupName =
+            (map['name'] as String?) ?? (groupId.isNotEmpty ? groupId : '');
         for (final nested in map['options'] as List) {
           final optionMap = asObjectMap(nested);
           final value = optionMap['value'];
           if (value is! String) continue;
+          final identity = assistantModelIdentity(value);
           choices.add(
             AssistantModelChoice(
               value: value,
               name: (optionMap['name'] as String?) ?? value,
-              group: group,
+              group: groupName,
               description: (optionMap['description'] as String?) ?? '',
+              providerName: groupName,
+              providerId: groupId.isNotEmpty ? groupId : identity.providerId,
+              modelId: identity.modelId,
             ),
           );
         }
       } else {
         final value = map['value'];
         if (value is! String) continue;
+        final identity = assistantModelIdentity(value);
+        final providerId = (map['group'] as String?) ?? '';
         choices.add(
           AssistantModelChoice(
             value: value,
             name: (map['name'] as String?) ?? value,
             description: (map['description'] as String?) ?? '',
+            providerName: modelOption && providerId.isNotEmpty
+                ? providerId
+                : '',
+            providerId: modelOption
+                ? (providerId.isNotEmpty ? providerId : identity.providerId)
+                : '',
+            modelId: modelOption ? identity.modelId : '',
           ),
         );
       }
@@ -1760,6 +2378,11 @@ class AssistantController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sessionPersistTimer?.cancel();
+    _sessionPersistTimer = null;
+    if (_conversations.isNotEmpty || _storedSessions.isNotEmpty) {
+      unawaited(_persistSessions());
+    }
     _disposed = true;
     for (final conversation in _conversations) {
       final completer = conversation.permissionCompleter;

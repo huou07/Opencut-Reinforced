@@ -621,7 +621,8 @@ class ProjectTabsSheet extends StatelessWidget {
                         fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                       ),
                     ),
-                    if (tab.dirty ||
+                    if (active ||
+                        tab.dirty ||
                         tab.activity != null ||
                         group != null ||
                         tab.path.isNotEmpty)
@@ -629,6 +630,20 @@ class ProjectTabsSheet extends StatelessWidget {
                         padding: const EdgeInsets.only(top: 2),
                         child: Row(
                           children: [
+                            if (active) ...[
+                              Text(
+                                'Active',
+                                key: ValueKey('tabs-sheet-active-${tab.id}'),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (tab.dirty ||
+                                  tab.activity != null ||
+                                  group != null)
+                                const SizedBox(width: 8),
+                            ],
                             if (tab.activity != null) ...[
                               const SizedBox(
                                 width: 10,

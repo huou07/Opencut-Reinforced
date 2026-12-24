@@ -49,7 +49,7 @@ abstract class AssistantClient {
   });
   Future<void> closeSession();
   Future<void> setConfigOption(String configId, String value);
-  Future<void> prompt(String text);
+  Future<AssistantTokenUsage?> prompt(String text);
   void cancel();
   Future<void> dispose();
 
@@ -374,18 +374,22 @@ class AcpClient implements AssistantClient {
   }
 
   /// Sends one prompt turn and resolves when the agent finishes it.
+  ///
+  /// The returned usage is the provider-reported value only; a harness that
+  /// reports nothing returns null and OR never invents a count.
   @override
-  Future<void> prompt(String text) async {
+  Future<AssistantTokenUsage?> prompt(String text) async {
     final id = sessionId;
     if (id == null) {
       throw const AcpException('No session is open.', 'ACP_NO_SESSION');
     }
-    await _request('session/prompt', {
+    final result = await _request('session/prompt', {
       'sessionId': id,
       'prompt': [
         {'type': 'text', 'text': text},
       ],
     });
+    return AssistantTokenUsage.fromWire(result['usage']);
   }
 
   /// Asks the agent to cancel the turn in flight.

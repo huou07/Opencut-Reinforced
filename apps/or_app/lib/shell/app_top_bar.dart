@@ -93,7 +93,7 @@ class AppTopBar extends StatelessWidget {
       key: const ValueKey('app-top-bar'),
       height: OrSpacing.topBarHeight,
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? OrSpacing.x3 : OrSpacing.x5,
+        horizontal: compact ? OrSpacing.x2 : OrSpacing.x5,
       ),
       decoration: const BoxDecoration(
         color: OrColors.backgroundRaised,
@@ -281,34 +281,18 @@ class AppTopBar extends StatelessWidget {
                   ],
                 ),
               ),
-              // A phone-width window keeps the tab model but not the desktop
-              // strip: one button opens a sheet with the grouped projects.
-              if (compact && tabCount > 1 && onOpenTabs != null)
-                IconButton(
-                  key: const ValueKey('project-tabs-open'),
-                  tooltip:
-                      'Open projects ($tabCount)${activeTabName.isEmpty ? '' : ' · $activeTabName'}',
-                  onPressed: onOpenTabs,
-                  icon: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      const Icon(Icons.tab, size: 19),
-                      if (activeTabDirty)
-                        Positioned(
-                          right: -2,
-                          top: -1,
-                          child: Container(
-                            width: 6,
-                            height: 6,
-                            decoration: const BoxDecoration(
-                              color: OrColors.warning,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  color: OrColors.textSecondary,
+              // The tab manager is a navigation control, not a function of the
+              // number of open projects: with zero or one project it still shows
+              // the current one and offers create/open. The phone layout uses
+              // the same button; the desktop strip above the editor remains an
+              // additional view of the same model.
+              if (onOpenTabs != null)
+                _TabsButton(
+                  compact: compact,
+                  tabCount: tabCount,
+                  activeTabName: activeTabName,
+                  activeTabDirty: activeTabDirty,
+                  onPressed: onOpenTabs!,
                 ),
               // All five project actions stay as icons in the one bar. At
               // 800 px the previous design painted Undo and Close off-screen,
@@ -589,6 +573,58 @@ class AppTopBar extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+class _TabsButton extends StatelessWidget {
+  const _TabsButton({
+    required this.compact,
+    required this.tabCount,
+    required this.activeTabName,
+    required this.activeTabDirty,
+    required this.onPressed,
+  });
+
+  final bool compact;
+  final int tabCount;
+  final String activeTabName;
+  final bool activeTabDirty;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = tabCount == 0 ? '' : ' ($tabCount)';
+    return IconButton(
+      key: const ValueKey('project-tabs-open'),
+      tooltip:
+          'Open projects$count${activeTabName.isEmpty ? '' : ' · $activeTabName'}',
+      onPressed: onPressed,
+      constraints: BoxConstraints(
+        minWidth: compact ? 44 : 36,
+        minHeight: compact ? 44 : 36,
+      ),
+      padding: EdgeInsets.zero,
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          const Icon(Icons.tab, size: 19),
+          if (activeTabDirty)
+            Positioned(
+              right: -2,
+              top: -1,
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration: const BoxDecoration(
+                  color: OrColors.warning,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+        ],
+      ),
+      color: OrColors.textSecondary,
     );
   }
 }

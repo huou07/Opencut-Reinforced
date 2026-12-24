@@ -32,6 +32,9 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:or_app/assistant/assistant_controller.dart';
+import 'package:or_app/assistant/assistant_session_store.dart';
+import 'package:or_app/assistant/assistant_settings.dart';
 import 'package:or_app/main.dart';
 import 'package:or_app/project/export_profile.dart';
 import 'package:or_app/project/project_file_picker.dart';
@@ -316,6 +319,7 @@ class _Runner {
   final GlobalKey boundary = GlobalKey();
   final List<_StepResult> results = [];
   late final _FixturePicker picker;
+  late final AssistantController _assistant;
   List<String> screenInventory = const [];
   bool ok = true;
   String? firstFailure;
@@ -338,6 +342,42 @@ class _Runner {
       spec.pickList,
       exportWriteDenied: spec.exportWriteDenied,
     );
+    // The assistant's settings and persisted session metadata belong to this
+    // run too: otherwise a scenario would read the developer's real remembered
+    // model and could leave a session file behind in their support directory.
+    final assistantSupport = Directory(
+      '${artifacts.directory.path}/assistant-support',
+    )..createSync(recursive: true);
+    Future<Directory> supportDirectory() async => assistantSupport;
+    _assistant = AssistantController(
+      supportDirectory: supportDirectory,
+      settingsStore: AssistantSettingsStore(supportDirectory: supportDirectory),
+      sessionStore: AssistantSessionStore(supportDirectory: supportDirectory),
+    );
+    if (spec.raw['assistant_fixture'] == 'fake_acp') {
+      final root =
+          Platform.environment['GITHUB_WORKSPACE'] ??
+          Directory.current.parent.parent.path;
+      final source = File('$root/scripts/ui_fixtures/fake_assistant_acp.py');
+      if (!source.existsSync()) {
+        throw StateError(
+          'the fake ACP harness fixture is missing: ${source.path}',
+        );
+      }
+      final target = File('${assistantSupport.path}/fake_assistant_acp.py');
+      source.copySync(target.path);
+      final chmod = Process.runSync('chmod', ['755', target.path]);
+      if (chmod.exitCode != 0) {
+        throw StateError('could not make the fake ACP harness executable');
+      }
+      await AssistantSettingsStore(supportDirectory: supportDirectory).save(
+        AssistantSettings(
+          harnessKind: AssistantHarnessKind.custom,
+          harnessPath: target.path,
+          autoApprove: true,
+        ),
+      );
+    }
     await tester.pumpWidget(
       RepaintBoundary(
         key: boundary,
@@ -357,9 +397,13 @@ class _Runner {
           sessionStore: MemorySessionStore(),
           deliveryMemoryStore: InMemoryDeliveryMemoryStore(),
           editorSettingsStore: EditorSettingsStore(
-            loader: () async => const EditorSettings(),
+            loader: () async => EditorSettings(
+              remoteWebPort:
+                  (spec.raw['remote_web_port'] as num?)?.toInt() ?? 8737,
+            ),
             saver: (_) async {},
           ),
+          assistantController: _assistant,
         ),
       ),
     );
@@ -444,6 +488,7 @@ class _Runner {
       FlutterError.onError = _previousOnError;
       _previousOnError = null;
     }
+    _assistant.dispose();
     _semantics?.dispose();
     final transcript = {
       'scenario': spec.name,

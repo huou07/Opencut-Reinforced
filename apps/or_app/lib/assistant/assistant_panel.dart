@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -129,10 +130,65 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   Future<void> _send() async {
     final text = _input.text;
-    if (text.trim().isEmpty || controller.busy) return;
+    if (text.trim().isEmpty || !controller.canSend) return;
     _input.clear();
     await controller.send(text);
   }
+
+  Future<void> _pickModel() async {
+    final models = controller.modelChoices;
+    if (models.isEmpty ||
+        controller.sessions.any((s) => s.active && s.offline)) {
+      return;
+    }
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => _ChoiceDialog(
+        title: 'Choose model',
+        icon: Icons.memory,
+        choices: models,
+        selectedValue: controller.selectedModel,
+        showIdentity: true,
+      ),
+    );
+    if (chosen == null || chosen == controller.selectedModel) return;
+    await controller.setModel(chosen);
+  }
+
+  Future<void> _pickReasoning() async {
+    final choices = controller.reasoningChoices;
+    if (choices.isEmpty ||
+        controller.sessions.any((s) => s.active && s.offline)) {
+      return;
+    }
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => _ChoiceDialog(
+        title: 'Choose reasoning level',
+        icon: Icons.psychology_outlined,
+        choices: choices,
+        selectedValue: controller.selectedReasoning,
+      ),
+    );
+    if (chosen == null || chosen == controller.selectedReasoning) return;
+    await controller.setReasoning(chosen);
+  }
+
+  Future<void> _openUsageDetails() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _AssistantUsageDialog(
+        sessionName: controller.activeSessionName,
+        usage: controller.tokenUsage,
+        turns: controller.tokenUsageTurns,
+        contextUsed: controller.usageSize > 0 ? controller.usageUsed : null,
+        contextSize: controller.usageSize > 0 ? controller.usageSize : null,
+      ),
+    );
+  }
+
+  String _modelIdentityLine(AssistantModelChoice choice) =>
+      assistantModelIdentityLabel(choice);
 
   Future<void> _pickWorkspace() async {
     if (kIsWeb) {
@@ -195,47 +251,76 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      key: const ValueKey('assistant-panel'),
-      color: OrColors.background,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _header(context),
-          _contextBar(context),
-          const Divider(height: 1),
-          if (controller.pendingPermission != null)
-            _PermissionCard(
-              request: controller.pendingPermission!,
-              onAnswer: (optionId) =>
-                  unawaited(controller.answerPermission(optionId)),
-            ),
-          Expanded(
-            child:
-                controller.state == AssistantConnectionState.idle ||
-                    controller.state == AssistantConnectionState.connecting
-                ? _WaitingState(controller: controller)
-                : controller.state == AssistantConnectionState.error &&
-                      controller.entries.isEmpty
-                ? _ErrorState(
-                    controller: controller,
-                    onRetry: () => unawaited(controller.connect()),
-                    onSettings: _openSettings,
-                  )
-                : controller.entries.isEmpty
-                ? _EmptyState(
-                    onExample: (prompt) {
-                      _input.text = prompt;
-                      _focus.requestFocus();
-                      setState(() {});
-                    },
-                  )
-                : _transcript(context),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final shortHeight =
+            constraints.hasBoundedHeight && constraints.maxHeight < 520;
+        final singleRow =
+            constraints.hasBoundedHeight &&
+            constraints.maxHeight < 400 &&
+            controller.modelChoices.isEmpty &&
+            controller.selectedModel.isEmpty;
+        final textScale = MediaQuery.textScalerOf(context).scale(1);
+        final largeText = textScale > 1.7;
+        final contextBar = _contextBar(
+          context,
+          shortHeight: shortHeight,
+          singleRow: singleRow,
+          largeText: largeText,
+        );
+        return Container(
+          key: const ValueKey('assistant-panel'),
+          color: OrColors.background,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _header(context),
+              if (largeText)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: constraints.hasBoundedHeight
+                        ? math.min(120, constraints.maxHeight * 0.25)
+                        : 140,
+                  ),
+                  child: SingleChildScrollView(child: contextBar),
+                )
+              else
+                contextBar,
+              const Divider(height: 1),
+              if (controller.pendingPermission != null)
+                _PermissionCard(
+                  request: controller.pendingPermission!,
+                  onAnswer: (optionId) =>
+                      unawaited(controller.answerPermission(optionId)),
+                ),
+              Expanded(
+                child:
+                    controller.state == AssistantConnectionState.idle ||
+                        controller.state == AssistantConnectionState.connecting
+                    ? _WaitingState(controller: controller)
+                    : controller.state == AssistantConnectionState.error &&
+                          controller.entries.isEmpty
+                    ? _ErrorState(
+                        controller: controller,
+                        onRetry: () => unawaited(controller.connect()),
+                        onSettings: _openSettings,
+                      )
+                    : controller.entries.isEmpty
+                    ? _EmptyState(
+                        onExample: (prompt) {
+                          _input.text = prompt;
+                          _focus.requestFocus();
+                          setState(() {});
+                        },
+                      )
+                    : _transcript(context),
+              ),
+              _statusRow(context, largeText: largeText),
+              _composer(context),
+            ],
           ),
-          _statusRow(context),
-          _composer(context),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -310,11 +395,16 @@ class _AssistantPanelState extends State<AssistantPanel> {
     );
   }
 
-  /// Session, workspace and model share one row. Three stacked context rows
-  /// (session, workspace, model) left the transcript only ~67 px at 1280x720
-  /// inside the editor's viewer row; a single compact row keeps the controls
-  /// reachable and gives the conversation usable room.
-  Widget _contextBar(BuildContext context) {
+  /// Session, workspace, model and reasoning stay compact while giving the
+  /// model full width on its own row. A long model name wraps instead of being
+  /// ellipsized; the provider and model id sit under it so two similarly named
+  /// choices cannot be confused.
+  Widget _contextBar(
+    BuildContext context, {
+    required bool shortHeight,
+    required bool singleRow,
+    required bool largeText,
+  }) {
     final sessions = controller.sessions;
     final active = sessions.where((session) => session.active).firstOrNull;
     final name = active?.name ?? controller.activeSessionName;
@@ -324,12 +414,78 @@ class _AssistantPanelState extends State<AssistantPanel> {
         ? 'ready'
         : controller.state.name;
     final count = sessions.length > 1 ? ' · ${sessions.length} sessions' : '';
+    final offline = active?.offline == true;
     final models = controller.modelChoices;
     final reasoning = controller.reasoningChoices;
-    final selectedModel =
-        models.any((choice) => choice.value == controller.selectedModel)
-        ? controller.selectedModel
-        : null;
+    final selectedModelChoice = controller.selectedModelChoice;
+    final selectedReasoningChoice = controller.selectedReasoningChoice;
+    final modelLabel =
+        selectedModelChoice?.name ??
+        (controller.selectedModel.isEmpty
+            ? 'Model'
+            : assistantModelIdentity(controller.selectedModel).modelId);
+    final identityLine = selectedModelChoice == null
+        ? ''
+        : _modelIdentityLine(selectedModelChoice);
+    final reasoningLabel = reasoning.isEmpty
+        ? (controller.state == AssistantConnectionState.ready
+              ? (shortHeight ? 'No reasoning' : 'Reasoning: not supported')
+              : (shortHeight ? 'No reasoning' : 'Reasoning: connect to choose'))
+        : (selectedReasoningChoice?.name ??
+              (controller.selectedReasoning.isEmpty
+                  ? 'Model default'
+                  : controller.selectedReasoning));
+    final reasoningDetail = selectedReasoningChoice?.description ?? '';
+    final modelButton = _SelectorButton(
+      keyName: 'assistant-model',
+      icon: Icons.memory,
+      label: modelLabel,
+      detail: identityLine,
+      dense: shortHeight || largeText,
+      tooltip:
+          'Model: $modelLabel'
+          '${identityLine.isEmpty ? '' : '\n$identityLine'}'
+          '${selectedModelChoice == null || selectedModelChoice.description.isEmpty ? '' : '\n${selectedModelChoice.description}'}',
+      onPressed: models.isEmpty || offline ? null : _pickModel,
+    );
+    final reasoningControl = reasoning.isEmpty
+        ? _SelectorStatus(
+            keyName: 'assistant-reasoning',
+            icon: Icons.psychology_outlined,
+            label: reasoningLabel,
+            dense: shortHeight || largeText,
+            tooltip: controller.state == AssistantConnectionState.ready
+                ? 'This model does not advertise a reasoning level.'
+                : 'Reasoning levels appear when the assistant connects.',
+          )
+        : _SelectorButton(
+            keyName: 'assistant-reasoning',
+            icon: Icons.psychology_outlined,
+            label: reasoningLabel,
+            detail: '',
+            dense: shortHeight || largeText,
+            tooltip:
+                'Reasoning level: $reasoningLabel'
+                '${reasoningDetail.isEmpty ? '' : '\n$reasoningDetail'}',
+            onPressed: offline ? null : _pickReasoning,
+          );
+    final sessionButton = _ContextButton(
+      keyName: 'assistant-session-selector',
+      icon: Icons.forum_outlined,
+      label: '${offline ? 'Offline · ' : ''}$name$count',
+      tooltip:
+          'Assistant sessions — active session is $status\n'
+          'Workspace: ${_workspaceLabel()}',
+      onPressed: () => unawaited(_openSessions()),
+    );
+    final workspaceButton = _IconButton(
+      keyName: 'assistant-workspace',
+      icon: Icons.folder_outlined,
+      tooltip:
+          '${_workspaceLabel()}\n${controller.workspace}\n'
+          'Change in Assistant settings',
+      onPressed: _pickWorkspace,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         OrSpacing.x2,
@@ -337,88 +493,70 @@ class _AssistantPanelState extends State<AssistantPanel> {
         OrSpacing.x2,
         OrSpacing.x1,
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            flex: 5,
-            child: _ContextButton(
-              keyName: 'assistant-session-selector',
-              icon: Icons.forum_outlined,
-              label: '$name$count',
-              tooltip:
-                  'Assistant sessions — active session is $status\n'
-                  'Workspace: ${_workspaceLabel()}',
-              onPressed: () => unawaited(_openSessions()),
-            ),
-          ),
-          const SizedBox(width: OrSpacing.x1),
-          _IconButton(
-            keyName: 'assistant-workspace',
-            icon: Icons.folder_outlined,
-            tooltip:
-                '${_workspaceLabel()}\n${controller.workspace}\n'
-                'Change in Assistant settings',
-            onPressed: _pickWorkspace,
-          ),
-          const SizedBox(width: OrSpacing.x1),
-          Expanded(
-            flex: 5,
-            child: _Dropdown(
-              keyName: 'assistant-model',
-              icon: Icons.memory,
-              hint: 'Model',
-              value: selectedModel,
-              items: [
-                for (final choice in models)
-                  DropdownMenuItem(
-                    value: choice.value,
-                    child: Text(
-                      choice.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: OrType.tinySize),
-                    ),
-                  ),
+          if (singleRow)
+            // A window shorter than 400 px cannot spare two rows and still
+            // leave the transcript room to be usable.
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(flex: 3, child: sessionButton),
+                const SizedBox(width: OrSpacing.x1),
+                workspaceButton,
+                const SizedBox(width: OrSpacing.x1),
+                Expanded(flex: 4, child: modelButton),
+                const SizedBox(width: OrSpacing.x1),
+                Expanded(flex: largeText ? 4 : 5, child: reasoningControl),
               ],
-              onChanged: (value) {
-                if (value != null) unawaited(controller.setModel(value));
-              },
+            )
+          else ...[
+            Row(
+              children: [
+                Expanded(child: sessionButton),
+                const SizedBox(width: OrSpacing.x1),
+                workspaceButton,
+              ],
             ),
-          ),
-          if (reasoning.length > 1) ...[
-            const SizedBox(width: OrSpacing.x1),
-            Expanded(
-              flex: 2,
-              child: _Dropdown(
-                keyName: 'assistant-reasoning',
-                icon: Icons.psychology_outlined,
-                hint: 'Reasoning',
-                value:
-                    reasoning.any(
-                      (choice) => choice.value == controller.selectedReasoning,
-                    )
-                    ? controller.selectedReasoning
-                    : null,
-                items: [
-                  for (final choice in reasoning)
-                    DropdownMenuItem(
-                      value: choice.value,
-                      child: Text(
-                        choice.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: OrType.tinySize),
-                      ),
-                    ),
-                ],
-                onChanged: (value) {
-                  if (value != null) {
-                    unawaited(controller.setReasoning(value));
-                  }
-                },
-              ),
+            const SizedBox(height: OrSpacing.x1),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(flex: 4, child: modelButton),
+                const SizedBox(width: OrSpacing.x1),
+                Expanded(flex: 2, child: reasoningControl),
+              ],
             ),
           ],
+          if (controller.selectionError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: OrSpacing.x1),
+              child: Text(
+                controller.selectionError!,
+                key: const ValueKey('assistant-selection-error'),
+                softWrap: true,
+                style: const TextStyle(
+                  color: OrColors.danger,
+                  fontSize: OrType.tinySize,
+                  height: 1.3,
+                ),
+              ),
+            ),
+          if (offline)
+            const Padding(
+              padding: EdgeInsets.only(top: OrSpacing.x1),
+              child: Text(
+                'Saved from an earlier run · usage is preserved, prompt input is read-only.',
+                key: ValueKey('assistant-offline-note'),
+                softWrap: true,
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  height: 1.3,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -440,55 +578,164 @@ class _AssistantPanelState extends State<AssistantPanel> {
     );
   }
 
-  Widget _statusRow(BuildContext context) {
+  String _usageText(AssistantTokenUsage usage) => assistantUsageText(usage);
+
+  Widget _statusRow(BuildContext context, {required bool largeText}) {
     final contextInfo = controller.context;
-    final usage = controller.usageSize > 0
-        ? '${_compactTokens(controller.usageUsed)} / '
-              '${_compactTokens(controller.usageSize)} tokens'
+    final contextUsage = controller.usageSize > 0
+        ? 'Context ${_compactTokens(controller.usageUsed)} / '
+              '${_compactTokens(controller.usageSize)}'
         : '';
     final contextLabel = contextInfo.clipId == null
         ? 'Playhead ${contextInfo.playheadSeconds?.toStringAsFixed(2) ?? '0.00'} s'
         : 'Selected clip · ${contextInfo.trackKind ?? 'timeline'}';
     final error = controller.errorMessage;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        OrSpacing.x3,
-        0,
-        OrSpacing.x2,
-        OrSpacing.x1,
-      ),
-      child: Row(
-        children: [
-          if (error != null &&
-              controller.entries.isNotEmpty &&
-              controller.state == AssistantConnectionState.error)
-            Expanded(
-              child: Text(
-                error,
-                key: const ValueKey('assistant-inline-error'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: OrColors.danger,
-                  fontSize: OrType.tinySize,
+    final usage = _usageText(controller.tokenUsage);
+    if (largeText) {
+      final showError =
+          error != null &&
+          controller.entries.isNotEmpty &&
+          controller.state == AssistantConnectionState.error;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          OrSpacing.x3,
+          0,
+          OrSpacing.x2,
+          OrSpacing.x1,
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (showError)
+                Text(
+                  error,
+                  key: const ValueKey('assistant-inline-error'),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: const TextStyle(
+                    color: OrColors.danger,
+                    fontSize: OrType.tinySize,
+                  ),
+                )
+              else ...[
+                Icon(
+                  contextInfo.clipId == null
+                      ? Icons.schedule
+                      : Icons.movie_outlined,
+                  size: 12,
+                  color: OrColors.textMuted,
                 ),
-              ),
-            )
-          else
-            Expanded(
-              child: Row(
-                children: [
-                  Flexible(
-                    child: Icon(
-                      contextInfo.clipId == null
-                          ? Icons.schedule
-                          : Icons.movie_outlined,
-                      size: 12,
-                      color: OrColors.textMuted,
+                const SizedBox(width: OrSpacing.x1),
+                Text(
+                  contextLabel,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: const TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+              ],
+              if (contextInfo.clipId != null) ...[
+                const SizedBox(width: OrSpacing.x1),
+                _IconButton(
+                  keyName: 'assistant-clear-context',
+                  icon: Icons.close,
+                  tooltip: 'Clear selection context',
+                  onPressed: () => controller.setContext(
+                    AssistantEditorContext(
+                      playheadSeconds: contextInfo.playheadSeconds,
                     ),
                   ),
+                ),
+              ],
+              if (contextUsage.isNotEmpty) ...[
+                const SizedBox(width: OrSpacing.x2),
+                Text(
+                  contextUsage,
+                  key: const ValueKey('assistant-context-usage'),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: const TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+              ],
+              const SizedBox(width: OrSpacing.x2),
+              Tooltip(
+                message: 'Token usage details',
+                child: InkWell(
+                  key: const ValueKey('assistant-usage'),
+                  onTap: () => unawaited(_openUsageDetails()),
+                  borderRadius: BorderRadius.circular(OrRadii.small),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text(
+                      usage,
+                      key: const ValueKey('assistant-usage-text'),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: const TextStyle(
+                        color: OrColors.textMuted,
+                        fontSize: OrType.tinySize,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) => Padding(
+        padding: const EdgeInsets.fromLTRB(
+          OrSpacing.x3,
+          0,
+          OrSpacing.x2,
+          OrSpacing.x1,
+        ),
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: OrSpacing.x2,
+          runSpacing: 0,
+          children: [
+            if (error != null &&
+                controller.entries.isNotEmpty &&
+                controller.state == AssistantConnectionState.error)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                child: Text(
+                  error,
+                  key: const ValueKey('assistant-inline-error'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: OrColors.danger,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+              )
+            else
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    contextInfo.clipId == null
+                        ? Icons.schedule
+                        : Icons.movie_outlined,
+                    size: 12,
+                    color: OrColors.textMuted,
+                  ),
                   const SizedBox(width: OrSpacing.x1),
-                  Expanded(
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.max(60, constraints.maxWidth * 0.5),
+                    ),
                     child: Text(
                       contextLabel,
                       maxLines: 1,
@@ -501,31 +748,49 @@ class _AssistantPanelState extends State<AssistantPanel> {
                   ),
                 ],
               ),
-            ),
-          if (contextInfo.clipId != null)
-            _IconButton(
-              keyName: 'assistant-clear-context',
-              icon: Icons.close,
-              tooltip: 'Clear selection context',
-              onPressed: () => controller.setContext(
-                AssistantEditorContext(
-                  playheadSeconds: contextInfo.playheadSeconds,
+            if (contextInfo.clipId != null)
+              _IconButton(
+                keyName: 'assistant-clear-context',
+                icon: Icons.close,
+                tooltip: 'Clear selection context',
+                onPressed: () => controller.setContext(
+                  AssistantEditorContext(
+                    playheadSeconds: contextInfo.playheadSeconds,
+                  ),
                 ),
               ),
-            ),
-          if (usage.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(left: OrSpacing.x2),
-              child: Text(
-                usage,
-                key: const ValueKey('assistant-usage'),
+            if (contextUsage.isNotEmpty)
+              Text(
+                contextUsage,
+                key: const ValueKey('assistant-context-usage'),
                 style: const TextStyle(
                   color: OrColors.textMuted,
                   fontSize: OrType.tinySize,
                 ),
               ),
+            Tooltip(
+              message: 'Token usage details',
+              child: InkWell(
+                key: const ValueKey('assistant-usage'),
+                onTap: () => unawaited(_openUsageDetails()),
+                borderRadius: BorderRadius.circular(OrRadii.small),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text(
+                    usage,
+                    key: const ValueKey('assistant-usage-text'),
+                    softWrap: true,
+                    style: const TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                      height: 1.25,
+                    ),
+                  ),
+                ),
+              ),
             ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -645,7 +910,8 @@ class _AssistantPanelState extends State<AssistantPanel> {
                       )
                     else
                       _SendButton(
-                        enabled: _input.text.trim().isNotEmpty,
+                        enabled:
+                            controller.canSend && _input.text.trim().isNotEmpty,
                         onPressed: _send,
                       ),
                   ],
@@ -657,6 +923,20 @@ class _AssistantPanelState extends State<AssistantPanel> {
       ),
     );
   }
+}
+
+String assistantUsageText(AssistantTokenUsage usage) {
+  if (!usage.isReported) return 'Tokens: not reported';
+  final input = usage.inputTokens;
+  final output = usage.outputTokens;
+  final total = usage.effectiveTotal;
+  final parts = <String>[
+    if (input != null) 'Input $input',
+    if (output != null) 'Output $output',
+    if (total != null) 'Total $total',
+  ];
+  if (parts.isEmpty) return 'Tokens: not reported';
+  return parts.join(' · ');
 }
 
 String _compactTokens(int value) {
@@ -804,72 +1084,560 @@ class _ContextButton extends StatelessWidget {
   }
 }
 
-class _Dropdown extends StatelessWidget {
-  const _Dropdown({
+class _SelectorButton extends StatelessWidget {
+  const _SelectorButton({
     required this.keyName,
     required this.icon,
-    required this.hint,
-    required this.value,
-    required this.items,
-    required this.onChanged,
+    required this.label,
+    required this.tooltip,
+    required this.onPressed,
+    this.detail = '',
+    this.dense = false,
   });
 
   final String keyName;
   final IconData icon;
-  final String hint;
-  final String? value;
-  final List<DropdownMenuItem<String>> items;
-  final ValueChanged<String?> onChanged;
+  final String label;
+  final String detail;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 30,
-      padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x2),
-      decoration: BoxDecoration(
-        border: Border.all(color: OrColors.border),
-        borderRadius: BorderRadius.circular(OrRadii.small),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 13, color: OrColors.textMuted),
-          const SizedBox(width: OrSpacing.x1),
-          Expanded(
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                key: ValueKey(keyName),
-                value: value,
-                isDense: true,
-                isExpanded: true,
-                hint: Text(
-                  hint,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: OrColors.textMuted,
-                    fontSize: OrType.tinySize,
-                  ),
+    final enabled = onPressed != null;
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: '$label${detail.isEmpty ? '' : '\n$detail'}',
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: ValueKey(keyName),
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(OrRadii.small),
+            child: Container(
+              constraints: BoxConstraints(minHeight: dense ? 28 : 32),
+              padding: EdgeInsets.symmetric(
+                horizontal: dense ? OrSpacing.x1 : OrSpacing.x2,
+                vertical: dense ? 3 : 5,
+              ),
+              decoration: BoxDecoration(
+                border: Border.all(
+                  color: enabled
+                      ? OrColors.border
+                      : OrColors.border.withValues(alpha: 0.55),
                 ),
-                icon: const Icon(
-                  Icons.expand_more,
-                  size: 14,
-                  color: OrColors.textMuted,
-                ),
-                dropdownColor: OrColors.surface,
                 borderRadius: BorderRadius.circular(OrRadii.small),
-                style: const TextStyle(
-                  color: OrColors.textSecondary,
-                  fontSize: OrType.tinySize,
-                ),
-                items: items,
-                onChanged: items.isEmpty ? null : onChanged,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: Icon(
+                      icon,
+                      size: dense ? 12 : 13,
+                      color: enabled ? OrColors.textMuted : OrColors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(width: OrSpacing.x1),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          softWrap: true,
+                          style: TextStyle(
+                            color: enabled ? OrColors.text : OrColors.textMuted,
+                            fontSize: OrType.tinySize,
+                            fontWeight: FontWeight.w500,
+                            height: 1.25,
+                          ),
+                        ),
+                        if (detail.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              detail,
+                              softWrap: true,
+                              style: const TextStyle(
+                                color: OrColors.textMuted,
+                                fontSize: OrType.tinySize,
+                                height: 1.25,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, top: 1),
+                    child: Icon(
+                      Icons.expand_more,
+                      size: dense ? 12 : 14,
+                      color: OrColors.textMuted,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
+}
+
+class _SelectorStatus extends StatelessWidget {
+  const _SelectorStatus({
+    required this.keyName,
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    this.dense = false,
+  });
+
+  final String keyName;
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final bool dense;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Container(
+        key: ValueKey(keyName),
+        constraints: BoxConstraints(minHeight: dense ? 28 : 32),
+        padding: EdgeInsets.symmetric(
+          horizontal: dense ? OrSpacing.x1 : OrSpacing.x2,
+          vertical: dense ? 3 : 5,
+        ),
+        decoration: BoxDecoration(
+          border: Border.all(color: OrColors.border.withValues(alpha: 0.55)),
+          borderRadius: BorderRadius.circular(OrRadii.small),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(icon, size: 13, color: OrColors.textMuted),
+            ),
+            const SizedBox(width: OrSpacing.x1),
+            Expanded(
+              child: Text(
+                label,
+                softWrap: true,
+                style: const TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  height: 1.25,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChoiceDialog extends StatelessWidget {
+  const _ChoiceDialog({
+    required this.title,
+    required this.icon,
+    required this.choices,
+    required this.selectedValue,
+    this.showIdentity = false,
+  });
+
+  final String title;
+  final IconData icon;
+  final List<AssistantModelChoice> choices;
+  final String selectedValue;
+  final bool showIdentity;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final maxHeight = math.max(180.0, math.min(560.0, media.size.height - 48));
+    return Dialog(
+      key: const ValueKey('assistant-choice-dialog'),
+      backgroundColor: OrColors.surface,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 560, maxHeight: maxHeight),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                OrSpacing.x3,
+                OrSpacing.x2,
+                OrSpacing.x1,
+                OrSpacing.x1,
+              ),
+              child: Row(
+                children: [
+                  Icon(icon, size: 18, color: OrColors.textSecondary),
+                  const SizedBox(width: OrSpacing.x2),
+                  Expanded(
+                    child: Text(
+                      title,
+                      softWrap: true,
+                      style: const TextStyle(
+                        color: OrColors.text,
+                        fontSize: OrType.metadataSize,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('assistant-choice-close'),
+                    tooltip: 'Close',
+                    constraints: const BoxConstraints(
+                      minWidth: 44,
+                      minHeight: 44,
+                    ),
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: ListView.separated(
+                key: const ValueKey('assistant-choice-list'),
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: choices.length,
+                separatorBuilder: (_, _) =>
+                    const Divider(height: 1, indent: 12),
+                itemBuilder: (context, index) {
+                  final choice = choices[index];
+                  final selected = choice.value == selectedValue;
+                  final identity = showIdentity
+                      ? assistantModelIdentityLabel(choice)
+                      : '';
+                  return Semantics(
+                    button: true,
+                    selected: selected,
+                    label:
+                        '${choice.name}'
+                        '${identity.isEmpty ? '' : ', $identity'}'
+                        '${choice.description.isEmpty ? '' : ', ${choice.description}'}',
+                    child: Material(
+                      color: selected
+                          ? OrColors.surfaceSelected
+                          : Colors.transparent,
+                      child: InkWell(
+                        key: ValueKey('assistant-choice-option-$index'),
+                        onTap: () => Navigator.of(context).pop(choice.value),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 56),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: OrSpacing.x3,
+                              vertical: OrSpacing.x2,
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 1),
+                                  child: Icon(
+                                    selected
+                                        ? Icons.check_circle
+                                        : Icons.circle_outlined,
+                                    size: 18,
+                                    color: selected
+                                        ? OrColors.primary
+                                        : OrColors.textMuted,
+                                  ),
+                                ),
+                                const SizedBox(width: OrSpacing.x2),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        choice.name,
+                                        softWrap: true,
+                                        style: TextStyle(
+                                          color: OrColors.text,
+                                          fontSize: OrType.metadataSize,
+                                          fontWeight: selected
+                                              ? FontWeight.w600
+                                              : FontWeight.w400,
+                                          height: 1.3,
+                                        ),
+                                      ),
+                                      if (identity.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 2,
+                                          ),
+                                          child: Text(
+                                            identity,
+                                            softWrap: true,
+                                            style: const TextStyle(
+                                              color: OrColors.textSecondary,
+                                              fontSize: OrType.tinySize,
+                                              height: 1.3,
+                                            ),
+                                          ),
+                                        ),
+                                      if (choice.description.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 2,
+                                          ),
+                                          child: Text(
+                                            choice.description,
+                                            softWrap: true,
+                                            style: const TextStyle(
+                                              color: OrColors.textMuted,
+                                              fontSize: OrType.tinySize,
+                                              height: 1.3,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AssistantUsageDialog extends StatelessWidget {
+  const _AssistantUsageDialog({
+    required this.sessionName,
+    required this.usage,
+    required this.turns,
+    this.contextUsed,
+    this.contextSize,
+  });
+
+  final String sessionName;
+  final AssistantTokenUsage usage;
+  final List<AssistantUsageTurn> turns;
+  final int? contextUsed;
+  final int? contextSize;
+
+  String _value(int? value) => value == null ? 'Not reported' : '$value';
+
+  String _turnSummary(AssistantTokenUsage turn) {
+    final parts = <String>[
+      if (turn.inputTokens != null) 'Input ${turn.inputTokens}',
+      if (turn.outputTokens != null) 'Output ${turn.outputTokens}',
+      if (turn.effectiveTotal != null) 'Total ${turn.effectiveTotal}',
+      if (turn.thoughtTokens != null) 'Reasoning ${turn.thoughtTokens}',
+      if (turn.cachedReadTokens != null) 'Cached read ${turn.cachedReadTokens}',
+      if (turn.cachedWriteTokens != null)
+        'Cached write ${turn.cachedWriteTokens}',
+    ];
+    return parts.isEmpty ? 'Not reported' : parts.join(' · ');
+  }
+
+  Widget _line(String label, String value, {Key? key}) => Padding(
+    padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 120,
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: OrColors.textMuted,
+              fontSize: OrType.tinySize,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            key: key,
+            softWrap: true,
+            style: const TextStyle(
+              color: OrColors.textSecondary,
+              fontSize: OrType.tinySize,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final turnHeight = math.min(240.0, media.size.height * 0.28);
+    return AlertDialog(
+      key: const ValueKey('assistant-usage-dialog'),
+      backgroundColor: OrColors.surface,
+      scrollable: true,
+      title: const Text('Token usage'),
+      content: SizedBox(
+        width: OrDialogSizes.width(context, 440),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              sessionName,
+              softWrap: true,
+              style: const TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+            const SizedBox(height: OrSpacing.x2),
+            if (!usage.isReported)
+              const Padding(
+                padding: EdgeInsets.only(bottom: OrSpacing.x2),
+                child: Text(
+                  'This harness did not report token usage for this session. OR '
+                  'shows only counts the provider returns and never estimates '
+                  'them.',
+                  key: ValueKey('assistant-usage-unreported'),
+                  style: TextStyle(
+                    color: OrColors.warning,
+                    fontSize: OrType.tinySize,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            _line('Input tokens', _value(usage.inputTokens)),
+            _line('Output tokens', _value(usage.outputTokens)),
+            _line('Total tokens', _value(usage.effectiveTotal)),
+            if (usage.thoughtTokens != null)
+              _line('Reasoning tokens', _value(usage.thoughtTokens)),
+            if (usage.cachedReadTokens != null)
+              _line('Cached read tokens', _value(usage.cachedReadTokens)),
+            if (usage.cachedWriteTokens != null)
+              _line('Cached write tokens', _value(usage.cachedWriteTokens)),
+            _line(
+              'Context window',
+              contextSize == null
+                  ? 'Not reported'
+                  : '${contextUsed ?? 0} / $contextSize tokens',
+            ),
+            const SizedBox(height: OrSpacing.x2),
+            const Divider(height: 1),
+            const SizedBox(height: OrSpacing.x2),
+            const Text(
+              'Per turn',
+              style: TextStyle(
+                color: OrColors.text,
+                fontSize: OrType.metadataSize,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: OrSpacing.x1),
+            if (turns.isEmpty)
+              const Text(
+                'Per-turn usage was not reported.',
+                key: ValueKey('assistant-usage-turns-empty'),
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                ),
+              )
+            else
+              SizedBox(
+                height: turnHeight,
+                child: ListView.separated(
+                  key: const ValueKey('assistant-usage-turns'),
+                  shrinkWrap: true,
+                  itemCount: turns.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final turn = turns[index];
+                    return Padding(
+                      key: ValueKey('assistant-usage-turn-${turn.index}'),
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 56,
+                            child: Text(
+                              'Turn ${turn.index}',
+                              style: const TextStyle(
+                                color: OrColors.textMuted,
+                                fontSize: OrType.tinySize,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              _turnSummary(turn.usage),
+                              softWrap: true,
+                              style: const TextStyle(
+                                color: OrColors.textSecondary,
+                                fontSize: OrType.tinySize,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('assistant-usage-close'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+String assistantModelIdentityLabel(AssistantModelChoice choice) {
+  final provider = choice.providerLabel;
+  final modelId = choice.modelIdentifier;
+  final parts = <String>[];
+  if (provider.isNotEmpty) {
+    final providerId = choice.providerId;
+    parts.add(
+      'Provider: $provider'
+      '${providerId.isNotEmpty && providerId != provider ? ' ($providerId)' : ''}',
+    );
+  }
+  if (modelId.isNotEmpty) parts.add('ID: $modelId');
+  return parts.join(' · ');
 }
 
 class _WaitingState extends StatelessWidget {
@@ -1664,6 +2432,7 @@ class _AssistantSessionsSheetState extends State<_AssistantSessionsSheet> {
   }
 
   String _statusText(AssistantSessionSummary session) {
+    if (session.offline) return 'Saved offline';
     if (session.busy || session.status == 'working') return 'Working';
     return switch (session.status) {
       'stopped' => 'Stopped',
@@ -1799,19 +2568,34 @@ class _AssistantSessionsSheetState extends State<_AssistantSessionsSheet> {
   Widget _sessionRow(BuildContext context, AssistantSessionSummary session) {
     final controller = widget.controller;
     final model = controller.sessionModelLabel(session);
+    final identity = controller.sessionModelIdentityLabel(session);
     final status = _statusText(session);
     final turns = session.messageCount > 0
         ? ' · ${session.messageCount} ${session.messageCount == 1 ? 'turn' : 'turns'}'
         : '';
-    final subtitle = [status, if (model.isNotEmpty) model].join(' · ');
+    final subtitle = [
+      if (session.active) 'Active',
+      status,
+      if (model.isNotEmpty) model,
+    ].join(' · ');
+    final reasoningName = session.reasoningName.isNotEmpty
+        ? session.reasoningName
+        : session.reasoning;
+    final hasReasoning = reasoningName.isNotEmpty;
+    final usageText = assistantUsageText(session.usage);
     return Semantics(
       button: true,
       selected: session.active,
-      label: '${session.name}, $status${model.isEmpty ? '' : ', $model'}',
+      label:
+          '${session.name}, $status${model.isEmpty ? '' : ', $model'}'
+          '${session.usage.isReported ? ', $usageText' : ''}',
       child: InkWell(
         key: ValueKey('assistant-session-row-${session.id}'),
         onTap: () => unawaited(_switchTo(session)),
-        child: Padding(
+        child: Container(
+          color: session.active
+              ? OrColors.surfaceSelected.withValues(alpha: 0.55)
+              : null,
           padding: const EdgeInsets.fromLTRB(
             OrSpacing.x3,
             OrSpacing.x2,
@@ -1838,18 +2622,42 @@ class _AssistantSessionsSheetState extends State<_AssistantSessionsSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      session.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: OrColors.text,
-                        fontSize: OrType.metadataSize,
-                        fontWeight: session.active
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        height: 1.25,
-                      ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            session.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: OrColors.text,
+                              fontSize: OrType.metadataSize,
+                              fontWeight: session.active
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              height: 1.25,
+                            ),
+                          ),
+                        ),
+                        if (session.active)
+                          const Padding(
+                            padding: EdgeInsets.only(
+                              left: OrSpacing.x2,
+                              top: 1,
+                            ),
+                            child: Text(
+                              'ACTIVE',
+                              key: ValueKey('assistant-session-active-badge'),
+                              style: TextStyle(
+                                color: OrColors.primary,
+                                fontSize: OrType.tinySize,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.6,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -1857,6 +2665,47 @@ class _AssistantSessionsSheetState extends State<_AssistantSessionsSheet> {
                       key: ValueKey('assistant-session-status-${session.id}'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: OrColors.textMuted,
+                        fontSize: OrType.tinySize,
+                        height: 1.25,
+                      ),
+                    ),
+                    if (identity.isNotEmpty && identity != model) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        identity,
+                        key: ValueKey(
+                          'assistant-session-identity-${session.id}',
+                        ),
+                        softWrap: true,
+                        style: const TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: OrType.tinySize,
+                          height: 1.25,
+                        ),
+                      ),
+                    ],
+                    if (hasReasoning || session.offline) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Reasoning: ${hasReasoning ? reasoningName : 'not recorded'}',
+                        key: ValueKey(
+                          'assistant-session-reasoning-${session.id}',
+                        ),
+                        softWrap: true,
+                        style: const TextStyle(
+                          color: OrColors.textMuted,
+                          fontSize: OrType.tinySize,
+                          height: 1.25,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 2),
+                    Text(
+                      usageText,
+                      key: ValueKey('assistant-session-usage-${session.id}'),
+                      softWrap: true,
                       style: const TextStyle(
                         color: OrColors.textMuted,
                         fontSize: OrType.tinySize,

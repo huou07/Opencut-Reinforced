@@ -61,10 +61,11 @@ trim/split behave normally; preview maps every offset to `source_start`.
 
 ## Interaction contract
 
-- Pointer: click/select, drag to move, drag clip edges to trim, marquee select and
-  marquee drag, ruler scrub, playhead drag, clip context menu (including advanced
-  trim/slip/roll/move dialogs). Right-click selects the clip it acts on, so the
-  menu and the inspector describe the clip that was pointed at.
+- Pointer: click/select, drag to move, drag clip edges to trim, drag empty lane
+  space to pan the timeline viewport in both axes, ruler scrub, playhead drag,
+  clip context menu (including advanced trim/slip/roll/move dialogs). Right-click
+  selects the clip it acts on, so the menu and the inspector describe the clip
+  that was pointed at. Panning never changes zoom, snapping or clip selection.
 - Keyboard: shortcuts resolve through one shell `Shortcuts`/`Actions` map and
   never fire while a text field holds focus. Blade tool toggles with C/V.
 - Every gesture dispatches one command; no optimistic edit geometry is applied

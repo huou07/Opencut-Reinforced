@@ -97,7 +97,8 @@ journey. See [operations/verification.md](../operations/verification.md).
 ## Proven interaction surfaces
 
 Project create/open/save/reopen and cross-track move; import and library search;
-pointer trim/move/split/reorder, marquee select and group move with one undo;
+pointer trim/move/split/reorder, shift-click multi-select and group move with one
+undo, and empty-lane drag panning in both axes;
 blade tool; speed badge and selection-strip speed/volume (the same values remain
 in the advanced panel); copy/paste; reverse and freeze; text
 and captions; effect presets; MotionScene render-and-insert; in-app scene

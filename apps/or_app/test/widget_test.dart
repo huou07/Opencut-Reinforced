@@ -14125,9 +14125,9 @@ void main() {
     await tester.pumpAndSettle();
 
     // Empty lane space past the clip end, at the 64 px/s the lane draws with.
-    final marquee = find.byKey(const ValueKey('timeline-marquee-$trackId'));
-    expect(marquee, findsOneWidget);
-    final laneRect = tester.getRect(marquee);
+    final pan = find.byKey(const ValueKey('timeline-pan-$trackId'));
+    expect(pan, findsOneWidget);
+    final laneRect = tester.getRect(pan);
     await tester.tapAt(laneRect.topLeft + const Offset(384, 30));
     await tester.pumpAndSettle();
     expect(gateway.lastPreviewSeek!.canonical, '6/1');
@@ -14150,6 +14150,176 @@ void main() {
     expect(gateway.lastSession!.undo, isEmpty);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'dragging empty timeline space pans both axes without selecting or zooming',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      const firstTrack = 'pan-track-0';
+      final gateway = _FakeProjectGateway()
+        ..preview = ProjectPreviewState(
+          position: ProjectRationalTime(BigInt.zero, 1),
+          contentEnd: ProjectRationalTime(BigInt.from(120), 1),
+          sequenceFrameRate: const ProjectRationalRate(24, 1),
+          playing: false,
+          generation: BigInt.zero,
+          frameSequence: BigInt.zero,
+          width: 0,
+          height: 0,
+        )
+        ..initialTimelineTracks = [
+          const ProjectTimelineTrack(
+            trackId: firstTrack,
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 1,
+          ),
+          for (var i = 1; i < 12; i++)
+            ProjectTimelineTrack(
+              trackId: 'pan-track-$i',
+              kind: ProjectTimelineTrackKind.video,
+              clipCount: 0,
+            ),
+        ]
+        ..initialTimelineClips = {
+          firstTrack: [
+            ProjectTimelineClip(
+              clipId: 'pan-clip',
+              mediaId: 'pan-media',
+              timelineStart: ProjectRationalTime(BigInt.zero, 1),
+              sourceStart: ProjectRationalTime(BigInt.zero, 1),
+              timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+            ),
+          ],
+        };
+      final picker = _FakeProjectPicker()..savePath = '/tmp/pan.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Pan');
+      await tester.pumpAndSettle();
+
+      final panel = tester.state<EditorTimelinePanelState>(
+        find.byType(EditorTimelinePanel),
+      );
+      final vertical = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('timeline-vertical-scroll')),
+      );
+      final verticalController = vertical.controller!;
+
+      await tester.tap(find.byKey(const ValueKey('timeline-clip-pan-clip')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('timeline-selection-label')),
+        findsOneWidget,
+      );
+
+      final pan = find.byKey(const ValueKey('timeline-pan-$firstTrack'));
+      expect(tester.widget<MouseRegion>(pan).cursor, SystemMouseCursors.grab);
+      final laneRect = tester.getRect(pan);
+      final start = Offset(laneRect.left + 600, laneRect.top + 30);
+      final zoomBefore = panel.timelineZoom;
+      expect(panel.timelineScrollPixels, 0);
+      expect(verticalController.offset, 0);
+
+      // A mouse drag horizontally moves only the time viewport.
+      final horizontal = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      for (var i = 0; i < 10; i++) {
+        await horizontal.moveBy(const Offset(-20, 0));
+      }
+      await tester.pump();
+      expect(
+        tester.widget<MouseRegion>(pan).cursor,
+        SystemMouseCursors.grabbing,
+      );
+      await horizontal.up();
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, greaterThan(0));
+      expect(verticalController.offset, 0);
+      expect(
+        panel.timelineZoom,
+        zoomBefore,
+        reason: 'panning changes the visible range, never the zoom level',
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-selection-label')),
+        findsOneWidget,
+        reason: 'panning empty space must not change the clip selection',
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-marquee-band')),
+        findsNothing,
+        reason: 'the empty-space drag is a pan, not a select window',
+      );
+      expect(gateway.moveTimelineClipCalls, 0);
+      expect(gateway.trimTimelineClipCalls, 0);
+      expect(gateway.lastSession!.undo, isEmpty);
+
+      // Dragging the other way clamps at the start.
+      await tester.dragFrom(start, const Offset(400, 0));
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, 0);
+      expect(verticalController.offset, 0);
+
+      // A touch drag vertically moves only the track list.
+      final verticalDrag = await tester.startGesture(start);
+      for (var i = 0; i < 10; i++) {
+        await verticalDrag.moveBy(const Offset(0, -16));
+      }
+      await verticalDrag.up();
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, 0);
+      expect(verticalController.offset, greaterThan(0));
+
+      // Dragging down clamps at the top.
+      final fourthLane = tester.getRect(
+        find.byKey(const ValueKey('timeline-pan-pan-track-4')),
+      );
+      final fourthStart = Offset(fourthLane.left + 600, fourthLane.top + 30);
+      await tester.dragFrom(fourthStart, const Offset(0, 300));
+      await tester.pumpAndSettle();
+      expect(verticalController.offset, 0);
+
+      // A diagonal mouse drag moves both axes together, following the pointer
+      // like grabbing a canvas.
+      final diagonal = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      for (var i = 0; i < 10; i++) {
+        await diagonal.moveBy(const Offset(-20, -16));
+      }
+      await diagonal.up();
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, greaterThan(0));
+      expect(verticalController.offset, greaterThan(0));
+      expect(panel.timelineZoom, zoomBefore);
+      expect(
+        find.byKey(const ValueKey('timeline-selection-label')),
+        findsOneWidget,
+      );
+      expect(gateway.moveTimelineClipCalls, 0);
+      expect(gateway.trimTimelineClipCalls, 0);
+      expect(gateway.lastSession!.undo, isEmpty);
+
+      // Dragging back moves both offsets and clamps at zero.
+      final horizontalAfterPan = panel.timelineScrollPixels;
+      final verticalAfterPan = verticalController.offset;
+      final backLane = tester.getRect(
+        find.byKey(const ValueKey('timeline-pan-pan-track-4')),
+      );
+      final backStart = Offset(backLane.left + 600, backLane.top + 30);
+      await tester.dragFrom(backStart, const Offset(100, 80));
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, lessThan(horizontalAfterPan));
+      expect(verticalController.offset, lessThan(verticalAfterPan));
+      await tester.dragFrom(backStart, const Offset(2000, 2000));
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, 0);
+      expect(verticalController.offset, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('empty preview keeps play and frame step unavailable', (
     tester,
@@ -17754,6 +17924,173 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'the tab manager is always reachable and opening it never switches project',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()..savePath = '/tmp/tab-manager.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+
+      expect(find.byKey(const ValueKey('project-tabs-open')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('project-tabs-open')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('project-tabs-sheet')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('project-tabs-sheet-empty')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('project-tabs-sheet-close')));
+      await tester.pumpAndSettle();
+      expect(gateway.closeCalls, 0);
+
+      await _createProject(tester, 'Tab manager');
+      expect(find.byKey(const ValueKey('project-tabs-open')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('project-tabs-open')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('project-tabs-sheet')),
+          matching: find.text('Tab manager'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('project-tabs-sheet')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('project-tabs-sheet-close')));
+      await tester.pumpAndSettle();
+      expect(gateway.closeCalls, 0);
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('the tab manager button is present on a phone with no project', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(390, 844));
+    final gateway = _FakeProjectGateway();
+    await _mount(tester, gateway: gateway);
+    expect(find.byKey(const ValueKey('project-tabs-open')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('project-tabs-open')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('project-tabs-sheet')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('project-tabs-sheet-close')));
+    await tester.pumpAndSettle();
+    expect(gateway.closeCalls, 0);
+    expect(find.byKey(const ValueKey('home-new-project')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Home and Settings keep the active project and editor state; Close Project saves first',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()..savePath = '/tmp/nav-state.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Navigation state');
+
+      await tester.tap(find.byKey(const ValueKey('editor-tool-audio')));
+      await tester.pumpAndSettle();
+      final audioTool = find.byKey(const ValueKey('editor-tool-audio'));
+      final handle = tester.ensureSemantics();
+      expect(
+        tester.getSemantics(audioTool).flagsCollection.isSelected,
+        ui.Tristate.isTrue,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('exit-editor-preview')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-new-project')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsNothing,
+      );
+      expect(gateway.closeCalls, 0);
+
+      // The tab manager is also a way back into the current project without
+      // reopening or closing it.
+      await tester.tap(find.byKey(const ValueKey('project-tabs-open')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('project-tabs-sheet')),
+          matching: find.text('Navigation state'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSemantics(audioTool).flagsCollection.isSelected,
+        ui.Tristate.isTrue,
+      );
+      expect(gateway.closeCalls, 0);
+
+      await tester.tap(find.byKey(const ValueKey('exit-editor-preview')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-new-project')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('nav-settings')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-section-advanced')),
+        findsOneWidget,
+      );
+      expect(gateway.closeCalls, 0);
+
+      await tester.tap(find.byKey(const ValueKey('settings-section-advanced')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('settings-open-editor-preview')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .getSemantics(find.byKey(const ValueKey('editor-tool-audio')))
+            .flagsCollection
+            .isSelected,
+        ui.Tristate.isTrue,
+        reason: 'returning to the project must preserve the editor state',
+      );
+      expect(gateway.closeCalls, 0);
+      handle.dispose();
+
+      await _renameActiveProject(tester, 'Close saves');
+      gateway.nextSaveFailure = 'PROJECT_FILE_CHANGED';
+      await tester.tap(find.byKey(const ValueKey('workspace-close')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(gateway.closeCalls, 0);
+      expect(find.textContaining('The project remains open'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('workspace-close')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(gateway.closeCalls, 1);
+      expect(find.byKey(const ValueKey('home-new-project')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 double _contrastRatio(Color foreground, Color background) {

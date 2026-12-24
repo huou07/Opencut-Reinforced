@@ -393,11 +393,8 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   _TimelinePointerGesture? _gesture;
   _TimelineSnapGuide? _snapGuide;
 
-  /// A rubber-band selection in progress: which track it started on and the
-  /// lane-local rectangle it currently covers.
-  String? _marqueeTrackId;
-  Offset? _marqueeAnchor;
-  Offset? _marqueeCurrent;
+  /// True while a drag on empty lane space is panning the timeline viewport.
+  bool _panning = false;
   String? _selectedClipId;
 
   /// The track the owner last selected. Distinct from the track that holds the
@@ -1061,28 +1058,11 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                                             selectedClipId: _selectedClipId,
                                             selectedClipIds: _selectedClipIds,
                                             bladeMode: widget.bladeMode,
-                                            marqueeRect:
-                                                _marqueeTrackId ==
-                                                        track.trackId &&
-                                                    _marqueeAnchor != null &&
-                                                    _marqueeCurrent != null
-                                                ? Rect.fromPoints(
-                                                    _marqueeAnchor!,
-                                                    _marqueeCurrent!,
-                                                  )
-                                                : null,
-                                            onMarqueeStart: (local) =>
-                                                _beginMarquee(
-                                                  track.trackId,
-                                                  local,
-                                                ),
-                                            onMarqueeUpdate: (local) =>
-                                                _updateMarquee(
-                                                  track.trackId,
-                                                  local,
-                                                ),
-                                            onMarqueeEnd: () =>
-                                                _endMarquee(track),
+                                            panning: _panning,
+                                            onPanStart: _beginPan,
+                                            onPanUpdate: _panBy,
+                                            onPanEnd: _endPan,
+                                            onPanCancel: _endPan,
                                             // Pressing empty lane space moves the
                                             // playhead, and the playhead line is
                                             // itself a drag surface in every lane.
@@ -2883,65 +2863,32 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     );
   }
 
-  void _beginMarquee(String trackId, Offset local) {
-    if (trackId != _marqueeTrackId) {
-      setState(() {
-        _marqueeTrackId = trackId;
-        _marqueeAnchor = local;
-        _marqueeCurrent = local;
-      });
-      return;
-    }
-    setState(() {
-      _marqueeAnchor = local;
-      _marqueeCurrent = local;
-    });
+  void _beginPan() {
+    if (_panning) return;
+    setState(() => _panning = true);
   }
 
-  void _updateMarquee(String trackId, Offset local) {
-    if (_marqueeTrackId != trackId) return;
-    setState(() => _marqueeCurrent = local);
+  /// Moves the timeline viewport with the pointer, like grabbing a canvas:
+  /// dragging right reveals earlier time and dragging down reveals higher
+  /// tracks. Zoom, snapping and the clip selection are untouched.
+  void _panBy(Offset delta) {
+    if (delta == Offset.zero) return;
+    _panControllerBy(_horizontalController, -delta.dx);
+    _panControllerBy(_verticalController, -delta.dy);
   }
 
-  /// Selects every clip on the track whose span the band touched. A band that
-  /// never moved is a click on empty space, which clears the selection.
-  void _endMarquee(ProjectTimelineTrack track) {
-    final local = _marqueeCurrent ?? _marqueeAnchor ?? Offset.zero;
-    final anchor = _marqueeAnchor;
-    final marqueeTrackId = _marqueeTrackId;
-    setState(() {
-      _marqueeTrackId = null;
-      _marqueeAnchor = null;
-      _marqueeCurrent = null;
-    });
-    if (anchor == null || marqueeTrackId != track.trackId) return;
-    final left = math.min(anchor.dx, local.dx);
-    final right = math.max(anchor.dx, local.dx);
-    if (right - left < 4) {
-      _clearSelection();
-      return;
-    }
-    final startSeconds = left / _pixelsPerSecond;
-    final endSeconds = right / _pixelsPerSecond;
-    final clips = widget.clipPages[track.trackId]?.items ?? const [];
-    final hit = [
-      for (final clip in clips)
-        if (clip.timelineEnd.secondsForDisplay > startSeconds &&
-            clip.timelineStart.secondsForDisplay < endSeconds)
-          clip.clipId,
-    ];
-    setState(() {
-      _activeTrackId = track.trackId;
-      _selectedClipIds
-        ..clear()
-        ..addAll(hit);
-      _selectedClipId = hit.isEmpty ? null : hit.last;
-    });
-    widget.onClipSelectionChanged?.call(
-      track.trackId,
-      _selectedClipId,
-      _selectedClipId == null ? null : track.kind,
-    );
+  void _panControllerBy(ScrollController controller, double delta) {
+    if (!controller.hasClients) return;
+    final position = controller.position;
+    final next = (position.pixels + delta)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if (next != position.pixels) controller.jumpTo(next);
+  }
+
+  void _endPan() {
+    if (!_panning) return;
+    setState(() => _panning = false);
   }
 
   void _clearSelection() {
@@ -4644,10 +4591,11 @@ class _TimelineTrackLane extends StatelessWidget {
     required this.selectedClipIds,
     required this.bladeMode,
     required this.onBladeSplit,
-    required this.marqueeRect,
-    required this.onMarqueeStart,
-    required this.onMarqueeUpdate,
-    required this.onMarqueeEnd,
+    required this.panning,
+    required this.onPanStart,
+    required this.onPanUpdate,
+    required this.onPanEnd,
+    required this.onPanCancel,
     this.onScrubTo,
     this.onScrubEnd,
     required this.onDropMedia,
@@ -4686,11 +4634,12 @@ class _TimelineTrackLane extends StatelessWidget {
   final void Function(ProjectTimelineClip clip, ProjectRationalTime time)?
   onBladeSplit;
 
-  /// The rubber band being drawn on this lane, in lane-local coordinates.
-  final Rect? marqueeRect;
-  final void Function(Offset local)? onMarqueeStart;
-  final void Function(Offset local)? onMarqueeUpdate;
-  final VoidCallback? onMarqueeEnd;
+  /// Whether the empty lane is currently panning the timeline viewport.
+  final bool panning;
+  final VoidCallback onPanStart;
+  final ValueChanged<Offset> onPanUpdate;
+  final VoidCallback onPanEnd;
+  final VoidCallback onPanCancel;
 
   /// Moves the playhead from a lane press, or from dragging its line, which is
   /// the gesture CapCut binds to the whole timeline. Null when nothing can
@@ -4781,76 +4730,64 @@ class _TimelineTrackLane extends StatelessWidget {
                         width: 2,
                         child: Container(color: OrColors.selection),
                       ),
-                    if (onMarqueeStart != null)
-                      Positioned.fill(
-                        // A gesture detector, not a raw listener: the band has to win
-                        // the horizontal-drag arena, otherwise the timeline scroller
-                        // takes the pointer and leaves its content un-hit-testable
-                        // (IgnorePointer) for the rest of the gesture.
-                        child: GestureDetector(
-                          key: ValueKey('timeline-marquee-${track.trackId}'),
-                          behavior: HitTestBehavior.translucent,
-                          onHorizontalDragStart: (details) {
-                            if (bladeMode || track.state.locked) return;
-                            final local = details.localPosition;
-                            final seconds = local.dx / pixelsPerSecond;
-                            final overClip = clips.any(
-                              (clip) =>
-                                  seconds >=
-                                      clip.timelineStart.secondsForDisplay &&
-                                  seconds < clip.timelineEnd.secondsForDisplay,
-                            );
-                            if (overClip) return;
-                            onMarqueeStart!(local);
-                          },
-                          onHorizontalDragUpdate: (details) =>
-                              onMarqueeUpdate?.call(details.localPosition),
-                          onHorizontalDragEnd: (_) => onMarqueeEnd?.call(),
-                          onHorizontalDragCancel: () => onMarqueeEnd?.call(),
-                          // A plain click on empty lane space moves the playhead. Clip
-                          // presses still land on the clip above this layer, so
-                          // selecting a clip never moves the playhead.
-                          onTapUp:
-                              onScrubTo == null ||
-                                  bladeMode ||
-                                  track.state.locked
-                              ? null
-                              : (details) {
-                                  onScrubTo!(
-                                    rationalTimeFromSeconds(
-                                      details.localPosition.dx /
-                                          pixelsPerSecond,
-                                    ),
-                                  );
-                                  onScrubEnd?.call();
-                                },
-                          onTapCancel: onScrubTo == null ? null : onScrubEnd,
+                    Positioned.fill(
+                      // A gesture detector, not a raw listener: the pan has to
+                      // win the drag arena, otherwise the timeline scrollers
+                      // take the pointer and leave their content
+                      // un-hit-testable for the rest of the gesture.
+                      child: MediaQuery(
+                        // The lane sits inside both timeline scrollers. Give the
+                        // pan recognizer a shorter slop than their scroll
+                        // recognizers so a diagonal or touch drag starts as a
+                        // pan instead of being stolen by one scroll axis.
+                        data: MediaQuery.of(context).copyWith(
+                          gestureSettings: const DeviceGestureSettings(
+                            touchSlop: 4,
+                          ),
                         ),
-                      ),
-                    if (marqueeRect != null)
-                      Positioned.fromRect(
-                        rect: marqueeRect!,
-                        child: IgnorePointer(
-                          child: DecoratedBox(
-                            key: const ValueKey('timeline-marquee-band'),
-                            decoration: BoxDecoration(
-                              color: OrColors.selection.withValues(alpha: 0.12),
-                              border: Border.all(
-                                color: OrColors.selection,
-                                width: 1,
-                              ),
-                            ),
+                        child: MouseRegion(
+                          key: ValueKey('timeline-pan-${track.trackId}'),
+                          cursor: panning
+                              ? SystemMouseCursors.grabbing
+                              : SystemMouseCursors.grab,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onPanStart: (_) => onPanStart(),
+                            onPanUpdate: (details) =>
+                                onPanUpdate(details.delta),
+                            onPanEnd: (_) => onPanEnd(),
+                            onPanCancel: onPanCancel,
+                            // A plain click on empty lane space moves the
+                            // playhead. Clip presses still land on the clip
+                            // above this layer, so selecting a clip never
+                            // moves the playhead.
+                            onTapUp:
+                                onScrubTo == null ||
+                                    bladeMode ||
+                                    track.state.locked
+                                ? null
+                                : (details) {
+                                    onScrubTo!(
+                                      rationalTimeFromSeconds(
+                                        details.localPosition.dx /
+                                            pixelsPerSecond,
+                                      ),
+                                    );
+                                    onScrubEnd?.call();
+                                  },
+                            onTapCancel: onScrubTo == null ? null : onScrubEnd,
                           ),
                         ),
                       ),
+                    ),
                   ],
                 ),
               ),
             ),
             // The playhead line is grabbable in the lane, the CapCut gesture.
-            // The band sits under the clips, so a press on a clip — however
-            // narrow — still selects, moves or trims it, and the line is
-            // grabbable everywhere else on the track.
+            // The pan surface sits under the clips, so a press on a clip —
+            // however narrow — still selects, moves or trims it, and the line
+            // is grabbable everywhere else on the track.
             Positioned(
               left: 0,
               top: 0,

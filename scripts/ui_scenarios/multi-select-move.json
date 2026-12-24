@@ -115,33 +115,30 @@
    "budget_ms": 15000
   },
   {
-   "op": "drag",
+   "op": "tap",
    "selector": {
-    "key_regex": "^timeline-marquee-[0-9a-f-]+$"
+    "key_regex": "^timeline-clip-[0-9a-f-]+$"
    },
-   "from_dx": 700,
-   "from_dy": 24,
-   "dx": -690,
-   "dy": 0,
-   "steps": 12,
-   "from": "topLeft"
+   "index": 0
+  },
+  {
+   "op": "shift_tap",
+   "selector": {
+    "key_regex": "^timeline-clip-[0-9a-f-]+$"
+   },
+   "index": 1
   },
   {
    "op": "expect_text",
    "text": "2 clips"
   },
   {
-   "op": "wait_label",
-   "label_regex": "2 clips",
-   "budget_ms": 15000
-  },
-  {
    "op": "tree",
-   "name": "after-marquee"
+   "name": "after-selection"
   },
   {
    "op": "shot",
-   "name": "after-marquee"
+   "name": "after-selection"
   },
   {
    "op": "pump",

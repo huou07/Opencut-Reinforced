@@ -1,0 +1,268 @@
+{
+  "name": "assistant-controls",
+  "harness": "or_ui",
+  "description": "Live provider attempt: full names, provider/id, DeepSeek reasoning capability; switches to Command Code DeepSeek V4.1 Flash (latest) before the request. Requires live provider credits; expected BLOCKED without OR_UI_LIVE_PROVIDER=1.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Assistant polish"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tab-assistant"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Ask for an edit",
+      "budget_ms": 120000
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-model"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-reasoning"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "assistant-ready"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-model"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-choice-dialog"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "DeepSeek-V4.1-Flash",
+      "budget_ms": 10000
+    },
+    {
+      "op": "expect_text",
+      "text": "DeepSeek-V4-Pro"
+    },
+    {
+      "op": "shot",
+      "name": "model-picker"
+    },
+    {
+      "op": "tree",
+      "name": "model-picker"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "DeepSeek-V4.1-Flash"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "DeepSeek-V4.1-Flash",
+      "budget_ms": 15000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "ID: deepseek-flash",
+      "budget_ms": 15000
+    },
+    {
+      "op": "shot",
+      "name": "model-selected"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-reasoning"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-choice-dialog"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Low",
+      "budget_ms": 10000
+    },
+    {
+      "op": "expect_text",
+      "text": "High"
+    },
+    {
+      "op": "expect_text",
+      "text": "Max"
+    },
+    {
+      "op": "shot",
+      "name": "reasoning-picker"
+    },
+    {
+      "op": "tree",
+      "name": "reasoning-picker"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Low"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Low",
+      "budget_ms": 15000
+    },
+    {
+      "op": "shot",
+      "name": "reasoning-selected"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-model"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-choice-dialog"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "text": "DeepSeek V4.1 Flash (latest)",
+      "scroll": "assistant-choice-list",
+      "dy": -360,
+      "budget_ms": 15000
+    },
+    {
+      "op": "shot",
+      "name": "model-picker-commandcode"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "DeepSeek V4.1 Flash (latest)"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "DeepSeek V4.1 Flash (latest)",
+      "budget_ms": 15000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "ID: deepseek/deepseek-v4\\.1-flash",
+      "budget_ms": 15000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "No reasoning",
+      "budget_ms": 15000
+    },
+    {
+      "op": "shot",
+      "name": "model-switched-reasoning-unsupported"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "assistant-composer"
+      },
+      "value": "Do not edit the project or any file. Do not call tools. Reply with exactly: READY"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-send"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "READY",
+      "budget_ms": 120000
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "shot",
+      "name": "assistant-answer"
+    },
+    {
+      "op": "tree",
+      "name": "assistant-answer"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-session-selector"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-sessions-sheet"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "assistant-sessions"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-session-close"
+      }
+    }
+  ],
+  "requires": {
+    "provider": "live"
+  }
+}
