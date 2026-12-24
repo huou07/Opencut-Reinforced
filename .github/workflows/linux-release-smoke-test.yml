@@ -171,7 +171,7 @@ jobs:
           done
           test -s "$descriptor"
           "$or" session describe --attach "$descriptor" --json |
-            python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["schema_version"]==1, d; print("core IPC session describe: ok")'
+            python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["protocol_version"]==1 and d["project_id"], d; print("core IPC session describe: ok")'
           "$or" timeline overview --attach "$descriptor" --json |
             python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d["timeline_overview"]["tracks"])==4, d; print("core IPC timeline overview: 4 tracks")'
           "$or" session shutdown --attach "$descriptor" --discard-unsaved --json |
