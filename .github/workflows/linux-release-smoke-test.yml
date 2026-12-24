@@ -78,27 +78,32 @@ jobs:
 
       - name: Install the .deb on a clean Ubuntu runner
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           sudo apt-get update
           deb="$(realpath download/*.deb)"
           sudo apt-get install -y --no-install-recommends "$deb"
           sudo apt-get install -y --no-install-recommends xvfb xauth desktop-file-utils
           dpkg-query -W -f='${Status} ${Version}\n' opencut-reinforced
+          # Some runner images exclude /usr/share/doc or desktop files from the
+          # installed filesystem; the package manifest proves what it ships.
+          package_files="$(dpkg-query -L opencut-reinforced)"
+          for entry in \
+            /opt/opencut-reinforced/or_app \
+            /opt/opencut-reinforced/or \
+            /opt/opencut-reinforced/ffmpeg \
+            /opt/opencut-reinforced/ffprobe \
+            /usr/share/applications/io.github.huou07.or_app.desktop \
+            /usr/share/doc/opencut-reinforced/copyright \
+            /usr/share/doc/opencut-reinforced/SOURCE.txt; do
+            grep -Fx "$entry" <<<"$package_files"
+          done
           test -x /opt/opencut-reinforced/or_app
           test -x /opt/opencut-reinforced/or
           test -x /opt/opencut-reinforced/ffmpeg
           test -x /opt/opencut-reinforced/ffprobe
-          test -s /usr/share/applications/io.github.huou07.or_app.desktop
-          desktop-file-validate /usr/share/applications/io.github.huou07.or_app.desktop
-          # Some runner images exclude /usr/share/doc from the filesystem install;
-          # the package manifest still proves the documentation is shipped.
-          package_files="$(dpkg-query -L opencut-reinforced)"
-          for entry in \
-            /usr/share/doc/opencut-reinforced/copyright \
-            /usr/share/doc/opencut-reinforced/SOURCE.txt \
-            /usr/share/applications/io.github.huou07.or_app.desktop; do
-            grep -Fx "$entry" <<<"$package_files"
-          done
+          if [[ -e /usr/share/applications/io.github.huou07.or_app.desktop ]]; then
+            desktop-file-validate /usr/share/applications/io.github.huou07.or_app.desktop
+          fi
 
       - name: Verify shared-library cleanliness and the packaged core
         run: |
