@@ -23,10 +23,10 @@ pub use http::{
 pub use server::{
     AssistantTarget, FrameError, FrameReply, FrameRequest, LoudnessCorrectionSnapshot,
     MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome, MediaImportHandler,
-    MediaImportOutcome, PreviewFrameHandler, PreviewPreset, PreviewStateSnapshot,
-    PreviewTrackingHandler, PreviewTransitionHandler, SharedFrameReply, SharedTickFrameReply,
-    TickFrameReply, TransportAction, WebProjectActions, WebProjectHosting, WebProjectSurface,
-    WebServer, WebServerConfig, WebServerError, WebServerStatus, WebTranscriptionControl,
-    default_web_bind_addresses, notify_workspace_changed, resolve_web_bind_addresses,
-    vpn_ipv4_addresses, workspace_generation,
+    MediaImportOutcome, PreviewAudioEncoding, PreviewAudioQuality, PreviewFrameHandler,
+    PreviewPreset, PreviewStateSnapshot, PreviewTrackingHandler, PreviewTransitionHandler,
+    SharedFrameReply, SharedTickFrameReply, TickFrameReply, TransportAction, WebProjectActions,
+    WebProjectHosting, WebProjectSurface, WebServer, WebServerConfig, WebServerError,
+    WebServerStatus, WebTranscriptionControl, default_web_bind_addresses, notify_workspace_changed,
+    resolve_web_bind_addresses, vpn_ipv4_addresses, workspace_generation,
 };

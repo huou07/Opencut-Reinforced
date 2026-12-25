@@ -17,7 +17,10 @@ import '../assistant/assistant_settings_dialog.dart';
 import '../assistant/assistant_settings.dart';
 import '../project/ai_models.dart';
 import '../project/project_gateway.dart';
+import '../support/web_audio_quality.dart';
 import '../support/web_build_tag.dart';
+import '../support/web_cache_limit.dart';
+import '../support/web_preview_cache.dart';
 import '../support/web_low_data.dart';
 import '../support/web_preview_quality.dart';
 import '../updates/export_capability_panel.dart';
@@ -128,6 +131,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       widget.editorSettingsStore ?? defaultEditorSettingsStore();
   NarrationSettings? _narration;
   EditorSettings _editorSettings = const EditorSettings();
+  PreviewCacheUsage? _remoteCacheUsage;
+  bool _clearingRemoteCache = false;
 
   @override
   void initState() {
@@ -135,6 +140,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _selected = widget.initialSection;
     _loadNarration();
     _loadEditorSettings();
+    if (kIsWeb) unawaited(_refreshRemoteCacheUsage());
+  }
+
+  Future<void> _refreshRemoteCacheUsage() async {
+    final gateway = widget.projectGateway;
+    if (gateway == null || gateway is! ProjectRemoteCacheGateway) return;
+    final cacheGateway = gateway as ProjectRemoteCacheGateway;
+    try {
+      final usage = await cacheGateway.remoteCacheUsage();
+      if (mounted) setState(() => _remoteCacheUsage = usage);
+    } catch (_) {
+      // Usage is a diagnostic row; a transient read failure leaves the last value.
+    }
+  }
+
+  Future<void> _clearRemoteCache() async {
+    final gateway = widget.projectGateway;
+    if (gateway == null ||
+        gateway is! ProjectRemoteCacheGateway ||
+        _clearingRemoteCache) {
+      return;
+    }
+    final cacheGateway = gateway as ProjectRemoteCacheGateway;
+    setState(() => _clearingRemoteCache = true);
+    try {
+      await cacheGateway.clearRemoteCache();
+      await _refreshRemoteCacheUsage();
+      if (mounted) {
+        OrSnackBar.show(context, 'Remote preview cache cleared.');
+      }
+    } catch (_) {
+      if (mounted) {
+        OrSnackBar.show(context, 'The remote cache could not be cleared.');
+      }
+    } finally {
+      if (mounted) setState(() => _clearingRemoteCache = false);
+    }
   }
 
   Future<void> _loadEditorSettings() async {
@@ -730,6 +772,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
             ),
             ListenableBuilder(
+              listenable: webAudioQuality(),
+              builder: (context, _) {
+                final selected = webAudioQuality().quality;
+                return Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    key: const ValueKey(
+                      'settings-remote-preview-audio-quality',
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Remote preview audio quality'),
+                    subtitle: Text(
+                      '${selected.summary} ${selected.estimateLabel}. '
+                      'Encoded on the host for this browser only; desktop '
+                      'audio and exports are unchanged.',
+                    ),
+                    trailing: DropdownButton<RemoteAudioQuality>(
+                      key: const ValueKey(
+                        'settings-remote-preview-audio-quality-menu',
+                      ),
+                      value: selected,
+                      onChanged: (value) {
+                        if (value != null) {
+                          unawaited(webAudioQuality().setQuality(value));
+                        }
+                      },
+                      items: [
+                        for (final quality in RemoteAudioQuality.values)
+                          DropdownMenuItem(
+                            value: quality,
+                            child: Text(quality.label),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+            ListenableBuilder(
               listenable: webLowDataMode(),
               builder: (context, _) => Material(
                 type: MaterialType.transparency,
@@ -738,14 +819,80 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Low-data mode'),
                   subtitle: const Text(
-                    'Smaller thumbnails and file transfers, and no eager audio '
-                    'fetches, when this page runs on a phone over VPN.',
+                    'Smaller thumbnails and file transfers, a smaller preview '
+                    'cache, and only the next audio window prefetched while '
+                    'playing over VPN.',
                   ),
                   value: webLowDataMode().enabled,
                   onChanged: (value) =>
                       unawaited(webLowDataMode().setEnabled(value)),
                 ),
               ),
+            ),
+            ListenableBuilder(
+              listenable: webCacheLimit(),
+              builder: (context, _) {
+                final limit = webCacheLimit();
+                final selectedMb = limit.limitMb;
+                final usage = _remoteCacheUsage;
+                final usageText = usage == null
+                    ? 'Calculating remote cache usage…'
+                    : 'Using ${(usage.totalBytes / (1024 * 1024)).toStringAsFixed(1)} MB '
+                          'of $selectedMb MB remote cache (RAM + IndexedDB).';
+                final cacheGateway =
+                    widget.projectGateway is ProjectRemoteCacheGateway
+                    ? widget.projectGateway as ProjectRemoteCacheGateway
+                    : null;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Material(
+                      type: MaterialType.transparency,
+                      child: ListTile(
+                        key: const ValueKey('settings-remote-cache-limit'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Remote cache limit'),
+                        subtitle: Text(
+                          '$usageText Shared by preview video and audio; '
+                          'desktop previews and exports are unchanged.',
+                        ),
+                        trailing: DropdownButton<int>(
+                          key: const ValueKey(
+                            'settings-remote-cache-limit-menu',
+                          ),
+                          value: selectedMb,
+                          onChanged: (value) {
+                            if (value == null) return;
+                            unawaited(limit.setLimitMb(value));
+                          },
+                          items: [
+                            for (final mb in kRemoteCacheLimitChoicesMb)
+                              DropdownMenuItem(
+                                value: mb,
+                                child: Text('$mb MB'),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('settings-clear-remote-cache'),
+                        onPressed: cacheGateway == null || _clearingRemoteCache
+                            ? null
+                            : () => unawaited(_clearRemoteCache()),
+                        icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                        label: Text(
+                          _clearingRemoteCache
+                              ? 'Clearing…'
+                              : 'Clear remote cache',
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
             Padding(
               padding: const EdgeInsets.only(top: 4),

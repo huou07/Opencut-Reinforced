@@ -2293,6 +2293,165 @@ fn preview_audio_negotiates_opus_and_falls_back_to_wav() {
 }
 
 #[test]
+fn preview_audio_quality_tiers_have_separate_cache_keys_and_headers() {
+    struct TieredAudio {
+        calls: Arc<std::sync::Mutex<Vec<(String, u32, u16, u32)>>>,
+    }
+    impl PreviewFrameHandler for TieredAudio {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            unreachable!()
+        }
+
+        fn audio_wav(&self, _sn: i64, _sd: i64, _dn: i64, _dd: i64) -> Result<Vec<u8>, FrameError> {
+            Ok(b"RIFFwav".to_vec())
+        }
+
+        fn audio_opus(
+            &self,
+            _sn: i64,
+            _sd: i64,
+            _dn: i64,
+            _dd: i64,
+        ) -> Result<Vec<u8>, FrameError> {
+            unreachable!("tiered handler is called with the full encoding")
+        }
+
+        fn audio_opus_with_encoding(
+            &self,
+            _sn: i64,
+            _sd: i64,
+            _dn: i64,
+            _dd: i64,
+            encoding: or_web::PreviewAudioEncoding,
+        ) -> Result<Vec<u8>, FrameError> {
+            self.calls.lock().unwrap().push((
+                encoding.quality.as_str().to_owned(),
+                encoding.bitrate_kbps,
+                encoding.channels,
+                encoding.sample_rate,
+            ));
+            Ok(vec![
+                0x1A,
+                0x45,
+                0xDF,
+                0xA3,
+                encoding.bitrate_kbps as u8,
+                encoding.channels as u8,
+            ])
+        }
+    }
+    let fixture = Fixture::new("web-audio-quality");
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        Some(Arc::new(TieredAudio {
+            calls: Arc::clone(&calls),
+        })),
+    )
+    .unwrap();
+    let base = "/api/preview/audio?start_numerator=0&start_denominator=1&duration_numerator=6&duration_denominator=1&format=opus";
+    let low = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=low HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(low.status, 200);
+    assert_eq!(low.header("X-OR-Audio-Quality"), Some("low"));
+    assert_eq!(low.header("X-OR-Audio-Bitrate"), Some("24"));
+    assert_eq!(low.header("X-OR-Audio-Channels"), Some("1"));
+    assert_eq!(low.header("X-OR-Audio-Sample-Rate"), Some("48000"));
+    assert_eq!(low.body[4], 24);
+
+    let saver = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=saver HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(saver.status, 200);
+    assert_eq!(saver.header("X-OR-Audio-Quality"), Some("saver"));
+    assert_eq!(saver.body[4], 48);
+    assert_ne!(low.body, saver.body, "tiers must not share cached bytes");
+
+    let standard = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=standard HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(standard.status, 200);
+    assert_eq!(standard.body[4], 112);
+
+    // Explicit parameters resolve to the same encoding and hit the same cache row.
+    let explicit = request(
+        server.address(),
+        &format!("GET {base}&bitrate=48&channels=2&sample_rate=48000 HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(explicit.status, 200);
+    assert_eq!(explicit.body, saver.body);
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        3,
+        "low, saver and standard encode once each; explicit saver params reuse saver"
+    );
+    assert_eq!(calls.lock().unwrap()[0].0, "low");
+    assert_eq!(calls.lock().unwrap()[1].0, "saver");
+    assert_eq!(calls.lock().unwrap()[2].0, "standard");
+
+    let duration2 = request(
+        server.address(),
+        &format!(
+            "GET /api/preview/audio?start_numerator=0&start_denominator=1&duration_numerator=2&duration_denominator=1&format=opus&audio_quality=low HTTP/1.1\r\nHost: x\r\n\r\n"
+        ),
+        b"",
+    );
+    assert_eq!(duration2.status, 200);
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        4,
+        "a different duration must not reuse the six-second cache row"
+    );
+
+    let invalid = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=tiny HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(invalid.status, 400);
+    assert!(
+        String::from_utf8_lossy(&invalid.body).contains("WEB_INVALID_AUDIO_QUALITY"),
+        "{}",
+        String::from_utf8_lossy(&invalid.body)
+    );
+
+    // Range pieces still join byte-identical per tier.
+    let low_full = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=low HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    let first = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=low HTTP/1.1\r\nHost: x\r\nRange: bytes=0-2\r\n\r\n"),
+        b"",
+    );
+    let second = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=low HTTP/1.1\r\nHost: x\r\nRange: bytes=3-5\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(first.status, 206);
+    assert_eq!(second.status, 206);
+    let mut joined = first.body;
+    joined.extend_from_slice(&second.body);
+    assert_eq!(joined, low_full.body);
+}
+
+#[test]
 fn a_frame_request_needs_a_time() {
     let fixture = Fixture::new("web-bad-time");
     let server = start(&fixture);

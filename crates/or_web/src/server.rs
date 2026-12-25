@@ -1005,6 +1005,90 @@ impl PreviewPreset {
     }
 }
 
+/// The browser's requested compressed preview audio tier.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum PreviewAudioQuality {
+    Low,
+    Saver,
+    Standard,
+}
+
+impl PreviewAudioQuality {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "low" => Some(Self::Low),
+            "saver" => Some(Self::Saver),
+            "standard" => Some(Self::Standard),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Saver => "saver",
+            Self::Standard => "standard",
+        }
+    }
+
+    pub const fn encoding(self) -> PreviewAudioEncoding {
+        match self {
+            Self::Low => PreviewAudioEncoding {
+                quality: self,
+                bitrate_kbps: 24,
+                channels: 1,
+                sample_rate: 48_000,
+            },
+            Self::Saver => PreviewAudioEncoding {
+                quality: self,
+                bitrate_kbps: 48,
+                channels: 2,
+                sample_rate: 48_000,
+            },
+            Self::Standard => PreviewAudioEncoding {
+                quality: self,
+                bitrate_kbps: 112,
+                channels: 2,
+                sample_rate: 48_000,
+            },
+        }
+    }
+}
+
+/// One concrete WebM/Opus preview audio encoding.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct PreviewAudioEncoding {
+    pub quality: PreviewAudioQuality,
+    pub bitrate_kbps: u32,
+    pub channels: u16,
+    pub sample_rate: u32,
+}
+
+impl Default for PreviewAudioEncoding {
+    fn default() -> Self {
+        PreviewAudioQuality::Standard.encoding()
+    }
+}
+
+impl PreviewAudioEncoding {
+    pub const fn bitrate_bps(self) -> u32 {
+        self.bitrate_kbps * 1_000
+    }
+
+    /// Cache-key component naming the quality and every parameter that changes
+    /// the encoded bytes, so a 24 kbps mono window can never answer a 112 kbps
+    /// stereo request (or the reverse).
+    pub fn cache_key(self) -> String {
+        format!(
+            "{}:{}:{}:{}",
+            self.quality.as_str(),
+            self.bitrate_kbps,
+            self.channels,
+            self.sample_rate
+        )
+    }
+}
+
 /// One preview frame, as the browser asks for it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameRequest {
@@ -1378,6 +1462,26 @@ pub trait PreviewFrameHandler: Send + Sync {
             code: "WEB_AUDIO_OPUS_UNSUPPORTED".to_owned(),
             message: "this surface cannot encode Opus preview audio".to_owned(),
         })
+    }
+
+    /// Compressed preview audio at an explicit WebM/Opus tier.
+    ///
+    /// Defaults to the legacy [`Self::audio_opus`] entry point so harnesses
+    /// written before quality tiers keep answering without a second method.
+    fn audio_opus_with_encoding(
+        &self,
+        start_numerator: i64,
+        start_denominator: i64,
+        duration_numerator: i64,
+        duration_denominator: i64,
+        _encoding: PreviewAudioEncoding,
+    ) -> Result<Vec<u8>, FrameError> {
+        self.audio_opus(
+            start_numerator,
+            start_denominator,
+            duration_numerator,
+            duration_denominator,
+        )
     }
 
     /// Starts playback with the host audio device left silent.
@@ -6381,6 +6485,93 @@ fn preview_transport(request: &Request, context: &Context) -> Response {
     }
 }
 
+fn parse_preview_audio_encoding(request: &Request) -> Result<PreviewAudioEncoding, Response> {
+    if let Some(raw) = request.param("audio_quality") {
+        return PreviewAudioQuality::parse(raw)
+            .map(PreviewAudioQuality::encoding)
+            .ok_or_else(|| {
+                Response::error(
+                    400,
+                    "WEB_INVALID_AUDIO_QUALITY",
+                    "audio_quality must be low, saver or standard",
+                )
+            });
+    }
+    let bitrate = request
+        .param("bitrate")
+        .map(|value| {
+            value.parse::<u32>().map_err(|_| {
+                Response::error(
+                    400,
+                    "WEB_INVALID_AUDIO_QUALITY",
+                    "bitrate must be an integer in kbps",
+                )
+            })
+        })
+        .transpose()?;
+    let channels = request
+        .param("channels")
+        .map(|value| {
+            value.parse::<u16>().map_err(|_| {
+                Response::error(400, "WEB_INVALID_AUDIO_QUALITY", "channels must be 1 or 2")
+            })
+        })
+        .transpose()?;
+    let sample_rate = request
+        .param("sample_rate")
+        .map(|value| {
+            value.parse::<u32>().map_err(|_| {
+                Response::error(
+                    400,
+                    "WEB_INVALID_AUDIO_QUALITY",
+                    "sample_rate must be an integer in Hz",
+                )
+            })
+        })
+        .transpose()?;
+    if bitrate.is_none() && channels.is_none() && sample_rate.is_none() {
+        return Ok(PreviewAudioEncoding::default());
+    }
+    let default = PreviewAudioEncoding::default();
+    let bitrate_kbps = bitrate.unwrap_or(default.bitrate_kbps);
+    let channels = channels.unwrap_or(default.channels);
+    let sample_rate = sample_rate.unwrap_or(default.sample_rate);
+    if !(8..=256).contains(&bitrate_kbps) {
+        return Err(Response::error(
+            400,
+            "WEB_INVALID_AUDIO_QUALITY",
+            "bitrate must stay between 8 and 256 kbps",
+        ));
+    }
+    if !matches!(channels, 1 | 2) {
+        return Err(Response::error(
+            400,
+            "WEB_INVALID_AUDIO_QUALITY",
+            "channels must be 1 or 2",
+        ));
+    }
+    if !matches!(sample_rate, 8_000 | 12_000 | 16_000 | 24_000 | 48_000) {
+        return Err(Response::error(
+            400,
+            "WEB_INVALID_AUDIO_QUALITY",
+            "sample_rate must be 8000, 12000, 16000, 24000 or 48000",
+        ));
+    }
+    let quality = if bitrate_kbps <= 32 {
+        PreviewAudioQuality::Low
+    } else if bitrate_kbps <= 64 {
+        PreviewAudioQuality::Saver
+    } else {
+        PreviewAudioQuality::Standard
+    };
+    Ok(PreviewAudioEncoding {
+        quality,
+        bitrate_kbps,
+        channels,
+        sample_rate,
+    })
+}
+
 fn lock_audio_cache(context: &Context) -> std::sync::MutexGuard<'_, AudioWindowCache> {
     context
         .audio_cache
@@ -6441,17 +6632,27 @@ fn preview_audio(request: &Request, context: &Context) -> Response {
     let opus_requested = request
         .param("format")
         .is_some_and(|value| value.eq_ignore_ascii_case("opus"));
+    let audio_encoding = if opus_requested {
+        match parse_preview_audio_encoding(request) {
+            Ok(encoding) => encoding,
+            Err(response) => return response,
+        }
+    } else {
+        PreviewAudioEncoding::default()
+    };
+    let audio_encoding_key = audio_encoding.cache_key();
     let describe = surface.host.describe().ok().map(|d| d.summary);
     let audio_key = describe.map(|summary| {
         format!(
-            "{}:{}:{}:{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}:{}:{}:{}",
             summary.project_instance_id,
             summary.project_revision.value(),
             start_numerator,
             start_denominator,
             duration_numerator,
             duration_denominator,
-            "opus"
+            "opus",
+            audio_encoding_key
         )
     });
     let cached_opus = if opus_requested {
@@ -6476,14 +6677,15 @@ fn preview_audio(request: &Request, context: &Context) -> Response {
         Some((
             "audio/webm",
             bytes,
-            Some(("X-OR-Audio-Format", "opus".to_owned())),
+            Some(("X-OR-Audio-Format", "opus".to_owned(), audio_encoding)),
         ))
     } else if opus_requested {
-        match frames.audio_opus(
+        match frames.audio_opus_with_encoding(
             start_numerator,
             start_denominator,
             duration_numerator,
             duration_denominator,
+            audio_encoding,
         ) {
             Ok(bytes) => {
                 let shared = Arc::new(bytes);
@@ -6507,7 +6709,7 @@ fn preview_audio(request: &Request, context: &Context) -> Response {
                 Some((
                     "audio/webm",
                     shared,
-                    Some(("X-OR-Audio-Format", "opus".to_owned())),
+                    Some(("X-OR-Audio-Format", "opus".to_owned(), audio_encoding)),
                 ))
             }
             Err(_) => None,
@@ -6527,13 +6729,17 @@ fn preview_audio(request: &Request, context: &Context) -> Response {
             Err(error) => return Response::error(503, &error.code, &error.message),
         },
     };
-    let Some((content_type, bytes, extra_header)) = audio else {
+    let Some((content_type, bytes, extra_headers)) = audio else {
         return Response::error(503, "WEB_AUDIO_UNSUPPORTED", "audio window unavailable");
     };
     let length = bytes.len() as u64;
     let mut header_list = vec![("Accept-Ranges", "bytes".to_owned())];
-    if let Some(extra) = extra_header {
-        header_list.push(extra);
+    if let Some((format_name, value, encoding)) = extra_headers {
+        header_list.push((format_name, value));
+        header_list.push(("X-OR-Audio-Quality", encoding.quality.as_str().to_owned()));
+        header_list.push(("X-OR-Audio-Bitrate", encoding.bitrate_kbps.to_string()));
+        header_list.push(("X-OR-Audio-Channels", encoding.channels.to_string()));
+        header_list.push(("X-OR-Audio-Sample-Rate", encoding.sample_rate.to_string()));
     }
     match request
         .header("range")

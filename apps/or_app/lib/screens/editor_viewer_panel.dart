@@ -261,7 +261,30 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     _visibilityDisposer = addWebVisibilityListener((visible) {
       if (!visible) _clearPlaybackPipeline();
     });
+    _configurePreviewAudio();
     unawaited(_initialize());
+  }
+
+  void _configurePreviewAudio() {
+    final gateway = widget.gateway;
+    final project = widget.project;
+    if (project == null ||
+        gateway == null ||
+        gateway is! ProjectPreviewAudioGateway) {
+      return;
+    }
+    final audioGateway = gateway as ProjectPreviewAudioGateway;
+    final projectKey = project.projectInstanceId.isNotEmpty
+        ? project.projectInstanceId
+        : project.projectId;
+    _previewAudio.configure(
+      PreviewAudioConfig(
+        projectKey: projectKey,
+        revision: project.revision.toInt(),
+        loadWindow: (request) => audioGateway.previewAudioWindow(request),
+        storeDecodedBuffer: audioGateway.storePreviewAudioDecodedBuffer,
+      ),
+    );
   }
 
   @override
@@ -307,6 +330,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
         oldProject?.projectId != project?.projectId ||
         oldProject?.projectInstanceId != project?.projectInstanceId;
     if (identityChanged || project == null) {
+      _configurePreviewAudio();
       unawaited(_initialize());
       return;
     }
@@ -320,6 +344,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       return;
     }
     if (oldProject?.revision != project.revision) {
+      _configurePreviewAudio();
       unawaited(_refreshAfterRevision());
     }
   }
@@ -796,6 +821,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     if (_preview!.playing) {
       unawaited(_run((gateway, session) => gateway.previewPause(session)));
     } else if (_preview!.contentEnd != null) {
+      _previewAudio.unlock();
       unawaited(_run((gateway, session) => gateway.previewPlay(session)));
     }
   }
@@ -1971,11 +1997,14 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                                         }),
                                       )
                                     : canPlay
-                                    ? () => unawaited(
-                                        _run((gateway, session) {
-                                          return gateway.previewPlay(session);
-                                        }),
-                                      )
+                                    ? () {
+                                        _previewAudio.unlock();
+                                        unawaited(
+                                          _run((gateway, session) {
+                                            return gateway.previewPlay(session);
+                                          }),
+                                        );
+                                      }
                                     : null,
                                 icon: Icon(
                                   preview?.playing == true

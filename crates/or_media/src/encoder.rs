@@ -5,7 +5,7 @@ use ffmpeg::{
     },
     format::{self, Sample},
     frame,
-    software::scaling,
+    software::{resampling, scaling},
     util::dictionary::Dictionary,
     util::format::sample::Type,
 };
@@ -1939,19 +1939,77 @@ pub fn keyframe_interval_frames(frame_rate_numerator: u32, frame_rate_denominato
     frames.clamp(1, MAX)
 }
 
+/// Preview Opus transport options.
+///
+/// The source mix always arrives as interleaved stereo F32 at 48 kHz. These
+/// options choose what the browser receives: a bitrate tier, mono or stereo,
+/// and an Opus-supported rate (48 kHz, or 24 kHz for the lightest mono tier).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PreviewOpusOptions {
+    pub bitrate_bps: u32,
+    pub channels: u16,
+    pub sample_rate: u32,
+}
+
+impl Default for PreviewOpusOptions {
+    fn default() -> Self {
+        Self {
+            bitrate_bps: 112_000,
+            channels: 2,
+            sample_rate: 48_000,
+        }
+    }
+}
+
+/// Encodes interleaved stereo F32 preview samples as WebM/Opus at the default
+/// 112 kbps stereo 48 kHz tier.
+pub fn encode_ogg_opus(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, String> {
+    encode_ogg_opus_with_options(samples, sample_rate, PreviewOpusOptions::default())
+}
+
 /// Encodes interleaved stereo F32 preview samples as WebM/Opus for the browser.
 ///
 /// This is a preview transport encoding only: the mix, DSP, limiter and master
 /// clock stay on the host and are unchanged. The linked FFmpeg writes a small
 /// temporary WebM file and reads it back, keeping the API byte-oriented for the
-/// HTTP surface.
-pub fn encode_ogg_opus(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, String> {
-    if sample_rate != 48_000 {
-        return Err("preview Opus encoding requires 48 kHz samples".to_owned());
+/// HTTP surface. Input is always the host's 48 kHz stereo mix; output may be
+/// downmixed to mono and/or resampled to 24 kHz for the low-data audio tier.
+pub fn encode_ogg_opus_with_options(
+    samples: &[f32],
+    input_sample_rate: u32,
+    options: PreviewOpusOptions,
+) -> Result<Vec<u8>, String> {
+    if input_sample_rate != 48_000 {
+        return Err("preview Opus encoding requires 48 kHz input samples".to_owned());
     }
     if !samples.len().is_multiple_of(2) {
         return Err("preview Opus encoding requires interleaved stereo frames".to_owned());
     }
+    if !matches!(options.channels, 1 | 2) {
+        return Err("preview Opus channels must be 1 or 2".to_owned());
+    }
+    if !matches!(
+        options.sample_rate,
+        8_000 | 12_000 | 16_000 | 24_000 | 48_000
+    ) {
+        return Err("preview Opus sample rate must be an Opus-supported rate".to_owned());
+    }
+    if !(8_000..=256_000).contains(&options.bitrate_bps) {
+        return Err("preview Opus bitrate is outside 8..256 kbps".to_owned());
+    }
+    let converted = convert_preview_pcm(samples, input_sample_rate, options)?;
+    let output_channels = usize::from(options.channels);
+    let total_frames = converted.len() / output_channels;
+    let output_layout_mask = if options.channels == 1 {
+        ffmpeg::ChannelLayoutMask::MONO
+    } else {
+        ffmpeg::ChannelLayoutMask::STEREO
+    };
+    let output_layout = if options.channels == 1 {
+        ffmpeg::ChannelLayout::MONO
+    } else {
+        ffmpeg::ChannelLayout::STEREO
+    };
     let codec = codec::encoder::find_by_name("libopus")
         .ok_or_else(|| "linked FFmpeg has no libopus encoder".to_owned())?;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1962,22 +2020,22 @@ pub fn encode_ogg_opus(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, Str
     ));
     let result = (|| -> Result<Vec<u8>, String> {
         let mut output = format::output_as(&path, "webm").map_err(|error| error.to_string())?;
-        let time_base = ffmpeg::Rational::new(1, AUDIO_RATE as i32);
+        let time_base = ffmpeg::Rational::new(1, options.sample_rate as i32);
         let mut audio_context = codec::context::Context::new_with_codec(codec)
             .encoder()
             .audio()
             .map_err(|error| error.to_string())?;
-        audio_context.set_rate(AUDIO_RATE as i32);
+        audio_context.set_rate(options.sample_rate as i32);
         audio_context.set_format(Sample::I16(Type::Packed));
-        audio_context.set_ch_layout(ffmpeg::ChannelLayout::STEREO);
-        audio_context.set_bit_rate(112_000);
+        audio_context.set_ch_layout(output_layout);
+        audio_context.set_bit_rate(options.bitrate_bps as usize);
         audio_context.set_time_base(time_base);
         let mut audio_encoder = audio_context
             .open_as(codec)
             .map_err(|error| error.to_string())?;
         let frame_size = usize::try_from(audio_encoder.frame_size())
             .map_err(|_| "Opus frame size is invalid".to_owned())?;
-        if frame_size == 0 || frame_size > AUDIO_RATE as usize {
+        if frame_size == 0 || frame_size > options.sample_rate as usize {
             return Err("Opus frame size is outside the preview limit".to_owned());
         }
         let audio_stream = {
@@ -1991,38 +2049,32 @@ pub fn encode_ogg_opus(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, Str
         };
         output.write_header().map_err(|error| error.to_string())?;
         // Matroska/WebM forces its stream time base to milliseconds (1/1000)
-        // inside write_header, ignoring the 1/48000 basis we asked for. The
-        // encoder still emits packet timestamps in `time_base`, so every
-        // packet must be rescaled to the muxer's real stream basis. Writing
-        // 48 kHz sample counts as milliseconds made a 6 s window report a
-        // 288 s duration with one 20 ms packet every ~0.96 s, which browsers
-        // play as isolated clicks instead of continuous audio.
+        // inside write_header, ignoring the basis we asked for. The encoder
+        // still emits packet timestamps in `time_base`, so every packet must be
+        // rescaled to the muxer's real stream basis. Writing sample counts as
+        // milliseconds made a 6 s window report a 288 s duration with one 20 ms
+        // packet every ~0.96 s, which browsers play as isolated clicks.
         let output_time_base = output
             .stream(audio_stream)
             .map(|stream| stream.time_base())
             .unwrap_or(time_base);
-        let total_frames = samples.len() / 2;
         let mut submitted = 0usize;
         let mut offset = 0usize;
         loop {
             if offset < total_frames {
                 let count = (total_frames - offset).min(frame_size);
-                let mut encoded = frame::Audio::new(
-                    Sample::I16(Type::Packed),
-                    count,
-                    ffmpeg::ChannelLayoutMask::STEREO,
-                );
-                encoded.set_rate(AUDIO_RATE);
-                let byte_count = count * 2 * std::mem::size_of::<i16>();
+                let mut encoded =
+                    frame::Audio::new(Sample::I16(Type::Packed), count, output_layout_mask);
+                encoded.set_rate(options.sample_rate);
+                let byte_count = count * output_channels * std::mem::size_of::<i16>();
                 let data = encoded.data_mut(0);
                 if data.len() < byte_count {
                     return Err("FFmpeg allocated a short Opus frame".to_owned());
                 }
-                let (chunks, _) = data[..byte_count].as_chunks_mut::<2>();
-                for (index, bytes) in chunks.iter_mut().enumerate() {
-                    let sample = samples[offset * 2 + index];
-                    let pcm = (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
-                    bytes.copy_from_slice(&pcm.to_le_bytes());
+                let source =
+                    &converted[offset * output_channels..(offset + count) * output_channels];
+                for (index, sample) in source.iter().enumerate() {
+                    data[index * 2..index * 2 + 2].copy_from_slice(&sample.to_le_bytes());
                 }
                 encoded.set_pts(Some(
                     i64::try_from(submitted)
@@ -2067,9 +2119,185 @@ pub fn encode_ogg_opus(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, Str
     result
 }
 
+fn convert_preview_pcm(
+    samples: &[f32],
+    input_sample_rate: u32,
+    options: PreviewOpusOptions,
+) -> Result<Vec<i16>, String> {
+    if options.channels == 2 && options.sample_rate == input_sample_rate {
+        return Ok(samples
+            .iter()
+            .map(|sample| (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16)
+            .collect());
+    }
+    let output_layout_mask = if options.channels == 1 {
+        ffmpeg::ChannelLayoutMask::MONO
+    } else {
+        ffmpeg::ChannelLayoutMask::STEREO
+    };
+    let output_layout = if options.channels == 1 {
+        ffmpeg::ChannelLayout::MONO
+    } else {
+        ffmpeg::ChannelLayout::STEREO
+    };
+    let mut resampler = resampling::Context::get2(
+        Sample::F32(Type::Packed),
+        ffmpeg::ChannelLayout::STEREO,
+        input_sample_rate,
+        Sample::I16(Type::Packed),
+        output_layout,
+        options.sample_rate,
+    )
+    .map_err(|error| error.to_string())?;
+    let input_frames = samples.len() / 2;
+    let output_channels = usize::from(options.channels);
+    let mut converted = Vec::with_capacity(
+        ((input_frames as u64 * options.sample_rate as u64) / input_sample_rate as u64 + 64)
+            as usize
+            * output_channels,
+    );
+    let mut offset = 0usize;
+    while offset < input_frames {
+        let count = (input_frames - offset).min(4_096);
+        let mut input = frame::Audio::new(
+            Sample::F32(Type::Packed),
+            count,
+            ffmpeg::ChannelLayoutMask::STEREO,
+        );
+        input.set_rate(input_sample_rate);
+        {
+            let data = input.data_mut(0);
+            for index in 0..count * 2 {
+                let value = samples[offset * 2 + index];
+                data[index * 4..index * 4 + 4].copy_from_slice(&value.to_ne_bytes());
+            }
+        }
+        let capacity =
+            ((count as u64 * options.sample_rate as u64) / input_sample_rate as u64 + 64) as usize;
+        let mut output = frame::Audio::new(Sample::I16(Type::Packed), capacity, output_layout_mask);
+        output.set_rate(options.sample_rate);
+        resampler
+            .run(&input, &mut output)
+            .map_err(|error| error.to_string())?;
+        append_converted(&output, output_channels, &mut converted);
+        offset += count;
+    }
+    loop {
+        let mut output = frame::Audio::new(Sample::I16(Type::Packed), 512, output_layout_mask);
+        output.set_rate(options.sample_rate);
+        let delay = resampler
+            .flush(&mut output)
+            .map_err(|error| error.to_string())?;
+        let produced = output.samples();
+        if produced > 0 {
+            append_converted(&output, output_channels, &mut converted);
+        }
+        if produced == 0 || delay.is_none() {
+            break;
+        }
+    }
+    Ok(converted)
+}
+
+fn append_converted(output: &frame::Audio, channels: usize, destination: &mut Vec<i16>) {
+    let samples = output.samples();
+    if samples == 0 {
+        return;
+    }
+    let bytes = samples * channels * std::mem::size_of::<i16>();
+    let data = output.data(0);
+    if data.len() < bytes {
+        return;
+    }
+    for chunk in data[..bytes].as_chunks::<2>().0 {
+        destination.push(i16::from_ne_bytes(*chunk));
+    }
+}
+
 #[cfg(test)]
 mod preview_opus_tests {
-    use super::{encode_ogg_opus, ffmpeg};
+    use super::{PreviewOpusOptions, encode_ogg_opus, encode_ogg_opus_with_options, ffmpeg};
+
+    #[test]
+    fn preview_opus_quality_tiers_keep_consistent_duration_and_size_order() {
+        let frames = 96_000usize; // two seconds so VBR bitrate settles
+        let mut samples = Vec::with_capacity(frames * 2);
+        for index in 0..frames {
+            let value = (std::f32::consts::TAU * 440.0 * index as f32 / 48_000.0).sin() * 0.25;
+            samples.push(value);
+            samples.push(value);
+        }
+        let tiers = [
+            ("low", 24_000u32, 1u16, 48_000u32),
+            ("saver", 48_000, 2, 48_000),
+            ("standard", 112_000, 2, 48_000),
+        ];
+        let scratch = or_scratch::Scratch::new("preview-opus-tiers");
+        let mut sizes = Vec::new();
+        for (name, bitrate_bps, channels, sample_rate) in tiers {
+            let encoded = encode_ogg_opus_with_options(
+                &samples,
+                48_000,
+                PreviewOpusOptions {
+                    bitrate_bps,
+                    channels,
+                    sample_rate,
+                },
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+            let path = scratch.join(&format!("{name}.webm"));
+            std::fs::write(&path, &encoded).expect("fixture writes");
+            let mut input = ffmpeg::format::input(&path).expect("WebM demuxes");
+            let stream = input
+                .streams()
+                .best(ffmpeg::media::Type::Audio)
+                .expect("audio stream exists");
+            let stream_index = stream.index();
+            let time_base = stream.time_base();
+            let decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
+                .expect("parameters context")
+                .decoder()
+                .audio()
+                .expect("audio decoder");
+            assert_eq!(decoder.rate(), sample_rate, "{name}: rate");
+            assert_eq!(
+                decoder.ch_layout().channels(),
+                u32::from(channels),
+                "{name}: channels"
+            );
+            let mut last_end = 0.0_f64;
+            for packet in input.packets() {
+                let (packet_stream, packet) = packet.expect("packet reads");
+                if packet_stream.index() != stream_index {
+                    continue;
+                }
+                let pts = packet.pts().or_else(|| packet.dts()).unwrap_or(0) as f64;
+                let duration = packet.duration().max(0) as f64;
+                let end = (pts + duration) * f64::from(time_base.numerator())
+                    / f64::from(time_base.denominator());
+                last_end = last_end.max(end);
+            }
+            assert!(
+                last_end > 1.8 && last_end < 2.2,
+                "{name}: two seconds must stay near 2.0 s, got {last_end:.3}s"
+            );
+            let measured_kbps = (encoded.len() as f64 * 8.0 / 2.0) / 1000.0;
+            let target_kbps = f64::from(bitrate_bps) / 1000.0;
+            assert!(
+                measured_kbps > target_kbps * 0.55 && measured_kbps < target_kbps * 1.55 + 12.0,
+                "{name}: measured {measured_kbps:.1} kbps is not near {target_kbps:.0} kbps"
+            );
+            sizes.push(encoded.len());
+        }
+        assert!(
+            sizes[0] < sizes[1],
+            "low must be smaller than saver: {sizes:?}"
+        );
+        assert!(
+            sizes[1] < sizes[2],
+            "saver must be smaller than standard: {sizes:?}"
+        );
+    }
 
     #[test]
     fn preview_opus_writes_unit_consistent_webm_timestamps() {

@@ -82,8 +82,11 @@ enum PreviewCacheSource { ramImage, ramBytes, indexedDb }
 
 const int kPreviewCacheImageFrames = 60;
 const int kPreviewCacheImageBytes = 64 * 1024 * 1024;
-const int kPreviewCacheRamBytes = 40 * 1024 * 1024;
-const int kPreviewCacheLowDataRamBytes = 28 * 1024 * 1024;
+const int kPreviewCacheRamBytes = 96 * 1024 * 1024;
+const int kPreviewCacheLowDataRamBytes = 64 * 1024 * 1024;
+const int kPreviewAudioRamBytes = 16 * 1024 * 1024;
+const int kPreviewAudioLowDataRamBytes = 8 * 1024 * 1024;
+const int kPreviewAudioBufferEntries = 6;
 
 /// Snapped cache key on the target frame grid.
 ///
@@ -115,6 +118,88 @@ int previewFrameIndexForSeconds(double seconds, int fps) {
   final rate = fps.clamp(1, 120);
   final index = (seconds * rate + 1e-6).floor();
   return index < 0 ? 0 : index;
+}
+
+/// The Web Audio decoded buffer type is hidden behind Object? so cache unit
+/// tests stay on the Dart VM while the browser stores real AudioBuffer objects.
+class PreviewAudioPayload {
+  const PreviewAudioPayload({
+    required this.key,
+    required this.bytes,
+    required this.format,
+    required this.mimeType,
+    required this.buffer,
+    required this.source,
+  });
+
+  final String key;
+  final Uint8List bytes;
+  final String format;
+  final String mimeType;
+  final Object? buffer;
+  final PreviewAudioCacheSource source;
+}
+
+enum PreviewAudioCacheSource { ramBuffer, ramBytes, indexedDb, network }
+
+class PreviewAudioWindowRequest {
+  const PreviewAudioWindowRequest({
+    required this.projectKey,
+    required this.revision,
+    required this.quality,
+    required this.format,
+    required this.startMs,
+    required this.durationMs,
+  });
+
+  final String projectKey;
+  final int revision;
+  final String quality;
+  final String format;
+  final int startMs;
+  final int durationMs;
+}
+
+String previewAudioCacheKey({
+  required String projectKey,
+  required int revision,
+  required String audioQuality,
+  required String format,
+  required int startMs,
+  required int durationMs,
+}) => 'audio:$projectKey:$revision:$audioQuality:$format:$startMs:$durationMs';
+
+String previewAudioKeyPrefix(String projectKey) => 'audio:$projectKey:';
+
+String _audioFormatFromKey(String key) {
+  final parts = key.split(':');
+  return parts.length >= 6 && (parts[4] == 'opus' || parts[4] == 'wav')
+      ? parts[4]
+      : 'opus';
+}
+
+class PreviewCacheUsage {
+  const PreviewCacheUsage({
+    required this.ramBytes,
+    required this.persistentBytes,
+  });
+
+  final int ramBytes;
+  final int persistentBytes;
+
+  int get totalBytes => ramBytes + persistentBytes;
+}
+
+class _AudioBytesEntry {
+  _AudioBytesEntry({
+    required this.bytes,
+    required this.format,
+    required this.mimeType,
+  });
+
+  final Uint8List bytes;
+  final String format;
+  final String mimeType;
 }
 
 class _ImageEntry {
@@ -163,11 +248,17 @@ class WebPreviewCache {
     this.imageMaxBytes = kPreviewCacheImageBytes,
     int? maxBytes,
     int? lowDataMaxBytes,
+    int? audioMaxBytes,
+    int? audioLowDataMaxBytes,
+    this.audioBufferMaxEntries = kPreviewAudioBufferEntries,
   }) : _persistent = persistent ?? webMediaCache(),
        _lowData = lowData ?? (() => webLowDataMode().enabled),
        _decode = decode ?? decodePreviewImage,
        _maxBytes = maxBytes ?? kPreviewCacheRamBytes,
-       _lowDataMaxBytes = lowDataMaxBytes ?? kPreviewCacheLowDataRamBytes;
+       _lowDataMaxBytes = lowDataMaxBytes ?? kPreviewCacheLowDataRamBytes,
+       _audioMaxBytes = audioMaxBytes ?? kPreviewAudioRamBytes,
+       _audioLowDataMaxBytes =
+           audioLowDataMaxBytes ?? kPreviewAudioLowDataRamBytes;
 
   final WebMediaCache _persistent;
   final bool Function() _lowData;
@@ -176,16 +267,28 @@ class WebPreviewCache {
   final int imageMaxBytes;
   final int _maxBytes;
   final int _lowDataMaxBytes;
+  final int _audioMaxBytes;
+  final int _audioLowDataMaxBytes;
+  final int audioBufferMaxEntries;
 
   final Map<String, _ImageEntry> _images = <String, _ImageEntry>{};
   final Map<String, _BytesEntry> _bytes = <String, _BytesEntry>{};
+  final Map<String, _AudioBytesEntry> _audioBytes =
+      <String, _AudioBytesEntry>{};
+  final Map<String, Object?> _audioBuffers = <String, Object?>{};
   int _imageBytes = 0;
   int _ramBytes = 0;
+  int _audioRamBytes = 0;
   int _imageHits = 0;
   int _byteHits = 0;
   int _persistentHits = 0;
   int _misses = 0;
   int _savedBytes = 0;
+  int _audioBufferHits = 0;
+  int _audioByteHits = 0;
+  int _audioPersistentHits = 0;
+  int _audioMisses = 0;
+  int _audioSavedBytes = 0;
 
   int get cacheHits => _imageHits + _byteHits + _persistentHits;
   int get imageCacheHits => _imageHits;
@@ -198,6 +301,18 @@ class WebPreviewCache {
   int get imageEntries => _images.length;
   int get byteEntries => _bytes.length;
   int get maxRamBytes => _lowData() ? _lowDataMaxBytes : _maxBytes;
+  int get audioRamBytes => _audioRamBytes;
+  int get audioBytesEntries => _audioBytes.length;
+  int get audioBufferEntries => _audioBuffers.length;
+  int get maxAudioRamBytes =>
+      _lowData() ? _audioLowDataMaxBytes : _audioMaxBytes;
+  int get audioCacheHits =>
+      _audioBufferHits + _audioByteHits + _audioPersistentHits;
+  int get audioBufferCacheHits => _audioBufferHits;
+  int get audioByteCacheHits => _audioByteHits;
+  int get audioPersistentCacheHits => _audioPersistentHits;
+  int get audioCacheMisses => _audioMisses;
+  int get audioSavedBytes => _audioSavedBytes;
 
   void _touchImage(String key, _ImageEntry entry) {
     _images.remove(key);
@@ -391,6 +506,148 @@ class WebPreviewCache {
     return null;
   }
 
+  void _putAudioBytes(
+    String key,
+    Uint8List bytes, {
+    required String format,
+    required String mimeType,
+  }) {
+    if (bytes.isEmpty) return;
+    final previous = _audioBytes.remove(key);
+    if (previous != null) _audioRamBytes -= previous.bytes.length;
+    _audioBytes[key] = _AudioBytesEntry(
+      bytes: bytes,
+      format: format,
+      mimeType: mimeType,
+    );
+    _audioRamBytes += bytes.length;
+    final budget = maxAudioRamBytes;
+    while (_audioBytes.length > 1 && _audioRamBytes > budget) {
+      final oldestKey = _audioBytes.keys.first;
+      final oldest = _audioBytes.remove(oldestKey);
+      if (oldest != null) _audioRamBytes -= oldest.bytes.length;
+    }
+  }
+
+  void putAudioBuffer(String key, Object? buffer) {
+    if (buffer == null) return;
+    _audioBuffers.remove(key);
+    _audioBuffers[key] = buffer;
+    while (_audioBuffers.length > audioBufferMaxEntries) {
+      _audioBuffers.remove(_audioBuffers.keys.first);
+    }
+  }
+
+  Future<void> storeAudio(
+    String key,
+    Uint8List bytes, {
+    required String format,
+    String mimeType = 'audio/webm',
+    Object? decodedBuffer,
+  }) async {
+    _putAudioBytes(key, bytes, format: format, mimeType: mimeType);
+    if (decodedBuffer != null) putAudioBuffer(key, decodedBuffer);
+    try {
+      await _persistent.put(key, bytes, mimeType: mimeType);
+    } catch (_) {
+      // IndexedDB is an optimisation; the RAM tiers stay intact.
+    }
+  }
+
+  /// Reads one audio window from the decoded-buffer LRU, compressed RAM bytes,
+  /// or persistent IndexedDB — in that order.
+  Future<PreviewAudioPayload?> getAudio(String key) async {
+    if (_audioBuffers.containsKey(key)) {
+      final buffer = _audioBuffers.remove(key);
+      _audioBuffers[key] = buffer;
+      var entry = _audioBytes[key];
+      if (entry == null) {
+        final persisted = await _persistent.get(key);
+        if (persisted != null && persisted.isNotEmpty) {
+          final format = _audioFormatFromKey(key);
+          _putAudioBytes(
+            key,
+            persisted,
+            format: format,
+            mimeType: format == 'opus' ? 'audio/webm' : 'audio/wav',
+          );
+          entry = _audioBytes[key];
+        }
+      }
+      if (entry != null) {
+        _audioBytes.remove(key);
+        _audioBytes[key] = entry;
+      }
+      _audioBufferHits++;
+      if (entry != null) _audioSavedBytes += entry.bytes.length;
+      final format = entry?.format ?? _audioFormatFromKey(key);
+      return PreviewAudioPayload(
+        key: key,
+        bytes: entry?.bytes ?? Uint8List(0),
+        format: format,
+        mimeType:
+            entry?.mimeType ?? (format == 'opus' ? 'audio/webm' : 'audio/wav'),
+        buffer: buffer,
+        source: PreviewAudioCacheSource.ramBuffer,
+      );
+    }
+    final bytes = _audioBytes[key];
+    if (bytes != null) {
+      _audioBytes.remove(key);
+      _audioBytes[key] = bytes;
+      _audioByteHits++;
+      _audioSavedBytes += bytes.bytes.length;
+      return PreviewAudioPayload(
+        key: key,
+        bytes: bytes.bytes,
+        format: bytes.format,
+        mimeType: bytes.mimeType,
+        buffer: null,
+        source: PreviewAudioCacheSource.ramBytes,
+      );
+    }
+    final persisted = await _persistent.get(key);
+    if (persisted != null && persisted.isNotEmpty) {
+      final format = _audioFormatFromKey(key);
+      final mimeType = format == 'opus' ? 'audio/webm' : 'audio/wav';
+      _putAudioBytes(key, persisted, format: format, mimeType: mimeType);
+      _audioPersistentHits++;
+      _audioSavedBytes += persisted.length;
+      return PreviewAudioPayload(
+        key: key,
+        bytes: persisted,
+        format: format,
+        mimeType: mimeType,
+        buffer: null,
+        source: PreviewAudioCacheSource.indexedDb,
+      );
+    }
+    _audioMisses++;
+    return null;
+  }
+
+  void clearAudioBuffers() {
+    _audioBuffers.clear();
+  }
+
+  void clearAudioBytes() {
+    _audioBytes.clear();
+    _audioRamBytes = 0;
+  }
+
+  Future<PreviewCacheUsage> usage() async {
+    var persistent = 0;
+    try {
+      persistent = await _persistent.totalBytes();
+    } catch (_) {
+      persistent = 0;
+    }
+    return PreviewCacheUsage(
+      ramBytes: _imageBytes + _ramBytes + _audioRamBytes,
+      persistentBytes: persistent,
+    );
+  }
+
   void clearImages() {
     for (final entry in _images.values) {
       entry.handle.dispose();
@@ -404,17 +661,30 @@ class WebPreviewCache {
     _ramBytes = 0;
   }
 
-  /// Invalidates one project's frame entries on revision/project change.
+  /// Invalidates one project's frame and audio entries on revision/project change.
   void invalidateProject(String projectKey) {
     clearImages();
     clearBytes();
-    final prefix = 'frame:$projectKey:';
-    unawaited(_persistent.removePrefix(prefix));
+    final audioPrefix = previewAudioKeyPrefix(projectKey);
+    _audioBytes.removeWhere((key, _) {
+      final remove = key.startsWith(audioPrefix);
+      return remove;
+    });
+    _audioRamBytes = _audioBytes.values.fold<int>(
+      0,
+      (sum, entry) => sum + entry.bytes.length,
+    );
+    _audioBuffers.removeWhere((key, _) => key.startsWith(audioPrefix));
+    final framePrefix = 'frame:$projectKey:';
+    unawaited(_persistent.removePrefix(framePrefix));
+    unawaited(_persistent.removePrefix(audioPrefix));
   }
 
   Future<void> clear() async {
     clearImages();
     clearBytes();
+    clearAudioBuffers();
+    clearAudioBytes();
     try {
       await _persistent.clear();
     } catch (_) {}

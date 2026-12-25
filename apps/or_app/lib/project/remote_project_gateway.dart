@@ -312,6 +312,8 @@ class RemoteProjectGateway
         TimelineBusLevelGateway,
         ProjectPreviewSeekFrameGateway,
         ProjectPreviewCacheGateway,
+        ProjectRemoteCacheGateway,
+        ProjectPreviewAudioGateway,
         ProjectRefreshSnapshotGateway {
   RemoteProjectGateway({
     required this.transport,
@@ -1580,7 +1582,100 @@ class RemoteProjectGateway
     } else {
       previewFrameCache.clearImages();
       previewFrameCache.clearBytes();
+      previewFrameCache.clearAudioBuffers();
+      previewFrameCache.clearAudioBytes();
     }
+  }
+
+  @override
+  Future<PreviewCacheUsage> remoteCacheUsage() => previewFrameCache.usage();
+
+  @override
+  Future<void> clearRemoteCache() => previewFrameCache.clear();
+
+  @override
+  Future<PreviewAudioPayload> previewAudioWindow(
+    PreviewAudioWindowRequest request,
+  ) async {
+    await ensureAttached();
+    _syncPreviewCacheScope();
+    final projectKey = _previewCacheProject.isNotEmpty
+        ? _previewCacheProject
+        : request.projectKey;
+    final revision = _previewCacheRevision >= 0
+        ? _previewCacheRevision
+        : request.revision;
+    final key = previewAudioCacheKey(
+      projectKey: projectKey,
+      revision: revision,
+      audioQuality: request.quality,
+      format: request.format,
+      startMs: request.startMs,
+      durationMs: request.durationMs,
+    );
+    final cached = await previewFrameCache.getAudio(key);
+    if (cached != null) return cached;
+    final binary = transport;
+    if (binary is! RemoteBinaryTransport) {
+      throw const ProjectGatewayException(
+        'WEB_AUDIO_UNREADABLE',
+        'this transport cannot carry preview audio',
+      );
+    }
+    final path =
+        '/api/preview/audio'
+        '?start_numerator=${request.startMs}&start_denominator=1000'
+        '&duration_numerator=${request.durationMs}&duration_denominator=1000'
+        '${request.format == 'opus' ? '&format=opus&audio_quality=${Uri.encodeQueryComponent(request.quality)}' : ''}';
+    final RemoteBinaryReply reply;
+    if (binary is RemoteBinaryMetaTransport) {
+      reply = await (binary as RemoteBinaryMetaTransport).getBytesWithMeta(
+        path,
+      );
+    } else {
+      reply = RemoteBinaryReply(
+        bytes: await (binary as RemoteBinaryTransport).getBytes(path),
+        headers: const {},
+      );
+    }
+    final contentType = reply.headers['content-type'] ?? 'audio/webm';
+    final actualFormat =
+        reply.headers['x-or-audio-format'] == 'opus' ||
+            contentType.contains('webm')
+        ? 'opus'
+        : 'wav';
+    final actualKey = actualFormat == request.format
+        ? key
+        : previewAudioCacheKey(
+            projectKey: projectKey,
+            revision: revision,
+            audioQuality: request.quality,
+            format: actualFormat,
+            startMs: request.startMs,
+            durationMs: request.durationMs,
+          );
+    final mimeType = actualFormat == 'opus' ? 'audio/webm' : 'audio/wav';
+    unawaited(
+      previewFrameCache.storeAudio(
+        actualKey,
+        reply.bytes,
+        format: actualFormat,
+        mimeType: mimeType,
+      ),
+    );
+    return PreviewAudioPayload(
+      key: actualKey,
+      bytes: reply.bytes,
+      format: actualFormat,
+      mimeType: mimeType,
+      buffer: null,
+      source: PreviewAudioCacheSource.network,
+    );
+  }
+
+  @override
+  void storePreviewAudioDecodedBuffer(String key, Object? buffer) {
+    previewFrameCache.putAudioBuffer(key, buffer);
   }
 
   int _effectivePreviewFps() {

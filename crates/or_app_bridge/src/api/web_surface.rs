@@ -2197,6 +2197,23 @@ impl PreviewFrameHandler for HostFrameRelay {
         duration_numerator: i64,
         duration_denominator: i64,
     ) -> Result<Vec<u8>, or_web::FrameError> {
+        self.audio_opus_with_encoding(
+            start_numerator,
+            start_denominator,
+            duration_numerator,
+            duration_denominator,
+            or_web::PreviewAudioEncoding::default(),
+        )
+    }
+
+    fn audio_opus_with_encoding(
+        &self,
+        start_numerator: i64,
+        start_denominator: i64,
+        duration_numerator: i64,
+        duration_denominator: i64,
+        encoding: or_web::PreviewAudioEncoding,
+    ) -> Result<Vec<u8>, or_web::FrameError> {
         let invalid = |message: String| or_web::FrameError {
             code: "WEB_INVALID_TIME".to_owned(),
             message,
@@ -2218,11 +2235,19 @@ impl PreviewFrameHandler for HostFrameRelay {
                 code: error.code,
                 message: error.message,
             })?;
-        let encoded =
-            or_media::encode_ogg_opus(&samples, 48_000).map_err(|message| or_web::FrameError {
-                code: "WEB_AUDIO_ENCODE_FAILED".to_owned(),
-                message,
-            })?;
+        let encoded = or_media::encode_ogg_opus_with_options(
+            &samples,
+            48_000,
+            or_media::PreviewOpusOptions {
+                bitrate_bps: encoding.bitrate_bps(),
+                channels: encoding.channels,
+                sample_rate: encoding.sample_rate,
+            },
+        )
+        .map_err(|message| or_web::FrameError {
+            code: "WEB_AUDIO_ENCODE_FAILED".to_owned(),
+            message,
+        })?;
         or_render::trace::record_at("audio_window", trace_audio);
         or_render::trace::sample("opus_bytes", encoded.len() as f64);
         or_render::trace::sample("audio_samples", samples.len() as f64);
@@ -3947,7 +3972,7 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn preview_wav_and_webm_opus_decode_to_clean_audible_one_second_audio() {
+    fn preview_wav_and_webm_opus_tiers_decode_to_clean_audible_one_second_audio() {
         let frames = 48_000usize;
         let mut samples = Vec::with_capacity(frames * 2);
         for index in 0..frames {
@@ -3956,9 +3981,33 @@ mod tests {
             samples.push(value);
         }
         let wav = encode_pcm_wav(&samples, 48_000, 2);
-        let opus = or_media::encode_ogg_opus(&samples, 48_000).expect("Opus encodes");
+        let tiers = [
+            ("tone-low.webm", or_web::PreviewAudioQuality::Low.encoding()),
+            (
+                "tone-saver.webm",
+                or_web::PreviewAudioQuality::Saver.encoding(),
+            ),
+            (
+                "tone-standard.webm",
+                or_web::PreviewAudioQuality::Standard.encoding(),
+            ),
+        ];
         let scratch = or_scratch::Scratch::new("preview-audio-signal");
-        for (name, bytes) in [("tone.wav", wav), ("tone.webm", opus)] {
+        let mut files = vec![("tone.wav", wav)];
+        for (name, encoding) in tiers {
+            let bytes = or_media::encode_ogg_opus_with_options(
+                &samples,
+                48_000,
+                or_media::PreviewOpusOptions {
+                    bitrate_bps: encoding.bitrate_bps(),
+                    channels: encoding.channels,
+                    sample_rate: encoding.sample_rate,
+                },
+            )
+            .expect("Opus encodes");
+            files.push((name, bytes));
+        }
+        for (name, bytes) in files {
             let path = scratch.join(name);
             std::fs::write(&path, &bytes).expect("fixture writes");
             let source = MediaSourceRef::from_file_path(&path).expect("local file uri");

@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
-import 'web_low_data.dart';
+import 'web_cache_limit.dart';
 import 'web_media_cache_base.dart';
 
 const String _databaseName = 'or-web-cache-v1';
@@ -77,10 +77,10 @@ class _BrowserWebMediaCache implements WebMediaCache {
   }
 
   Future<void> _trim(web.IDBDatabase database) async {
-    final lowData = webLowDataMode().enabled;
-    // Byte budgets are the real limit; the old 64-entry low-data cap was only
-    // four seconds of 15 fps p360 and evicted frames that were still useful.
-    final maxBytes = lowData ? 32 * 1024 * 1024 : 64 * 1024 * 1024;
+    // The shared video + audio budget is one setting (default 128 MiB low-data,
+    // 256 MiB normal, overridable in Settings) and byte budgets are the real LRU
+    // bound rather than a tiny entry count.
+    final maxBytes = webCacheLimit().limitMb * 1024 * 1024;
     var entries = _index().toList();
     final total = entries.fold<int>(0, (sum, entry) => sum + entry.size);
     if (total <= maxBytes) return;
@@ -201,6 +201,10 @@ class _BrowserWebMediaCache implements WebMediaCache {
     for (final entry in _index())
       if (entry.key.startsWith(prefix)) entry.key,
   ];
+
+  @override
+  Future<int> totalBytes() async =>
+      _index().fold<int>(0, (sum, entry) => sum + entry.size);
 
   @override
   Future<void> clear() async {

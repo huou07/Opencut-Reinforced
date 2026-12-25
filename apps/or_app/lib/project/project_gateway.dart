@@ -1031,6 +1031,25 @@ abstract interface class ProjectPreviewCacheGateway {
   void invalidatePreviewCache();
 }
 
+/// Optional cache management exposed by a remote browser gateway so Settings
+/// can show remote cache usage and clear every RAM/persistent entry.
+abstract interface class ProjectRemoteCacheGateway {
+  Future<PreviewCacheUsage> remoteCacheUsage();
+
+  Future<void> clearRemoteCache();
+}
+
+/// Optional audio-window source exposed by a remote browser gateway. The web
+/// sink asks for one aligned window at a time; the gateway checks the RAM ->
+/// IndexedDB cache before issuing `/api/preview/audio`.
+abstract interface class ProjectPreviewAudioGateway {
+  Future<PreviewAudioPayload> previewAudioWindow(
+    PreviewAudioWindowRequest request,
+  );
+
+  void storePreviewAudioDecodedBuffer(String key, Object? buffer);
+}
+
 /// One frame's histogram, waveform and vectorscope, as the panel draws them.
 ///
 /// Flat lists of counts whose shape is carried by the columns/bands/size fields,

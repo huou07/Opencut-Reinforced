@@ -58,6 +58,10 @@ class _MemoryMediaCache implements WebMediaCache {
   ];
 
   @override
+  Future<int> totalBytes() async =>
+      values.values.fold<int>(0, (sum, bytes) => sum + bytes.length);
+
+  @override
   Future<void> clear() async => values.clear();
 }
 
@@ -208,6 +212,42 @@ class _MetaFrameHost extends _FrameHost
     frameGets++;
     return frameBytes;
   }
+}
+
+class _AudioHost extends _FrameHost
+    implements RemoteBinaryMetaTransport, RemoteBinaryTransport {
+  _AudioHost({super.playing, super.positionSeconds});
+
+  final List<String> audioPaths = [];
+  final Uint8List frameBytes = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]);
+
+  @override
+  Future<RemoteBinaryReply> getBytesWithMeta(String path) async {
+    if (path.startsWith('/api/preview/audio')) {
+      audioPaths.add(path);
+      final isOpus = path.contains('format=opus');
+      final count = path.contains('audio_quality=low')
+          ? 24
+          : path.contains('audio_quality=saver')
+          ? 48
+          : 112;
+      return RemoteBinaryReply(
+        bytes: Uint8List.fromList(List<int>.filled(count, 7)),
+        headers: {
+          'content-type': isOpus ? 'audio/webm' : 'audio/wav',
+          if (isOpus) 'x-or-audio-format': 'opus',
+        },
+      );
+    }
+    return RemoteBinaryReply(
+      bytes: frameBytes,
+      headers: const {'content-type': 'image/jpeg'},
+    );
+  }
+
+  @override
+  Future<Uint8List> getBytes(String path) async =>
+      (await getBytesWithMeta(path)).bytes;
 }
 
 class _AdaptiveHost extends _FrameHost
@@ -606,5 +646,178 @@ void main() {
       cache: false,
     );
     expect(bytes.first, 3);
+  });
+
+  test('audio windows hit RAM then IndexedDB with zero HTTP and separate quality keys', () async {
+    final host = _AudioHost(playing: true, positionSeconds: 0);
+    final persistent = _MemoryMediaCache();
+    final cache = WebPreviewCache(
+      persistent: persistent,
+      lowData: () => false,
+      decode: (bytes) async => _FakeImageHandle(),
+    );
+    final gateway = RemoteProjectGateway(transport: host, previewCache: cache);
+    await gateway.openProject('');
+    const low = PreviewAudioWindowRequest(
+      projectKey: 'instance-1',
+      revision: 1,
+      quality: 'low',
+      format: 'opus',
+      startMs: 0,
+      durationMs: 12000,
+    );
+    final first = await gateway.previewAudioWindow(low);
+    await _settle();
+    expect(host.audioPaths, hasLength(1));
+    expect(first.source, PreviewAudioCacheSource.network);
+    expect(first.format, 'opus');
+
+    final second = await gateway.previewAudioWindow(low);
+    expect(host.audioPaths, hasLength(1), reason: 'RAM hit costs 0 HTTP');
+    expect(second.source, PreviewAudioCacheSource.ramBytes);
+    expect(second.bytes, first.bytes);
+
+    cache.clearAudioBytes();
+    cache.clearAudioBuffers();
+    final third = await gateway.previewAudioWindow(low);
+    expect(
+      host.audioPaths,
+      hasLength(1),
+      reason: 'IndexedDB hit costs 0 HTTP after RAM clear',
+    );
+    expect(third.source, PreviewAudioCacheSource.indexedDb);
+    expect(third.bytes, first.bytes);
+
+    const saver = PreviewAudioWindowRequest(
+      projectKey: 'instance-1',
+      revision: 1,
+      quality: 'saver',
+      format: 'opus',
+      startMs: 0,
+      durationMs: 12000,
+    );
+    final different = await gateway.previewAudioWindow(saver);
+    expect(
+      host.audioPaths,
+      hasLength(2),
+      reason: 'another audioQuality must not hit the low cache row',
+    );
+    expect(different.bytes.length, isNot(first.bytes.length));
+    expect(
+      previewAudioCacheKey(
+        projectKey: 'instance-1',
+        revision: 1,
+        audioQuality: 'low',
+        format: 'opus',
+        startMs: 0,
+        durationMs: 12000,
+      ),
+      'audio:instance-1:1:low:opus:0:12000',
+    );
+  });
+
+  test(
+    'clear remote cache disposes decoded images and empties RAM and IndexedDB',
+    () async {
+      final handle = _FakeImageHandle();
+      final persistent = _MemoryMediaCache();
+      final cache = WebPreviewCache(
+        persistent: persistent,
+        lowData: () => false,
+        decode: (bytes) async => handle,
+      );
+      final host = _AudioHost(playing: false, positionSeconds: 0);
+      final gateway = RemoteProjectGateway(
+        transport: host,
+        previewCache: cache,
+      );
+      final session = await gateway.openProject('');
+      await cache.store(
+        'frame:instance-1:1:360p:0',
+        Uint8List.fromList([1, 2, 3]),
+        width: 640,
+        height: 360,
+      );
+      await _settle();
+      await gateway.previewAudioWindow(
+        const PreviewAudioWindowRequest(
+          projectKey: 'instance-1',
+          revision: 1,
+          quality: 'saver',
+          format: 'opus',
+          startMs: 0,
+          durationMs: 12000,
+        ),
+      );
+      await _settle();
+      final before = await gateway.remoteCacheUsage();
+      expect(before.ramBytes, greaterThan(0));
+      expect(before.persistentBytes, greaterThan(0));
+      expect(handle.disposeCount, 0);
+
+      await gateway.clearRemoteCache();
+      await _settle();
+      expect(handle.disposeCount, 1);
+      expect(persistent.values, isEmpty);
+      final after = await gateway.remoteCacheUsage();
+      expect(after.ramBytes, 0);
+      expect(after.persistentBytes, 0);
+      expect(after.totalBytes, 0);
+      expect(cache.audioBufferEntries, 0);
+      expect(cache.imageEntries, 0);
+      expect(session, isNotNull);
+    },
+  );
+
+  test(
+    'decoded audio buffer LRU is bounded and served ahead of bytes',
+    () async {
+      final persistent = _MemoryMediaCache();
+      final cache = WebPreviewCache(
+        persistent: persistent,
+        lowData: () => false,
+        audioBufferMaxEntries: 2,
+      );
+      for (var i = 0; i < 4; i++) {
+        final key = previewAudioCacheKey(
+          projectKey: 'p',
+          revision: 1,
+          audioQuality: 'low',
+          format: 'opus',
+          startMs: i * 12000,
+          durationMs: 12000,
+        );
+        await cache.storeAudio(
+          key,
+          Uint8List.fromList([i, i, i]),
+          format: 'opus',
+          decodedBuffer: 'buffer-$i',
+        );
+        cache.putAudioBuffer(key, 'buffer-$i');
+      }
+      expect(cache.audioBufferEntries, 2);
+      final newest = previewAudioCacheKey(
+        projectKey: 'p',
+        revision: 1,
+        audioQuality: 'low',
+        format: 'opus',
+        startMs: 36000,
+        durationMs: 12000,
+      );
+      final hit = await cache.getAudio(newest);
+      expect(hit!.source, PreviewAudioCacheSource.ramBuffer);
+      expect(hit.buffer, 'buffer-3');
+      expect(hit.bytes, Uint8List.fromList([3, 3, 3]));
+    },
+  );
+
+  test('preview cache defaults keep larger but bounded RAM budgets', () {
+    final normal = WebPreviewCache(lowData: () => false);
+    final low = WebPreviewCache(lowData: () => true);
+    expect(normal.maxRamBytes, 96 * 1024 * 1024);
+    expect(low.maxRamBytes, 64 * 1024 * 1024);
+    expect(normal.imageMaxBytes, 64 * 1024 * 1024);
+    expect(normal.imageMaxFrames, 60);
+    expect(normal.audioBufferMaxEntries, 6);
   });
 }

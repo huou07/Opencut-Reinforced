@@ -5,6 +5,12 @@ PreviewAudioSink createPreviewAudioSink() => _NoopPreviewAudioSink();
 /// The host already plays the programme on this platform.
 class _NoopPreviewAudioSink implements PreviewAudioSink {
   @override
+  void configure(PreviewAudioConfig config) {}
+
+  @override
+  void unlock() {}
+
+  @override
   void sync({
     required bool playing,
     required double positionSeconds,

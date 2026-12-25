@@ -20,6 +20,9 @@ abstract interface class WebMediaCache {
   /// sparse playback cache where 24 fps ticks skip some 30 fps lattice slots.
   Future<List<String>> keysWithPrefix(String prefix);
 
+  /// Total bytes the persistent IndexedDB store currently holds.
+  Future<int> totalBytes();
+
   Future<void> clear();
 }
 
@@ -44,6 +47,9 @@ class NoWebMediaCache implements WebMediaCache {
 
   @override
   Future<List<String>> keysWithPrefix(String prefix) async => const [];
+
+  @override
+  Future<int> totalBytes() async => 0;
 
   @override
   Future<void> clear() async {}
