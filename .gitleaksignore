@@ -1,0 +1,8 @@
+# False positive, verified 2026-12-25 with gitleaks 8.30.1 on the Debian host.
+# Commit dc90b4a82c4b9521e2120ccba55ab715d5ea77ed adds a Rust bounds check
+# `key.at_ms > MAX_SCENE3D_DURATION_MS` in crates/or_core/src/scene3d.rs; the
+# generic-api-key rule reads the uppercase identifier beside `key` as a token.
+# The line contains no credential, only a constant name in source code; the
+# current tree still holds the same identifier at a later line. Ignore only
+# this historical finding, not the rule.
+dc90b4a82c4b9521e2120ccba55ab715d5ea77ed:crates/or_core/src/scene3d.rs:generic-api-key:1098
