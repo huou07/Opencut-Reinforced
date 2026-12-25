@@ -79,14 +79,14 @@ evidence classes are in [verification.md](verification.md).
 
 Measured over 84 recorded sessions, 99.7% of agent steps carried exactly one
 tool call, and the same evidence was re-derived again and again: 18% of bash
-calls were a file read, 17% a grep, 83-88% of reads hit a file already read in
+calls were a file read, 17% an rg search, 83-88% of reads hit a file already read in
 the same session, 33% of test runs had no edit between them, and a quarter of
 one session's steps were spent polling a background job. None of that is a
 missing capability; it is work done in more steps than it needs.
 
 - **Batch independent commands into one call.** `git status`, `git log -1` and
   `git diff --stat` are one `bash` invocation, not three sequential ones. A
-  search loop that needs three greps is one command with three patterns.
+  search loop that needs three rg searches is one command with three patterns.
 - **Ask once, then wait.** A background job is not progress: prefer a command
   that finishes inside the call, or wait on the job whose result you actually
   need. Re-polling a job that has not finished cannot make it finish.
@@ -100,7 +100,7 @@ missing capability; it is work done in more steps than it needs.
   genuinely gone.
 - **Start from the index.** `codegraph` answers "where is this and who calls
   it" in one query, and the domain README tables in `docs/` answer "which
-  document owns this" without a repository-wide grep.
+  document owns this" without a repository-wide rg search.
 
 The measure of a step is not whether it produced output but whether it changed
 what the next step will do.

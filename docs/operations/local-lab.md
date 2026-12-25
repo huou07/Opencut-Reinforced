@@ -78,7 +78,7 @@ Benchmark (test binary, packaged FFmpeg libraries):
 
 ```sh
 cargo test -q -p or_app_bridge --release --lib export_media_benchmark --no-run
-BIN=$(ls -t target/release/deps/or_app_bridge-* | grep -v '\.d$' | head -1)
+BIN=$(ls -t target/release/deps/or_app_bridge-* | rg -v '\.d$' | head -1)
 # Only needed when the rpath is not already pinned into the binary; see
 # scripts/configure_macos_cargo_for_ffmpeg.sh. Exporting inside this script does
 # work — the strip happens when a protected executable starts, and the test
@@ -142,8 +142,8 @@ stale hook dills are rebuilt.
 GPU verification:
 
 ```sh
-vulkaninfo --summary | grep -E "deviceName|driverName"   # Intel(R) UHD Graphics 770 (ADL-S GT1), Mesa
-vainfo | grep -E "Driver version|VAProfileH264High"      # Intel iHD 25.2.3, VLD + EncSlice
+vulkaninfo --summary | rg "deviceName|driverName"   # Intel(R) UHD Graphics 770 (ADL-S GT1), Mesa
+vainfo | rg "Driver version|VAProfileH264High"      # Intel iHD 25.2.3, VLD + EncSlice
 ```
 
 GUI session — headless Weston on the real GPU:
@@ -168,7 +168,7 @@ Benchmark:
 
 ```sh
 cargo test -q -p or_app_bridge --release --lib export_media_benchmark --no-run
-BIN=$(ls -t target/release/deps/or_app_bridge-* | grep -v '\.d$' | head -1)
+BIN=$(ls -t target/release/deps/or_app_bridge-* | rg -v '\.d$' | head -1)
 OR_BENCH_SOURCE=/tmp/or-bench/bench1080.mp4 OR_BENCH_FRAMES=300 \
   "$BIN" export_media_benchmark --ignored --nocapture
 ```
