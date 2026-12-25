@@ -98,6 +98,7 @@ impl ProjectHostHandle {
         &self,
         position: RationalTimeView,
     ) -> Result<ProjectPreviewStateView, ProjectBridgeError> {
+        self.preview_runtime.note_desktop_viewer();
         let position =
             RationalTime::new(position.numerator, position.denominator).map_err(|error| {
                 ProjectBridgeError {
@@ -121,6 +122,7 @@ impl ProjectHostHandle {
     }
 
     pub fn preview_play(&self) -> Result<ProjectPreviewStateView, ProjectBridgeError> {
+        self.preview_runtime.note_desktop_viewer();
         self.preview_runtime
             .play(&self.host)
             .map(preview_state_view)
@@ -128,6 +130,7 @@ impl ProjectHostHandle {
     }
 
     pub fn preview_pause(&self) -> Result<ProjectPreviewStateView, ProjectBridgeError> {
+        self.preview_runtime.note_desktop_viewer();
         self.preview_runtime
             .pause(&self.host)
             .map(preview_state_view)
@@ -138,6 +141,7 @@ impl ProjectHostHandle {
         &self,
         direction: PreviewFrameStepView,
     ) -> Result<ProjectPreviewStateView, ProjectBridgeError> {
+        self.preview_runtime.note_desktop_viewer();
         self.preview_runtime
             .step(
                 &self.host,
@@ -151,6 +155,7 @@ impl ProjectHostHandle {
     }
 
     pub fn preview_tick(&self) -> Result<ProjectPreviewStateView, ProjectBridgeError> {
+        self.preview_runtime.note_desktop_viewer();
         self.preview_runtime
             .tick(&self.host)
             .map(preview_state_view)
@@ -166,6 +171,7 @@ impl ProjectHostHandle {
         &self,
         enabled: bool,
     ) -> Result<ProjectPreviewStateView, ProjectBridgeError> {
+        self.preview_runtime.note_desktop_viewer();
         self.preview_runtime
             .set_scopes(&self.host, enabled)
             .map(preview_state_view)
@@ -176,6 +182,7 @@ impl ProjectHostHandle {
         &self,
         speed: f64,
     ) -> Result<ProjectPreviewStateView, ProjectBridgeError> {
+        self.preview_runtime.note_desktop_viewer();
         let rate = match speed {
             0.25 => RationalRate::new(1, 4),
             0.5 => RationalRate::new(1, 2),
@@ -205,6 +212,7 @@ impl ProjectHostHandle {
         action: PreviewPreparationActionView,
         position: Option<RationalTimeView>,
     ) -> Result<ProjectPreviewPreparationView, ProjectBridgeError> {
+        self.preview_runtime.note_desktop_viewer();
         let action = match action {
             PreviewPreparationActionView::Seek => {
                 let position = position.ok_or_else(|| ProjectBridgeError {
@@ -270,6 +278,7 @@ impl ProjectHostHandle {
         &self,
         request_id: u64,
     ) -> Result<ProjectPreviewStateView, ProjectBridgeError> {
+        self.preview_runtime.note_desktop_viewer();
         self.preview_runtime
             .complete_prepared(&self.host, request_id)
             .map(preview_state_view)

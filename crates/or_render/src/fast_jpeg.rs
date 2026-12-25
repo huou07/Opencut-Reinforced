@@ -432,6 +432,38 @@ pub(crate) fn encode(width: u32, height: u32, rgb: &[u8], quality: u8) -> Option
     {
         return None;
     }
+    encode_with(width, height, quality, |x, y| {
+        sample_rgb(rgb, width, height, x, y)
+    })
+}
+
+pub(crate) fn encode_rgba(width: u32, height: u32, rgba: &[u8], quality: u8) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || u16::try_from(width).is_err() || u16::try_from(height).is_err()
+    {
+        return None;
+    }
+    encode_with(width, height, quality, |x, y| {
+        sample_rgba(rgba, width, height, x, y)
+    })
+}
+
+fn sample_rgba(rgba: &[u8], width: u32, height: u32, x: u32, y: u32) -> (i32, i32, i32) {
+    let x = x.min(width - 1);
+    let y = y.min(height - 1);
+    let index = ((y * width + x) as usize) * 4;
+    (
+        i32::from(rgba[index]),
+        i32::from(rgba[index + 1]),
+        i32::from(rgba[index + 2]),
+    )
+}
+
+fn encode_with<F: Fn(u32, u32) -> (i32, i32, i32)>(
+    width: u32,
+    height: u32,
+    quality: u8,
+    sample: F,
+) -> Option<Vec<u8>> {
     let luma = scaled_quant(&LUMA_QTABLE, quality);
     let chroma = scaled_quant(&CHROMA_QTABLE, quality);
     let codes = huffman();
@@ -482,8 +514,7 @@ pub(crate) fn encode(width: u32, height: u32, rgb: &[u8], quality: u8) -> Option
             let base_y = mcu_y * 16;
             for py in 0..16u32 {
                 for px in 0..16u32 {
-                    let (red, green, blue) =
-                        sample_rgb(rgb, width, height, base_x + px, base_y + py);
+                    let (red, green, blue) = sample(base_x + px, base_y + py);
                     let (y, cb, cr) = rgb_to_ycbcr(red, green, blue);
                     let block_index = ((py / 8) * 2 + (px / 8)) as usize;
                     let sample_index = ((py % 8) * 8 + (px % 8)) as usize;

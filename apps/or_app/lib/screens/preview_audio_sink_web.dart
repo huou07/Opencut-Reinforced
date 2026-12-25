@@ -33,6 +33,8 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
   double _contentEnd = 0;
   double _lastPosition = 0;
   int _lastCorrectionMs = 0;
+  Timer? _clockTimer;
+  int _driftCount = 0;
 
   @override
   void sync({
@@ -62,34 +64,63 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
       _start(positionSeconds);
       return;
     }
-    final remaining = _chunkEnd - positionSeconds;
-    final hasMore = !end.isFinite || _chunkEnd < end - 0.05;
-    if (hasMore && remaining <= _swapLeadSeconds) {
-      final next = _nextAudio;
-      if (next != null) {
-        _promoteNext(positionSeconds, end);
-        return;
-      }
-      _start(positionSeconds);
-      return;
-    }
-    if (hasMore && remaining <= _prefetchLeadSeconds && _nextAudio == null) {
-      _prefetchNext(_chunkEnd, end);
-    }
     final audio = _audio;
     if (audio == null) return;
     final inWindow = positionSeconds - _chunkStart;
-    if (inWindow < 0 || inWindow >= _chunkEnd - _chunkStart) return;
+    // A delayed video tick must never pull the audio element backwards. Only a
+    // real seek/scrub outside the window restarts it; small timing differences
+    // are handled by the audio element's own clock.
+    if (inWindow < -0.25 || inWindow > (_chunkEnd - _chunkStart) + 0.25) {
+      _start(positionSeconds);
+      return;
+    }
+    final hasMore = !end.isFinite || _chunkEnd < end - 0.05;
+    final remaining = _chunkEnd - positionSeconds;
+    if (hasMore && remaining <= _prefetchLeadSeconds && _nextAudio == null) {
+      _prefetchNext(_chunkEnd, end);
+    }
+    final drift = audio.currentTime - inWindow;
+    if (drift.abs() > 2.0) {
+      _driftCount += 1;
+    } else {
+      _driftCount = 0;
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
-    if ((audio.currentTime - inWindow).abs() > _driftSeconds &&
-        now - _lastCorrectionMs > _correctionCooldownMs) {
+    if (_driftCount >= 3 && now - _lastCorrectionMs > _correctionCooldownMs) {
+      _driftCount = 0;
       _lastCorrectionMs = now;
       try {
-        audio.currentTime = inWindow;
+        audio.currentTime = inWindow.clamp(0.0, _chunkEnd - _chunkStart);
       } catch (_) {
         // A browser that has not buffered enough refuses the seek; the next
         // window re-anchors it.
       }
+    }
+  }
+
+  void _ensureClock() {
+    _clockTimer ??= Timer.periodic(
+      const Duration(milliseconds: 50),
+      (_) => _onAudioClock(),
+    );
+  }
+
+  /// Advances the ping-pong from the audio element's own clock, independent of
+  /// how slowly video tick-frame responses arrive.
+  void _onAudioClock() {
+    if (!_wantPlaying) return;
+    final audio = _audio;
+    if (audio == null) return;
+    final end = _contentEnd.isFinite ? _contentEnd : double.infinity;
+    final absolute = _chunkStart + audio.currentTime;
+    final remaining = _chunkEnd - absolute;
+    final hasMore = !end.isFinite || _chunkEnd < end - 0.05;
+    if (hasMore && remaining <= _swapLeadSeconds && _nextAudio != null) {
+      _promoteNext(absolute, end);
+    } else if (hasMore &&
+        remaining <= _prefetchLeadSeconds &&
+        _nextAudio == null) {
+      _prefetchNext(_chunkEnd, end);
     }
   }
 
@@ -134,6 +165,30 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
     _nextAudio = next;
     _nextChunkStart = startSeconds;
     _nextChunkEnd = startSeconds + duration;
+    // Unlock the prefetched element during the user's Play gesture on mobile
+    // Chrome without producing audible sound or playback progress.
+    if (_wantPlaying) {
+      try {
+        next.muted = true;
+        unawaited(
+          next.play().toDart.then<void>(
+            (_) {
+              if (!identical(_nextAudio, next)) return;
+              try {
+                next.pause();
+                next.currentTime = 0;
+              } catch (_) {}
+              next.muted = false;
+            },
+            onError: (Object _) {
+              next.muted = false;
+            },
+          ),
+        );
+      } catch (_) {
+        next.muted = false;
+      }
+    }
   }
 
   void _promoteNext(double positionSeconds, double endSeconds) {
@@ -197,6 +252,8 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
     _chunkStart = positionSeconds;
     _chunkEnd = positionSeconds + duration;
     _lastCorrectionMs = 0;
+    _driftCount = 0;
+    _ensureClock();
     final hasMore = !end.isFinite || _chunkEnd < end - 0.05;
     if (hasMore) _prefetchNext(_chunkEnd, end);
     _play(audio);
@@ -230,6 +287,8 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
 
   void _stop() {
     _wantPlaying = false;
+    _clockTimer?.cancel();
+    _clockTimer = null;
     _stopAudio();
   }
 

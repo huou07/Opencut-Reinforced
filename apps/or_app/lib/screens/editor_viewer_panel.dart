@@ -239,8 +239,18 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      final wasAway = !_applicationResumed;
       _applicationResumed = true;
       _lifecyclePauseAttempted = false;
+      if (wasAway && mounted && _connected && _preview != null) {
+        // Returning to the desktop window must replace any Web-sized frame the
+        // shared mailbox may be holding with a fresh full-resolution picture.
+        if (_preview!.playing) {
+          _startTimer(_epoch);
+        } else {
+          unawaited(_refreshAfterRevision());
+        }
+      }
       return;
     }
     if (_applicationResumed) _lifecyclePauseAttempted = false;

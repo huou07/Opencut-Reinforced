@@ -444,12 +444,16 @@ pub(crate) enum FrameEncodeKey {
         numerator: i64,
         denominator: i64,
         encoding: FrameEncoding,
+        render_width: u32,
+        render_height: u32,
     },
     Playing {
         revision: u64,
         generation: u64,
         frame_sequence: u64,
         encoding: FrameEncoding,
+        render_width: u32,
+        render_height: u32,
     },
 }
 
@@ -2249,7 +2253,8 @@ impl PreviewFrameHandler for HostFrameRelay {
         action: TransportAction,
     ) -> Result<or_web::PreviewStateSnapshot, FrameError> {
         let borrowed = self.session.borrowed_host();
-        let _quality = crate::preview::web_preview_low_msaa();
+        let _quality =
+            (!self.runtime.desktop_viewer_active()).then(crate::preview::web_preview_low_msaa);
         let driven = match action {
             TransportAction::Play => self.runtime.play(&borrowed).map(|_| ()),
             TransportAction::Pause => self.runtime.pause(&borrowed).map(|_| ()),
@@ -2347,14 +2352,21 @@ impl PreviewFrameHandler for HostFrameRelay {
             })
     }
 
+    fn note_web_preview(&self, preset: Option<PreviewPreset>) {
+        self.runtime
+            .note_web_viewer(preset.map(PreviewPreset::short_side));
+    }
+
     fn tick_frame_shared(
         &self,
         preset: Option<PreviewPreset>,
         max_width: u32,
     ) -> Result<or_web::SharedTickFrameReply, FrameError> {
+        self.note_web_preview(preset);
         let borrowed = self.session.borrowed_host();
         let snapshot = {
-            let _quality = crate::preview::web_preview_low_msaa();
+            let _quality =
+                (!self.runtime.desktop_viewer_active()).then(crate::preview::web_preview_low_msaa);
             self.runtime.tick(&borrowed).map_err(|error| FrameError {
                 code: error.code,
                 message: error.message,
@@ -2385,6 +2397,7 @@ impl HostFrameRelay {
             code: "WEB_INVALID_TIME".to_owned(),
             message: error.to_string(),
         })?;
+        self.note_web_preview(request.preset);
         let borrowed = self.session.borrowed_host();
         let status = self
             .runtime
@@ -2393,6 +2406,7 @@ impl HostFrameRelay {
                 code: error.code,
                 message: error.message,
             })?;
+        let (render_width, render_height) = status.render_size.unwrap_or((0, 0));
         let revision = self.runtime.program_revision().unwrap_or(0);
         let encoding = request
             .preset
@@ -2410,6 +2424,8 @@ impl HostFrameRelay {
                     generation,
                     frame_sequence,
                     encoding,
+                    render_width,
+                    render_height,
                 }
             } else {
                 FrameEncodeKey::Paused {
@@ -2417,6 +2433,8 @@ impl HostFrameRelay {
                     numerator,
                     denominator: i64::from(denominator),
                     encoding,
+                    render_width,
+                    render_height,
                 }
             }
         };
@@ -2440,7 +2458,8 @@ impl HostFrameRelay {
         // for a time the runtime has not published seeks. Running playback is a
         // live picture and never seeks the transport.
         if !playing && status.playback.presented_time != Some(time) {
-            let _quality = crate::preview::web_preview_low_msaa();
+            let _quality =
+                (!self.runtime.desktop_viewer_active()).then(crate::preview::web_preview_low_msaa);
             let rendered = self
                 .runtime
                 .seek(&borrowed, time)
@@ -2464,6 +2483,57 @@ impl HostFrameRelay {
         let (width, height, content_type, content_hash, bytes, cached) =
             FRAME_SCRATCH.with(|cell| -> Result<_, FrameError> {
                 let mut scratch = cell.borrow_mut();
+                // When the Web-only renderer already produced the exact preset
+                // size, encode RGBA straight to JPEG and skip the CPU scale copy.
+                if let Some(preset) = request.preset {
+                    let (target_width, target_height) =
+                        preset_dimensions(source_width, source_height, preset);
+                    if rgba && source_width == target_width && source_height == target_height {
+                        let width = source_width;
+                        let height = source_height;
+                        let trace_hash = or_render::trace::start();
+                        let content_hash = scaled_content_hash(lease.pixels());
+                        or_render::trace::record_at("preview_hash", trace_hash);
+                        if let Ok(mut guard) = cache.lock()
+                            && let Some((bytes, cached_type)) =
+                                guard.get_content(encoding, width, height, content_hash)
+                        {
+                            guard.put(key, Arc::clone(&bytes), cached_type, width, height);
+                            return Ok((width, height, cached_type, content_hash, bytes, true));
+                        }
+                        let trace_encode = or_render::trace::start();
+                        let encoded = or_render::encode_jpeg_rgba(
+                            width,
+                            height,
+                            lease.pixels(),
+                            preset.jpeg_quality(),
+                        )
+                        .map_err(|error| FrameError {
+                            code: error.code().to_owned(),
+                            message: "the frame could not be encoded as a JPEG".to_owned(),
+                        })?;
+                        or_render::trace::record_at("preview_jpeg", trace_encode);
+                        or_render::trace::record_at("preview_scale", None);
+                        or_render::trace::sample("preview_preset", preset.short_side() as f64);
+                        or_render::trace::sample("preview_width", width as f64);
+                        or_render::trace::sample("preview_height", height as f64);
+                        or_render::trace::count("preview_cache_miss", 1);
+                        or_render::trace::sample("preview_bytes", encoded.len() as f64);
+                        let bytes = Arc::new(encoded);
+                        if let Ok(mut guard) = cache.lock() {
+                            guard.put_content(
+                                encoding,
+                                width,
+                                height,
+                                content_hash,
+                                Arc::clone(&bytes),
+                                "image/jpeg",
+                            );
+                            guard.put(key, Arc::clone(&bytes), "image/jpeg", width, height);
+                        }
+                        return Ok((width, height, "image/jpeg", content_hash, bytes, false));
+                    }
+                }
                 let mut legacy_pixels: Vec<u8> = Vec::new();
                 let (width, height, content_type, quality) = if let Some(preset) = request.preset {
                     let (width, height) = preset_dimensions(source_width, source_height, preset);
@@ -4004,6 +4074,8 @@ mod tests {
             generation: 2,
             frame_sequence: 3,
             encoding: FrameEncoding::Preset(PreviewPreset::P720),
+            render_width: 1280,
+            render_height: 720,
         };
         cache.put(key, Arc::new(vec![9, 9]), "image/jpeg", 1280, 720);
         let (bytes, content_type, width, height) = cache.get(&key).expect("cached");
@@ -4017,6 +4089,8 @@ mod tests {
                     generation: 2,
                     frame_sequence: sequence,
                     encoding: FrameEncoding::Preset(PreviewPreset::P720),
+                    render_width: 1280,
+                    render_height: 720,
                 },
                 Arc::new(vec![1]),
                 "image/jpeg",

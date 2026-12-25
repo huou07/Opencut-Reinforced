@@ -60,6 +60,8 @@ pub(crate) struct PreviewSnapshot {
 #[derive(Clone, Debug)]
 pub(crate) struct FrameStatus {
     pub playback: PlaybackSnapshot,
+    /// Desired render size for the next frame, derived from active viewers.
+    pub render_size: Option<(u32, u32)>,
 }
 
 #[derive(Debug)]
@@ -379,9 +381,53 @@ mod desktop {
         SoftwareMediaDecoder::new(source, budgets)
     }
 
+    const VIEWER_DEMAND_TTL: std::time::Duration = std::time::Duration::from_millis(1800);
+
+    #[derive(Default)]
+    struct ViewerDemandState {
+        desktop_last: Option<std::time::Instant>,
+        web_last: Option<std::time::Instant>,
+        web_short_side: Option<u32>,
+    }
+
+    #[derive(Default)]
+    pub(crate) struct ViewerDemand {
+        state: Mutex<ViewerDemandState>,
+    }
+
+    impl ViewerDemand {
+        pub(crate) fn new_for_test() -> Self {
+            Self::default()
+        }
+        pub(crate) fn note_desktop(&self) {
+            lock(&self.state).desktop_last = Some(std::time::Instant::now());
+        }
+
+        pub(crate) fn note_web(&self, short_side: Option<u32>) {
+            let mut state = lock(&self.state);
+            state.web_last = Some(std::time::Instant::now());
+            state.web_short_side = short_side;
+        }
+
+        pub(crate) fn desktop_active(&self) -> bool {
+            lock(&self.state)
+                .desktop_last
+                .is_some_and(|last| last.elapsed() <= VIEWER_DEMAND_TTL)
+        }
+
+        pub(crate) fn web_short_side(&self) -> Option<u32> {
+            let state = lock(&self.state);
+            state
+                .web_last
+                .filter(|last| last.elapsed() <= VIEWER_DEMAND_TTL)
+                .and(state.web_short_side)
+        }
+    }
+
     pub struct PreviewRuntime {
         state: Mutex<SessionState>,
         render_lock: Mutex<()>,
+        viewer_demand: ViewerDemand,
         cancellation: Mutex<CancellationToken>,
         generation: AtomicU64,
         render_resources: Arc<RenderResources>,
@@ -444,6 +490,7 @@ mod desktop {
             Self {
                 state: Mutex::new(SessionState::default()),
                 render_lock: Mutex::new(()),
+                viewer_demand: ViewerDemand::default(),
                 cancellation: Mutex::new(CancellationToken::new()),
                 generation: AtomicU64::new(0),
                 render_resources: Arc::new(RenderResources {
@@ -1129,15 +1176,46 @@ mod desktop {
             Ok(self.snapshot())
         }
 
+        /// Marks the local Desktop viewer as actively asking for frames.
+        pub fn note_desktop_viewer(&self) {
+            self.viewer_demand.note_desktop();
+        }
+
+        /// Marks a Web preset request and its desired short side.
+        pub(crate) fn note_web_viewer(&self, short_side: Option<u32>) {
+            self.viewer_demand.note_web(short_side);
+        }
+
+        pub(crate) fn desktop_viewer_active(&self) -> bool {
+            self.viewer_demand.desktop_active()
+        }
+
+        fn desired_render_size(&self, program: &PreviewProgram) -> Option<(u32, u32)> {
+            let desktop_active = self.viewer_demand.desktop_active();
+            let full = program.canvas.map(preview_canvas_size);
+            if desktop_active {
+                return full;
+            }
+            let Some(short_side) = self.viewer_demand.web_short_side() else {
+                return full;
+            };
+            let Some(canvas) = program.canvas else {
+                return full;
+            };
+            Some(preview_canvas_size_for_short(canvas, short_side))
+        }
+
         /// Transport and canvas facts only, for the web frame relay.
         pub(crate) fn frame_status(
             &self,
             host: &LiveProjectHost,
         ) -> Result<FrameStatus, PreviewError> {
-            self.ensure_program(host)?;
+            let program = self.ensure_program(host)?;
+            let render_size = self.desired_render_size(&program);
             let state = lock(&self.state);
             Ok(FrameStatus {
                 playback: state.transport.snapshot(),
+                render_size,
             })
         }
 
@@ -2125,7 +2203,7 @@ mod desktop {
             generation: u64,
             cancellation: &CancellationToken,
         ) -> Result<Presentation, PreviewError> {
-            let fixed_size = program.canvas.map(preview_canvas_size);
+            let fixed_size = self.desired_render_size(program);
             let _preview_render = PreviewFrameRenderGuard::enter();
             self.render_resources.render_with_size(
                 program,
@@ -7976,6 +8054,23 @@ mod desktop {
         (
             even_dimension(width * scale),
             even_dimension(height * scale),
+        )
+    }
+
+    pub(crate) fn preview_canvas_size_for_short(
+        canvas: SequenceCanvas,
+        short_side: u32,
+    ) -> (u32, u32) {
+        let (full_width, full_height) = preview_canvas_size(canvas);
+        let short = f64::from(full_width.min(full_height));
+        let target = f64::from(short_side.max(2)).min(short);
+        if target >= short {
+            return (full_width, full_height);
+        }
+        let scale = target / short.max(1.0);
+        (
+            even_dimension(f64::from(full_width) * scale).max(2),
+            even_dimension(f64::from(full_height) * scale).max(2),
         )
     }
 
@@ -21096,6 +21191,26 @@ mod short_side_tests {
             assert_eq!(checked_short_side(Some(honest)), Ok(Some(honest)));
         }
         assert_eq!(checked_short_side(None), Ok(None));
+    }
+}
+
+#[cfg(test)]
+mod viewer_demand_tests {
+    use super::desktop::{ViewerDemand, preview_canvas_size_for_short};
+
+    #[test]
+    fn web_only_presets_render_at_target_and_desktop_overrides_full_res() {
+        let canvas = or_core::SequenceCanvas::new(1920, 1080).expect("canvas");
+        assert_eq!(preview_canvas_size_for_short(canvas, 720), (1280, 720));
+        assert_eq!(preview_canvas_size_for_short(canvas, 360), (640, 360));
+        assert_eq!(preview_canvas_size_for_short(canvas, 144), (256, 144));
+        let demand = ViewerDemand::default();
+        assert!(!demand.desktop_active());
+        demand.note_web(Some(360));
+        assert_eq!(demand.web_short_side(), Some(360));
+        demand.note_desktop();
+        assert!(demand.desktop_active());
+        assert_eq!(demand.web_short_side(), Some(360));
     }
 }
 

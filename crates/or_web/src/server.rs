@@ -1256,6 +1256,11 @@ pub trait PreviewFrameHandler: Send + Sync {
         })
     }
 
+    /// Announces which preset the Web viewer is asking for before a transport
+    /// or render call, so the runtime can choose a Web-sized frame when Desktop
+    /// is not actively viewing.
+    fn note_web_preview(&self, _preset: Option<PreviewPreset>) {}
+
     /// Advances the runtime and returns the encoded picture for the new snapshot.
     ///
     /// The default keeps frame-only harnesses working: it asks each existing
@@ -5822,6 +5827,7 @@ fn preview_seek_frame(request: &Request, context: &Context) -> Response {
         Ok(position) => position,
         Err(response) => return response,
     };
+    frames.note_web_preview(Some(preset));
     let state = match frames.transport(TransportAction::Seek {
         numerator,
         denominator,
@@ -5862,6 +5868,7 @@ fn preview_tick_frame(request: &Request, context: &Context) -> Response {
         Ok(preset) => preset,
         Err(response) => return response,
     };
+    frames.note_web_preview(Some(preset));
     match frames.tick_frame_shared(Some(preset), 3840) {
         Ok(reply) => preview_frame_response(preset, reply.state, reply.frame),
         Err(error) => Response::error(409, &error.code, &error.message),
@@ -6747,6 +6754,7 @@ fn preview_frame(request: &Request, context: &Context) -> Response {
             .unwrap_or(1280)
             .clamp(64, 3840)
     };
+    frames.note_web_preview(preset);
     match frames.frame_shared(FrameRequest {
         numerator,
         denominator,

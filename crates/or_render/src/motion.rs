@@ -1416,6 +1416,22 @@ pub fn encode_jpeg(
     crate::fast_jpeg::encode(width, height, rgb, quality).ok_or(MotionRasterError::InvalidCanvas)
 }
 
+/// Encodes packed RGBA straight to JPEG without first copying it into an RGB
+/// scratch buffer. Alpha is ignored (preview frames are opaque).
+pub fn encode_jpeg_rgba(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    quality: u8,
+) -> Result<Vec<u8>, MotionRasterError> {
+    let expected = width as usize * height as usize * 4;
+    if width == 0 || height == 0 || rgba.len() != expected {
+        return Err(MotionRasterError::InvalidCanvas);
+    }
+    crate::fast_jpeg::encode_rgba(width, height, rgba, quality)
+        .ok_or(MotionRasterError::InvalidCanvas)
+}
+
 /// A PNG picture, decoded to packed RGBA.
 ///
 /// The sibling of [`encode_png`], for the verbs that take a picture IN: a shader has to

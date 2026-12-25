@@ -2979,6 +2979,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         });
 
         crate::trace::record_at("rd_nv12_layer", trace_init.take());
+        let adapter_info = RenderAdapterInfo {
+            name: adapter_info.name,
+            driver: adapter_info.driver,
+            driver_info: adapter_info.driver_info,
+            backend: adapter_info.backend,
+            device_type: adapter_info.device_type,
+        };
+        eprintln!(
+            "OR_RENDER_ADAPTER name={} type={} backend={} driver={}",
+            adapter_info.name(),
+            adapter_info.device_type_name(),
+            adapter_info.backend_name(),
+            adapter_info.driver()
+        );
         Ok(Self {
             _instance: instance,
             _adapter: adapter,
@@ -3016,13 +3030,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             nv12_mode: std::sync::atomic::AtomicU8::new(0),
             compositor_pool: Mutex::new(CompositorPool::default()),
             user_shader_pipelines: Mutex::new(UserShaderPipelineCache::default()),
-            adapter_info: RenderAdapterInfo {
-                name: adapter_info.name,
-                driver: adapter_info.driver,
-                driver_info: adapter_info.driver_info,
-                backend: adapter_info.backend,
-                device_type: adapter_info.device_type,
-            },
+            adapter_info,
             limits,
         })
     }
@@ -13756,8 +13764,8 @@ mod text;
 pub mod trace;
 pub use motion::{
     DecodedPng, InkExtent, MAX_MOTION_CANVAS_PIXELS, MAX_MOTION_FRAMES, MotionRasterError,
-    MotionSequenceError, RasterizedMotionFrame, decode_png, encode_jpeg, encode_png,
-    for_each_motion_frame, for_each_motion_frame_cancellable,
+    MotionSequenceError, RasterizedMotionFrame, decode_png, encode_jpeg, encode_jpeg_rgba,
+    encode_png, for_each_motion_frame, for_each_motion_frame_cancellable,
     for_each_motion_frame_on_canvas_cancellable, for_each_motion_frame_with_images,
     motion_frame_count, rasterize_motion_frame, rasterize_motion_frame_with_images,
     rasterize_motion_frame_with_ink, rasterize_motion_frame_with_text,
