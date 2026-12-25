@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../support/assistant_draft.dart';
 import '../support/host_platform.dart';
 import '../support/or_scroll_behavior.dart';
+import '../support/web_keyboard_inset.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
@@ -51,8 +52,9 @@ class _AssistantPanelState extends State<AssistantPanel> {
   bool _restoringScroll = false;
   Timer? _draftWriteTimer;
   String? _pendingDraftSessionId;
-  bool _inputHasText = false;
+  final ValueNotifier<bool> _inputHasText = ValueNotifier<bool>(false);
   bool _scrollToEndScheduled = false;
+  double _lastWebInset = 0;
   final ValueNotifier<int> _transcriptRevision = ValueNotifier(0);
   final Map<String, ({int fingerprint, Widget widget})> _entryWidgetCache = {};
   int _uiSignature = 0;
@@ -64,6 +66,8 @@ class _AssistantPanelState extends State<AssistantPanel> {
     super.initState();
     controller.addListener(_onChanged);
     _input.addListener(_onInputChanged);
+    _lastWebInset = webKeyboardOverlayInset.value;
+    webKeyboardOverlayInset.addListener(_onWebInsetChanged);
     _scroll.addListener(_onScroll);
     _scrollSessionId = controller.activeSessionId;
     _uiSignature = _computeUiSignature();
@@ -83,6 +87,8 @@ class _AssistantPanelState extends State<AssistantPanel> {
     _flushDraftWrite();
     controller.removeListener(_onChanged);
     _transcriptRevision.dispose();
+    webKeyboardOverlayInset.removeListener(_onWebInsetChanged);
+    _inputHasText.dispose();
     _input.dispose();
     _scroll.dispose();
     _focus.dispose();
@@ -249,9 +255,24 @@ class _AssistantPanelState extends State<AssistantPanel> {
         }
       });
     }
-    if (mounted && hasText != _inputHasText) {
-      setState(() => _inputHasText = hasText);
+    if (hasText != _inputHasText.value) {
+      _inputHasText.value = hasText;
     }
+  }
+
+  /// When the keyboard or Gboard's suggestion row grows, the transcript loses
+  /// height from the bottom. Keep the latest message above the composer for a
+  /// reader who was already following the end, without touching focus/IME.
+  void _onWebInsetChanged() {
+    final next = webKeyboardOverlayInset.value;
+    final grew = next > _lastWebInset + 0.5;
+    _lastWebInset = next;
+    if (!grew || !_followLatest) return;
+    _scrollToEnd();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_followLatest) return;
+      _scrollToEnd();
+    });
   }
 
   /// Restores the saved draft when the active session changes.
@@ -1069,135 +1090,148 @@ class _AssistantPanelState extends State<AssistantPanel> {
     final offline = controller.sessions.any(
       (session) => session.active && session.offline,
     );
+    // Width-based, never viewport-height-based: shrinking the composer when the
+    // soft keyboard animates must not rebuild/remount the text field or touch
+    // Gboard's IME session. Narrow portrait compact panels put the send control
+    // beside the field and drop the descriptive footer row to save height.
+    final tight = widget.compact && MediaQuery.sizeOf(context).width <= 520;
+    final field = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        // An IME uses Enter/Process to commit a composition (Vietnamese
+        // Telex/VNI input does this); sending here would split the word and
+        // dispatch a half-written prompt.
+        if (event.logicalKey == LogicalKeyboardKey.process ||
+            _input.value.composing.isValid) {
+          return KeyEventResult.ignored;
+        }
+        final isEnter = event.logicalKey == LogicalKeyboardKey.enter;
+        final shift = HardwareKeyboard.instance.isShiftPressed;
+        if (isEnter && !shift) {
+          unawaited(_send());
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: TextField(
+        key: const ValueKey('assistant-composer'),
+        controller: _input,
+        focusNode: _focus,
+        minLines: 1,
+        // A line budget in LINES, divided by the text scale, so the composer
+        // cannot take the transcript's height. Measured 2026-12-08 on a
+        // 320x440 window at the largest text setting: six lines of 13 px text
+        // at 3.0 measured 291 px inside a 440 px panel, and the panel's own
+        // Column drew `A RenderFlex overflowed by 134 pixels on the bottom`.
+        // Two lines at 3.0 is the same physical height as six at 1.0, and the
+        // field still scrolls what is longer than that.
+        maxLines: _composerLinesOf(context),
+        maxLength: 16000,
+        style: const TextStyle(
+          color: OrColors.text,
+          fontSize: OrType.metadataSize,
+          height: 1.4,
+        ),
+        decoration: const InputDecoration(
+          isDense: true,
+          border: InputBorder.none,
+          counterText: '',
+          hintText: 'Ask to edit this project…',
+          hintStyle: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.metadataSize,
+          ),
+        ),
+      ),
+    );
+    final send = controller.busy
+        ? _IconButton(
+            keyName: 'assistant-stop',
+            icon: Icons.stop_circle_outlined,
+            tooltip: 'Stop',
+            onPressed: controller.cancel,
+          )
+        : ValueListenableBuilder<bool>(
+            valueListenable: _inputHasText,
+            builder: (context, hasText, _) => _SendButton(
+              enabled: controller.canSend && hasText,
+              onPressed: _send,
+              disabledTooltip: !controller.settingsReady
+                  ? 'Loading assistant settings…'
+                  : controller.state == AssistantConnectionState.connecting
+                  ? 'Connecting to the assistant…'
+                  : controller.state == AssistantConnectionState.error
+                  ? 'The assistant is unavailable. Retry or check settings.'
+                  : controller.state == AssistantConnectionState.stopped
+                  ? 'The assistant stopped. Reconnect to send.'
+                  : offline
+                  ? 'This session is offline. Reconnect to send.'
+                  : !hasText
+                  ? 'Type a message first.'
+                  : controller.canSend
+                  ? 'Send'
+                  : 'Sending is unavailable right now.',
+            ),
+          );
     return Container(
       decoration: const BoxDecoration(
         border: Border(top: BorderSide(color: OrColors.border)),
       ),
-      padding: const EdgeInsets.fromLTRB(
-        OrSpacing.x2,
-        OrSpacing.x2,
-        OrSpacing.x2,
-        OrSpacing.x2,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            decoration: BoxDecoration(
-              color: OrColors.surface,
-              borderRadius: BorderRadius.circular(OrRadii.control),
-              border: Border.all(color: OrColors.border),
-            ),
-            padding: const EdgeInsets.fromLTRB(
+      padding: tight
+          ? const EdgeInsets.fromLTRB(OrSpacing.x2, 4, OrSpacing.x2, 4)
+          : const EdgeInsets.fromLTRB(
               OrSpacing.x2,
-              OrSpacing.x1,
-              OrSpacing.x1,
-              OrSpacing.x1,
+              OrSpacing.x2,
+              OrSpacing.x2,
+              OrSpacing.x2,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Focus(
-                  canRequestFocus: false,
-                  skipTraversal: true,
-                  onKeyEvent: (node, event) {
-                    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-                    // An IME uses Enter/Process to commit a composition
-                    // (Vietnamese Telex/VNI input does this); sending here
-                    // would split the word and dispatch a half-written prompt.
-                    if (event.logicalKey == LogicalKeyboardKey.process ||
-                        _input.value.composing.isValid) {
-                      return KeyEventResult.ignored;
-                    }
-                    final isEnter =
-                        event.logicalKey == LogicalKeyboardKey.enter;
-                    final shift = HardwareKeyboard.instance.isShiftPressed;
-                    if (isEnter && !shift) {
-                      unawaited(_send());
-                      return KeyEventResult.handled;
-                    }
-                    return KeyEventResult.ignored;
-                  },
-                  child: TextField(
-                    key: const ValueKey('assistant-composer'),
-                    controller: _input,
-                    focusNode: _focus,
-                    minLines: 1,
-                    // A line budget in LINES, divided by the text scale, so the
-                    // composer cannot take the transcript's height. Measured
-                    // 2026-12-08 on a 320x440 window at the largest text setting:
-                    // six lines of 13 px text at 3.0 measured 291 px inside a
-                    // 440 px panel, and the panel's own Column drew
-                    // `A RenderFlex overflowed by 134 pixels on the bottom`. Two
-                    // lines at 3.0 is the same physical height as six at 1.0, and
-                    // the field still scrolls what is longer than that.
-                    maxLines: _composerLinesOf(context),
-                    maxLength: 16000,
-                    style: const TextStyle(
-                      color: OrColors.text,
-                      fontSize: OrType.metadataSize,
-                      height: 1.4,
-                    ),
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                      counterText: '',
-                      hintText: 'Ask to edit this project…',
-                      hintStyle: TextStyle(
-                        color: OrColors.textMuted,
-                        fontSize: OrType.metadataSize,
-                      ),
-                    ),
-                  ),
-                ),
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Edits go through the project’s command path',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: OrColors.textMuted,
-                          fontSize: OrType.tinySize,
+      child: Container(
+        decoration: BoxDecoration(
+          color: OrColors.surface,
+          borderRadius: BorderRadius.circular(OrRadii.control),
+          border: Border.all(color: OrColors.border),
+        ),
+        padding: tight
+            ? const EdgeInsets.fromLTRB(OrSpacing.x2, 2, OrSpacing.x1, 2)
+            : const EdgeInsets.fromLTRB(
+                OrSpacing.x2,
+                OrSpacing.x1,
+                OrSpacing.x1,
+                OrSpacing.x1,
+              ),
+        child: tight
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(child: field),
+                  const SizedBox(width: 4),
+                  send,
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  field,
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Edits go through the project’s command path',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.tinySize,
+                          ),
                         ),
                       ),
-                    ),
-                    if (controller.busy)
-                      _IconButton(
-                        keyName: 'assistant-stop',
-                        icon: Icons.stop_circle_outlined,
-                        tooltip: 'Stop',
-                        onPressed: controller.cancel,
-                      )
-                    else
-                      _SendButton(
-                        enabled: controller.canSend && _inputHasText,
-                        onPressed: _send,
-                        disabledTooltip: !controller.settingsReady
-                            ? 'Loading assistant settings…'
-                            : controller.state ==
-                                  AssistantConnectionState.connecting
-                            ? 'Connecting to the assistant…'
-                            : controller.state == AssistantConnectionState.error
-                            ? 'The assistant is unavailable. Retry or check settings.'
-                            : controller.state ==
-                                  AssistantConnectionState.stopped
-                            ? 'The assistant stopped. Reconnect to send.'
-                            : offline
-                            ? 'This session is offline. Reconnect to send.'
-                            : !_inputHasText
-                            ? 'Type a message first.'
-                            : controller.canSend
-                            ? 'Send'
-                            : 'Sending is unavailable right now.',
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
+                      send,
+                    ],
+                  ),
+                ],
+              ),
       ),
     );
   }

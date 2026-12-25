@@ -82,6 +82,7 @@ class EditorViewerPanel extends StatefulWidget {
     this.onMaskEditingChanged,
     this.pinEditing = false,
     this.onPinEditingChanged,
+    this.onTransformInteractionChanged,
   });
 
   final bool compact;
@@ -134,6 +135,10 @@ class EditorViewerPanel extends StatefulWidget {
   /// — a tool that outlived its subject would swallow the next drag.
   final bool pinEditing;
   final ValueChanged<bool>? onPinEditingChanged;
+
+  /// Reports canvas transform/mask/pin drag activity so playback follow can
+  /// yield while the picture is being edited.
+  final ValueChanged<bool>? onTransformInteractionChanged;
 
   @override
   State<EditorViewerPanel> createState() => EditorViewerPanelState();
@@ -1385,6 +1390,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                         onCommit: widget.onCommitTransform!,
                         onEditText: widget.onEditText,
                         enabled: !_busy,
+                        onInteractionChanged:
+                            widget.onTransformInteractionChanged,
                       )
                     else if (widget.selectedVisualSettings != null &&
                         widget.onCommitTransform != null)
@@ -1404,6 +1411,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                           settings: widget.selectedVisualSettings!,
                           onCommit: widget.onCommitTransform!,
                           enabled: !_busy,
+                          onInteractionChanged:
+                              widget.onTransformInteractionChanged,
                         )
                       else if (widget.pinEditing &&
                           widget.selectedVisualSettings?.cornerPin != null)
@@ -1416,6 +1425,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                           settings: widget.selectedVisualSettings!,
                           onCommit: widget.onCommitTransform!,
                           enabled: !_busy,
+                          onInteractionChanged:
+                              widget.onTransformInteractionChanged,
                         )
                       else
                         ViewerTransformOverlay(
@@ -1427,6 +1438,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                           settings: widget.selectedVisualSettings!,
                           onCommit: widget.onCommitTransform!,
                           enabled: !_busy,
+                          onInteractionChanged:
+                              widget.onTransformInteractionChanged,
                         ),
                     if (_busy)
                       const Center(

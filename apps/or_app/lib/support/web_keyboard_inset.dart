@@ -15,13 +15,39 @@ final ValueNotifier<double> webKeyboardOverlayInset =
 void startWebKeyboardInsetService() =>
     implementation.startWebKeyboardInsetService();
 
+/// Exact bottom of the layout viewport covered by the visual viewport.
+///
+/// This mirrors `computeHiddenBottom` in `web/index.html`: no estimated
+/// threshold. Only the sub-4 px noise floor and pinch-zoom guard remain.
+double computeWebHiddenBottom({
+  required double layoutHeight,
+  required double visualViewportOffsetTop,
+  required double visualViewportHeight,
+  required double visualViewportScale,
+}) {
+  if (visualViewportScale > 1.05) return 0;
+  final visibleBottom = visualViewportOffsetTop + visualViewportHeight;
+  final hiddenBottom = layoutHeight - visibleBottom;
+  if (hiddenBottom < 4) return 0;
+  return hiddenBottom;
+}
+
+double _nonNegative(double value) => value.isFinite && value > 0 ? value : 0;
+
 /// Resolves the one bottom inset a keyboard layout should apply.
 ///
-/// Native uses Flutter's `viewInsets`; on the web the larger of `viewInsets`
-/// and the visualViewport overlay delta wins, so a working `resizes-content`
-/// (delta 0) and a browser that ignores it (viewInsets 0) never add up twice.
+/// Native uses Flutter's `viewInsets`. On the web both sources describe the
+/// same keyboard: Flutter Web reports `viewInsets` from the visualViewport, and
+/// the page script computes the exact `hiddenBottom` geometry for the layout
+/// viewport. Taking the max keeps whichever source sees the keyboard (for
+/// example Gboard's suggestion row expanding after typing) without ever adding
+/// the two together.
 double effectiveKeyboardBottomInset({
   required double viewInsetsBottom,
   required double webOverlayInset,
   bool isWeb = kIsWeb,
-}) => isWeb ? math.max(viewInsetsBottom, webOverlayInset) : viewInsetsBottom;
+}) {
+  final flutterInset = _nonNegative(viewInsetsBottom);
+  if (!isWeb) return flutterInset;
+  return math.max(flutterInset, _nonNegative(webOverlayInset));
+}

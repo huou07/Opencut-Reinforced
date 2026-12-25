@@ -8,6 +8,8 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../project/project_gateway.dart';
 import 'viewer_overlay_geometry.dart';
+import 'viewer_transform_snap.dart';
+export 'viewer_overlay_geometry.dart' show withTransform;
 
 /// Direct manipulation of the selected clip inside the viewer.
 ///
@@ -35,6 +37,8 @@ class ViewerTransformOverlay extends StatefulWidget {
     this.rotateHandleKey = 'viewer-transform-handle-rotate',
     this.interiorKey,
     this.onDoubleTap,
+    this.snapBoundsCanvas = const [],
+    this.onInteractionChanged,
   });
 
   /// Sequence resolution. The overlay itself is laid over the drawn frame, so
@@ -63,6 +67,14 @@ class ViewerTransformOverlay extends StatefulWidget {
   /// A double click on the interior (used by text clips to open the editor).
   final VoidCallback? onDoubleTap;
 
+  /// Reports pointer-down/up of a transform gesture so the timeline does not
+  /// auto-follow playback while the canvas is being edited.
+  final ValueChanged<bool>? onInteractionChanged;
+
+  /// Rectangles of other assets in canvas coordinates that move/resize snaps
+  /// to, in addition to the canvas edges and centre lines.
+  final List<Rect> snapBoundsCanvas;
+
   @override
   State<ViewerTransformOverlay> createState() => _ViewerTransformOverlayState();
 }
@@ -88,7 +100,6 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
 
   /// How close, in display pixels, the box edge must be to the canvas centre
   /// before it snaps. Eight pixels is about one text line of travel.
-  static const double _snapDistance = 8;
 
   static const List<String> _defaultCornerKeys = [
     'viewer-transform-handle-tl',
@@ -103,8 +114,9 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
   ProjectTimelineVisualSettings? _dragStartSettings;
   double _startAngle = 0;
   int _activeCorner = 0;
-  bool _snappedX = false;
-  bool _snappedY = false;
+  double? _guideX;
+  double? _guideY;
+  final ViewerTransformSnapper _snap = ViewerTransformSnapper();
 
   /// Whether the pointer actually moved the box.
   ///
@@ -113,6 +125,7 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
   /// single update. Committing there would push a command that changes nothing
   /// and leave an undo entry for selecting a clip.
   bool _edited = false;
+  bool _interacting = false;
 
   Offset? _tapDown;
   DateTime? _lastTapAt;
@@ -192,14 +205,26 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
         return Stack(
           clipBehavior: Clip.none,
           children: [
-            // Every interactive child stays mounted while `enabled` is false.
-            // A rebuild that removed them mid-gesture disposed the recognizer
-            // and a drag died after its first sample; the overlay only has to
-            // ignore input, not disappear.
-            if (_snappedX)
-              _guide(left: centre.dx, top: 0, width: 1, height: display.height),
-            if (_snappedY)
-              _guide(left: 0, top: centre.dy, width: display.width, height: 1),
+            // Every interactive child stays mounted while `enabled` is false,
+            // and every child keeps a fixed slot in the Stack. Inserting a
+            // conditional guide at the front when a snap engaged shifted the
+            // children below it, which disposed the active pan recognizer and
+            // left the asset stuck on the guide after one sample. The guides
+            // are always present now and only their visibility/geometry changes.
+            _guide(
+              left: _guideX ?? 0,
+              top: 0,
+              width: _guideX == null ? 0 : 1,
+              height: _guideX == null ? 0 : display.height,
+              visible: _guideX != null,
+            ),
+            _guide(
+              left: 0,
+              top: _guideY ?? 0,
+              width: _guideY == null ? 0 : display.width,
+              height: _guideY == null ? 0 : 1,
+              visible: _guideY != null,
+            ),
             Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(painter: _BoxOutlinePainter(corners)),
@@ -234,13 +259,17 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
     required double top,
     required double width,
     required double height,
+    required bool visible,
   }) => Positioned(
     left: left,
     top: top,
     width: width,
     height: height,
     child: IgnorePointer(
-      child: ColoredBox(color: OrColors.selection.withValues(alpha: 0.55)),
+      child: Opacity(
+        opacity: visible ? 1 : 0,
+        child: ColoredBox(color: OrColors.selection.withValues(alpha: 0.55)),
+      ),
     ),
   );
 
@@ -351,14 +380,19 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
   /// and the box follows the hand from where it landed.
   void _begin(_DragKind kind, Offset global, {int corner = 0}) {
     if (!widget.enabled) return;
+    if (!_interacting) {
+      _interacting = true;
+      widget.onInteractionChanged?.call(true);
+    }
     setState(() {
       _drag = kind;
       _dragStart = global;
       _dragStartSettings = widget.settings;
       _draft = widget.settings;
       _edited = false;
-      _snappedX = false;
-      _snappedY = false;
+      _guideX = null;
+      _guideY = null;
+      _snap.reset();
       _activeCorner = corner;
       final display = overlayDisplaySize(context);
       final anchor = transformAnchorPoint(display, widget.settings);
@@ -372,89 +406,96 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
     if (start == null || base == null) return;
     final display = overlayDisplaySize(context);
     final offset = details.globalPosition - start;
-    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final keyboard = HardwareKeyboard.instance;
+    // Shift bypassed snap before; Alt/Ctrl/Cmd offer the same escape on a
+    // desktop without changing the gesture into a different edit.
+    final bypassSnap =
+        keyboard.isShiftPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed;
     switch (_drag) {
       case _DragKind.move:
-        _publish(_move(base, offset, display, bypassSnap: shift));
+        final raw = withTransform(
+          base,
+          xMilliCanvas: base.xMilliCanvas + offset.dx / display.width * 1000,
+          yMilliCanvas: base.yMilliCanvas + offset.dy / display.height * 1000,
+        );
+        final result = _snap.snapMove(
+          raw: raw,
+          baseRect: _baseRectDisplay(display),
+          display: display,
+          otherBounds: _snapBoundsDisplay(display),
+          bypass: bypassSnap,
+        );
+        _publish(result.settings, guideX: result.guideX, guideY: result.guideY);
       case _DragKind.scale:
-        _publish(_scale(base, offset, display));
+        final baseRect = _baseRectDisplay(display);
+        final corners = transformCorners(baseRect, display, base);
+        final anchor = transformAnchorPoint(display, base);
+        final corner = corners[_activeCorner];
+        final startDistance = math.max((corner - anchor).distance, 1.0);
+        final result = _snap.snapResize(
+          base: base,
+          rawCorner: corner + offset,
+          anchor: anchor,
+          startDistance: startDistance,
+          display: display,
+          otherBounds: _snapBoundsDisplay(display),
+          bypass: bypassSnap,
+        );
+        _publish(result.settings, guideX: result.guideX, guideY: result.guideY);
       case _DragKind.rotate:
-        _publish(_rotate(base, details.globalPosition, display, shift));
+        final anchor = transformAnchorPoint(display, base);
+        final angle = math.atan2(
+          details.globalPosition.dy - anchor.dy,
+          details.globalPosition.dx - anchor.dx,
+        );
+        final rawDegrees =
+            base.rotationMilliDegrees / 1000 +
+            (angle - _startAngle) * 180 / math.pi;
+        final degrees = _snap.snapRotation(
+          rawDegrees: rawDegrees,
+          bypass: bypassSnap,
+        );
+        final milli = (degrees * 1000).clamp(-360000.0, 360000.0);
+        _publish(
+          withTransform(base, rotationMilliDegrees: milli),
+          guideX: null,
+          guideY: null,
+        );
       case null:
         break;
     }
   }
 
-  ProjectTimelineVisualSettings _move(
-    ProjectTimelineVisualSettings base,
-    Offset offset,
-    Size display, {
-    required bool bypassSnap,
-  }) {
-    var x = base.xMilliCanvas + offset.dx / display.width * 1000;
-    var y = base.yMilliCanvas + offset.dy / display.height * 1000;
-    var snappedX = false;
-    var snappedY = false;
-    if (!bypassSnap) {
-      final thresholdX = _snapDistance / display.width * 1000;
-      final thresholdY = _snapDistance / display.height * 1000;
-      if (x.abs() <= thresholdX) {
-        x = 0;
-        snappedX = true;
-      }
-      if (y.abs() <= thresholdY) {
-        y = 0;
-        snappedY = true;
-      }
+  List<Rect> _snapBoundsDisplay(Size display) {
+    final canvas = widget.canvasSize;
+    if (widget.snapBoundsCanvas.isEmpty ||
+        canvas.width <= 0 ||
+        canvas.height <= 0) {
+      return const [];
     }
-    _snappedX = snappedX;
-    _snappedY = snappedY;
-    return withTransform(base, xMilliCanvas: x, yMilliCanvas: y);
+    return [
+      for (final rect in widget.snapBoundsCanvas)
+        Rect.fromLTRB(
+          rect.left / canvas.width * display.width,
+          rect.top / canvas.height * display.height,
+          rect.right / canvas.width * display.width,
+          rect.bottom / canvas.height * display.height,
+        ),
+    ];
   }
 
-  ProjectTimelineVisualSettings _scale(
-    ProjectTimelineVisualSettings base,
-    Offset offset,
-    Size display,
-  ) {
-    final baseRect = _baseRectDisplay(display);
-    final corners = transformCorners(baseRect, display, base);
-    final anchor = transformAnchorPoint(display, base);
-    final corner = corners[_activeCorner];
-    final simulated = corner + offset;
-    final startDistance = math.max((corner - anchor).distance, 1);
-    final factor = math.max(
-      (simulated - anchor).distance / startDistance,
-      0.001,
-    );
-    final scaleX = (base.scaleXMilli * factor).clamp(1.0, 8000.0).round();
-    final scaleY = (base.scaleYMilli * factor).clamp(1.0, 8000.0).round();
-    return withTransform(
-      base,
-      scaleXMilli: scaleX.toDouble(),
-      scaleYMilli: scaleY.toDouble(),
-    );
-  }
-
-  ProjectTimelineVisualSettings _rotate(
-    ProjectTimelineVisualSettings base,
-    Offset global,
-    Size display,
-    bool snap,
-  ) {
-    final anchor = transformAnchorPoint(display, base);
-    final angle = math.atan2(global.dy - anchor.dy, global.dx - anchor.dx);
-    var degrees =
-        base.rotationMilliDegrees / 1000 +
-        (angle - _startAngle) * 180 / math.pi;
-    if (snap) degrees = (degrees / 15).round() * 15;
-    final milli = (degrees * 1000).clamp(-360000.0, 360000.0);
-    return withTransform(base, rotationMilliDegrees: milli);
-  }
-
-  void _publish(ProjectTimelineVisualSettings next) {
+  void _publish(
+    ProjectTimelineVisualSettings next, {
+    double? guideX,
+    double? guideY,
+  }) {
     setState(() {
       _draft = next;
+      _guideX = guideX;
+      _guideY = guideY;
       _edited = true;
     });
     widget.onPreview?.call(next);
@@ -468,9 +509,14 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
       _dragStart = null;
       _dragStartSettings = null;
       _edited = false;
-      _snappedX = false;
-      _snappedY = false;
+      _guideX = null;
+      _guideY = null;
     });
+    _snap.reset();
+    if (_interacting) {
+      _interacting = false;
+      widget.onInteractionChanged?.call(false);
+    }
     if (committed != null && widget.enabled) widget.onCommit(committed);
   }
 
@@ -561,26 +607,3 @@ class _PolygonClipper extends CustomClipper<Path> {
 /// transformed corners of the full frame.
 Rect transformBox(Size display, ProjectTimelineVisualSettings settings) =>
     boundingRectOf(transformCorners(Offset.zero & display, display, settings));
-
-/// A visual settings value with only the transform fields replaced.
-///
-/// This is `copyWith`, not a fresh value: the viewer moves the picture, and a
-/// value rebuilt field by field silently drops whatever its author did not
-/// enumerate — a mask, a key colour, a grade, a curve — on a gesture that never
-/// mentioned them. The bridge would then write the dropped ones back as their
-/// defaults, so moving a clip also reset its grade.
-ProjectTimelineVisualSettings withTransform(
-  ProjectTimelineVisualSettings base, {
-  double? xMilliCanvas,
-  double? yMilliCanvas,
-  double? scaleXMilli,
-  double? scaleYMilli,
-  double? rotationMilliDegrees,
-}) => base.copyWith(
-  xMilliCanvas: (xMilliCanvas ?? base.xMilliCanvas).round(),
-  yMilliCanvas: (yMilliCanvas ?? base.yMilliCanvas).round(),
-  scaleXMilli: (scaleXMilli ?? base.scaleXMilli).round(),
-  scaleYMilli: (scaleYMilli ?? base.scaleYMilli).round(),
-  rotationMilliDegrees: (rotationMilliDegrees ?? base.rotationMilliDegrees)
-      .round(),
-);
