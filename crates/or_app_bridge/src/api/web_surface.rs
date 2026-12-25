@@ -2159,6 +2159,7 @@ impl PreviewFrameHandler for HostFrameRelay {
         let duration = or_core::RationalTime::new(duration_numerator, duration_denominator)
             .map_err(|error| invalid(error.to_string()))?;
         let borrowed = self.session.borrowed_host();
+        let trace_audio = or_render::trace::start();
         let samples = self
             .runtime
             .render_audio_window(&borrowed, start, duration)
@@ -2166,7 +2167,11 @@ impl PreviewFrameHandler for HostFrameRelay {
                 code: error.code,
                 message: error.message,
             })?;
-        Ok(encode_pcm_wav(&samples, 48_000, 2))
+        let wav = encode_pcm_wav(&samples, 48_000, 2);
+        or_render::trace::record_at("audio_window", trace_audio);
+        or_render::trace::sample("wav_bytes", wav.len() as f64);
+        or_render::trace::sample("audio_samples", samples.len() as f64);
+        Ok(wav)
     }
 
     fn play_muted(&self) -> Result<or_web::PreviewStateSnapshot, or_web::FrameError> {
@@ -2305,6 +2310,7 @@ impl PreviewFrameHandler for HostFrameRelay {
         if let Ok(mut cache) = self.frame_cache.lock()
             && let Some((bytes, content_type, width, height)) = cache.get(&key)
         {
+            or_render::trace::count("preview_cache_hit", 1);
             return Ok(FrameReply {
                 bytes: (*bytes).clone(),
                 content_type,
@@ -2339,6 +2345,7 @@ impl PreviewFrameHandler for HostFrameRelay {
             or_runtime::FramePixelFormat::Rgba8
         );
         let (source_width, source_height) = (descriptor.width(), descriptor.height());
+        let trace_scale = or_render::trace::start();
         let (scaled_bytes, content_type, width, height, quality) =
             if let Some(preset) = request.preset {
                 let (width, height) = preset_dimensions(source_width, source_height, preset);
@@ -2374,7 +2381,15 @@ impl PreviewFrameHandler for HostFrameRelay {
                 )
             };
         drop(lease);
+        or_render::trace::record_at("preview_scale", trace_scale);
+        if let Some(preset) = request.preset {
+            or_render::trace::sample("preview_preset", preset.short_side() as f64);
+        }
+        or_render::trace::sample("preview_width", width as f64);
+        or_render::trace::sample("preview_height", height as f64);
+        let trace_hash = or_render::trace::start();
         let content_hash = scaled_content_hash(&scaled_bytes);
+        or_render::trace::record_at("preview_hash", trace_hash);
         let cached_content = self
             .frame_cache
             .lock()
@@ -2386,6 +2401,7 @@ impl PreviewFrameHandler for HostFrameRelay {
             }
             (bytes, true)
         } else {
+            let trace_encode = or_render::trace::start();
             let encoded = if let Some(quality) = quality {
                 or_render::encode_jpeg(width, height, &scaled_bytes, quality).map_err(|error| {
                     FrameError {
@@ -2401,6 +2417,9 @@ impl PreviewFrameHandler for HostFrameRelay {
                     }
                 })?
             };
+            or_render::trace::record_at("preview_jpeg", trace_encode);
+            or_render::trace::count("preview_cache_miss", 1);
+            or_render::trace::sample("preview_bytes", encoded.len() as f64);
             let bytes = Arc::new(encoded);
             if let Ok(mut cache) = self.frame_cache.lock() {
                 cache.put_content(

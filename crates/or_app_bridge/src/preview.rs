@@ -367,6 +367,8 @@ mod desktop {
         /// test in the same process happens to be doing.
         export_gate: Arc<or_core::ExportGate>,
         pending: Mutex<Option<PreparedFrame>>,
+        /// Decoded PCM reused across web audio windows of one programme revision.
+        audio_window_cache: Mutex<Option<PreviewAudioCache>>,
         preparation_sequence: AtomicU64,
         preparation_lock: Mutex<()>,
         closed: AtomicBool,
@@ -427,6 +429,7 @@ mod desktop {
                 ),
                 export_gate,
                 pending: Mutex::new(None),
+                audio_window_cache: Mutex::new(None),
                 preparation_sequence: AtomicU64::new(0),
                 preparation_lock: Mutex::new(()),
                 closed: AtomicBool::new(false),
@@ -1279,22 +1282,60 @@ mod desktop {
             let budgets = self.render_resources.budgets.clone();
             let cancellation = CancellationToken::new();
             let error = Mutex::new(None);
+            // Reuse the pre-decoded programme across consecutive 250 ms web
+            // windows, bounded by the audio runtime budget. A programme that
+            // exceeds the budget keeps the streaming path unchanged.
+            let cache_cap =
+                usize::try_from(budgets.audio().limits().max_bytes()).unwrap_or(usize::MAX);
+            let estimated = estimated_export_audio_bytes(&program).unwrap_or(usize::MAX);
+            let cached_clips = if estimated <= cache_cap {
+                let existing = lock(&self.audio_window_cache)
+                    .as_ref()
+                    .filter(|cache| cache.key == program.key)
+                    .map(|cache| Arc::clone(&cache.clips));
+                if let Some(clips) = existing {
+                    Some(clips)
+                } else if let Ok(decoded) =
+                    prepare_export_audio_cache(&program, &budgets, &cancellation)
+                {
+                    let clips = Arc::new(decoded);
+                    let bytes: usize = clips.iter().map(CachedAudioClip::bytes).sum();
+                    if bytes <= cache_cap {
+                        or_render::trace::sample("audio_cache_bytes", bytes as f64);
+                        *lock(&self.audio_window_cache) = Some(PreviewAudioCache {
+                            key: program.key,
+                            clips: Arc::clone(&clips),
+                        });
+                        Some(clips)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let mut gates: HashMap<String, ClipDsp> = HashMap::new();
             let mut bus_mixer = BusMixer::new(program.buses.clone());
             let mut track_levels: std::collections::HashMap<or_core::TrackId, Levels> =
                 std::collections::HashMap::new();
             let mut limiter = or_audio::Limiter::OPEN;
-            prime_clip_dsp(
-                &program.audio_clips,
-                program.key,
-                start,
-                budgets.clone(),
-                &cancellation,
-                &mut gates,
-                &error,
-            );
+            if cached_clips.is_none() {
+                prime_clip_dsp(
+                    &program.audio_clips,
+                    program.key,
+                    start,
+                    budgets.clone(),
+                    &cancellation,
+                    &mut gates,
+                    &error,
+                );
+            }
             let mut output = Vec::with_capacity(frames as usize * 2);
+            let mut samples = Vec::new();
             let mut cursor = 0_u64;
+            let window_trace = or_render::trace::start();
             while cursor < frames as u64 {
                 let frame_count = (frames as u64 - cursor).min(AUDIO_BUFFER_FRAMES as u64) as usize;
                 let offset = audio_time_for_frames(cursor).map_err(|_| {
@@ -1306,21 +1347,33 @@ mod desktop {
                 let block_start = start.checked_add(offset).map_err(|_| {
                     PreviewError::new("WEB_INVALID_TIME", "the audio window time overflowed")
                 })?;
-                let mut samples = vec![0.0_f32; frame_count * 2];
+                samples.clear();
+                samples.resize(frame_count * 2, 0.0);
                 track_levels.clear();
-                mix_audio_window_bussed(
-                    &mut samples,
-                    &program.audio_clips,
-                    &mut gates,
-                    program.key,
-                    block_start,
-                    budgets.clone(),
-                    &cancellation,
-                    &error,
-                    true,
-                    &mut track_levels,
-                    &mut bus_mixer,
-                )
+                or_render::trace::count("audio_blocks", 1);
+                match &cached_clips {
+                    Some(clips) => mix_audio_window_cached_bussed(
+                        &mut samples,
+                        &program.audio_clips,
+                        clips,
+                        block_start,
+                        &mut track_levels,
+                        &mut bus_mixer,
+                    ),
+                    None => mix_audio_window_bussed(
+                        &mut samples,
+                        &program.audio_clips,
+                        &mut gates,
+                        program.key,
+                        block_start,
+                        budgets.clone(),
+                        &cancellation,
+                        &error,
+                        true,
+                        &mut track_levels,
+                        &mut bus_mixer,
+                    ),
+                }
                 .map_err(|message| PreviewError::new("AUDIO_MIX_FAILED", message))?;
                 apply_master_bus(&mut samples, &program.master, &mut limiter);
                 for sample in &mut samples {
@@ -1333,6 +1386,8 @@ mod desktop {
                 output.extend_from_slice(&samples);
                 cursor += frame_count as u64;
             }
+            or_render::trace::record_at("audio_window", window_trace);
+            or_render::trace::sample("audio_window_frames", frames as f64);
             Ok(output)
         }
 
@@ -1598,6 +1653,7 @@ mod desktop {
             &self,
             host: &LiveProjectHost,
         ) -> Result<Arc<PreviewProgram>, PreviewError> {
+            let trace_program = or_render::trace::start();
             let summary = host
                 .describe()
                 .map_err(|error| PreviewError::new("PREVIEW_QUERY_FAILED", error.to_string()))?
@@ -1613,10 +1669,13 @@ mod desktop {
                 .filter(|program| program.key == key)
                 .cloned()
             {
+                or_render::trace::count("preview_program_cache_hit", 1);
+                or_render::trace::record_at("ensure_program", trace_program);
                 return Ok(program);
             }
 
             let program = Arc::new(load_program(host, key)?);
+            or_render::trace::count("preview_program_loads", 1);
             let current_summary = host
                 .describe()
                 .map_err(|error| PreviewError::new("PREVIEW_QUERY_FAILED", error.to_string()))?
@@ -1672,6 +1731,7 @@ mod desktop {
             let program = state.program.as_ref().cloned().unwrap_or(program);
             drop(state);
             drop(stopped_audio);
+            or_render::trace::record_at("ensure_program", trace_program);
             Ok(program)
         }
 
@@ -1974,6 +2034,13 @@ mod desktop {
                     } else {
                         None
                     };
+                    if !presentation.pixels.is_empty() {
+                        or_render::trace::count("alloc_fullframe_count", 1);
+                        or_render::trace::count(
+                            "copy_fullframe_bytes",
+                            presentation.pixels.len() as u64,
+                        );
+                    }
                     let published = viewer_texture::publish_rgba_frame(
                         external_generation,
                         presentation.width,
@@ -8943,6 +9010,12 @@ mod desktop {
         chunks: Vec<CachedAudioChunk>,
     }
 
+    /// A decoded programme audio cache shared by consecutive web audio windows.
+    struct PreviewAudioCache {
+        key: ProgramKey,
+        clips: Arc<Vec<CachedAudioClip>>,
+    }
+
     impl CachedAudioClip {
         fn bytes(&self) -> usize {
             self.chunks.iter().fold(0_usize, |total, chunk| {
@@ -9137,6 +9210,7 @@ mod desktop {
             .map_err(|error| ExportFailure::engine(error.to_string()))?;
         let decoder = media_decoder(&clip.source, budgets)
             .map_err(|error| ExportFailure::decode(error.to_string()))?;
+        or_render::trace::count("audio_decoders_opened", 1);
         let decoder_queue = queue.clone();
         let mut cached = CachedAudioClip::default();
         std::thread::scope(|scope| -> Result<(), ExportFailure> {
@@ -10597,6 +10671,8 @@ mod desktop {
                 }
             };
             let decoder_queue = queue.clone();
+            or_render::trace::count("audio_decoders_opened", 1);
+            or_render::trace::count("audio_threads_spawned", 1);
             let decode_result = thread::scope(|scope| {
                 let decode = scope
                     .spawn(move || decoder.decode_audio(snapshot, &decoder_queue, cancellation));

@@ -687,6 +687,8 @@ pub struct FfmpegExportWriter {
     /// on the repack and colour conversion run one frame ahead of the encoder
     /// on this worker instead of inline.
     packed_prep: Option<PackedVideoPrep>,
+    /// Reused NV12 picture for direct GPU-plane submissions.
+    nv12_frame: Option<frame::Video>,
     /// The frame the worker converted for the previous submission, waiting for
     /// its turn at the encoder.
     committed: bool,
@@ -1322,6 +1324,7 @@ impl FfmpegExportWriter {
             audio_frames_submitted: 0,
             audio_frames_encoded: 0,
             packed_prep: None,
+            nv12_frame: None,
             committed: false,
         })
     }
@@ -1502,7 +1505,10 @@ impl FfmpegExportWriter {
                 "rendered NV12 frame has an invalid byte length".to_owned(),
             ));
         }
-        let mut encoded = frame::Video::new(format::Pixel::NV12, width, height);
+        let mut encoded = match self.nv12_frame.take() {
+            Some(frame) if frame.width() == width && frame.height() == height => frame,
+            _ => frame::Video::new(format::Pixel::NV12, width, height),
+        };
         copy_plane(&mut encoded, 0, luma, width as usize, height);
         copy_plane(&mut encoded, 1, chroma, width as usize, height / 2);
         encoded.set_color_space(ffmpeg::color::Space::BT709);
@@ -1512,19 +1518,21 @@ impl FfmpegExportWriter {
         encoded.set_pts(Some(i64::try_from(frame_index).map_err(|_| {
             ExportEncodeError("video frame index exceeds the FFmpeg time base".to_owned())
         })?));
-        match &self.hardware_frames {
+        let submitted = match &self.hardware_frames {
             // A VAAPI encoder only reads its own surfaces, so the rendered
             // NV12 frame is uploaded into the device pool first.
             Some(pool) => unsafe {
                 // SAFETY: the pool belongs to this writer and the encoder is
                 // open on it; `encoded` is a live NV12 frame.
-                pool.send(self.video_encoder.as_mut_ptr(), encoded.as_ptr())?
+                pool.send(self.video_encoder.as_mut_ptr(), encoded.as_ptr())
             },
             None => self
                 .video_encoder
                 .send_frame(&encoded)
-                .map_err(ExportEncodeError::from)?,
-        }
+                .map_err(ExportEncodeError::from),
+        };
+        self.nv12_frame = Some(encoded);
+        submitted?;
         self.drain_video_packets()
     }
 

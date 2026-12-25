@@ -1533,10 +1533,12 @@ fn serve_connection(stream: TcpStream, context: &Arc<Context>) {
                 return;
             }
         };
+        let route_started = std::time::Instant::now();
         match route(&request, context) {
             Route::Respond(response) => {
                 let streaming = matches!(response, Response::Stream { .. });
-                let response = finalize_api_response(&request, response);
+                let route_elapsed = route_started.elapsed();
+                let response = finalize_api_response(&request, response, route_elapsed);
                 let close = client_closed || streaming;
                 if write_response(&mut writer, response, close).is_err() || close {
                     return;
@@ -1865,13 +1867,12 @@ fn recovery_action(request: &Request, _context: &Context, apply: bool) -> Respon
 /// Mutable workspace and project APIs are never stored publicly: a phone and a
 /// desktop share one truth. An `ETag` lets a reload ask `If-None-Match` and get a
 /// 304 carrying no workspace payload when nothing changed.
-fn finalize_api_response(request: &Request, response: Response) -> Response {
-    if request.method != "GET"
-        || !request.path.starts_with("/api/")
-        || request.path == "/api/health"
-        || request.path == "/api/events"
-        || request.path == "/api/workspace/events"
-    {
+fn finalize_api_response(
+    request: &Request,
+    response: Response,
+    elapsed: std::time::Duration,
+) -> Response {
+    if !request.path.starts_with("/api/") {
         return response;
     }
     let (status, content_type, mut headers, body) = match response {
@@ -1888,6 +1889,32 @@ fn finalize_api_response(request: &Request, response: Response) -> Response {
         } => (status, content_type, headers, body),
         other => return other,
     };
+    // Lightweight timing header on every API answer, including mutations and
+    // errors: a VPN client can read the host-side cost without a second call.
+    let elapsed_ms = elapsed.as_secs_f64() * 1_000.0;
+    headers.push(("X-OR-Server-Ms", format!("{elapsed_ms:.3}")));
+    let route_stage = match request.path.as_str() {
+        "/api/preview/transport" => Some("preview_transport"),
+        "/api/preview/frame" | "/api/preview/tick-frame" => Some("preview_frame"),
+        "/api/query" => Some("query"),
+        "/api/command" => Some("command"),
+        _ => None,
+    };
+    if let Some(stage) = route_stage {
+        headers.push(("Server-Timing", format!("{stage};dur={elapsed_ms:.3}")));
+    }
+    if request.method != "GET"
+        || request.path == "/api/health"
+        || request.path == "/api/events"
+        || request.path == "/api/workspace/events"
+    {
+        return Response::WithHeaders {
+            status,
+            content_type,
+            headers,
+            body,
+        };
+    }
     if status != 200 || !content_type.starts_with("application/json") {
         return Response::WithHeaders {
             status,
@@ -1919,6 +1946,32 @@ fn finalize_api_response(request: &Request, response: Response) -> Response {
             headers,
             body: Vec::new(),
         };
+    }
+    // Large JSON answers are compressed when the client asks. SSE and binary
+    // frame routes never reach here, and the ETag above is always the
+    // uncompressed entity so revalidation stays stable across encodings.
+    if body.len() >= 1024 {
+        let accept = request.header("accept-encoding");
+        let encoding = if accepts_encoding(accept, "br") {
+            Some("br")
+        } else if accepts_encoding(accept, "gzip") {
+            Some("gzip")
+        } else {
+            None
+        };
+        if let Some(encoding) = encoding
+            && let Some(compressed) = compress_bytes(&body, encoding)
+            && compressed.len() < body.len()
+        {
+            headers.push(("Content-Encoding", encoding.to_owned()));
+            headers.push(("Vary", "Accept-Encoding".to_owned()));
+            return Response::WithHeaders {
+                status,
+                content_type,
+                headers,
+                body: compressed,
+            };
+        }
     }
     Response::WithHeaders {
         status,

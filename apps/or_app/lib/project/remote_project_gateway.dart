@@ -345,6 +345,9 @@ class RemoteProjectGateway
 
   Future<void>? _attaching;
 
+  /// Identical reads already in flight share one HTTP round trip over a VPN.
+  final Map<String, Future<Map<String, Object?>>> _inflightQueries = {};
+
   /// Reads `/api/session` once, however many calls ask at the same time.
   ///
   /// A failed attach is not remembered: the host may be starting, and a page that
@@ -618,6 +621,7 @@ class RemoteProjectGateway
     dirty = false;
     _attaching = null;
     _currentIdentityId = null;
+    _inflightQueries.clear();
   }
 
   /// The timeline's tracks, as the window's own track list draws them.
@@ -7602,17 +7606,32 @@ class RemoteProjectGateway
     int schemaVersion = 1,
   ]) async {
     await ensureAttached();
-    final answer = await transport.post('/api/query', {
-      'kind': 'query',
-      'request': {
-        'query_id': queryId,
-        'schema_version': schemaVersion,
-        'project_id': projectId,
-        'project_instance_id': projectInstanceId,
-        'arguments': _wire(arguments),
-      },
-    });
-    return _resultOf(answer, queryId) ?? (throw _missingAnswer(queryId));
+    final wireArguments = _wire(arguments);
+    final key =
+        '$projectId/$projectInstanceId/$schemaVersion/$queryId/${jsonEncode(wireArguments)}';
+    final existing = _inflightQueries[key];
+    if (existing != null) return existing;
+    final future = () async {
+      final answer = await transport.post('/api/query', {
+        'kind': 'query',
+        'request': {
+          'query_id': queryId,
+          'schema_version': schemaVersion,
+          'project_id': projectId,
+          'project_instance_id': projectInstanceId,
+          'arguments': wireArguments,
+        },
+      });
+      return _resultOf(answer, queryId) ?? (throw _missingAnswer(queryId));
+    }();
+    _inflightQueries[key] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inflightQueries[key], future)) {
+        _inflightQueries.remove(key);
+      }
+    }
   }
 
   /// Runs one command against the revision the host last reported.

@@ -7773,22 +7773,16 @@ pub struct VisualTransition {
 /// grade, and a grade that changed opacity would be a second, hidden opacity
 /// control.
 fn apply_tone_curves(pixels: &mut [u8], curves: &ToneCurves) {
-    let mut master = [0u8; 256];
-    for (level, entry) in master.iter_mut().enumerate() {
-        *entry = curves.master.sample(level as u8);
-    }
-    let mut per_channel = [[0u8; 256]; 3];
-    for (channel, curve) in [&curves.red, &curves.green, &curves.blue]
-        .into_iter()
-        .enumerate()
-    {
-        for (level, entry) in per_channel[channel].iter_mut().enumerate() {
-            *entry = curve.sample(level as u8);
-        }
-    }
-    let master_is_identity = curves.master.is_identity();
-    let channels_are_identity =
-        curves.red.is_identity() && curves.green.is_identity() && curves.blue.is_identity();
+    let master = curves.master.lookup_table();
+    let per_channel = [
+        curves.red.lookup_table(),
+        curves.green.lookup_table(),
+        curves.blue.lookup_table(),
+    ];
+    let master_is_identity = master.iter().enumerate().all(|(i, v)| *v as usize == i);
+    let channels_are_identity = per_channel
+        .iter()
+        .all(|table| table.iter().enumerate().all(|(i, v)| *v as usize == i));
     for pixel in pixels.as_chunks_mut::<4>().0.iter_mut() {
         for channel in 0..3 {
             let mut value = pixel[channel];

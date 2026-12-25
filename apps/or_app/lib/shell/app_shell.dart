@@ -1234,6 +1234,9 @@ class _AppShellState extends State<AppShell> {
   late final AutosaveController _autosave;
   Future<void> _eventQueue = Future<void>.value();
   BigInt _lastEventSequence = BigInt.zero;
+  Timer? _projectEventRefreshTimer;
+  ProjectSessionHandle? _pendingProjectEventSession;
+  BigInt? _pendingProjectEventRevision;
 
   /// The session this shell is closing on purpose, if any.
   ///
@@ -1683,6 +1686,10 @@ class _AppShellState extends State<AppShell> {
     _saveNotice = null;
     // The editor's notice row is armed per statement; one still pending when the
     // window closes would fire into a State that is gone.
+    _projectEventRefreshTimer?.cancel();
+    _projectEventRefreshTimer = null;
+    _pendingProjectEventSession = null;
+    _pendingProjectEventRevision = null;
     _projectNoticeTimer?.cancel();
     _projectNoticeTimer = null;
     // A search the person was still typing when the window went away must not
@@ -5191,6 +5198,42 @@ class _AppShellState extends State<AppShell> {
       // seek and recovery schedule. An external change during the action is
       // picked up by that same refresh.
       if (_busy && event.kind == 'project_changed') return;
+      if (event.kind == 'project_changed') {
+        // A burst of edits can announce several revisions before the first
+        // refresh lands. Coalesce them into one refresh of the newest revision,
+        // and skip an announcement whose revision is already on screen (the
+        // command that produced it refreshed with its own returned view).
+        final active = _activeProject;
+        if (active != null &&
+            event.revision > BigInt.zero &&
+            event.revision <= active.revision) {
+          return;
+        }
+        _pendingProjectEventSession = session;
+        _pendingProjectEventRevision = event.revision;
+        _projectEventRefreshTimer?.cancel();
+        _projectEventRefreshTimer = Timer(Duration.zero, () {
+          _projectEventRefreshTimer = null;
+          final pending = _pendingProjectEventSession;
+          final pendingRevision = _pendingProjectEventRevision;
+          _pendingProjectEventSession = null;
+          _pendingProjectEventRevision = null;
+          if (!mounted ||
+              pending == null ||
+              !identical(pending, _activeSession)) {
+            return;
+          }
+          final active = _activeProject;
+          if (active != null &&
+              pendingRevision != null &&
+              pendingRevision > BigInt.zero &&
+              pendingRevision <= active.revision) {
+            return;
+          }
+          unawaited(_refreshProjectState(pending));
+        });
+        return;
+      }
       await _refreshProjectState(session);
     }
   }

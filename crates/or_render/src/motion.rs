@@ -181,6 +181,8 @@ fn rasterize_impl(
         return Err(MotionRasterError::InvalidCanvas);
     }
     let byte_len = width as usize * height as usize * 4;
+    crate::trace::count("motion_canvas_alloc", 1);
+    crate::trace::sample("motion_canvas_bytes", byte_len as f64);
     let mut canvas = Canvas {
         width,
         height,
@@ -772,6 +774,7 @@ fn draw_instruction(
             if explicit_box.is_some() {
                 formatting.anchor = TextVerticalAnchor::Top;
             }
+            crate::trace::count("text_measure_raster_count", 1);
             let mut measured = text.measure(content, formatting, max_width);
             let minimum_size = (requested_size * 0.6).max(10.0);
             loop {
@@ -785,6 +788,7 @@ fn draw_instruction(
                 size = (size - 1.0).max(minimum_size);
                 milli_points = (size * 750.0).round();
                 formatting.size_milli_points = milli_points as u32;
+                crate::trace::count("text_measure_raster_count", 1);
                 measured = text.measure(content, formatting, max_width);
             }
             let box_width = max_width.ceil() as u32;
@@ -1210,9 +1214,14 @@ fn produce_frame(
         frame_rate_denominator,
         scene.duration,
     )?;
+    let trace_evaluate = crate::trace::start();
     let frame = evaluate_scene_on_canvas(scene, time, canvas)
         .map_err(|_| MotionSequenceError::Frame(MotionRasterError::InvalidCanvas))?;
-    rasterize_with(&frame, images, text).map_err(MotionSequenceError::Frame)
+    crate::trace::record_at("motion_evaluate", trace_evaluate);
+    let trace_raster = crate::trace::start();
+    let rasterized = rasterize_with(&frame, images, text).map_err(MotionSequenceError::Frame);
+    crate::trace::record_at("motion_raster_shape", trace_raster);
+    rasterized
 }
 
 /// The one-thread path, used for a single frame or a canvas too large to buffer.
