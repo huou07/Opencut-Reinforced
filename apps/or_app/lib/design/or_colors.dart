@@ -32,6 +32,9 @@ abstract final class OrColors {
   static const focus = Color(0xFF3FC7FF);
   static const ai = Color(0xFF9B7CFF);
   static const success = Color(0xFF47B881);
+
+  /// Bright, high-contrast progress green on the dark top bar.
+  static const exportProgress = Color(0xFF4ADE80);
   static const warning = Color(0xFFD8A542);
   // 4.5:1 on the state fills as well: 0xFFE05A5A read 4.48:1 on
   // `surfaceSelected`, an error sentence drawn on the row it is about.

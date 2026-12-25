@@ -24,6 +24,138 @@ typedef ExportOptions = ({
   String? reuseFrom,
 });
 
+/// Where an export is in its life, for the compact UI that shows frame counts.
+enum ExportProgressPhase {
+  idle,
+  preparing,
+  running,
+  publishing,
+  completed,
+  failed,
+  cancelled,
+}
+
+/// Presentation-ready export progress, isolated behind a [ValueNotifier] so a
+/// frame tick repaints only the small top-bar badge instead of the editor.
+class ExportProgress {
+  const ExportProgress({
+    required this.phase,
+    this.currentFrame = 0,
+    this.totalFrames = 0,
+  });
+
+  static const idle = ExportProgress(phase: ExportProgressPhase.idle);
+
+  final ExportProgressPhase phase;
+  final int currentFrame;
+  final int totalFrames;
+
+  bool get isPreparing =>
+      phase == ExportProgressPhase.preparing ||
+      (phase == ExportProgressPhase.running && totalFrames <= 0);
+
+  /// Whether the frame badge should be drawn while the job is alive or just
+  /// completed. Failed and cancelled exports fall back to the status/error
+  /// path and the Export button, rather than a stale counter.
+  bool get showsFrameBadge =>
+      phase == ExportProgressPhase.preparing ||
+      phase == ExportProgressPhase.running ||
+      phase == ExportProgressPhase.publishing ||
+      (phase == ExportProgressPhase.completed && totalFrames > 0);
+
+  double? get fraction {
+    if (totalFrames <= 0) return null;
+    return (currentFrame / totalFrames).clamp(0.0, 1.0);
+  }
+
+  int? get percent {
+    final value = fraction;
+    if (value == null) return null;
+    return (value * 100).round();
+  }
+
+  /// Compact label for the phone-width top bar: `120/300`, or `0/...` while
+  /// the total frame count is still being prepared.
+  String get compactLabel {
+    if (totalFrames <= 0) return '$currentFrame/...';
+    if (phase == ExportProgressPhase.completed) {
+      return '$totalFrames/$totalFrames';
+    }
+    return '$currentFrame/$totalFrames';
+  }
+
+  /// Fuller desktop label: `120 / 300 frames · 40%`.
+  String get fullLabel {
+    if (totalFrames <= 0) {
+      return phase == ExportProgressPhase.preparing || isPreparing
+          ? 'Preparing…'
+          : '$currentFrame / ... frames';
+    }
+    if (phase == ExportProgressPhase.completed) {
+      return '$totalFrames / $totalFrames frames · 100%';
+    }
+    return '$currentFrame / $totalFrames frames · ${percent ?? 0}%';
+  }
+
+  factory ExportProgress.fromJob(ProjectExportJob job) {
+    final current = job.progressCompleted?.toInt() ?? 0;
+    final total = job.progressTotal?.toInt() ?? 0;
+    if (job.state == 'cancelled') {
+      return ExportProgress(
+        phase: ExportProgressPhase.cancelled,
+        currentFrame: current,
+        totalFrames: total,
+      );
+    }
+    if (!job.succeeded || job.state == 'failed') {
+      return ExportProgress(
+        phase: ExportProgressPhase.failed,
+        currentFrame: current,
+        totalFrames: total,
+      );
+    }
+    switch (job.state) {
+      case 'queued':
+        return ExportProgress(
+          phase: ExportProgressPhase.preparing,
+          totalFrames: total,
+        );
+      case 'running':
+        return ExportProgress(
+          phase: total > 0
+              ? ExportProgressPhase.running
+              : ExportProgressPhase.preparing,
+          currentFrame: current,
+          totalFrames: total,
+        );
+      case 'succeeded':
+        return ExportProgress(
+          phase: ExportProgressPhase.completed,
+          currentFrame: total > 0 ? total : current,
+          totalFrames: total,
+        );
+      default:
+        return ExportProgress(
+          phase: total > 0
+              ? ExportProgressPhase.running
+              : ExportProgressPhase.preparing,
+          currentFrame: current,
+          totalFrames: total,
+        );
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ExportProgress &&
+      other.phase == phase &&
+      other.currentFrame == currentFrame &&
+      other.totalFrames == totalFrames;
+
+  @override
+  int get hashCode => Object.hash(phase, currentFrame, totalFrames);
+}
+
 /// One export: options, the job, its polling timer, the chosen destination and
 /// publishing the finished file.
 ///
@@ -67,10 +199,24 @@ class ExportFlow extends ChangeNotifier {
   /// say what kind of file it produced.
   ExportProfile? _profile;
 
+  /// Poll quickly on the browser remote where every frame crosses the network
+  /// (about 10 updates a second, inside the 8–15 Hz budget) and keep the
+  /// local/desktop cadence at 2.5 Hz. The progress [ValueNotifier] keeps the
+  /// timeline and editor widgets out of the repaint path either way.
+  static Duration get pollInterval => kIsWeb
+      ? const Duration(milliseconds: 100)
+      : const Duration(milliseconds: 400);
   Timer? _pollTimer;
   bool _pollInFlight = false;
   int _statusFailures = 0;
   static const _maxStatusFailures = 5;
+
+  /// Frame-level progress for the isolated top-bar badge. Updated without
+  /// calling [notifyListeners], so the shell and timeline are not rebuilt for
+  /// every frame.
+  final ValueNotifier<ExportProgress> progress = ValueNotifier<ExportProgress>(
+    ExportProgress.idle,
+  );
   ProjectExportJob? _job;
   String? _destinationPath;
   String? _status;
@@ -95,6 +241,7 @@ class ExportFlow extends ChangeNotifier {
   Future<void> start(ProjectSessionHandle session) async {
     if (!picker.supportsExport || isActive) return;
     _session = session;
+    progress.value = ExportProgress.idle;
     // Each export gets a fresh polling budget: the counter belongs to a
     // running job, not to this flow object.
     _statusFailures = 0;
@@ -116,6 +263,9 @@ class ExportFlow extends ChangeNotifier {
         await _discard(destination);
         return;
       }
+      progress.value = const ExportProgress(
+        phase: ExportProgressPhase.preparing,
+      );
       final result = await gateway.startExport(
         session,
         current,
@@ -142,13 +292,11 @@ class ExportFlow extends ChangeNotifier {
       _destinationPath = destination;
       _failed = !result.succeeded;
       _status = exportJobLabel(result);
+      progress.value = ExportProgress.fromJob(result);
       notifyListeners();
       if (result.succeeded && result.isActive) {
         _pollTimer?.cancel();
-        _pollTimer = Timer.periodic(
-          const Duration(milliseconds: 400),
-          (_) => unawaited(_poll()),
-        );
+        _pollTimer = Timer.periodic(pollInterval, (_) => unawaited(_poll()));
       } else if (!result.succeeded) {
         await _discard(destination);
       }
@@ -157,6 +305,9 @@ class ExportFlow extends ChangeNotifier {
       if (_isCurrent(session)) {
         _status = projectErrorMessage(error);
         _failed = true;
+        progress.value = const ExportProgress(
+          phase: ExportProgressPhase.failed,
+        );
         notifyListeners();
       }
     } catch (_) {
@@ -164,6 +315,9 @@ class ExportFlow extends ChangeNotifier {
       if (_isCurrent(session)) {
         _status = 'Export could not start';
         _failed = true;
+        progress.value = const ExportProgress(
+          phase: ExportProgressPhase.failed,
+        );
         notifyListeners();
       }
     }
@@ -178,11 +332,17 @@ class ExportFlow extends ChangeNotifier {
     if (_publishing && destination != null) {
       try {
         await picker.cancelExportPublish(destination);
+        progress.value = const ExportProgress(
+          phase: ExportProgressPhase.cancelled,
+        );
       } catch (_) {
         _status = 'Export cancellation failed';
         _failed = true;
-        notifyListeners();
+        progress.value = const ExportProgress(
+          phase: ExportProgressPhase.failed,
+        );
       }
+      notifyListeners();
       return;
     }
     if (session == null || project == null || job == null || !job.isActive) {
@@ -194,6 +354,7 @@ class ExportFlow extends ChangeNotifier {
       _job = result;
       _failed = !result.succeeded;
       _status = exportJobLabel(result);
+      progress.value = ExportProgress.fromJob(result);
       notifyListeners();
       if (!result.succeeded || !result.isActive) {
         _pollTimer?.cancel();
@@ -206,6 +367,7 @@ class ExportFlow extends ChangeNotifier {
       if (!_isCurrent(session)) return;
       _status = 'Export cancellation failed';
       _failed = true;
+      progress.value = const ExportProgress(phase: ExportProgressPhase.failed);
       notifyListeners();
     }
   }
@@ -224,11 +386,13 @@ class ExportFlow extends ChangeNotifier {
     _publishing = false;
     _profile = null;
     _projectView = null;
+    progress.value = ExportProgress.idle;
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    progress.dispose();
     super.dispose();
   }
 
@@ -304,15 +468,24 @@ class ExportFlow extends ChangeNotifier {
       if (status.succeeded && status.state == 'succeeded') {
         final destination = _destinationPath;
         if (destination != null) {
+          final completed = ExportProgress.fromJob(status);
           _job = status;
           _publishing = true;
           _failed = false;
           _status = 'Saving export to the selected location…';
+          progress.value = ExportProgress(
+            phase: ExportProgressPhase.publishing,
+            currentFrame: completed.totalFrames > 0
+                ? completed.totalFrames
+                : completed.currentFrame,
+            totalFrames: completed.totalFrames,
+          );
           notifyListeners();
           try {
             await picker.publishExportPath(destination);
             if (!_isCurrent(session)) return;
             _status = 'Export complete';
+            progress.value = completed;
             notifyListeners();
             // The status line is two words; the file itself is what the owner
             // needs, so the receipt carries its name, size and a copy action.
@@ -321,12 +494,22 @@ class ExportFlow extends ChangeNotifier {
             if (!_isCurrent(session)) return;
             _status = error.message;
             _failed = true;
+            progress.value = ExportProgress(
+              phase: ExportProgressPhase.failed,
+              currentFrame: completed.currentFrame,
+              totalFrames: completed.totalFrames,
+            );
             notifyListeners();
             await _discard(destination);
           } catch (_) {
             if (!_isCurrent(session)) return;
             _status = 'The export could not be saved to the selected location.';
             _failed = true;
+            progress.value = ExportProgress(
+              phase: ExportProgressPhase.failed,
+              currentFrame: completed.currentFrame,
+              totalFrames: completed.totalFrames,
+            );
             notifyListeners();
             await _discard(destination);
           } finally {
@@ -337,10 +520,35 @@ class ExportFlow extends ChangeNotifier {
           return;
         }
       }
+      final previousJob = _job;
+      final previousProgress = progress.value;
+      final previousFailed = _failed;
       _job = status;
       _failed = !status.succeeded || status.state == 'failed';
       _status = exportJobLabel(status);
-      notifyListeners();
+      final nextProgress = ExportProgress.fromJob(status);
+      progress.value = nextProgress;
+      // A frame tick in the same running job updates only the progress
+      // notifier. Notify the shell only when the job's state or lifecycle
+      // changes, so the editor and timeline are not rebuilt per frame.
+      final frameOnlyTick =
+          previousJob != null &&
+          previousJob.jobId == status.jobId &&
+          previousJob.state == status.state &&
+          previousFailed == _failed &&
+          previousProgress.phase == nextProgress.phase &&
+          status.isActive;
+      if (status.state == 'running' &&
+          nextProgress.phase == ExportProgressPhase.preparing &&
+          previousProgress.phase == ExportProgressPhase.preparing) {
+        // Still preparing (total not known yet): keep the shell out of it too.
+      } else if (!frameOnlyTick) {
+        notifyListeners();
+      } else if (status.state == 'running' &&
+          previousProgress.phase != ExportProgressPhase.running &&
+          nextProgress.phase == ExportProgressPhase.running) {
+        notifyListeners();
+      }
       if (!status.succeeded || !status.isActive) {
         _pollTimer?.cancel();
         if (!status.succeeded || status.state == 'cancelled') {
@@ -363,6 +571,7 @@ class ExportFlow extends ChangeNotifier {
       }
       _status = 'Export status unavailable';
       _failed = true;
+      progress.value = const ExportProgress(phase: ExportProgressPhase.failed);
       notifyListeners();
       _pollTimer?.cancel();
     } finally {

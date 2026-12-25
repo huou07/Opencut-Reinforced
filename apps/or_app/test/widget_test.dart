@@ -13343,6 +13343,197 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'mobile track pills and sheet show layers for visual tracks only',
+    (tester) async {
+      _setViewport(tester, const Size(390, 844));
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'layer-v1',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 0,
+          ),
+          ProjectTimelineTrack(
+            trackId: 'layer-a1',
+            kind: ProjectTimelineTrackKind.audio,
+            clipCount: 0,
+          ),
+          ProjectTimelineTrack(
+            trackId: 'layer-v2',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 0,
+          ),
+        ];
+      final picker = _FakeProjectPicker()..savePath = '/tmp/layer-pills.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Layer pills');
+
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-pill-layer-v1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-pill-layer-v2')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-pill-layer-a1')),
+        findsNothing,
+        reason: 'an audio track has no compositing layer label',
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('timeline-track-layer-pill-layer-v1')),
+            )
+            .data,
+        'L1',
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('timeline-track-layer-pill-layer-v2')),
+            )
+            .data,
+        'L2',
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-track-pill-layer-v2')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('track-pill-layer-layer-v2')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('track-pill-layer-value-layer-v2')),
+            )
+            .data,
+        'Layer 2',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('track-pill-layer-down-layer-v2')),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.lastMovedTrackId, 'layer-v2');
+      expect(
+        gateway.lastMovedToIndex,
+        0,
+        reason: 'the next lower visual track is at global index 0 across audio',
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('track-pill-layer-value-layer-v2')),
+            )
+            .data,
+        'Layer 1',
+        reason: 'the open sheet follows the accepted layer move',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('track-pill-sheet-close-layer-v2')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('timeline-track-layer-pill-layer-v2')),
+            )
+            .data,
+        'L1',
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('timeline-track-layer-pill-layer-v1')),
+            )
+            .data,
+        'L2',
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-track-pill-layer-a1')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('track-pill-layer-layer-a1')),
+        findsNothing,
+        reason: 'the audio track sheet has no layer control',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'desktop track header layers move through the command path and keep timeline scroll',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'desktop-v1',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 0,
+          ),
+          ProjectTimelineTrack(
+            trackId: 'desktop-a1',
+            kind: ProjectTimelineTrackKind.audio,
+            clipCount: 0,
+          ),
+          ProjectTimelineTrack(
+            trackId: 'desktop-v2',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 0,
+          ),
+        ];
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/layer-desktop.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Layer desktop');
+
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-header-desktop-v1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-header-desktop-v2')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-header-desktop-a1')),
+        findsNothing,
+      );
+      final panel = tester.state<EditorTimelinePanelState>(
+        find.byType(EditorTimelinePanel),
+      );
+      panel.restoreView(zoom: 1, scrollPixels: 240);
+      await tester.pumpAndSettle();
+      final beforeOffset = panel.timelineScrollPixels;
+      expect(beforeOffset, closeTo(240, 2));
+
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-track-move-desktop-v1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-track-layer-up-desktop-v1')),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.lastMovedTrackId, 'desktop-v1');
+      expect(gateway.lastMovedToIndex, 2);
+      expect(
+        panel.timelineScrollPixels,
+        closeTo(beforeOffset, 0.5),
+        reason: 'changing a layer must not move the timeline scroll offset',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('compact real timeline does not overflow', (tester) async {
     _setViewport(tester, const Size(390, 844));
     final clip = ProjectTimelineClip(

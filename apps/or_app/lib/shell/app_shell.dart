@@ -1313,7 +1313,16 @@ class _AppShellState extends State<AppShell> {
   String? get _statusLabel {
     if (_importStatus != null) return _importStatus;
     if (!_editorOpen) return null;
-    return _saveStatus ?? _export?.status ?? _autosaveStatus;
+    final export = _export;
+    if (_saveStatus == null &&
+        export != null &&
+        export.progress.value.showsFrameBadge &&
+        export.isActive) {
+      // The isolated progress badge draws the frame count; the status line
+      // would be a stale copy of the same fact and rebuild the shell per tick.
+      return null;
+    }
+    return _saveStatus ?? export?.status ?? _autosaveStatus;
   }
 
   bool get _statusIsError {
@@ -2165,6 +2174,7 @@ class _AppShellState extends State<AppShell> {
                               ? _cancelExport
                               : null,
                           exportIsActive: (_export?.isActive ?? false),
+                          exportProgress: _export?.progress,
                           onHome: () => _select(AppDestination.home),
                           onOpenProjects: () =>
                               _select(AppDestination.projects),

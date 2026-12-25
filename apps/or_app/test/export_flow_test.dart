@@ -457,6 +457,29 @@ void main() {
     flow.dispose();
   });
 
+  test('the progress notifier tracks frames and its final state', () async {
+    final gateway = _FakeGateway();
+    final picker = _FakePicker();
+    final flow = _flow(gateway: gateway, picker: picker);
+    await flow.start(_Session());
+    expect(flow.progress.value.phase, ExportProgressPhase.running);
+    expect(flow.progress.value.compactLabel, '3/9');
+
+    gateway.status = ProjectExportJob(
+      succeeded: true,
+      errorCode: '',
+      message: '',
+      jobId: '7',
+      state: 'succeeded',
+      progressCompleted: BigInt.from(9),
+      progressTotal: BigInt.from(9),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(flow.progress.value.phase, ExportProgressPhase.completed);
+    expect(flow.progress.value.compactLabel, '9/9');
+    flow.dispose();
+  });
+
   test('a sequence names its profile and its folder to the host', () async {
     // A sequence writes a FOLDER, so the extension the engine used to derive a
     // profile from is not there to read. The flow must therefore name the

@@ -6,6 +6,7 @@ import '../screens/editor_labels.dart';
 import '../design/or_typography.dart';
 import '../design/or_spacing.dart';
 import '../widgets/or_widgets.dart';
+import 'export_flow.dart';
 
 class AppTopBar extends StatelessWidget {
   const AppTopBar({
@@ -22,6 +23,7 @@ class AppTopBar extends StatelessWidget {
     this.onExport,
     this.onCancelExport,
     this.exportIsActive = false,
+    this.exportProgress,
     this.onCancelImport,
     this.importIsActive = false,
     this.statusLabel,
@@ -52,6 +54,10 @@ class AppTopBar extends StatelessWidget {
   final VoidCallback? onExport;
   final VoidCallback? onCancelExport;
   final bool exportIsActive;
+
+  /// Frame-level export progress, isolated so the small badge repaints without
+  /// rebuilding the whole editor or timeline.
+  final ValueListenable<ExportProgress>? exportProgress;
 
   /// The import stop button. A folder of recordings could only be waited out
   /// before this existed.
@@ -464,6 +470,16 @@ class AppTopBar extends StatelessWidget {
                 ] else
                   const SizedBox(width: OrSpacing.x1),
               ],
+              if (exportProgress != null)
+                ValueListenableBuilder<ExportProgress>(
+                  valueListenable: exportProgress!,
+                  builder: (context, progress, _) => progress.showsFrameBadge
+                      ? _ExportProgressBadge(
+                          progress: progress,
+                          compact: compact,
+                        )
+                      : const SizedBox.shrink(),
+                ),
               if (onExport != null) ...[
                 if (compact || !labelledExport)
                   Tooltip(
@@ -673,6 +689,62 @@ class _PreviewBadge extends StatelessWidget {
         style: TextStyle(
           color: OrColors.textSecondary,
           fontSize: OrType.tinySize,
+        ),
+      ),
+    );
+  }
+}
+
+class _ExportProgressBadge extends StatelessWidget {
+  const _ExportProgressBadge({required this.progress, required this.compact});
+
+  final ExportProgress progress;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = compact ? progress.compactLabel : progress.fullLabel;
+    final fraction = progress.fraction ?? 0;
+    final color = OrColors.exportProgress;
+    return Semantics(
+      label: 'Export progress $label',
+      child: Tooltip(
+        message: progress.fullLabel,
+        child: Padding(
+          key: const ValueKey('export-progress'),
+          padding: EdgeInsets.only(right: compact ? 2 : OrSpacing.x2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                label,
+                key: const ValueKey('export-progress-label'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: color,
+                  fontSize: compact
+                      ? OrType.tinySize
+                      : OrType.metadataCompactSize,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  height: 1.1,
+                ),
+              ),
+              const SizedBox(height: 2),
+              SizedBox(
+                width: compact ? 48 : 148,
+                height: 2,
+                child: LinearProgressIndicator(
+                  value: fraction,
+                  minHeight: 2,
+                  backgroundColor: OrColors.border,
+                  valueColor: AlwaysStoppedAnimation<Color>(color),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
