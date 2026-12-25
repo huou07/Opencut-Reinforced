@@ -367,6 +367,8 @@ mod desktop {
         /// test in the same process happens to be doing.
         export_gate: Arc<or_core::ExportGate>,
         pending: Mutex<Option<PreparedFrame>>,
+        /// Decoded PCM reused across web audio windows of one programme revision.
+        audio_window_cache: Mutex<Option<PreviewAudioCache>>,
         preparation_sequence: AtomicU64,
         preparation_lock: Mutex<()>,
         closed: AtomicBool,
@@ -427,6 +429,7 @@ mod desktop {
                 ),
                 export_gate,
                 pending: Mutex::new(None),
+                audio_window_cache: Mutex::new(None),
                 preparation_sequence: AtomicU64::new(0),
                 preparation_lock: Mutex::new(()),
                 closed: AtomicBool::new(false),
@@ -1279,22 +1282,60 @@ mod desktop {
             let budgets = self.render_resources.budgets.clone();
             let cancellation = CancellationToken::new();
             let error = Mutex::new(None);
+            // Reuse the pre-decoded programme across consecutive 250 ms web
+            // windows, bounded by the audio runtime budget. A programme that
+            // exceeds the budget keeps the streaming path unchanged.
+            let cache_cap =
+                usize::try_from(budgets.audio().limits().max_bytes()).unwrap_or(usize::MAX);
+            let estimated = estimated_export_audio_bytes(&program).unwrap_or(usize::MAX);
+            let cached_clips = if estimated <= cache_cap {
+                let existing = lock(&self.audio_window_cache)
+                    .as_ref()
+                    .filter(|cache| cache.key == program.key)
+                    .map(|cache| Arc::clone(&cache.clips));
+                if let Some(clips) = existing {
+                    Some(clips)
+                } else if let Ok(decoded) =
+                    prepare_export_audio_cache(&program, &budgets, &cancellation)
+                {
+                    let clips = Arc::new(decoded);
+                    let bytes: usize = clips.iter().map(CachedAudioClip::bytes).sum();
+                    if bytes <= cache_cap {
+                        or_render::trace::sample("audio_cache_bytes", bytes as f64);
+                        *lock(&self.audio_window_cache) = Some(PreviewAudioCache {
+                            key: program.key,
+                            clips: Arc::clone(&clips),
+                        });
+                        Some(clips)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let mut gates: HashMap<String, ClipDsp> = HashMap::new();
             let mut bus_mixer = BusMixer::new(program.buses.clone());
             let mut track_levels: std::collections::HashMap<or_core::TrackId, Levels> =
                 std::collections::HashMap::new();
             let mut limiter = or_audio::Limiter::OPEN;
-            prime_clip_dsp(
-                &program.audio_clips,
-                program.key,
-                start,
-                budgets.clone(),
-                &cancellation,
-                &mut gates,
-                &error,
-            );
+            if cached_clips.is_none() {
+                prime_clip_dsp(
+                    &program.audio_clips,
+                    program.key,
+                    start,
+                    budgets.clone(),
+                    &cancellation,
+                    &mut gates,
+                    &error,
+                );
+            }
             let mut output = Vec::with_capacity(frames as usize * 2);
+            let mut samples = Vec::new();
             let mut cursor = 0_u64;
+            let window_trace = or_render::trace::start();
             while cursor < frames as u64 {
                 let frame_count = (frames as u64 - cursor).min(AUDIO_BUFFER_FRAMES as u64) as usize;
                 let offset = audio_time_for_frames(cursor).map_err(|_| {
@@ -1306,21 +1347,33 @@ mod desktop {
                 let block_start = start.checked_add(offset).map_err(|_| {
                     PreviewError::new("WEB_INVALID_TIME", "the audio window time overflowed")
                 })?;
-                let mut samples = vec![0.0_f32; frame_count * 2];
+                samples.clear();
+                samples.resize(frame_count * 2, 0.0);
                 track_levels.clear();
-                mix_audio_window_bussed(
-                    &mut samples,
-                    &program.audio_clips,
-                    &mut gates,
-                    program.key,
-                    block_start,
-                    budgets.clone(),
-                    &cancellation,
-                    &error,
-                    true,
-                    &mut track_levels,
-                    &mut bus_mixer,
-                )
+                or_render::trace::count("audio_blocks", 1);
+                match &cached_clips {
+                    Some(clips) => mix_audio_window_cached_bussed(
+                        &mut samples,
+                        &program.audio_clips,
+                        clips,
+                        block_start,
+                        &mut track_levels,
+                        &mut bus_mixer,
+                    ),
+                    None => mix_audio_window_bussed(
+                        &mut samples,
+                        &program.audio_clips,
+                        &mut gates,
+                        program.key,
+                        block_start,
+                        budgets.clone(),
+                        &cancellation,
+                        &error,
+                        true,
+                        &mut track_levels,
+                        &mut bus_mixer,
+                    ),
+                }
                 .map_err(|message| PreviewError::new("AUDIO_MIX_FAILED", message))?;
                 apply_master_bus(&mut samples, &program.master, &mut limiter);
                 for sample in &mut samples {
@@ -1333,6 +1386,8 @@ mod desktop {
                 output.extend_from_slice(&samples);
                 cursor += frame_count as u64;
             }
+            or_render::trace::record_at("audio_window", window_trace);
+            or_render::trace::sample("audio_window_frames", frames as f64);
             Ok(output)
         }
 
@@ -1598,6 +1653,7 @@ mod desktop {
             &self,
             host: &LiveProjectHost,
         ) -> Result<Arc<PreviewProgram>, PreviewError> {
+            let trace_program = or_render::trace::start();
             let summary = host
                 .describe()
                 .map_err(|error| PreviewError::new("PREVIEW_QUERY_FAILED", error.to_string()))?
@@ -1613,10 +1669,13 @@ mod desktop {
                 .filter(|program| program.key == key)
                 .cloned()
             {
+                or_render::trace::count("preview_program_cache_hit", 1);
+                or_render::trace::record_at("ensure_program", trace_program);
                 return Ok(program);
             }
 
             let program = Arc::new(load_program(host, key)?);
+            or_render::trace::count("preview_program_loads", 1);
             let current_summary = host
                 .describe()
                 .map_err(|error| PreviewError::new("PREVIEW_QUERY_FAILED", error.to_string()))?
@@ -1672,6 +1731,7 @@ mod desktop {
             let program = state.program.as_ref().cloned().unwrap_or(program);
             drop(state);
             drop(stopped_audio);
+            or_render::trace::record_at("ensure_program", trace_program);
             Ok(program)
         }
 
@@ -1939,7 +1999,7 @@ mod desktop {
             };
             or_render::trace::record_at("preview_render", trace_render);
             match rendered {
-                Ok(presentation) => {
+                Ok(mut presentation) => {
                     let current = host.describe().ok().map(|result| result.summary);
                     let is_current_project = current.is_some_and(|summary| {
                         summary.project_id == program.key.project_id
@@ -1960,12 +2020,17 @@ mod desktop {
                     // measured still presents, with the panel's previous reading
                     // cleared.
                     let scopes_enabled = lock(&self.state).scopes_enabled;
+                    let pixel_slice: &[u8] = presentation
+                        .shared_pixels
+                        .as_deref()
+                        .map(Vec::as_slice)
+                        .unwrap_or(&presentation.pixels);
                     let measured = if scopes_enabled {
                         let trace_scopes = or_render::trace::start();
                         let measured = or_render::scopes::measure(
                             presentation.width,
                             presentation.height,
-                            &presentation.pixels,
+                            pixel_slice,
                         )
                         .ok()
                         .map(|scopes| crate::api::views::PreviewScopesView::from_scopes(&scopes));
@@ -1974,13 +2039,26 @@ mod desktop {
                     } else {
                         None
                     };
-                    let published = viewer_texture::publish_rgba_frame(
-                        external_generation,
-                        presentation.width,
-                        presentation.height,
-                        request.time,
-                        presentation.pixels,
-                    );
+                    if !pixel_slice.is_empty() {
+                        or_render::trace::count("alloc_fullframe_count", 1);
+                        or_render::trace::count("copy_fullframe_bytes", pixel_slice.len() as u64);
+                    }
+                    let published = match presentation.shared_pixels.take() {
+                        Some(shared) => viewer_texture::publish_rgba_frame_shared(
+                            external_generation,
+                            presentation.width,
+                            presentation.height,
+                            request.time,
+                            shared,
+                        ),
+                        None => viewer_texture::publish_rgba_frame(
+                            external_generation,
+                            presentation.width,
+                            presentation.height,
+                            request.time,
+                            presentation.pixels,
+                        ),
+                    };
                     or_render::trace::record_at("preview_publish", trace_publish);
                     match published {
                         Ok(()) => {
@@ -2337,6 +2415,7 @@ mod desktop {
                     planes: None,
                     pending_planes: None,
                     pending_pixels: None,
+                    shared_pixels: None,
                     error_code: None,
                     error_message: None,
                 }),
@@ -2354,6 +2433,7 @@ mod desktop {
                         planes: Some(planes),
                         pending_planes: None,
                         pending_pixels: None,
+                        shared_pixels: None,
                         error_code: None,
                         error_message: None,
                     })
@@ -2477,6 +2557,7 @@ mod desktop {
                                 planes: Some(planes),
                                 pending_planes: None,
                                 pending_pixels: None,
+                                shared_pixels: None,
                                 error_code: None,
                                 error_message: None,
                             });
@@ -2562,6 +2643,7 @@ mod desktop {
                                         planes: Some(planes),
                                         pending_planes: None,
                                         pending_pixels: None,
+                                        shared_pixels: None,
                                         error_code: None,
                                         error_message: None,
                                     });
@@ -2573,7 +2655,11 @@ mod desktop {
                             // of the lease rather than a redundant one: the
                             // readback type's owning accessor cannot be used here.
                             let trace_copy = or_render::trace::start();
-                            let pixels = frame.pixels().to_vec();
+                            let shared = frame.shared_bytes();
+                            let (pixels, shared_pixels) = match shared {
+                                Some(shared) => (Vec::new(), Some(shared)),
+                                None => (frame.pixels().to_vec(), None),
+                            };
                             or_render::trace::record_at("direct_copy", trace_copy);
                             or_render::trace::record_at("direct_rgba", trace_direct);
                             return Ok(Presentation {
@@ -2583,6 +2669,7 @@ mod desktop {
                                 planes: None,
                                 pending_planes: None,
                                 pending_pixels: None,
+                                shared_pixels,
                                 error_code: None,
                                 error_message: None,
                             });
@@ -3270,6 +3357,7 @@ mod desktop {
                 planes,
                 pending_planes,
                 pending_pixels,
+                shared_pixels: None,
                 error_code: decode_error.as_ref().map(|failure| failure.code.to_owned()),
                 error_message: decode_error.map(|failure| failure.message()),
             };
@@ -5659,6 +5747,9 @@ mod desktop {
         /// Set instead of `pixels` when the PACKED copy was queued but not waited
         /// for. The same pipeline, for the deliveries that encode RGBA.
         pending_pixels: Option<or_render::PendingRgbaPixels>,
+        /// Shared software pixels from the decoder direct path; when set they
+        /// replace `pixels` and are published/passed without a full-frame copy.
+        shared_pixels: Option<Arc<Vec<u8>>>,
         error_code: Option<String>,
         error_message: Option<String>,
     }
@@ -8919,10 +9010,18 @@ mod desktop {
         /// colours. Resolving here makes that impossible to forget.
         fn into_export_frame(mut self) -> Result<ExportFrame, PreviewError> {
             self.resolve_planes()?;
+            let pixels = if self.pixels.is_empty() {
+                self.shared_pixels
+                    .as_ref()
+                    .map(|pixels| (**pixels).clone())
+                    .unwrap_or(self.pixels)
+            } else {
+                self.pixels
+            };
             Ok(ExportFrame {
                 width: self.width,
                 height: self.height,
-                pixels: self.pixels,
+                pixels,
                 planes: self.planes,
             })
         }
@@ -8941,6 +9040,12 @@ mod desktop {
     #[derive(Default)]
     struct CachedAudioClip {
         chunks: Vec<CachedAudioChunk>,
+    }
+
+    /// A decoded programme audio cache shared by consecutive web audio windows.
+    struct PreviewAudioCache {
+        key: ProgramKey,
+        clips: Arc<Vec<CachedAudioClip>>,
     }
 
     impl CachedAudioClip {
@@ -8991,11 +9096,17 @@ mod desktop {
         _budgets: &RuntimeBudgets,
         cancellation: &CancellationToken,
     ) -> Result<Vec<CachedAudioClip>, ExportFailure> {
-        let clips = &program.audio_clips;
+        prepare_audio_clips_cache(&program.audio_clips, program.key, cancellation)
+    }
+
+    fn prepare_audio_clips_cache(
+        clips: &[AudioClip],
+        key: ProgramKey,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<CachedAudioClip>, ExportFailure> {
         if clips.is_empty() {
             return Ok(Vec::new());
         }
-        let key = program.key;
         let requested = std::env::var("OR_EXPORT_AUDIO_WORKERS")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
@@ -9137,6 +9248,7 @@ mod desktop {
             .map_err(|error| ExportFailure::engine(error.to_string()))?;
         let decoder = media_decoder(&clip.source, budgets)
             .map_err(|error| ExportFailure::decode(error.to_string()))?;
+        or_render::trace::count("audio_decoders_opened", 1);
         let decoder_queue = queue.clone();
         let mut cached = CachedAudioClip::default();
         std::thread::scope(|scope| -> Result<(), ExportFailure> {
@@ -9894,6 +10006,8 @@ mod desktop {
         // and through the same helper. A master that only existed in the preview
         // would be a fader that changes what you hear but not what you ship.
         let mut limiter = or_audio::Limiter::OPEN;
+        let mut mixed = Vec::new();
+        let mut pcm = Vec::new();
         while *audio_cursor < audio_until {
             if job.is_cancelled() || cancellation.is_cancelled() {
                 return Err(ExportFailure::cancelled());
@@ -9908,7 +10022,8 @@ mod desktop {
                         "audio block exceeds the memory limit",
                     )
                 })?;
-            let mut mixed = vec![0.0_f32; sample_count];
+            mixed.clear();
+            mixed.resize(sample_count, 0.0_f32);
             let block_start = audio_time_for_frames(*audio_cursor).map_err(|_| {
                 ExportFailure::new(
                     "EXPORT_DURATION_INVALID",
@@ -9958,7 +10073,8 @@ mod desktop {
                 return Err(ExportFailure::cancelled());
             }
             apply_master_bus(&mut mixed, &program.master, &mut limiter);
-            let pcm: Vec<i16> = mixed.into_iter().map(float_to_s16).collect();
+            pcm.clear();
+            pcm.extend(mixed.iter().copied().map(float_to_s16));
             write_frames(&pcm, *audio_cursor)?;
             *audio_cursor += frame_count;
         }
@@ -10362,15 +10478,40 @@ mod desktop {
         // clips, not the program, so the buses are the ones those clips name —
         // a bus nothing feeds never gets a buffer and never runs.
         let mut bus_mixer = BusMixer::new(buses.clone());
-        prime_clip_dsp(
-            clips,
-            key,
-            origin,
-            budgets.clone(),
-            cancellation,
-            &mut noise_gates,
-            error,
-        );
+        let cache_cap = usize::try_from(budgets.audio().limits().max_bytes())
+            .unwrap_or(usize::MAX)
+            .min(8 * 1024 * 1024);
+        let estimated: usize = clips
+            .iter()
+            .filter_map(|clip| estimated_audio_clip_bytes(clip).ok())
+            .fold(0usize, usize::saturating_add);
+        let cached_clips = if estimated <= cache_cap {
+            prepare_audio_clips_cache(clips, key, cancellation)
+                .ok()
+                .map(Arc::new)
+                .filter(|clips| {
+                    let bytes: usize = clips.iter().map(CachedAudioClip::bytes).sum();
+                    if bytes <= cache_cap {
+                        or_render::trace::sample("audio_cache_bytes", bytes as f64);
+                        true
+                    } else {
+                        false
+                    }
+                })
+        } else {
+            None
+        };
+        if cached_clips.is_none() {
+            prime_clip_dsp(
+                clips,
+                key,
+                origin,
+                budgets.clone(),
+                cancellation,
+                &mut noise_gates,
+                error,
+            );
+        }
         let mut samples = Vec::new();
         let mut ready = Some(ready);
         let mut track_levels: std::collections::HashMap<or_core::TrackId, Levels> =
@@ -10392,19 +10533,30 @@ mod desktop {
                     break;
                 }
             };
-            if let Err(message) = mix_audio_window_bussed(
-                &mut samples,
-                clips,
-                &mut noise_gates,
-                key,
-                block_start,
-                budgets.clone(),
-                cancellation,
-                error,
-                false,
-                &mut track_levels,
-                &mut bus_mixer,
-            ) {
+            let mixed = match &cached_clips {
+                Some(cached) => mix_audio_window_cached_bussed(
+                    &mut samples,
+                    clips,
+                    cached,
+                    block_start,
+                    &mut track_levels,
+                    &mut bus_mixer,
+                ),
+                None => mix_audio_window_bussed(
+                    &mut samples,
+                    clips,
+                    &mut noise_gates,
+                    key,
+                    block_start,
+                    budgets.clone(),
+                    cancellation,
+                    error,
+                    false,
+                    &mut track_levels,
+                    &mut bus_mixer,
+                ),
+            };
+            if let Err(message) = mixed {
                 set_audio_error(error, AudioFailure::decode(message));
             }
             // Measured BEFORE the clamp: the sum that goes over full scale is
@@ -10532,6 +10684,128 @@ mod desktop {
         true
     }
 
+    struct AudioSessionEntry {
+        key: (ProgramKey, String, String),
+        session: or_media::AudioDecodeSession,
+        last_used: u64,
+    }
+
+    static AUDIO_SESSIONS: std::sync::OnceLock<Mutex<(VecDeque<AudioSessionEntry>, u64)>> =
+        std::sync::OnceLock::new();
+
+    fn audio_session_pool() -> &'static Mutex<(VecDeque<AudioSessionEntry>, u64)> {
+        AUDIO_SESSIONS.get_or_init(|| Mutex::new((VecDeque::new(), 0)))
+    }
+
+    #[cfg(test)]
+    static AUDIO_SESSION_OPENS: std::sync::OnceLock<
+        Mutex<Vec<(or_core::ProjectId, or_core::ProjectInstanceId)>>,
+    > = std::sync::OnceLock::new();
+
+    #[cfg(test)]
+    fn record_audio_session_open(key: ProgramKey) {
+        AUDIO_SESSION_OPENS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((key.project_id, key.project_instance_id));
+    }
+
+    #[cfg(test)]
+    fn audio_session_opens_for(key: ProgramKey) -> usize {
+        AUDIO_SESSION_OPENS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(project, instance)| {
+                *project == key.project_id && *instance == key.project_instance_id
+            })
+            .count()
+    }
+
+    fn decode_clip_via_session(
+        clip: &AudioClip,
+        key: ProgramKey,
+        range: TimeRange,
+        budgets: &RuntimeBudgets,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<or_media::AudioChunk>, String> {
+        let session_key = (key, clip.id.clone(), clip.source.uri().to_owned());
+        let max_sessions = usize::try_from(budgets.decode().limits().max_in_flight())
+            .unwrap_or(1)
+            .clamp(1, 8);
+        let existing = {
+            let mut guard = lock(audio_session_pool());
+            // A program/revision change retires every session from the old
+            // revision immediately, so old file descriptors cannot linger.
+            guard.0.retain(|entry| {
+                entry.key.0.project_id == key.project_id
+                    && entry.key.0.project_instance_id == key.project_instance_id
+                    && entry.key.0.revision == key.revision
+            });
+            guard.1 = guard.1.wrapping_add(1);
+            let clock = guard.1;
+            let index = guard.0.iter().position(|entry| entry.key == session_key);
+            index.map(|index| {
+                let mut entry = guard.0.remove(index).expect("index came from position");
+                entry.last_used = clock;
+                entry
+            })
+        };
+        let mut entry = match existing {
+            Some(entry) => {
+                or_render::trace::count("audio_session_hits", 1);
+                entry
+            }
+            None => {
+                or_render::trace::count("audio_decoders_opened", 1);
+                #[cfg(test)]
+                record_audio_session_open(key);
+                let session = media_decoder(&clip.source, budgets.clone())
+                    .map_err(|error| error.to_string())?
+                    .open_audio_session(cancellation)
+                    .map_err(|error| error.to_string())?;
+                AudioSessionEntry {
+                    key: session_key,
+                    session,
+                    last_used: 0,
+                }
+            }
+        };
+        let snapshot = RenderSnapshot::new(key.project_id, key.revision, range);
+        let queue = SnapshotQueue::new(snapshot, AUDIO_DECODE_QUEUE_CAPACITY)
+            .map_err(|error| error.to_string())?;
+        let decoded = entry
+            .session
+            .decode_audio(snapshot, &queue, cancellation, budgets);
+        let mut chunks = Vec::new();
+        while let Ok(Some(item)) = queue.try_pop_current() {
+            chunks.push(item.into_value());
+        }
+        // Always keep the session (even on a decode error it stays usable after
+        // the next seek/flush) and evict the least recently used beyond the bound.
+        {
+            let mut guard = lock(audio_session_pool());
+            guard.1 = guard.1.wrapping_add(1);
+            entry.last_used = guard.1;
+            guard.0.push_back(entry);
+            while guard.0.len() > max_sessions {
+                let Some((index, _)) = guard
+                    .0
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, entry)| entry.last_used)
+                else {
+                    break;
+                };
+                guard.0.remove(index);
+            }
+        }
+        decoded.map_err(|error| error.to_string())?;
+        Ok(chunks)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn mix_audio_window_bussed(
         output: &mut [f32],
@@ -10586,75 +10860,37 @@ mod desktop {
                 .map_err(|_| "audio source duration overflowed".to_owned())?;
             let range = TimeRange::new(source_start, source_duration)
                 .map_err(|_| "audio source range is invalid".to_owned())?;
-            let snapshot = RenderSnapshot::new(key.project_id, key.revision, range);
-            let queue = SnapshotQueue::new(snapshot, AUDIO_DECODE_QUEUE_CAPACITY)
-                .map_err(|error| error.to_string())?;
-            let decoder = match media_decoder(&clip.source, budgets.clone()) {
-                Ok(decoder) => decoder,
-                Err(decode_error) => {
-                    set_audio_error(error, AudioFailure::decode(decode_error.to_string()));
-                    continue;
-                }
-            };
-            let decoder_queue = queue.clone();
-            let decode_result = thread::scope(|scope| {
-                let decode = scope
-                    .spawn(move || decoder.decode_audio(snapshot, &decoder_queue, cancellation));
-                let mut mix_error = None;
-                loop {
-                    if let Some(item) =
-                        queue.try_pop_current().map_err(|error| error.to_string())?
-                    {
-                        if !cancellation.is_cancelled() {
-                            let mixed = buses.mix_into(
-                                clip.bus,
-                                clip.bus_send_basis_points,
-                                clip.bus_send_is_pre_fader,
-                                output,
-                                |target, tap| {
-                                    mix_audio_chunk(
-                                        target,
-                                        tap,
-                                        clip,
-                                        gates,
-                                        block_start,
-                                        item.into_value(),
-                                    )
-                                },
-                            );
-                            match mixed {
-                                Ok(levels) => {
-                                    merge_track_level(track_levels, clip.track_id, levels);
-                                }
-                                Err(message) => {
-                                    mix_error.get_or_insert(message);
-                                }
+            match decode_clip_via_session(clip, key, range, &budgets, cancellation) {
+                Ok(chunks) => {
+                    for chunk in chunks {
+                        if cancellation.is_cancelled() {
+                            break;
+                        }
+                        let mixed = buses.mix_into(
+                            clip.bus,
+                            clip.bus_send_basis_points,
+                            clip.bus_send_is_pre_fader,
+                            output,
+                            |target, tap| {
+                                mix_audio_chunk(target, tap, clip, gates, block_start, chunk)
+                            },
+                        );
+                        match mixed {
+                            Ok(levels) => {
+                                merge_track_level(track_levels, clip.track_id, levels);
+                            }
+                            Err(message) => {
+                                set_audio_error(error, AudioFailure::decode(message));
                             }
                         }
-                    } else if decode.is_finished() {
-                        break;
-                    } else {
-                        thread::sleep(Duration::from_millis(1));
                     }
                 }
-                let decoded = decode
-                    .join()
-                    .map_err(|_| "audio decoder worker panicked".to_owned())?;
-                if let Err(decode_error) = decoded
-                    && !cancellation.is_cancelled()
-                {
-                    mix_error.get_or_insert_with(|| decode_error.to_string());
-                }
-                if let Some(message) = mix_error {
+                Err(message) => {
+                    if cancellation.is_cancelled() {
+                        break;
+                    }
                     set_audio_error(error, AudioFailure::decode(message));
                 }
-                Ok::<(), String>(())
-            });
-            if let Err(message) = decode_result {
-                if cancellation.is_cancelled() {
-                    break;
-                }
-                set_audio_error(error, AudioFailure::decode(message));
             }
         }
         // After every clip, never during: a bus processes the SUM of what fed it.
@@ -11490,6 +11726,156 @@ mod desktop {
         /// passage reopens it at its own level while the file has it held down.
         /// Measured before the fix on a 1 s burst followed by 3 s of hiss, the
         /// tail came back 38x louder in preview than in the export.
+        #[test]
+        fn long_streaming_playback_reuses_persistent_decoder_sessions() {
+            const SECONDS: usize = 8;
+            const BLOCK: usize = 12_000;
+            let mut clips = Vec::new();
+            for index in 0..2 {
+                let path = std::env::temp_dir()
+                    .join(format!("or-session-{}-{index}.wav", std::process::id()));
+                std::fs::write(&path, burst_then_hiss(SECONDS * 48_000, 48_000))
+                    .expect("fixture writes");
+                let source =
+                    MediaSourceRef::from_file_path(&path).expect("the fixture is a file URI");
+                clips.push(AudioClip {
+                    id: format!("clip-{index}"),
+                    source,
+                    timeline_start: RationalTime::ZERO,
+                    source_start: RationalTime::ZERO,
+                    duration: RationalTime::new(SECONDS as i64, 1).expect("seconds"),
+                    playback_rate: RationalRate::new(1, 1).expect("rate"),
+                    settings: AudioSettings::DEFAULT,
+                    track_gain_millidecibels: 0,
+                    track_pan_basis_points: 0,
+                    track_id: or_core::TrackId::generate(),
+                    bus: None,
+                    bus_send_basis_points: 10_000,
+                    bus_send_is_pre_fader: false,
+                });
+            }
+            let key = ProgramKey {
+                project_id: or_core::ProjectId::generate(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: or_core::ProjectRevision::INITIAL,
+            };
+            let budgets = RuntimeBudgets::new(
+                BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                    .expect("audio budget"),
+                BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+            );
+            let cancellation = CancellationToken::new();
+            let before = audio_session_opens_for(key);
+            let mut gates = HashMap::new();
+            let mut bus_mixer = BusMixer::default();
+            let mut mixed = vec![0.0_f32; BLOCK * 2];
+            for block in 0..12_u64 {
+                mixed.fill(0.0);
+                let block_start = audio_time_for_frames(block * BLOCK as u64).expect("block time");
+                mix_audio_window_bussed(
+                    &mut mixed,
+                    &clips,
+                    &mut gates,
+                    key,
+                    block_start,
+                    budgets.clone(),
+                    &cancellation,
+                    &Mutex::new(None),
+                    true,
+                    &mut std::collections::HashMap::new(),
+                    &mut bus_mixer,
+                )
+                .expect("streaming mix runs");
+            }
+            let opened = audio_session_opens_for(key) - before;
+            for clip in &clips {
+                if let Ok(path) = clip.source.to_file_path() {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+            assert_eq!(
+                opened, 2,
+                "one persistent decoder per active clip, not per block"
+            );
+        }
+
+        #[test]
+        fn persistent_audio_session_is_shared_across_os_threads() {
+            const SECONDS: usize = 4;
+            const BLOCK: usize = 12_000;
+            let path = std::env::temp_dir().join(format!(
+                "or-session-cross-thread-{}.wav",
+                std::process::id()
+            ));
+            std::fs::write(&path, burst_then_hiss(SECONDS * 48_000, 48_000))
+                .expect("fixture writes");
+            let source = MediaSourceRef::from_file_path(&path).expect("the fixture is a file URI");
+            let clip = AudioClip {
+                id: "shared-session".to_owned(),
+                source,
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(SECONDS as i64, 1).expect("seconds"),
+                playback_rate: RationalRate::new(1, 1).expect("rate"),
+                settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
+                bus: None,
+                bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
+            };
+            let key = ProgramKey {
+                project_id: or_core::ProjectId::generate(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: or_core::ProjectRevision::INITIAL,
+            };
+            let budgets = RuntimeBudgets::new(
+                BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                    .expect("audio budget"),
+                BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+            );
+            let before = audio_session_opens_for(key);
+            let mut heard = Vec::new();
+            for block in 0..2_u64 {
+                let clip = clip.clone();
+                let thread_budgets = budgets.clone();
+                let block_start = audio_time_for_frames(block * BLOCK as u64).expect("block time");
+                let samples = std::thread::spawn(move || {
+                    let cancellation = CancellationToken::new();
+                    let mut gates = HashMap::new();
+                    let mut bus_mixer = BusMixer::default();
+                    let mut mixed = vec![0.0_f32; BLOCK * 2];
+                    mix_audio_window_bussed(
+                        &mut mixed,
+                        std::slice::from_ref(&clip),
+                        &mut gates,
+                        key,
+                        block_start,
+                        thread_budgets,
+                        &cancellation,
+                        &Mutex::new(None),
+                        true,
+                        &mut std::collections::HashMap::new(),
+                        &mut bus_mixer,
+                    )
+                    .expect("thread mix runs");
+                    mixed
+                })
+                .join()
+                .expect("thread joins");
+                heard.extend_from_slice(&samples);
+            }
+            let opened = audio_session_opens_for(key) - before;
+            if let Ok(path) = clip.source.to_file_path() {
+                let _ = std::fs::remove_file(path);
+            }
+            assert_eq!(opened, 1, "the second OS thread reuses the shared session");
+            assert!(heard.iter().any(|sample| sample.abs() > 0.01));
+        }
+
         #[test]
         fn playback_that_starts_inside_a_gated_clip_hears_the_same_tail_as_the_export() {
             const SECONDS: usize = 4;
@@ -20044,6 +20430,7 @@ mod desktop {
                 planes: None,
                 pending_planes: None,
                 pending_pixels: None,
+                shared_pixels: None,
                 error_code: None,
                 error_message: None,
             }

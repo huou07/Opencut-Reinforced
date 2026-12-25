@@ -1689,6 +1689,57 @@ fn scene_mesh_cache() -> &'static Mutex<SceneMeshCache> {
     CACHE.get_or_init(|| Mutex::new(SceneMeshCache::default()))
 }
 
+#[derive(Default)]
+struct SceneParseCache {
+    entries: std::collections::HashMap<u64, (usize, Arc<Scene3dDocument>, u64)>,
+    clock: u64,
+}
+
+const SCENE_PARSE_CACHE_MAX_ENTRIES: usize = 8;
+
+fn scene_parse_cache() -> &'static Mutex<SceneParseCache> {
+    static CACHE: OnceLock<Mutex<SceneParseCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(SceneParseCache::default()))
+}
+
+/// Parses a scene document once per content hash; repeated preview frames reuse
+/// the validated scene instead of re-running serde and validation.
+fn parse_scene_cached(scene_json: &str) -> Result<Arc<Scene3dDocument>, String> {
+    let hash = scene_hash(scene_json);
+    if let Ok(mut cache) = scene_parse_cache().lock() {
+        cache.clock = cache.clock.wrapping_add(1);
+        let clock = cache.clock;
+        if let Some((len, scene, last_used)) = cache.entries.get_mut(&hash)
+            && *len == scene_json.len()
+        {
+            *last_used = clock;
+            crate::trace::count("scene3d_parse_cache_hit", 1);
+            return Ok(Arc::clone(scene));
+        }
+    }
+    crate::trace::count("scene3d_parse_cache_miss", 1);
+    let parsed = Arc::new(Scene3dDocument::parse(scene_json).map_err(|e| format!("scene3d: {e}"))?);
+    if let Ok(mut cache) = scene_parse_cache().lock() {
+        cache.clock = cache.clock.wrapping_add(1);
+        let clock = cache.clock;
+        cache
+            .entries
+            .insert(hash, (scene_json.len(), Arc::clone(&parsed), clock));
+        while cache.entries.len() > SCENE_PARSE_CACHE_MAX_ENTRIES {
+            let Some(oldest) = cache
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, _, last_used))| *last_used)
+                .map(|(key, _)| *key)
+            else {
+                break;
+            };
+            cache.entries.remove(&oldest);
+        }
+    }
+    Ok(parsed)
+}
+
 fn scene_hash(scene_json: &str) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in scene_json.as_bytes() {
@@ -2594,9 +2645,8 @@ fn render_scene_json_impl(
     options: Scene3dOptions,
 ) -> Result<Vec<u8>, RenderError> {
     let trace = crate::trace::start();
-    let scene = Scene3dDocument::parse(scene_json).map_err(|e| RenderError::FrameDescriptor {
-        message: format!("scene3d: {e}"),
-    })?;
+    let scene = parse_scene_cached(scene_json)
+        .map_err(|message| RenderError::FrameDescriptor { message })?;
     if width == 0 || height == 0 || width > 7680 || height > 4320 {
         return Err(RenderError::InvalidSourceFrame);
     }
@@ -2621,8 +2671,10 @@ fn render_scene_json_impl(
     crate::trace::record_at("scene3d_setup", trace);
     let (static_holder, static_bounds) =
         if let Some((cached, bounds)) = cached_scene_meshes(&mesh_key) {
+            crate::trace::count("scene3d_mesh_cache_hit", 1);
             (cached, bounds)
         } else {
+            crate::trace::count("scene3d_mesh_cache_miss", 1);
             let trace = crate::trace::start();
             let meshes = if fully_static {
                 push_scene_meshes(&scene, time_ms, base_dir, &options)
@@ -2665,6 +2717,7 @@ fn render_scene_json_impl(
             crate::trace::record_at("scene3d_dynamic_meshes", trace);
             let trace = crate::trace::start();
             let (built, dynamic_bounds, _bytes) = upload_scene_meshes(device, &res, &meshes);
+            crate::trace::count("scene3d_dynamic_mesh_upload", 1);
             crate::trace::record_at("scene3d_dynamic_upload", trace);
             let union = (
                 [

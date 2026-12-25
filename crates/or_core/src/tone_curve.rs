@@ -115,7 +115,22 @@ impl ToneCurve {
     /// spelled `0→0, 128→128, 255→255` is the identity too, and a project that
     /// carries it should not pay for a pass that changes nothing.
     pub fn is_identity(&self) -> bool {
-        (0..=255u16).all(|level| self.sample(level as u8) == level as u8)
+        let table = self.lookup_table();
+        (0..256usize).all(|level| table[level] as usize == level)
+    }
+
+    /// The curve's complete 8-bit lookup table, computed once.
+    ///
+    /// Building it evaluates the Hermite spline and its tangents once per
+    /// curve rather than once per sample, so a frame-wide grade pays for four
+    /// tables instead of a thousand temporary tangent vectors.
+    pub fn lookup_table(&self) -> [u8; 256] {
+        let tangents = self.tangents();
+        let mut table = [0u8; 256];
+        for (level, entry) in table.iter_mut().enumerate() {
+            *entry = self.sample_with_tangents(level as u8, &tangents);
+        }
+        table
     }
 
     pub fn validate(&self) -> Result<(), ToneCurveError> {
@@ -145,10 +160,11 @@ impl ToneCurve {
     /// costs less than caching a table, and the type must stay `Eq` and cheap to
     /// clone into a project document.
     pub fn sample(&self, input: u8) -> u8 {
-        self.sample_scaled(input)
+        let tangents = self.tangents();
+        self.sample_with_tangents(input, &tangents)
     }
 
-    fn sample_scaled(&self, input: u8) -> u8 {
+    fn sample_with_tangents(&self, input: u8, tangents: &[f64; MAX_CURVE_POINTS]) -> u8 {
         let points = &self.points;
         let last = points.len() - 1;
         let x = f64::from(input);
@@ -158,7 +174,6 @@ impl ToneCurve {
         if x >= f64::from(points[last].input) {
             return points[last].output;
         }
-        let tangents = self.tangents();
         let mut segment = 0;
         while segment + 1 < points.len() && f64::from(points[segment + 1].input) < x {
             segment += 1;
@@ -188,7 +203,7 @@ impl ToneCurve {
     /// rising points. Otherwise the tangent is the mean of the two slopes, capped
     /// at three times the smaller one, which is the Fritsch–Carlson condition for
     /// monotonicity.
-    fn tangents(&self) -> Vec<f64> {
+    fn tangents(&self) -> [f64; MAX_CURVE_POINTS] {
         let points = &self.points;
         let last = points.len() - 1;
         let slope = |index: usize| -> f64 {
@@ -201,7 +216,10 @@ impl ToneCurve {
                 (f64::from(right.output) - f64::from(left.output)) / width
             }
         };
-        let mut tangents = vec![0.0; points.len()];
+        let mut tangents = [0.0f64; MAX_CURVE_POINTS];
+        if points.len() < 2 {
+            return tangents;
+        }
         tangents[0] = slope(0);
         tangents[last] = slope(last - 1);
         #[allow(clippy::needless_range_loop)]

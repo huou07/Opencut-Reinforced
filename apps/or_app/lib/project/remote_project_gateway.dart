@@ -88,6 +88,17 @@ abstract interface class RemoteBinaryPostMetaTransport {
   Future<RemoteBinaryReply> postBytesWithMeta(String path);
 }
 
+/// A binary POST transport that carries a JSON request body and returns headers.
+///
+/// The paused scrub path uses this for `/api/preview/seek-frame`: one POST both
+/// seeks the host runtime and returns the preset JPEG with the state in headers.
+abstract interface class RemoteBinaryPostJsonMetaTransport {
+  Future<RemoteBinaryReply> postBytesJsonWithMeta(
+    String path,
+    Map<String, Object?> body,
+  );
+}
+
 /// A transport that can carry a file TO the host, which only the browser's can.
 ///
 /// The window imports a path; a page has no path to give, so it hands the bytes it
@@ -297,7 +308,9 @@ class RemoteProjectGateway
         ProjectDiagnosticsGateway,
         ProjectAiModelGateway,
         GifConversionGateway,
-        TimelineBusLevelGateway {
+        TimelineBusLevelGateway,
+        ProjectPreviewSeekFrameGateway,
+        ProjectRefreshSnapshotGateway {
   RemoteProjectGateway({
     required this.transport,
     this.projectId = '',
@@ -344,6 +357,13 @@ class RemoteProjectGateway
   String? _currentIdentityId;
 
   Future<void>? _attaching;
+
+  /// Identical reads already in flight share one HTTP round trip over a VPN.
+  final Map<String, Future<Map<String, Object?>>> _inflightQueries = {};
+  int? _mediaFactsCacheRevision;
+  Map<String, ({String name, bool hasAudio})>? _mediaFactsCache;
+  int? _sequenceNamesCacheRevision;
+  Map<String, String>? _sequenceNamesCache;
 
   /// Reads `/api/session` once, however many calls ask at the same time.
   ///
@@ -618,6 +638,11 @@ class RemoteProjectGateway
     dirty = false;
     _attaching = null;
     _currentIdentityId = null;
+    _inflightQueries.clear();
+    _mediaFactsCacheRevision = null;
+    _mediaFactsCache = null;
+    _sequenceNamesCacheRevision = null;
+    _sequenceNamesCache = null;
   }
 
   /// The timeline's tracks, as the window's own track list draws them.
@@ -631,6 +656,10 @@ class RemoteProjectGateway
   ) async {
     await ensureAttached();
     final result = await query('timeline.tracks', const {}, 2);
+    return _timelineTracksFrom(result);
+  }
+
+  ProjectTimelineTracks _timelineTracksFrom(Map<String, Object?> result) {
     final tracks = result['timeline_tracks_v2'];
     if (tracks is! List<Object?>) {
       throw const ProjectGatewayException(
@@ -779,6 +808,43 @@ class RemoteProjectGateway
       // would get a refusal instead of a page.
       'limit': limit.clamp(1, _hostPageLimit),
     }, 2);
+    final media = await _mediaFacts();
+    var hasCompounds = false;
+    final page = result['timeline_clip_page_v2'];
+    if (page is Map<String, Object?>) {
+      final items = page['items'];
+      if (items is List<Object?>) {
+        for (final row in items) {
+          if (row is Map<String, Object?> &&
+              row['content'] is Map<String, Object?> &&
+              (row['content']! as Map<String, Object?>)['sequence'] is String) {
+            hasCompounds = true;
+            break;
+          }
+        }
+      }
+    }
+    final sequenceNames = hasCompounds
+        ? await _sequenceNames()
+        : const <String, String>{};
+    return _clipPageFrom(
+      result,
+      trackId: trackId,
+      offset: offset,
+      limit: limit,
+      media: media,
+      sequenceNames: sequenceNames,
+    );
+  }
+
+  ProjectTimelineClipPage _clipPageFrom(
+    Map<String, Object?> result, {
+    required String trackId,
+    required int offset,
+    required int limit,
+    required Map<String, ({String name, bool hasAudio})> media,
+    required Map<String, String> sequenceNames,
+  }) {
     final page = result['timeline_clip_page_v2'];
     if (page is! Map<String, Object?>) {
       throw const ProjectGatewayException(
@@ -793,18 +859,6 @@ class RemoteProjectGateway
         for (final value in items)
           if (value is Map<String, Object?>) value,
     ];
-    final media = await _mediaFacts();
-    var hasCompounds = false;
-    for (final row in rows) {
-      final content = row['content'];
-      if (content is Map<String, Object?> && content['sequence'] is String) {
-        hasCompounds = true;
-        break;
-      }
-    }
-    final sequenceNames = hasCompounds
-        ? await _sequenceNames()
-        : const <String, String>{};
     return ProjectTimelineClipPage(
       projectId: _string(result, 'project_id', fallback: projectId),
       projectInstanceId: _string(
@@ -1344,6 +1398,14 @@ class RemoteProjectGateway
       'limit': limit.clamp(1, _hostPageLimit),
       if (query != null && query.isNotEmpty) 'query': query,
     });
+    return _mediaPageFrom(result, offset: offset, limit: limit);
+  }
+
+  ProjectMediaPage _mediaPageFrom(
+    Map<String, Object?> result, {
+    required int offset,
+    required int limit,
+  }) {
     final page = result['media_page'];
     if (page is! Map<String, Object?>) {
       throw const ProjectGatewayException(
@@ -1508,6 +1570,55 @@ class RemoteProjectGateway
       'denominator': position.denominator,
     },
   });
+
+  bool _seekFrameUnsupported = false;
+
+  @override
+  Future<ProjectPreviewSeekFrameReply?> previewSeekFrame(
+    ProjectSessionHandle session,
+    ProjectRationalTime position,
+  ) async {
+    final binary = transport;
+    if (binary is! RemoteBinaryPostJsonMetaTransport || _seekFrameUnsupported) {
+      return null;
+    }
+    await ensureAttached();
+    final preset = webPreviewQuality().preset;
+    final RemoteBinaryReply reply;
+    try {
+      reply = await (binary as RemoteBinaryPostJsonMetaTransport)
+          .postBytesJsonWithMeta(
+            '/api/preview/seek-frame?preset=${preset.wireName}',
+            {
+              'position': {
+                'numerator': position.numerator,
+                'denominator': position.denominator,
+              },
+            },
+          );
+    } on ProjectGatewayException catch (error) {
+      if (error.code == 'WEB_HTTP_404' ||
+          error.code == 'WEB_HTTP_405' ||
+          error.code == 'WEB_NOT_FOUND') {
+        _seekFrameUnsupported = true;
+        return null;
+      }
+      rethrow;
+    }
+    final state = _tickFrameState(reply.headers);
+    final at = now();
+    final width = int.tryParse(reply.headers['x-or-preview-width'] ?? '') ?? 0;
+    final height =
+        int.tryParse(reply.headers['x-or-preview-height'] ?? '') ?? 0;
+    _recordPreviewTransfer(reply.bytes.length, width, height, preset, at);
+    _lastPreviewState = state;
+    _lastPreviewAt = at;
+    _lastPreviewTickRequestAt = null;
+    _streamFrame = null;
+    _streamFrameKey = null;
+    _streamPreset = null;
+    return ProjectPreviewSeekFrameReply(state: state, bytes: reply.bytes);
+  }
 
   @override
   Future<ProjectPreviewState> previewStep(
@@ -4709,6 +4820,9 @@ class RemoteProjectGateway
   /// and the same one the bridge applies host-side. Sound is read off the streams' kinds,
   /// because the page cannot probe the file itself.
   Future<Map<String, ({String name, bool hasAudio})>> _mediaFacts() async {
+    if (_mediaFactsCacheRevision == revision && _mediaFactsCache != null) {
+      return _mediaFactsCache!;
+    }
     final facts = <String, ({String name, bool hasAudio})>{};
     var offset = 0;
     while (true) {
@@ -4718,54 +4832,26 @@ class RemoteProjectGateway
       });
       final page = result['media_page'];
       if (page is! Map<String, Object?>) return facts;
-      final items = page['items'];
-      if (items is List<Object?>) {
-        for (final item in items) {
-          if (item is! Map<String, Object?>) continue;
-          final source = item['source'];
-          final uri = source is Map<String, Object?> && source['uri'] is String
-              ? source['uri']! as String
-              : null;
-          final metadata = item['metadata'];
-          var hasAudio = false;
-          if (metadata is Map<String, Object?> &&
-              metadata['streams'] is List<Object?>) {
-            for (final stream in metadata['streams']! as List<Object?>) {
-              if (stream is Map<String, Object?> && stream['kind'] == 'audio') {
-                hasAudio = true;
-              }
-            }
-          }
-          facts[_string(item, 'id')] = (
-            name: uri == null
-                ? (source is Map<String, Object?> && source['kind'] == 'scene3d'
-                      ? '3D scene'
-                      : '')
-                : mediaDisplayName(uri),
-            hasAudio: hasAudio,
-          );
-        }
-      }
+      facts.addAll(_mediaFactsFromItems(page['items']));
       final next = page['next_offset'];
-      if (next is! int || next <= offset) return facts;
+      if (next is! int || next <= offset) break;
       offset = next;
     }
+    _mediaFactsCacheRevision = revision;
+    _mediaFactsCache = facts;
+    return facts;
   }
 
   /// The project's sequence names, keyed by id.
   Future<Map<String, String>> _sequenceNames() async {
-    final names = <String, String>{};
-    final result = await query('project.sequences');
-    final sequences = result['project_sequences'];
-    if (sequences is List<Object?>) {
-      for (final sequence in sequences) {
-        if (sequence is Map<String, Object?> &&
-            sequence['id'] is String &&
-            sequence['name'] is String) {
-          names[sequence['id']! as String] = sequence['name']! as String;
-        }
-      }
+    if (_sequenceNamesCacheRevision == revision &&
+        _sequenceNamesCache != null) {
+      return _sequenceNamesCache!;
     }
+    final result = await query('project.sequences');
+    final names = _sequenceNamesFromList(result['project_sequences']);
+    _sequenceNamesCacheRevision = revision;
+    _sequenceNamesCache = names;
     return names;
   }
 
@@ -6422,6 +6508,7 @@ class RemoteProjectGateway
     _streamPreset = null;
     _lastRecordedSequence = null;
     _tickFrameUnsupported = false;
+    _seekFrameUnsupported = false;
     _frameDisplaySamples.clear();
     _lastDisplayedKey = null;
     _displayedFps = null;
@@ -6712,6 +6799,14 @@ class RemoteProjectGateway
       // would get a refusal instead of a page.
       'limit': limit.clamp(1, _hostPageLimit),
     });
+    return _markerPageFrom(result, offset: offset, limit: limit);
+  }
+
+  ProjectTimelineMarkerPage _markerPageFrom(
+    Map<String, Object?> result, {
+    required int offset,
+    required int limit,
+  }) {
     final page = result['timeline_marker_page'];
     if (page is! Map<String, Object?>) {
       throw const ProjectGatewayException(
@@ -6746,6 +6841,138 @@ class RemoteProjectGateway
           ? page['next_offset']! as int
           : null,
     );
+  }
+
+  /// One remote refresh snapshot: media page, tracks, clip pages and markers.
+  @override
+  Future<ProjectRefreshSnapshot> refreshSnapshot(
+    ProjectSessionHandle session, {
+    required int mediaLimit,
+    String? mediaQuery,
+    required int clipLimit,
+    required int markerLimit,
+  }) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/project/snapshot', {
+      'project_id': projectId,
+      'project_instance_id': projectInstanceId,
+      'media_offset': 0,
+      'media_limit': mediaLimit.clamp(1, _hostPageLimit),
+      if (mediaQuery != null && mediaQuery.isNotEmpty)
+        'media_query': mediaQuery,
+      'clip_limit': clipLimit.clamp(1, _hostPageLimit),
+      'marker_limit': markerLimit.clamp(1, _hostPageLimit),
+    });
+    final tracksJson = answer['timeline_tracks'];
+    final markersJson = answer['timeline_markers'];
+    final mediaJson = answer['media_page'];
+    if (tracksJson is! Map<String, Object?> ||
+        markersJson is! Map<String, Object?> ||
+        mediaJson is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_SNAPSHOT_UNREADABLE',
+        'the host did not answer the project snapshot',
+      );
+    }
+    final tracks = _timelineTracksFrom(tracksJson);
+    final mediaPage = _mediaPageFrom(
+      mediaJson,
+      offset: 0,
+      limit: mediaLimit.clamp(1, _hostPageLimit),
+    );
+    final mediaFacts = _mediaFactsFromItems(answer['media_items']);
+    _mediaFactsCacheRevision = revision;
+    _mediaFactsCache = mediaFacts;
+    final sequenceNames = _sequenceNamesFromList(answer['project_sequences']);
+    _sequenceNamesCacheRevision = revision;
+    _sequenceNamesCache = sequenceNames;
+    final clipsJson = answer['clips'];
+    final pages = <String, ProjectTimelineClipPage>{};
+    for (final track in tracks.items) {
+      if (clipsJson is Map<String, Object?> &&
+          clipsJson[track.trackId] is Map<String, Object?>) {
+        pages[track.trackId] = _clipPageFrom(
+          clipsJson[track.trackId]! as Map<String, Object?>,
+          trackId: track.trackId,
+          offset: 0,
+          limit: clipLimit.clamp(1, _hostPageLimit),
+          media: mediaFacts,
+          sequenceNames: sequenceNames,
+        );
+      } else {
+        pages[track.trackId] = ProjectTimelineClipPage(
+          projectId: tracks.projectId,
+          projectInstanceId: tracks.projectInstanceId,
+          projectRevision: tracks.projectRevision,
+          trackId: track.trackId,
+          items: const [],
+          totalCount: track.clipCount,
+          offset: 0,
+          limit: clipLimit.clamp(1, _hostPageLimit),
+          nextOffset: track.clipCount == 0
+              ? null
+              : clipLimit.clamp(1, _hostPageLimit),
+        );
+      }
+    }
+    final markers = _markerPageFrom(
+      markersJson,
+      offset: 0,
+      limit: markerLimit.clamp(1, _hostPageLimit),
+    );
+    return ProjectRefreshSnapshot(
+      tracks: tracks,
+      clipPages: pages,
+      markers: markers,
+      mediaPage: mediaPage,
+    );
+  }
+
+  Map<String, ({String name, bool hasAudio})> _mediaFactsFromItems(
+    Object? items,
+  ) {
+    final facts = <String, ({String name, bool hasAudio})>{};
+    if (items is! List<Object?>) return facts;
+    for (final item in items) {
+      if (item is! Map<String, Object?>) continue;
+      final source = item['source'];
+      final uri = source is Map<String, Object?> && source['uri'] is String
+          ? source['uri']! as String
+          : null;
+      final metadata = item['metadata'];
+      var hasAudio = false;
+      if (metadata is Map<String, Object?> &&
+          metadata['streams'] is List<Object?>) {
+        for (final stream in metadata['streams']! as List<Object?>) {
+          if (stream is Map<String, Object?> && stream['kind'] == 'audio') {
+            hasAudio = true;
+          }
+        }
+      }
+      facts[_string(item, 'id')] = (
+        name: uri == null
+            ? (source is Map<String, Object?> && source['kind'] == 'scene3d'
+                  ? '3D scene'
+                  : '')
+            : mediaDisplayName(uri),
+        hasAudio: hasAudio,
+      );
+    }
+    return facts;
+  }
+
+  Map<String, String> _sequenceNamesFromList(Object? sequences) {
+    final names = <String, String>{};
+    if (sequences is List<Object?>) {
+      for (final sequence in sequences) {
+        if (sequence is Map<String, Object?> &&
+            sequence['id'] is String &&
+            sequence['name'] is String) {
+          names[sequence['id']! as String] = sequence['name']! as String;
+        }
+      }
+    }
+    return names;
   }
 
   /// Media artifacts are announced on the window's own channel, and the surface does
@@ -7602,17 +7829,32 @@ class RemoteProjectGateway
     int schemaVersion = 1,
   ]) async {
     await ensureAttached();
-    final answer = await transport.post('/api/query', {
-      'kind': 'query',
-      'request': {
-        'query_id': queryId,
-        'schema_version': schemaVersion,
-        'project_id': projectId,
-        'project_instance_id': projectInstanceId,
-        'arguments': _wire(arguments),
-      },
-    });
-    return _resultOf(answer, queryId) ?? (throw _missingAnswer(queryId));
+    final wireArguments = _wire(arguments);
+    final key =
+        '$projectId/$projectInstanceId/$schemaVersion/$queryId/${jsonEncode(wireArguments)}';
+    final existing = _inflightQueries[key];
+    if (existing != null) return existing;
+    final future = () async {
+      final answer = await transport.post('/api/query', {
+        'kind': 'query',
+        'request': {
+          'query_id': queryId,
+          'schema_version': schemaVersion,
+          'project_id': projectId,
+          'project_instance_id': projectInstanceId,
+          'arguments': wireArguments,
+        },
+      });
+      return _resultOf(answer, queryId) ?? (throw _missingAnswer(queryId));
+    }();
+    _inflightQueries[key] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inflightQueries[key], future)) {
+        _inflightQueries.remove(key);
+      }
+    }
   }
 
   /// Runs one command against the revision the host last reported.

@@ -2005,6 +2005,206 @@ fn a_combined_tick_frame_request_returns_state_headers_and_the_picture() {
 }
 
 #[test]
+fn a_seek_frame_request_seeks_and_answers_the_picture_in_one_round_trip() {
+    struct Seeker(std::sync::Arc<std::sync::Mutex<Vec<TransportAction>>>);
+    impl PreviewFrameHandler for Seeker {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            unreachable!("the shared frame reply is overridden")
+        }
+
+        fn frame(&self, _request: FrameRequest) -> Result<FrameReply, FrameError> {
+            unreachable!("the shared frame reply is overridden")
+        }
+
+        fn frame_shared(
+            &self,
+            request: FrameRequest,
+        ) -> Result<or_web::SharedFrameReply, FrameError> {
+            assert_eq!(request.numerator, 3);
+            assert_eq!(request.denominator, 2);
+            assert_eq!(request.preset, Some(PreviewPreset::P360));
+            Ok(or_web::SharedFrameReply {
+                bytes: Arc::new(vec![9, 8, 7]),
+                content_type: "image/jpeg",
+                width: 640,
+                height: 360,
+                frame_sequence: 19,
+                cached: true,
+            })
+        }
+
+        fn state(&self) -> Option<PreviewStateSnapshot> {
+            Some(PreviewStateSnapshot {
+                position_numerator: 3,
+                position_denominator: 2,
+                playing: false,
+                width: 1920,
+                height: 1080,
+                generation: 4,
+                frame_sequence: 19,
+                carries_sound: false,
+                content_end_numerator: None,
+                content_end_denominator: None,
+                frame_rate_numerator: None,
+                frame_rate_denominator: None,
+            })
+        }
+
+        fn transport(&self, action: TransportAction) -> Result<PreviewStateSnapshot, FrameError> {
+            self.0.lock().unwrap().push(action);
+            Ok(self.state().unwrap())
+        }
+    }
+
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture = Fixture::new("web-seek-frame");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        Some(Arc::new(Seeker(Arc::clone(&seen)))),
+    )
+    .unwrap();
+    let reply = post(
+        server.address(),
+        "/api/preview/seek-frame?preset=360p",
+        br#"{"position":{"numerator":3,"denominator":2}}"#,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    assert_eq!(reply.header("Content-Type"), Some("image/jpeg"));
+    assert_eq!(reply.header("X-OR-Preview-Preset"), Some("360p"));
+    assert_eq!(reply.header("X-OR-Preview-Width"), Some("640"));
+    assert_eq!(reply.header("X-OR-Preview-Height"), Some("360"));
+    assert_eq!(reply.header("X-OR-Preview-Position-Numerator"), Some("3"));
+    assert_eq!(reply.header("X-OR-Preview-Position-Denominator"), Some("2"));
+    assert_eq!(reply.header("X-OR-Preview-Cached"), Some("1"));
+    assert!(reply.header("X-OR-Server-Ms").is_some());
+    assert_eq!(reply.body, vec![9, 8, 7]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![TransportAction::Seek {
+            numerator: 3,
+            denominator: 2
+        }]
+    );
+}
+
+#[test]
+fn a_project_snapshot_returns_tracks_clips_markers_and_media_in_one_compressed_reply() {
+    let fixture = Fixture::new("web-snapshot");
+    let media_path = fixture.scratch.join("clip.bin");
+    std::fs::write(&media_path, b"x").unwrap();
+    fixture.add_media(&media_path, 0);
+    let server = start(&fixture);
+    let reply = post(
+        server.address(),
+        "/api/project/snapshot",
+        br#"{"media_limit":10,"clip_limit":10,"marker_limit":10}"#,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert!(decoded.get("timeline_tracks").is_some());
+    assert!(
+        decoded
+            .pointer("/timeline_tracks/timeline_tracks_v2")
+            .is_some()
+    );
+    assert!(decoded.get("clips").is_some());
+    assert!(decoded.get("timeline_markers").is_some());
+    assert!(decoded.pointer("/media_page/media_page/items").is_some());
+    assert!(decoded.get("media_items").is_some());
+    assert!(reply.header("X-OR-Server-Ms").is_some());
+}
+
+#[test]
+fn preview_audio_negotiates_opus_and_falls_back_to_wav() {
+    struct Audio(Arc<std::sync::atomic::AtomicUsize>);
+    impl PreviewFrameHandler for Audio {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            unreachable!()
+        }
+
+        fn audio_wav(&self, _sn: i64, _sd: i64, _dn: i64, _dd: i64) -> Result<Vec<u8>, FrameError> {
+            Ok(b"RIFFwav".to_vec())
+        }
+
+        fn audio_opus(
+            &self,
+            _sn: i64,
+            _sd: i64,
+            _dn: i64,
+            _dd: i64,
+        ) -> Result<Vec<u8>, FrameError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(vec![0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4])
+        }
+    }
+    let fixture = Fixture::new("web-audio-opus");
+    let encode_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        Some(Arc::new(Audio(Arc::clone(&encode_calls)))),
+    )
+    .unwrap();
+    let query = "/api/preview/audio?start_numerator=0&start_denominator=1&duration_numerator=1&duration_denominator=1";
+    let webm = request(
+        server.address(),
+        &format!("GET {query}&format=opus HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(webm.status, 200);
+    assert_eq!(webm.header("Content-Type"), Some("audio/webm"));
+    assert_eq!(webm.header("X-OR-Audio-Format"), Some("opus"));
+    assert!(webm.header("Content-Length").is_some());
+    assert_eq!(webm.body, vec![0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4]);
+    let ranged = request(
+        server.address(),
+        &format!("GET {query}&format=opus HTTP/1.1\r\nHost: x\r\nRange: bytes=0-3\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(ranged.status, 206);
+    assert_eq!(ranged.body, vec![0x1A, 0x45, 0xDF, 0xA3]);
+    let ranged2 = request(
+        server.address(),
+        &format!("GET {query}&format=opus HTTP/1.1\r\nHost: x\r\nRange: bytes=2-5\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(ranged2.status, 206);
+    assert_eq!(ranged2.body, vec![0xDF, 0xA3, 1, 2]);
+    let wav = request(
+        server.address(),
+        &format!("GET {query} HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(wav.status, 200);
+    assert_eq!(wav.header("Content-Type"), Some("audio/wav"));
+    assert_eq!(wav.body, b"RIFFwav");
+    assert_eq!(
+        encode_calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the same Opus window is encoded once across full and Range requests"
+    );
+}
+
+#[test]
 fn a_frame_request_needs_a_time() {
     let fixture = Fixture::new("web-bad-time");
     let server = start(&fixture);

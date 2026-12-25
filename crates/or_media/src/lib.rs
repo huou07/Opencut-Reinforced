@@ -19,14 +19,14 @@ pub use audio_export::{
 #[cfg(unix)]
 pub use decoder::SeekableMediaIoCapability;
 pub use decoder::{
-    AudioChunk, DecodeError, DecodeOutput, SoftwareMediaDecoder, VideoDecodeSession,
-    VideoDecodeSessionMetrics, VideoFrame, probe_decoders,
+    AudioChunk, AudioDecodeSession, DecodeError, DecodeOutput, SoftwareMediaDecoder,
+    VideoDecodeSession, VideoDecodeSessionMetrics, VideoFrame, probe_decoders,
 };
 pub use encoder::{
     CopiedPrefix, ExportCapability, ExportEncodeError, ExportWriterOptions, FfmpegExportProfile,
     FfmpegExportWriter, FfmpegSoftwareExportWriter, MatroskaFfv1PcmS16leWriter,
     SoftwareExportProfile, check_export_destination, container_is_writable, copy_packets_until,
-    describe_export_capability, keyframe_interval_frames, probe_h264_encoders,
+    describe_export_capability, encode_ogg_opus, keyframe_interval_frames, probe_h264_encoders,
 };
 pub use gif::{
     GifAnimation, GifConversion, GifConvertOptions, GifError, GifOutputFormat,

@@ -704,6 +704,51 @@ class ProjectRationalRate {
   String get canonical => '$numerator/$denominator';
 }
 
+class ProjectRefreshSnapshot {
+  const ProjectRefreshSnapshot({
+    required this.tracks,
+    required this.clipPages,
+    required this.markers,
+    required this.mediaPage,
+  });
+
+  final ProjectTimelineTracks tracks;
+  final Map<String, ProjectTimelineClipPage> clipPages;
+  final ProjectTimelineMarkerPage markers;
+  final ProjectMediaPage mediaPage;
+}
+
+/// Optional capability for a remote gateway that can answer the whole refresh
+/// snapshot (media page, tracks, first clip pages and markers) in one request.
+abstract interface class ProjectRefreshSnapshotGateway {
+  Future<ProjectRefreshSnapshot> refreshSnapshot(
+    ProjectSessionHandle session, {
+    required int mediaLimit,
+    String? mediaQuery,
+    required int clipLimit,
+    required int markerLimit,
+  });
+}
+
+class ProjectPreviewSeekFrameReply {
+  const ProjectPreviewSeekFrameReply({
+    required this.state,
+    required this.bytes,
+  });
+
+  final ProjectPreviewState state;
+  final Uint8List bytes;
+}
+
+/// Optional capability for a remote gateway that can seek and return the
+/// encoded still in one HTTP round trip.
+abstract interface class ProjectPreviewSeekFrameGateway {
+  Future<ProjectPreviewSeekFrameReply?> previewSeekFrame(
+    ProjectSessionHandle session,
+    ProjectRationalTime position,
+  );
+}
+
 class ProjectPreviewState {
   const ProjectPreviewState({
     required this.position,
