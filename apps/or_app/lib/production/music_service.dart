@@ -120,6 +120,7 @@ class MusicBed {
     required this.tempo,
     this.summary = '',
     this.seed = 1,
+    this.wavBytes,
   });
 
   final String path;
@@ -131,6 +132,9 @@ class MusicBed {
   /// The interpreted request, when the bed came from a prompt.
   final String summary;
   final int seed;
+
+  /// The rendered WAV bytes, for a surface that has no filesystem to write to.
+  final Uint8List? wavBytes;
 }
 
 class MusicException implements Exception {
@@ -163,7 +167,8 @@ class MusicService {
     required String moodId,
     required int tempo,
     required int seconds,
-    required Directory directory,
+    Directory? directory,
+    String? name,
     int seed = 1,
     double levelDb = -9,
     MusicPlan? plan,
@@ -192,6 +197,11 @@ class MusicService {
     }
     if (levelDb < -30 || levelDb > 0) {
       throw const MusicException('The level must be -30-0 dBFS.');
+    }
+    if (directory == null && (name == null || name.isEmpty)) {
+      throw const MusicException(
+        'The bed needs a file name or an output directory.',
+      );
     }
     final drums = mood.drums * (plan?.drumsScale ?? 1.0);
     final padGain = mood.padGain * (plan?.padScale ?? 1.0);
@@ -314,6 +324,19 @@ class MusicService {
           .toDouble();
     }
 
+    if (directory == null) {
+      final rendered = _wavBytes(left, right);
+      return MusicBed(
+        path: name!,
+        durationMs: (frames * 1000) ~/ sampleRate,
+        bytes: rendered.length,
+        mood: mood.id,
+        tempo: tempo,
+        summary: plan?.summary ?? '',
+        seed: seed,
+        wavBytes: rendered,
+      );
+    }
     await directory.create(recursive: true);
     final label = plan?.summary.isNotEmpty == true ? '-${seed % 997}' : '';
     final file = File('${directory.path}/bed-${mood.id}-$tempo$label.wav');

@@ -1,6 +1,6 @@
 # Feature — Media Library and Import
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-12-24
 
 Scope: bringing media into a project, showing it, replacing it, and telling the
 user precisely what is wrong when it cannot be used.
@@ -8,6 +8,10 @@ user precisely what is wrong when it cannot be used.
 ## Import
 
 - Desktop: multiple selected local files and bounded recursive folders.
+- Web: browser media files upload into the project's own `media/` folder through
+  the resumable upload queue (progress, cancel, retry and SHA-256 verification),
+  a host path can be imported, and one host folder can be imported through the
+  host's bounded folder reader into the same `media.add` path.
 - Android: persistable SAF tree/document grants, bounded by depth and entry
   count, with an app-private working copy.
 - Each successful source enters canonical state only through `media.add`.
@@ -42,7 +46,17 @@ user precisely what is wrong when it cannot be used.
 Supported profile: Matroska and WebM with AV1, VP8/VP9, H.264, H.265, FFV1,
 ProRes, MJPEG, MPEG-4 and similar video codecs plus AAC, Opus, Vorbis, FLAC, ALAC,
 AC-3/E-AC-3 and PCM audio; MOV/MP4/M4V with H.264/H.265/AAC; WAV, MP3, Ogg, FLAC,
-AIFF and AVI single-container files; PNG, JPEG and WebP stills. Rejected
+AIFF and AVI single-container files; PNG, JPEG, WebP, TIFF and OpenEXR stills.
+GIF is converted before import rather than admitted as a native clip: the in-process
+decoder preserves frame delays, disposal, loop metadata and transparency, and writes
+an ordinary project-owned video (`media/<name>-gif.<ext>`) that enters the library
+through the normal `media.add` path. Opaque GIFs become MP4; transparent GIFs become
+lossless alpha Matroska when supported (or WebM alpha when chosen), otherwise they
+are flattened onto a chosen background with the loss stated in the dialog. Output
+resolution, frame rate and play count are configurable; project save writes the
+converted asset as a relative `project_file` reference so reopening and moving the
+project keep it portable.
+Rejected
 containers stay named, and a codec the *running build* cannot decode is refused at
 import with `UNSUPPORTED_CODEC` rather than admitted and failing at the first
 preview frame.
@@ -88,6 +102,22 @@ debug build may link a different, smaller set. See
   location the app re-derives. The batch re-reads the revision between files — the
   previous relink moves it — so a folder of four is four relinks, not one and three
   conflicts.
+- A relink onto a file that IS a different bundled asset restates the credit, because
+  the engine keeps the recorded credit when a relink says nothing (moving a file is not
+  a claim that it stopped being the same asset) and only a caller that knows which entry
+  the new bytes are can say so. The window asks the catalogue — by recorded length
+  first, by digest only when an entry has that length — and calls the relink that states
+  the id; `catalogue_entry_for_bytes` in the core is the rule (length AND digest, and
+  nothing for an entry that describes no single file), so the window and the CLI cannot
+  decide "the same asset" differently. Bytes that are no catalogue entry keep the
+  recorded credit and the window says so instead of implying it was corrected (§73).
+- The BATCH door applies the same rule, and it is the one that needs it most: matching by
+  file name is exactly how a person swaps one synthesised sound for another, so a folder
+  of replacements can relink all four sounds of a project to different ones. Both
+  `or media relink --all-from DIR` and the window's `Relink N Missing…` read the file they
+  are about to relink and restate the id the catalogue names for those bytes, because the
+  credits list is what the export dialog prints for a person to paste into a description
+  (§76). A replacement that is no catalogue entry keeps the recorded credit.
 - A source this host cannot inspect is reported AVAILABLE rather than falsely
   missing: an Android SAF document is only checkable by asking its provider, and a
   `file:` URI this platform cannot resolve is a file this host cannot see, so it is
@@ -275,9 +305,20 @@ matching decision is one function in the core), and the bulk path was measured a
 
 A five-thousand-item library was measured on 2026-11-27, and it holds up: the
 project file reaches 4.2 MB, reading it takes 11 ms, writing it 4 ms, and one page of
-a hundred items 18 ms in a release build. The cost of adding a source is the ffprobe
-(~45 ms) at every library size — 59 ms at five thousand items against 50 ms at zero —
-so nothing in this list grows badly with the library. The WINDOW was measured
+a hundred items 18 ms in a release build. The cost of adding a source is the probe at
+every library size — 59 ms at five thousand items against 50 ms at zero — so nothing
+in this list grows badly with the library.
+
+The probe used to be that ~45 ms share, because it spawned a packaged `ffprobe`.
+It is now the reader the linked runtime installs, so the same file is inspected in
+this process: measured on this Debian host on 2026-12-13, fifteen runs each in a
+release build, `or media probe` on a one-second MP4 has a median of 4.5 ms end to
+end where `or version` — the cost of starting the program and doing nothing — is
+4.0 ms, so the probe itself is about half a millisecond. A spawn cannot be cheaper
+than the helper's own startup, which is why the old row was what it was. The sweep
+above was taken while the spawn was still the path, so its absolute numbers move
+down by that share; its growth with library size is the part that still describes
+the current path, because a probe does not read the library. The WINDOW was measured
 next, and it does not scale either: a five-thousand-item list lays out in 367 ms
 against 371 ms for two thousand, because `ListView(children:)` lays out lazily even
 though it constructs its children eagerly. A lane pins that (inside a second) and

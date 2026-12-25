@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/project/project_error_message.dart';
 
@@ -153,16 +156,37 @@ void main() {
   });
 
   test('an asset refusal names what the file is not', () {
-    // The five asset and motion codes the window can be handed. Same rule: a person
+    // The eight library codes and the six motion codes the window can be handed. Same rule: a person
     // who opened a file must be told what is wrong with it in words, not handed a
     // wire identifier or a path.
+    // Six library codes were added the day `_addUserAssetFile` stopped printing
+    // `${result.message} (${result.errorCode})`: the panel is the one surface that
+    // formatted its own wire code, so the table was never consulted and the six codes
+    // a person can actually reach were the six without a sentence. The two that had
+    // one cannot be provoked from the dialog, which offers only the extensions the
+    // library takes.
     const codes = [
       'ASSET_INVALID_FILE',
       'ASSET_UNKNOWN_KIND',
+      'ASSET_INVALID_NAME',
+      'ASSET_UNREADABLE',
+      'ASSET_TOO_LARGE',
+      'ASSET_LIBRARY_FULL',
+      'ASSET_UNREADABLE_ENTRY',
+      'ASSET_STORAGE',
       'MOTION_ASSET_NOT_SCENE',
       'MOTION_ASSET_EMPTY_SCENE',
       'MOTION_ASSET_INVALID_JSON',
       'MOTION_ASSET_INVALID_VALUE',
+      // The scene editor's own edit refusals and the saved-asset reader's, added the day
+      // `motion_library_controller.dart` stopped preferring the engine's prose: a drag
+      // that named a node the scene no longer had read "no node with id title-2".
+      'MOTION_EDIT_UNKNOWN_NODE',
+      'MOTION_EDIT_NOT_RESIZABLE',
+      'MOTION_EDIT_ANIMATED_SIZE',
+      'MOTION_EDIT_EMPTY_SELECTION',
+      'MOTION_ASSET_INVALID',
+      'MOTION_ASSET_NOT_INSTANTIABLE',
     ];
     for (final code in codes) {
       final sentence = projectErrorMessage(_error(code, 'engine text'));
@@ -233,7 +257,140 @@ void main() {
     }
   });
 
+  test('a cleanup refusal says what happened to the recording', () {
+    // The bridge's own line for every one of these is
+    // `noise reduction failed: <CODE>`, so the engine text is a stand-in for that shape.
+    for (final code in const [
+      'CLEANUP_BACKEND_UNAVAILABLE',
+      'CLEANUP_GENERATION_FAILED',
+      'CLEANUP_TIMED_OUT',
+      'CLEANUP_SILENT_SOURCE',
+    ]) {
+      final sentence = projectErrorMessage(
+        _error(code, 'noise reduction failed: $code'),
+      );
+      expect(
+        sentence,
+        isNot(contains('noise reduction failed')),
+        reason: '$code must read as a sentence, not as the bridge apologising',
+      );
+      expect(
+        sentence,
+        isNot(contains('CLEANUP_')),
+        reason: '$code is a wire identifier and nothing a person can act on',
+      );
+    }
+  });
+
+  // The bridge's own exception is GENERATED (`views.dart`), has no `toString`, and is
+  // therefore interpolated as `Instance of 'ProjectBridgeError'`. Measured in this tree:
+  // a probe printing one produced exactly that, with the code and the message both gone.
+  // Every surface that catches around a `rust.…` call has to go through this translator
+  // or it cannot show what was thrown.
+  test('a caught bridge refusal reads as a sentence, not as a type name', () {
+    const thrown = rust.ProjectBridgeError(
+      code: 'WORKSPACE_UNREADABLE',
+      message: 'the workspace file is not valid JSON',
+    );
+    final sentence = failureSentence(thrown);
+    expect(sentence, isNot(contains('Instance of')));
+    expect(sentence, isNot(contains('WORKSPACE_UNREADABLE')));
+    expect(sentence, isNot(contains('is not valid JSON')));
+    expect(sentence, contains('workspace file is written by hand'));
+  });
+
+  test('a bridge code with no sentence still shows the engine message', () {
+    const thrown = rust.ProjectBridgeError(
+      code: 'SOMETHING_THE_TABLE_HAS_NOT_LEARNED',
+      message: 'the engine said this in its own words',
+    );
+    expect(failureSentence(thrown), 'the engine said this in its own words');
+  });
+
+  test('a gateway exception keeps its own table', () {
+    expect(
+      failureSentence(_error('DESTINATION_EXISTS')),
+      projectErrorMessage(_error('DESTINATION_EXISTS')),
+    );
+  });
+
+  test('anything else keeps the sentence it already carries', () {
+    expect(
+      failureSentence(const FileSystemException('Cannot open file', '/tmp/a')),
+      contains('Cannot open file'),
+    );
+    expect(
+      failureSentence(StateError('a plain state error')),
+      contains('a plain state error'),
+    );
+  });
+
   test('an empty message still says something', () {
     expect(projectErrorMessage(_error('SOMETHING_ELSE')), isNotEmpty);
+  });
+
+  test('a refused import names the file, not the import matrix', () {
+    // `ProjectActionResult` copies the engine's `to_string()` into `message`, and
+    // `importSummary` prints that under `Imported 0 of 1 selected files.`, so an
+    // unsentenced code reached a person as "the media container is not in the import
+    // matrix". These are the codes the import, probe and fingerprint paths answer.
+    final sentences = <String, String>{
+      'UNSUPPORTED_CONTAINER': 'not a video, audio or image this build imports',
+      'UNSUPPORTED_CODEC': 'holds a codec this build cannot decode',
+      'PROBE_TIMEOUT': 'took longer than the import allows',
+      'PROBE_OUTPUT_TOO_LARGE': 'describes more streams than this build reads',
+      'PROBE_FAILED': 'could not be inspected',
+      'INVALID_PROBE_OUTPUT':
+          'describes itself in a way this build cannot read',
+      'MEDIA_NOT_REGULAR_FILE': 'is a folder or a special file',
+      'SOURCE_NOT_FOUND': 'could not be found',
+      'SOURCE_UNAVAILABLE': 'could not be opened',
+      'INVALID_SOURCE_URI': 'only files on this machine can be imported',
+      'SOURCE_URI_TOO_LONG': 'longer than this build records',
+      'SOURCE_NOT_REGULAR_FILE': 'not one',
+      'SOURCE_METADATA_FAILURE': 'could not be read, so its preview',
+      'SOURCE_READ_FAILURE': 'could not be read through',
+      'PROBE_BACKEND_UNAVAILABLE': 'packaged media inspector could not start',
+    };
+    for (final MapEntry(key: code, value: phrase) in sentences.entries) {
+      final sentence = projectErrorMessage(_error(code, 'engine text'));
+      expect(sentence, contains(phrase), reason: code);
+      expect(sentence, isNot(contains('engine text')), reason: code);
+    }
+    // The two codes the engine already writes as a sentence keep it: the decode
+    // refusal names the codec, and the vector refusal names the source app.
+    expect(
+      projectErrorMessage(
+        _error(
+          'DECODE_UNAVAILABLE',
+          'This machine cannot decode av1 video (no decoder). '
+              'Import the file as H.264 or VP9 instead.',
+        ),
+      ),
+      contains('cannot decode av1 video'),
+    );
+    expect(
+      projectErrorMessage(_error('VECTOR_IMPORT_FAILED', 'This vector file …')),
+      contains('This vector file'),
+    );
+  });
+
+  test('a composition render refusal names the next move', () {
+    // These five arrive on the same `ProjectExportJob` the export rows read, so a
+    // render that could not be queued used to put the engine's fragment on the row
+    // ("too many renders are already waiting"). The Rust lane that keeps this table
+    // honest is `every_composition_render_refusal_has_a_sentence_in_the_app_table`.
+    const codes = <String, String>{
+      'COMPOSITION_QUEUE_FULL': 'already rendering as many scenes',
+      'COMPOSITION_RUNTIME_UNAVAILABLE': 'shutting down as the window closes',
+      'COMPOSITION_JOB_UNAVAILABLE': 'could not be watched',
+      'COMPOSITION_JOB_NOT_FOUND': 'no longer listed',
+      'COMPOSITION_LEDGER_UNREADABLE': 'could not be read',
+    };
+    codes.forEach((code, phrase) {
+      final sentence = projectErrorMessage(_error(code, 'engine text'));
+      expect(sentence, contains(phrase), reason: code);
+      expect(sentence, isNot(contains('engine text')), reason: code);
+    });
   });
 }

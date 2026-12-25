@@ -181,11 +181,6 @@ impl JobContext {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Whether [`Self::mark_committed`] has been called for this job.
-    pub fn is_committed(&self) -> bool {
-        self.committed.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
     /// Reports bounded monotonic work progress when a total is known.
     pub fn report_progress(&self, completed: u64, total: u64) {
         if total == 0 {

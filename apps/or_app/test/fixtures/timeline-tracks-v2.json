@@ -1,0 +1,21 @@
+{
+  "name": "Fixture",
+  "project_id": "685f764c-fbf2-412b-bd0e-dec46848b302",
+  "project_instance_id": "97b5edf4-1b13-489a-be08-aa30c37dd7b8",
+  "project_revision": 1,
+  "query_id": "timeline.tracks",
+  "schema_version": 2,
+  "timeline_tracks_v2": [
+    {
+      "clip_count": 0,
+      "kind": "video",
+      "state": {
+        "locked": false,
+        "muted": false,
+        "solo": false,
+        "visible": true
+      },
+      "track_id": "3a8f814e-d8c3-4a88-a6b2-4ce27681e1c6"
+    }
+  ]
+}

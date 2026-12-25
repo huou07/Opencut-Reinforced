@@ -11,6 +11,7 @@ Future<RecoveryChoice?> showRecoveryCheckpointDialog(
 ) => showDialog<RecoveryChoice>(
   context: context,
   builder: (context) => AlertDialog(
+    scrollable: true,
     title: const Text('Recovery checkpoint found'),
     content: Column(
       mainAxisSize: MainAxisSize.min,
@@ -67,7 +68,7 @@ Future<bool> showConflictingRecoveryDiscardDialog(
   );
   if (discard != true) return false;
   if (!context.mounted) return false;
-  return confirmRecoveryDiscardDialog(context);
+  return _confirmRecoveryDiscardDialog(context);
 }
 
 /// Asks whether to discard a malformed checkpoint, then confirms.
@@ -93,11 +94,11 @@ Future<bool> showInvalidRecoveryDiscardDialog(BuildContext context) async {
   );
   if (discard != true) return false;
   if (!context.mounted) return false;
-  return confirmRecoveryDiscardDialog(context);
+  return _confirmRecoveryDiscardDialog(context);
 }
 
 /// Confirms that the checkpoint file will be removed permanently.
-Future<bool> confirmRecoveryDiscardDialog(BuildContext context) async =>
+Future<bool> _confirmRecoveryDiscardDialog(BuildContext context) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(

@@ -1,0 +1,125 @@
+{
+  "name": "gif-import",
+  "harness": "or_ui",
+  "description": "Import a real animated GIF through the Media dialog: convert to ordinary video, import it into the Media Bin, and add it to the timeline.",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/tiny_anim.gif"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {"key": "nav-projects"}
+    },
+    {
+      "op": "tap",
+      "selector": {"key": "projects-new-project"}
+    },
+    {
+      "op": "enter_text",
+      "selector": {"key": "new-project-name"},
+      "value": "GIF import"
+    },
+    {
+      "op": "tap",
+      "selector": {"key": "confirm-new-project"}
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {"key": "timeline-empty-import-media"}
+    },
+    {
+      "op": "expect",
+      "selector": {"key": "gif-convert-dialog"}
+    },
+    {
+      "op": "wait",
+      "text": "Convert GIF to video",
+      "budget_ms": 10000
+    },
+    {
+      "op": "shot",
+      "name": "gif-dialog"
+    },
+    {
+      "op": "tap",
+      "selector": {"key": "gif-convert-confirm"}
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "tiny_anim-gif\\.(mp4|webm|mkv)",
+      "budget_ms": 30000
+    },
+    {
+      "op": "shot",
+      "name": "gif-imported"
+    },
+    {
+      "op": "tap",
+      "selector": {"key_regex": "^media-add-timeline-.*$"}
+    },
+    {
+      "op": "tap",
+      "selector": {"key": "timeline-confirm-insert"}
+    },
+    {
+      "op": "expect",
+      "selector": {"key_regex": "^timeline-clip-[0-9a-f-]+$"}
+    },
+    {
+      "op": "shot",
+      "name": "gif-on-timeline"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {"key": "exit-editor-preview"}
+    },
+    {
+      "op": "expect",
+      "selector": {"key": "home-new-project"},
+      "role": "button"
+    },
+    {
+      "op": "tap",
+      "selector": {"key": "nav-projects"}
+    },
+    {
+      "op": "tap",
+      "selector": {"key": "active-project-open"}
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "tiny_anim-gif\\.(mp4|webm|mkv)",
+      "budget_ms": 30000
+    },
+    {
+      "op": "expect",
+      "selector": {"key_regex": "^timeline-clip-[0-9a-f-]+$"}
+    },
+    {
+      "op": "shot",
+      "name": "gif-reopened"
+    }
+  ]
+}

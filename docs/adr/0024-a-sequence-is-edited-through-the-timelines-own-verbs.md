@@ -25,9 +25,9 @@ One scoped verb, `timeline.sequences.command`, carrying `{ sequence_id, command 
 
 1. refuses any inner command not in `SEQUENCE_EDIT_COMMANDS` with
    `TIMELINE_SEQUENCE_COMMAND_NOT_ALLOWED`. The list is the timeline's own verbs —
-   tracks, clips, captions, markers, sequence settings — and nothing that edits the
-   project, the media or a registry, because those are document-level facts rather than
-   timeline ones;
+   tracks, clips, captions, markers, a held sequence's own shutter, rate and canvas —
+   and nothing that edits the project, the media or a registry, because those are
+   document-level facts rather than timeline ones;
 2. takes the held sequence's timeline and puts it in the document's root slot
    (`ProjectDocument::swap_timeline_for_command`), runs the SAME handler through the SAME
    table (`ProjectSession::dispatch_command`, extracted from `execute_command`), and swaps
@@ -72,7 +72,22 @@ sequence from itself as well.
 ## Consequences
 
 Adding a timeline verb makes it usable inside a sequence by adding one name to
-`SEQUENCE_EDIT_COMMANDS`; no handler is duplicated. The swap is visible in exactly one
+`SEQUENCE_EDIT_COMMANDS`; no handler is duplicated.
+
+The list is public (`or_core::SEQUENCE_EDIT_COMMANDS`) and is printed wherever a caller
+has to guess it: `or timeline in-sequence --help` lists every id, and both of that verb's
+refusals name the id that was passed and point at that help — `unknown command:
+timeline.nonsense; run `or timeline in-sequence --help` for the 26 commands a sequence may
+run`. The JSON refusal carries the same list as `details.allowed_commands`. It is read
+from the constant rather than restated, and a lane in `crates/or_cli/tests/commands.rs`
+asserts every id is one `or_core::command_catalog()` holds.
+
+**A correction, 2026-12-05**: the list carried `timeline.sequence.settings` from the day
+it was written, and that id is a QUERY (`QUERIES`), not a command — so the door looked it
+up in `COMMANDS` and answered `unknown command`: an entry in an allow-list that could
+never run, which reads to a caller as "this verb exists and I am not allowed to use it".
+The catalog lane above is what found it. Reading a held sequence's own rate, canvas and
+shutter is `project.sequence.timeline`, which is a read and needs no door. The swap is visible in exactly one
 place (`swap_timeline_for_command`), so a future command that forgets to restore it fails
 one obvious assertion rather than corrupting a project quietly. Undo granularity is per
 scoped command, which is what a person expects from one edit, and coarser than the root

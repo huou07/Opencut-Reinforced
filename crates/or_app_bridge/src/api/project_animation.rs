@@ -15,8 +15,8 @@ use or_core::{
 pub struct ProjectKeyframeView {
     pub at: RationalTimeView,
     pub value: i32,
-    /// `linear`, `ease_in`, `ease_out`, `ease_in_out`, `ease_out_back` or
-    /// `ease_out_bounce`.
+    /// `linear`, `ease_in`, `ease_out`, `ease_in_out`, `ease_out_back`, `ease_out_bounce` or
+    /// `constant`.
     pub easing: String,
 }
 
@@ -152,7 +152,7 @@ fn keyframes_from_view(
                 KeyframeEasing::parse(&keyframe.easing).ok_or_else(|| ProjectBridgeError {
                     code: "INVALID_KEYFRAME_EASING".to_owned(),
                     message: "keyframe easing must be linear, ease_in, ease_out, \
-                              ease_in_out, ease_out_back or ease_out_bounce"
+                              ease_in_out, ease_out_back, ease_out_bounce or constant"
                         .to_owned(),
                 })?;
             Ok(Keyframe {

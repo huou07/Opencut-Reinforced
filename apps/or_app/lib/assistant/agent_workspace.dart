@@ -17,10 +17,18 @@ const String agentWorkspaceManifestName = '.or-workspace.json';
 
 /// One versioned set of workspace framework files.
 class AgentWorkspaceBundle {
-  const AgentWorkspaceBundle({required this.version, required this.files});
+  const AgentWorkspaceBundle({
+    required this.version,
+    required this.files,
+    this.fingerprint = '',
+  });
 
   final int version;
   final Map<String, String> files;
+
+  /// Content digest of [files], written by the workspace bundler. Refreshes an
+  /// existing install when the shipped guides change without a version bump.
+  final String fingerprint;
 
   static AgentWorkspaceBundle fromJson(Object? value) {
     if (value is! Map) {
@@ -30,7 +38,12 @@ class AgentWorkspaceBundle {
     }
     final version = value['version'];
     final rawFiles = value['files'];
-    if (version is! int || version < 1 || rawFiles is! Map) {
+    final fingerprint = value['fingerprint'];
+    if (version is! int ||
+        version < 1 ||
+        rawFiles is! Map ||
+        fingerprint is! String ||
+        fingerprint.isEmpty) {
       throw const FormatException('the agent workspace bundle is malformed');
     }
     final files = <String, String>{};
@@ -53,6 +66,7 @@ class AgentWorkspaceBundle {
     return AgentWorkspaceBundle(
       version: version,
       files: Map.unmodifiable(files),
+      fingerprint: fingerprint,
     );
   }
 }
@@ -100,18 +114,24 @@ class AgentWorkspace {
     await directory.create(recursive: true);
     final manifest = File(_join(directory.path, agentWorkspaceManifestName));
     var installedVersion = 0;
+    var installedFingerprint = '';
     try {
       if (await manifest.exists()) {
         final decoded = jsonDecode(await manifest.readAsString());
         if (decoded is Map && decoded['version'] is int) {
           installedVersion = decoded['version'] as int;
         }
+        if (decoded is Map && decoded['fingerprint'] is String) {
+          installedFingerprint = decoded['fingerprint'] as String;
+        }
       }
     } catch (_) {
       // An unreadable manifest is treated as an absent installation.
     }
 
-    final refresh = installedVersion != bundle.version;
+    final refresh =
+        installedVersion != bundle.version ||
+        installedFingerprint != bundle.fingerprint;
     for (final entry in bundle.files.entries) {
       final file = File(_join(directory.path, entry.key));
       if (!refresh && await file.exists()) continue;
@@ -124,6 +144,7 @@ class AgentWorkspace {
     await manifest.writeAsString(
       jsonEncode({
         'version': bundle.version,
+        'fingerprint': bundle.fingerprint,
         'file_count': bundle.files.length,
       }),
     );

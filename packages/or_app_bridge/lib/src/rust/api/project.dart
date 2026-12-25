@@ -4,18 +4,21 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'beats.dart';
 import 'effect_library.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'project_animation.dart';
 import 'project_tracking.dart';
+import 'scene3d.dart';
 import 'timeline.dart';
 import 'views.dart';
+import 'web_surface.dart';
 
-// These functions are ignored because they are not marked as `pub`: `action_error`, `action_operation_error`, `audio_settings_view`, `cache_artifact_kind`, `cache_unavailable_error`, `caption_time_error`, `clip_in_track`, `command`, `compositions_against`, `compositions_dependencies`, `compositions_fingerprint`, `compositions_refresh_told`, `compositions_refresh`, `dispatch_command`, `dispatch_composition_render`, `duration_label`, `effect_entries_view`, `effect_from_view`, `effect_kind_code`, `effect_kind_modified`, `effects_from_view`, `ensure_decoders_available`, `ensure_visual_settings_snapshot`, `event_view`, `export_captions_at_revision`, `export_job_view`, `export_profile_for_extension`, `export_profile_for_wire`, `failed`, `find_timeline_clip_state`, `format_automation_curve`, `format_curve`, `forward_events`, `forward_media_artifact_events`, `from_request`, `handle_composition_job_request`, `handle_export_application_request`, `hex_digit`, `host_error`, `invalid_arguments`, `invalid_timeline_id`, `media_artifact_event_view`, `media_display_name`, `media_ids`, `media_item_view`, `media_names`, `media_provenance`, `media_with_audio`, `operation_bridge_error`, `operation_error_code`, `parse_curve_text`, `parse_export_identity`, `parse_session_identity`, `percent_decode`, `prepare_import_source`, `probe_import_source`, `project_session_error`, `project_view`, `query`, `rasterize_if_vector`, `rational_rate_view`, `rational_time_millis`, `rational_time_view`, `read_bounded_caption_file`, `recovery_action_error`, `recovery_conflict_name`, `request_identity`, `revision_conflict_error`, `sequence_names`, `source_dependencies`, `source_is_available`, `stack_from_view`, `start_host`, `start_project_host`, `text_clip_content`, `text_formatting_from_view`, `text_formatting_view`, `time_from_view`, `timeline_arguments_error`, `timeline_clip_page_view`, `timeline_clip_view`, `timeline_command`, `timeline_marker_page_view`, `timeline_marker_query_arguments_error`, `timeline_marker_view`, `timeline_query_arguments_error`, `timeline_snap_view`, `timeline_track_view`, `transcription_failure`, `transcription_job`, `transcription_service_failure`, `transition_easing_code`, `transition_from_view`, `transition_kind_code`, `unexpected_response_error`, `unsupported_audio_settings`, `unsupported_visual_settings`, `vector_cache_root`, `view_from_query`, `visual_settings_view`, `write_caption_file_atomically`
+// These functions are ignored because they are not marked as `pub`: `action_error`, `action_operation_error`, `add_media_item`, `all_media_items`, `audio_settings_view`, `cache_artifact_kind`, `cache_unavailable_error`, `caption_time_error`, `clip_in_track`, `command`, `compositions_against`, `compositions_dependencies`, `compositions_fingerprint`, `compositions_refresh_told`, `compositions_refresh`, `copy_project_file`, `dispatch_command_host`, `dispatch_command`, `dispatch_composition_render`, `dispatch_named_command`, `duration_label`, `effect_entries_view`, `effect_from_view`, `effect_kind_code`, `effect_kind_modified`, `effects_from_view`, `ensure_decoders_available`, `ensure_visual_settings_snapshot`, `event_view`, `export_captions_at_revision`, `export_job_view`, `export_profile_for_extension`, `export_profile_for_wire`, `failed`, `find_timeline_clip_state_host`, `find_timeline_clip_state`, `find_visual_clip_host`, `format_automation_curve`, `format_curve`, `forward_events`, `forward_media_artifact_events`, `from_request`, `handle_composition_job_request`, `handle_export_application_request`, `hex_digit`, `host_error`, `invalid_arguments`, `invalid_timeline_id`, `media_artifact_event_view`, `media_display_name`, `media_fits`, `media_ids`, `media_item_host`, `media_item_view`, `media_names`, `media_provenance`, `media_with_audio`, `operation_bridge_error`, `operation_error_code`, `owner_already_open_error`, `parse_curve_text`, `parse_export_identity`, `parse_session_identity`, `percent_decode`, `prepare_import_source`, `probe_import_source`, `project_key`, `project_session_error`, `project_view`, `query_host`, `query`, `rasterize_if_vector`, `rational_rate_view`, `rational_time_millis`, `rational_time_view`, `read_bounded_caption_file`, `recovery_action_error`, `recovery_conflict_name`, `register_open_project`, `request_identity`, `revision_conflict_error`, `sequence_names`, `shared_project_handle`, `source_dependencies`, `source_is_available`, `stack_from_view`, `start_host`, `start_project_host`, `text_clip_content`, `text_formatting_from_view`, `text_formatting_view`, `time_from_view`, `timeline_arguments_error`, `timeline_clip_page_view`, `timeline_clip_view`, `timeline_command`, `timeline_marker_page_view`, `timeline_marker_query_arguments_error`, `timeline_marker_view`, `timeline_query_arguments_error`, `timeline_snap_view`, `timeline_track_view`, `transcription_failure`, `transcription_job`, `transcription_service_failure`, `transition_easing_code`, `transition_from_view`, `transition_kind_code`, `unexpected_response_error`, `unregister_open_project`, `unregister_shared_project`, `unsupported_audio_settings`, `unsupported_visual_settings`, `vector_cache_root`, `view_from_query`, `visual_settings_view`, `write_caption_file_atomically`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BridgeTranscriptionHandler`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `drop`, `handle_transcription_request`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `drop`, `handle_transcription_request`
 
 Future<ProjectHostHandle> createProject({
   required String path,
@@ -50,6 +53,14 @@ Future<ExportCapabilityView> exportCapabilities() =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>>
 abstract class ProjectHostHandle implements RustOpaqueInterface {
+  /// Add a live 3D scene media item to the open project.
+  Future<Scene3dMediaResult> addScene3DMedia({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sceneJson,
+  });
+
   /// Adds a marker to the SEQUENCE a drill-in is showing.
   ///
   /// The panel hides **Add marker at playhead** inside a sequence, and its own comment says
@@ -200,6 +211,22 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String jobId,
   });
 
+  /// Converts a GIF into a project-owned video under `<project>/media/`.
+  ///
+  /// The result is ordinary video that the normal import path can add to the
+  /// Media Bin; the original GIF is untouched unless it was a staged web
+  /// upload inside this project's own media folder.
+  Future<GifConversionView> convertGif({
+    required String source,
+    int? width,
+    int? height,
+    int? fps,
+    required int loops,
+    required String format,
+    required List<int> backgroundRgb,
+    String? quality,
+  });
+
   /// Makes a sequence, and answers the row it made.
   ///
   /// A CREATION verb rather than a field on a clip: a sequence carries a timeline of
@@ -253,6 +280,19 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// it", which are different sentences to show.
   Future<DeliveryReceiptView?> deliveryReceipt({required String destination});
 
+  Future<ProjectBeatDetectionResult> detectBeatsForMedia({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String mediaId,
+    required String detector,
+    required double sensitivity,
+    required double minConfidence,
+    required bool addMarkers,
+    required PlatformInt64 offsetNumerator,
+    required int offsetDenominator,
+  });
+
   Future<ProjectActionResult> duckTimelineClip({
     required String projectId,
     required String projectInstanceId,
@@ -262,6 +302,12 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String voiceTrackId,
     required int duckMillidecibels,
   });
+
+  /// Writes the live cut as OpenTimelineIO text, reporting what it could not carry.
+  ///
+  /// The document is the project's own; the caller decides where the text goes,
+  /// because a window saves a file and a browser downloads one.
+  Future<ProjectOtioExportView> exportOtio();
 
   Future<ProjectExportJobView> exportStatus({
     required String projectId,
@@ -297,12 +343,37 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String clipId,
   });
 
+  /// Reads one clip's complete content and settings for the clipboard.
+  Future<ProjectTimelineClipSnapshotView> getTimelineClipSnapshot({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+  });
+
   Future<ProjectTimelineVisualSettingsView> getTimelineClipVisualSettings({
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String trackId,
     required String clipId,
+  });
+
+  /// Stores a `.cube` file in the project's own table folder.
+  ///
+  /// The path is read HERE rather than handed to the engine as bytes: an
+  /// eight-megabyte cap is about the FILE, so the size is asked of the
+  /// filesystem before the text is loaded, and the text is what the library
+  /// parses — so the folder can never hold a file this build would refuse to
+  /// apply.
+  ///
+  /// An empty `name` takes the file's own stem, which is the name the table
+  /// already has everywhere else and the rule `or lut import` applies. A name
+  /// is what a clip stores, so a caller that typed one keeps it.
+  Future<ProjectLutImportView> importLut({
+    required String path,
+    required String name,
   });
 
   /// Imports one file as ordinary media, recording no catalogue asset.
@@ -327,6 +398,16 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     String? assetId,
   });
 
+  /// Adds the tracks and clips an OpenTimelineIO file names to the open project.
+  ///
+  /// The same rules the CLI verb applies: every reference is resolved before a
+  /// single command runs, so a missing media file leaves no half-built timeline;
+  /// a reference this host cannot resolve is reported and its clip skipped
+  /// rather than placed against a guess. Each command goes through the host's
+  /// validated path and publishes its event, so the window and the page redraw
+  /// as the import lands.
+  Future<ProjectOtioImportView> importOtio({required String path});
+
   /// Applies user-reviewed caption cues through the same validated project
   /// command used by caption-file import. The bridge never mutates project
   /// state while the review dialog is open.
@@ -344,22 +425,6 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String path,
   });
 
-  /// Puts a TEXT clip inside a held sequence.
-  ///
-  /// The gap this closes: the window could make a sequence, add a track to it and take
-  /// a clip out, but had no way to put one IN — so every sequence made in the window
-  /// stayed empty and a compound clip drawing it was transparent. The panel showed
-  /// "no clips" and the only door was the CLI.
-  ///
-  /// Text rather than media, deliberately: a media clip needs a `MediaId` from the
-  /// library plus a source range, and the panel that would offer those is the timeline
-  /// itself. A title is what a person can type today with nothing else on screen, and
-  /// it is enough to make a sequence stop being an empty rectangle.
-  ///
-  /// `timeline.clip.insert_content` with the engine's own settings shape — spelled
-  /// through `ClipSettings`/`VisualSettings` rather than as a JSON literal, because a
-  /// literal is a second definition of the envelope and goes stale the day a field is
-  /// added.
   /// Puts a caption clip inside the SEQUENCE a drill-in is showing.
   ///
   /// The engine allows one on a caption track, exactly as it allows a title on a text track —
@@ -381,6 +446,44 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String text,
   });
 
+  /// Puts a MEDIA clip inside a held sequence.
+  ///
+  /// The sequence panel could create tracks and title/caption clips, but a video or audio
+  /// sequence still had no way to receive its actual footage from the GUI. This is the same
+  /// `timeline.clip.insert` verb the root timeline uses, scoped through the one sequence
+  /// command door; the arguments come from the engine's own envelope so a field added to
+  /// the root insert cannot drift from this scoped insert.
+  Future<ProjectActionResult> insertSequenceMediaClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required String mediaId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 sourceStartNumerator,
+    required int sourceStartDenominator,
+    required PlatformInt64 durationNumerator,
+    required int durationDenominator,
+  });
+
+  /// Puts a TEXT clip inside a held sequence.
+  ///
+  /// The gap this closes: the window could make a sequence, add a track to it and take
+  /// a clip out, but had no way to put one IN — so every sequence made in the window
+  /// stayed empty and a compound clip drawing it was transparent. The panel showed
+  /// "no clips" and the only door was the CLI.
+  ///
+  /// Text rather than media, deliberately: a media clip needs a `MediaId` from the
+  /// library plus a source range, and the panel that would offer those is the timeline
+  /// itself. A title is what a person can type today with nothing else on screen, and
+  /// it is enough to make a sequence stop being an empty rectangle.
+  ///
+  /// `timeline.clip.insert_content` with the engine's own settings shape — spelled
+  /// through `ClipSettings`/`VisualSettings` rather than as a JSON literal, because a
+  /// literal is a second definition of the envelope and goes stale the day a field is
+  /// added.
   Future<ProjectActionResult> insertSequenceTextClip({
     required String projectId,
     required String projectInstanceId,
@@ -408,6 +511,22 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required int durationDenominator,
     String? mode,
     String? overwriteSplitClipId,
+  });
+
+  /// Inserts a copied clip as a new clip at `timeline_start`, keeping every
+  /// property in the snapshot.
+  Future<ProjectActionResult> insertTimelineClipSnapshot({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String contentJson,
+    required String settingsJson,
   });
 
   /// Places a compound clip: a clip whose picture is a held sequence.
@@ -440,6 +559,9 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String text,
     required ProjectTextFormattingView formatting,
   });
+
+  /// Reads the timing, size, loop and transparency facts of a GIF.
+  Future<GifInfoView> inspectGif({required String source});
 
   /// Puts the named clips in one group, or takes them out of any.
   ///
@@ -600,23 +722,13 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   Future<void> previewAbortPrepared({required BigInt requestId});
 
-  /// One frame of a transition drawn over this clip's own picture.
+  /// One frame of a join, drawn over this clip's own footage.
   ///
   /// The picker used to draw every join over a reference swatch, which answers
-  /// "what does a burn look like" rather than "how does MY cut arrive". The
-  /// difference is not cosmetic: a dissolve over a hue sweep is legible, and a
-  /// dissolve between two nearly identical frames looks like nothing happened
-  /// at all — which is exactly what the person choosing needs to see before
-  /// they commit to it.
-  ///
-  /// The frame is the clip's own source instant, so a clip trimmed to start at
-  /// 00:12 previews the picture at 00:12. A clip whose media cannot be decoded
-  /// REFUSES instead of falling back to the reference swatch: a confident
-  /// picture of the wrong footage is worse than no picture.
-  ///
-  /// The returned size is the CLIP's aspect fitted inside the requested box,
-  /// never the box itself. Stretching a portrait clip into a 16:9 swatch would
-  /// show every join arriving over a picture the export will never draw.
+  /// "what does a burn look like" rather than "how does MY cut arrive"; the
+  /// decode and the transition pass are the export's own, so the picture shown
+  /// is the picture the export will produce. The page reaches this same body
+  /// through the bridge's web surface.
   Future<EffectPreviewView> previewClipTransition({
     required String projectId,
     required String projectInstanceId,
@@ -657,9 +769,24 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// stops reporting the moment they fixed.
   Future<ProjectPreviewStateView> previewResetMeters();
 
+  /// Render a real native preview frame for this project's scene folder.
+  Future<Uint8List> previewScene3D({
+    required String sceneJson,
+    required BigInt timeMs,
+    required int width,
+    required int height,
+  });
+
   Future<ProjectPreviewStateView> previewSeek({
     required RationalTimeView position,
   });
+
+  /// Tells the runtime whether the Scopes tool is showing scopes right now.
+  ///
+  /// Scopes cost a full-frame pass and worker thread spawns per rendered
+  /// frame; the panel is closed most of the time, so the viewer asks for them
+  /// only while the tool that reads them is open.
+  Future<ProjectPreviewStateView> previewSetScopes({required bool enabled});
 
   Future<ProjectPreviewStateView> previewSetSpeed({required double speed});
 
@@ -674,6 +801,10 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   Future<ProjectCaptionImportPreviewView> previewTimelineCaptions({
     required String path,
   });
+
+  /// Reads the project-level AI video generation settings and every generated
+  /// asset's compatibility with them.
+  Future<ProjectAiGenerationView> projectAiGenerationSettings();
 
   /// The credits the open project owes, from the catalogue entries its files name.
   ///
@@ -692,6 +823,14 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// a person reads is the one the licence states and a correction in a later
   /// build reaches this list too.
   Future<List<String>> projectAssetCredits();
+
+  /// Read-only project and timeline diagnostics as the JSON query result.
+  ///
+  /// Returns the same validated `project.validate` answer the CLI and Assistant
+  /// read, so a GUI check cannot disagree with them about a missing medium or an
+  /// overlapping clip. The shape is carried as JSON to keep this small bridge
+  /// door from becoming a second copy of every diagnostic field.
+  Future<String> projectDiagnosticsJson();
 
   /// Every sequence the project holds, for a picker to choose from.
   ///
@@ -768,6 +907,13 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required BigInt expectedRevision,
     required List<String> candidates,
   });
+
+  /// Removes a table from the project's folder. Answers whether one was there.
+  ///
+  /// A clip that names the table keeps its reference: the renderer already
+  /// reports a name it cannot resolve, and rewriting a person's grade because
+  /// they tidied a folder would be the app editing their project behind them.
+  Future<bool> removeLut({required String name});
 
   Future<ProjectActionResult> removeMedia({
     required String projectId,
@@ -886,6 +1032,16 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String mediaId,
   });
 
+  Future<ProjectActionResult> resizeTimelineClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String clipId,
+    required TimelineTrimEdgeView edge,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+  });
+
   Future<ProjectTimelineSnapView> resolveTimelineSnap({
     required String projectId,
     required String projectInstanceId,
@@ -955,6 +1111,14 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   Future<ProjectActionResult> save();
 
+  /// Saves the live project, then writes an independent copy at another path.
+  ///
+  /// The live host keeps its current file; the window then opens the copy as
+  /// its own project. That is what makes Save As a normal edit target instead
+  /// of a one-way export: the original remains on disk and the copy stays
+  /// editable as a project.
+  Future<ProjectActionResult> saveAs({required String destination});
+
   Future<ProjectTranscriptionModelView> selectTranscriptionModel({
     required String modelId,
   });
@@ -978,6 +1142,37 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   Future<bool> setCompositionAutoRefresh({
     required String id,
     required bool watching,
+  });
+
+  /// Records the resolution, frame rate and generation configuration a
+  /// generated video was produced with.
+  Future<ProjectActionResult> setMediaGeneration({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String mediaId,
+    required String kind,
+    String? source,
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int settingsWidth,
+    required int settingsHeight,
+    required int settingsFrameRateNumerator,
+    required int settingsFrameRateDenominator,
+  });
+
+  /// Writes the project-level resolution and frame rate generated videos are
+  /// produced at.
+  Future<ProjectActionResult> setProjectAiGeneration({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
   });
 
   /// Sets a held sequence's own canvas, frame rate or shutter.
@@ -1016,6 +1211,16 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String sequenceId,
     required String trackId,
     required ProjectTimelineTrackStateView state,
+  });
+
+  /// Sets a group's own fader and pan, keeping stages and mute/solo.
+  Future<ProjectBusResult> setTimelineBusLevel({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required int gainMillidecibels,
+    required int panBasisPoints,
   });
 
   /// Silences a group, or auditions it, keeping everything else it holds.
@@ -1198,6 +1403,19 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String mediaId,
   });
 
+  /// Starts the embedded surface for this project, or reports the running one.
+  ///
+  /// The server shares THIS handle's session rather than opening the project a
+  /// second time: two sessions over one file are two revisions, and the second
+  /// edit would be validated against a base that stopped being true.
+  Future<WebSurfaceState> startWebSurface({
+    required String host,
+    required int port,
+  });
+
+  /// Stops the listener and forgets the advertised address.
+  Future<WebSurfaceState> stopWebSurface();
+
   Stream<ProjectHostEventView> subscribeEvents();
 
   Stream<MediaArtifactEventView> subscribeMediaArtifactEvents();
@@ -1233,7 +1451,7 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   Future<ProjectTranscriptionModelView> transcriptionModel();
 
-  Future<List<ProjectTranscriptionModelOptionView>> transcriptionModels();
+  Future<List<ProjectTranscriptionModelView>> transcriptionModels();
 
   Future<ProjectTranscriptProposalView?> transcriptionProposal({
     required String jobId,
@@ -1273,6 +1491,15 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
+  });
+
+  /// Replace the live scene document behind an existing scene media item.
+  Future<ProjectActionResult> updateScene3DMedia({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String mediaId,
+    required String sceneJson,
   });
 
   /// Rewrites the WORDS of a text clip INSIDE a held sequence.
@@ -1368,4 +1595,7 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String text,
     required ProjectTextFormattingView formatting,
   });
+
+  /// What the Settings row should currently say.
+  Future<WebSurfaceState> webSurfaceState();
 }

@@ -107,11 +107,14 @@ it in the person's own library.
 
 `CreativeDirectionStore` (`apps/or_app/lib/library/creative_direction_store.dart`)
 persists copies to `creative-directions.v1.json` in the application support
-directory as `{version: 1, directions: [...]}`. Loading tolerates a missing file, a
-hand-edited file and a filesystem error by returning an empty list rather than
-failing the Library. Ids are made unique with `copiedDirectionId`, which appends
-`-mine`, `-mine-2`, and so on. A stored copy loads with `isMine: true` and shows a
-`Mine` badge.
+directory as `{version: 1, directions: [...]}`, replaced in one step through
+`writeJsonAtomically` (`apps/or_app/lib/support/atomic_file.dart`). Loading tolerates a
+missing file, a hand-edited file and a filesystem error by returning an empty list
+rather than failing the Library — which is why the write must be atomic: this store
+wrote in place until 2026-12-08, and a reader looping while twelve saves ran caught a
+truncated document seven times and answered "no directions at all" (evidence §134).
+Ids are made unique with `copiedDirectionId`, which appends `-mine`, `-mine-2`, and so
+on. A stored copy loads with `isMine: true` and shows a `Mine` badge.
 
 **Edit** appears only on a kept copy, because a bundled direction is the
 product's own description of a method; editing it in place would make the

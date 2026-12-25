@@ -270,11 +270,14 @@ class _CompositionRowState extends State<_CompositionRow> {
       final started = await render();
       _jobId = started.jobId;
       if (!started.succeeded) {
-        if (mounted) {
-          setState(
-            () => _answer = 'The render could not start: ${started.message}',
-          );
-        }
+        // `started.message` is the bridge's own text ("too many renders are already
+        // waiting"), and it used to be printed under a fixed prefix, so the five
+        // COMPOSITION_* refusals reached a person as engine prose. The table answers
+        // them; a code it does not know still falls back to the engine's message.
+        final sentence = projectErrorMessage(
+          ProjectGatewayException(started.errorCode, started.message),
+        );
+        if (mounted) setState(() => _answer = sentence);
         return;
       }
       await _watchRender(started.jobId);
@@ -311,9 +314,13 @@ class _CompositionRowState extends State<_CompositionRow> {
     var last = '';
     while (mounted) {
       final job = await status(jobId);
+      // A job that has not reported a frame count yet used to put the ANSWER's own
+      // message on the row, which the bridge fills with "Render status." — the
+      // sentence it uses for "here is the record you asked about", not for a person
+      // watching a render. The two states it can be in have names of their own.
       final progress =
           job.progressTotal == null || job.progressTotal == BigInt.zero
-          ? job.message
+          ? (job.state == 'queued' ? 'Waiting to render…' : 'Rendering again…')
           : '${job.progressCompleted ?? BigInt.zero} of ${job.progressTotal} frame(s)';
       if (progress != last) {
         last = progress;
@@ -341,7 +348,12 @@ class _CompositionRowState extends State<_CompositionRow> {
           setState(() {
             _answer = job.state == 'cancelled'
                 ? 'Stopped.'
-                : (job.failureMessage ?? job.message);
+                : projectErrorMessage(
+                    ProjectGatewayException(
+                      job.errorCode,
+                      job.failureMessage ?? job.message,
+                    ),
+                  );
             _rendering = false;
             _jobId = null;
           });

@@ -8,13 +8,18 @@ validated command path as the editor.
 
 Never edit a `.orproj` file or anything inside the project directory directly.
 The running app holds the authoritative document; a direct edit is invisible to
-it and will be overwritten or rejected. Attach through `project.json` and let the
-app apply the command.
+it and will be overwritten or rejected. Attach through your session pointer
+(`project.json` in a desktop window, `project.web.json` on a served web page) and
+let the app apply the command.
 
 ## Reading state
 
 `tools/or project summary --attach project.json --json` returns the project name,
-its ids and the live revision. The save state is a different read:
+its ids and the live revision. Before editing, read `tools/or project context
+--attach project.json --json` (see [project-context.md](project-context.md));
+your manual notes and bundled sources live inside the project and are preserved
+through normal saves. Edit packaged sources with `project source write` and
+project history with `project session import`, never by editing `.orproj`. The save state is a different read:
 `tools/or session describe --attach project.json --json` returns `dirty` beside
 the same revision, and the human form prints `Dirty: true|false`. `timeline`
 queries, `media list` and `media probe` are reads: they never mutate. A rename is
@@ -50,8 +55,10 @@ A refused command is a real answer, not a transient error:
 - A revision conflict: re-read `project summary`, then repeat the edit once.
 - A duplicate id, a missing media id or a clip that no longer exists: re-read the
   ids and retry with real values.
-- A missing CLI verb (speed, volume, freeze, styling, export): this is the app's
-  surface, not a failure. Say so and let the user make that change.
+- A missing CLI verb for an app-only action (microphone recording, cloud
+  narration/voices, the speech-model picker): this is the app's surface, not a
+  failure. Say so and let the user make that change. Speed, volume, freeze,
+  styling, effects, transitions and export do have CLI verbs.
 
 Do not loop on the same failing command. After two identical failures, stop and
 report the verb, its error code and the next concrete step.

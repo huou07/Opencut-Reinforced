@@ -1,6 +1,6 @@
 # Feature — Preview and Playback
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-19
 
 Scope: the viewer and transport — seek, scrub, play/pause, frame step, and the
 timing contract they obey.
@@ -55,6 +55,29 @@ on the engine's binary messenger, because a registrar-anchored state is torn dow
 as soon as the generated registrant returns and the panel then reads
 `Viewer texture unavailable` for the whole session. Measured and fixed
 2026-11-14 — [evidence](../evidence/2026-11-14/linux-viewer-texture-lifetime.md).
+
+## Native 3D layers and matting in the shared renderer (2026-12-19)
+
+A `MediaSourceRef::Scene3d` clip is rendered live by `or_render::scene3d` at the
+exact clip time: camera keyframes/easing, sun/sky/fog lighting, shadow map, PBR
+mesh shading, native `.glb` geometry/textures and built-in road/car/scenery
+assemblies. Preview and export call the same native renderer (preview PNG and
+frame composition both use it), so the viewer's 3D picture is the real renderer's
+output rather than a schematic, and a failed scene/model render is surfaced as an
+error. The project directory is the model base directory; relative paths are
+bounded and model/texture decoding is validated in core. Background removal uses
+the same per-frame matting checkpoint in preview and export and is cached by
+source URI, decoded-frame content fingerprint, size, settings and the installed
+model file stamp; identical frames (stills, holds, repeated GIF frames) skip
+neighbour inference, and a coarse block-motion temporal pass warps adjacent
+source frames to stabilise edge alpha without changing static frames. The
+timeline's shape, transforms and compositing stay the same shared wgpu path.
+On Linux the pixel-buffer viewer texture plugin sets a `GError` on every `FALSE`
+return (a silent `FALSE` crashed the raster thread dereferencing a null
+`GError->message` when a preview update arrived before a frame was ready) and
+re-serves its last retained frame when a later update is not ready yet. Read-only
+expectations: preview never mutates the project and preview/export parity is
+covered by the lane tests and measured frames.
 
 ## Evidence
 

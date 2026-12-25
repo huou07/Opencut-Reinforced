@@ -113,19 +113,6 @@ impl<T> SnapshotQueue<T> {
             }
         }
     }
-
-    /// Waits for current output, discarding stale values and observing cancellation.
-    pub fn pop_current(
-        &self,
-        cancellation: &CancellationToken,
-    ) -> Result<SnapshotItem<T>, QueueReceiveError> {
-        loop {
-            let item = self.queue.pop(cancellation)?;
-            if self.is_current(item.snapshot) {
-                return Ok(item);
-            }
-        }
-    }
 }
 
 fn map_send_error<T>(error: QueueSendError<SnapshotItem<T>>) -> SnapshotQueueSendError<T> {

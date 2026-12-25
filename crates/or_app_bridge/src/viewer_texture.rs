@@ -1,5 +1,5 @@
 use or_core::RationalTime;
-use or_runtime::{ViewerFrameLease, ViewerTextureAdapter};
+use or_runtime::{ViewerFrameLease, ViewerPixelOrder, ViewerTextureAdapter};
 use std::{
     ffi::c_void,
     slice,
@@ -30,6 +30,15 @@ pub(crate) fn advance_generation(generation: u64) -> bool {
     adapter().advance_generation(generation)
 }
 
+/// The newest published frame, or `None` when the runtime has released none yet.
+///
+/// The lease counts against the adapter's in-flight budget until it is dropped, so
+/// a caller takes one, copies what it needs and lets it go. The web surface's frame
+/// relay is such a caller: it must not hold a lease across an encode.
+pub(crate) fn acquire_latest() -> Option<ViewerFrameLease> {
+    adapter().acquire_latest()
+}
+
 pub(crate) fn publish_rgba_frame(
     generation: u64,
     width: u32,
@@ -37,7 +46,11 @@ pub(crate) fn publish_rgba_frame(
     timestamp: RationalTime,
     rgba: Vec<u8>,
 ) -> Result<(), or_runtime::ViewerTextureError> {
-    adapter().publish_rgba(generation, width, height, timestamp, rgba)
+    #[cfg(target_os = "linux")]
+    let order = ViewerPixelOrder::Rgba;
+    #[cfg(not(target_os = "linux"))]
+    let order = ViewerPixelOrder::Bgra;
+    adapter().publish_rgba_ordered(generation, width, height, timestamp, rgba, order)
 }
 
 /// C ABI pixel data held until the Flutter platform release callback.

@@ -18,8 +18,8 @@ not using the agent workspace (a project-folder or chosen-folder workspace has n
 pointer to attach through).
 
 - Ask the user to open or create a project in OR, then retry once.
-- When this workspace has no `project.json`, run the verb through
-  `mcp__or__run_cli` instead, and say which surface you used.
+- When this workspace has no `project.json`, tell the user rather than guessing
+  an id: only the Agent workspace has the pointer and the CLI.
 
 A folder chosen in the GUI is installed with the framework but without
 `project.json` or `tools/or`; only the default **Agent workspace** receives them.
@@ -118,9 +118,8 @@ Common codes and their fix:
   verb was given `--project FILE`. Transcription is a host service; attach the
   live session.
 - `TRANSCRIPTION_MODEL_UNAVAILABLE` — no model is installed, or this build has no
-  whisper runtime. Send the user to **Audio → Speech model…** (or
-  `scripts/install_local_transcription_helpers.sh` for a local debug build) and
-  stop. Never download weights from the workspace.
+  whisper runtime. Send the user to **Audio → Speech model…** and stop. Never
+  download weights from the workspace.
 - `captions transcribe` is slow on long media; one job at a time, then review the
   cues before importing them.
 

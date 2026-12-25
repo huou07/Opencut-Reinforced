@@ -1,7 +1,7 @@
 # Specification — Decoder and media preparation
 
 Status: READY
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-22
 
 Scope: turning a media source into exact-timed frames and audio chunks, including
 seek behaviour, generation/revision rejection, cancellation, resource budgets and
@@ -67,6 +67,21 @@ obsolete.
   The NV12 destination range is load-bearing and MUST be limited; the RGBA
   destination range is not, and a comment that claims it clamps is false —
   measured: passing limited range to a YUV→RGB conversion changes no pixel.
+
+- **R15** For a same-size packed-RGB source (`RGBA`/`BGRA`/`ARGB`/`ABGR`) whose
+  frame declares no matrix (the default the build has always applied), the NV12
+  destination MAY be produced by the direct BT.601 limited-range conversion with
+  a 2×2 box chroma average instead of a swscale frame; tagged matrices, scaling,
+  rotation and every other source format MUST keep the swscale path. The fast
+  path reuses one output picture per cached scaler state and MUST be proven
+  against swscale on the same pixels: `the_packed_rgb_nv12_fast_path_matches_swscale_quality`
+  asserts the luma plane is within one count, the chroma within the bounded
+  rounding spread, and decoded PSNR above 45 dB on a synthetic edge pattern. On
+  the 1080p FFV1 BGRA 13-debian frame measured 2026-12-22, luma differed by 0
+  counts, chroma by at most 6 on 290 of ~1.04 M samples above 1, mean 0.0015,
+  NV12 PSNR against swscale was 77.39 dB, and reconstruction against the source
+  gave 51.09 dB against swscale's 51.01 dB — the direct path is not a quality
+  reduction.
 
 - **R14** A SOURCE THIS HOST CANNOT SEE MUST BE ITS OWN ANSWER, not a general
   decode failure. The open happens before the demuxer is asked, because FFmpeg
@@ -192,6 +207,7 @@ obsolete.
 | AC10 | `crates/or_media/tests/software_decode.rs::a_bt709_file_decodes_with_the_matrix_it_declares`, `::an_untagged_file_keeps_the_default_matrix`, `::a_file_that_declares_no_matrix_keeps_the_default_one`, `::the_nv12_path_converts_a_bt709_source_into_the_matrix_its_consumers_invert` | integration |
 | AC14 | `crates/or_app_bridge/src/preview.rs::missing_source_tests::a_clip_whose_file_is_gone_names_the_file_and_not_the_tool`, `...::a_file_that_is_there_and_cannot_be_read_is_a_different_answer`, `apps/or_app/test/widget_test.dart::a viewer banner names the file, not the decoder that noticed`, `...::a superseded preview request raises no banner`. **Proven red**: restoring the raw detail and the single `MEDIA_DECODE_FAILED` code fails both preview lanes; classifying `SourceMissing` as unreadable fails the first; showing `state.errorMessage` verbatim fails the banner lane with `Actual: 'FFmpeg operation failed: No such file or directory'`; mapping `PREVIEW_CANCELLED` to a message fails the cancellation lane | unit + widget |
 | R9 | `crates/or_core/tests/artifact_throughput.rs::artifact_throughput_by_pool_width` | integration |
+| R15 | `crates/or_media/src/decoder.rs::tests::{packed_rgb_formats_convert_with_the_same_channel_order_as_swscale, the_packed_rgb_fast_path_matches_one_swscale_pass_byte_for_byte, the_packed_rgb_nv12_fast_path_matches_swscale_quality}` | unit |
 
 ## Non-goals and rejected alternatives
 
@@ -201,8 +217,14 @@ obsolete.
   exact-target fast path in `frame_at` (Windows seek p50 249.0 vs 260.2 ms, inside
   the measurement spread, because `av_seek_frame` lands before the target); an
   `OR_DECODE_THREADS` sweep whose 6-thread result rested on 7 samples.
-- Hardware decode with CPU copy-back, queue-depth increases and the reverted RGBA
-  readback queue were considered and not adopted.
+- Hardware decode with CPU copy-back, queue-depth increases, packet prefetch and
+  the reverted RGBA readback queue were considered and not adopted. On the Debian
+  i5-13500T (2026-12-22) VA-API decode was not adopted for the same reason: the
+  measured FFV1 workload has no hardware decoder, H.264 software decode was
+  already fast, and every hardware path adds a GPU→CPU copy before the compositor.
+  Hardware encode (h264_vaapi) remains the MP4 path on this host; the benchmark
+  showed it hidden behind the render thread, while NV12 swscale conversion was
+  the render-thread cost the direct packed-RGB path removes.
 - No proxy or staged decode cache: proxies exist only as a preview-artifact
   foundation.
 

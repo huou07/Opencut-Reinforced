@@ -254,12 +254,12 @@ pub fn inspect_project_recovery(
             reason: RecoveryConflictReason::ForeignProject,
         });
     }
-    if canonical == checkpoint.recovery_project
+    if canonical.same_user_content(&checkpoint.recovery_project)
         || canonical.revision() > checkpoint.metadata.recovery_revision
     {
         return Ok(RecoveryInspection::Stale(checkpoint.metadata));
     }
-    if canonical == checkpoint.base_project {
+    if canonical.same_user_content(&checkpoint.base_project) {
         return Ok(RecoveryInspection::Candidate(RecoveryCandidate {
             metadata: checkpoint.metadata,
             recovery_project: checkpoint.recovery_project,

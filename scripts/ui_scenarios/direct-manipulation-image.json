@@ -1,0 +1,297 @@
+{
+  "name": "direct-manipulation-image",
+  "harness": "or_ui",
+  "description": "Still image direct manipulation through the real Linux GUI: move, scale and rotate from the preview, resize both timeline edges, and prove the image keeps speed 1x while its display duration changes. Saved project values and the exported picture are checked.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "budget_ms": 300000,
+  "fixtures": [
+    "copy:scripts/ui_scenarios/mountain.png"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Image direct manipulation"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label": "No timeline tracks",
+      "budget_ms": 15000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "mountain\\.png",
+      "budget_ms": 25000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "media-import"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "mountain\\.png",
+      "budget_ms": 25000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert Clip",
+      "budget_ms": 15000
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-insert-start"
+      },
+      "value": "0/1"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-insert-duration"
+      },
+      "value": "5/1"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "spans 0/1 to 5/1",
+      "budget_ms": 25000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "label_regex": "^mountain\\.png, starts"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "viewer-transform-overlay",
+      "budget_ms": 15000
+    },
+    {
+      "op": "pump",
+      "ms": 500
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "viewer-transform-overlay"
+      },
+      "dx": 60,
+      "dy": 30,
+      "steps": 8
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "viewer-transform-handle-br"
+      },
+      "dx": 50,
+      "dy": 25,
+      "steps": 8
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "viewer-transform-handle-rotate"
+      },
+      "dx": 40,
+      "dy": 20,
+      "steps": 8
+    },
+    {
+      "op": "shot",
+      "name": "image-transformed"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.transform.x_milli_canvas",
+      "value": 101
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.transform.y_milli_canvas",
+      "value": 90
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.transform.scale_x_milli",
+      "value": 1164
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.transform.rotation_milli_degrees",
+      "value": 3035
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key_regex": "^timeline-trim-handle-end-"
+      },
+      "dx": 32,
+      "steps": 8
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "spans 0/1 to 11/2",
+      "budget_ms": 20000
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key_regex": "^timeline-trim-handle-start-"
+      },
+      "dx": 32,
+      "steps": 8
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "spans 1/2 to 11/2",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "image-resized"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_start.numerator",
+      "value": 1
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_start.denominator",
+      "value": 2
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_duration.numerator",
+      "value": 5
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_duration.denominator",
+      "value": 1
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.playback_rate",
+      "absent": true
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.source_range.duration.numerator",
+      "value": 5
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.source_range.duration.denominator",
+      "value": 1
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "export-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Export video",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Continue"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Export complete",
+      "budget_ms": 240000
+    },
+    {
+      "op": "expect_file",
+      "name_regex": "export\\.mp4$"
+    },
+    {
+      "op": "shot",
+      "name": "image-export-complete"
+    }
+  ]
+}

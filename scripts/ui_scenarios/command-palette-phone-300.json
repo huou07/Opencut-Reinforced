@@ -1,0 +1,49 @@
+{
+  "name": "command-palette-phone-300",
+  "harness": "or_ui",
+  "description": "The command palette on a phone at the largest text setting. Measured 2026-12-08: the dialog gave its list 35 px while one row needs 116, so the first row could never be tapped -- the harness answered not_hittable with the row centre outside the dialog clip. The journey proves the palette is usable at 3.0: it opens, a search types, the row is tapped, and the destination the action names is on screen.",
+  "viewport": {
+    "width": 320,
+    "height": 440
+  },
+  "steps": [
+    {
+      "op": "key",
+      "chord": "cmd+k"
+    },
+    {
+      "op": "pump",
+      "ms": 700
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "command-palette-query"
+      },
+      "value": "Show the Introduction"
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "command-show-the-introduction"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 700
+    },
+    {
+      "op": "expect",
+      "text": "Start here"
+    },
+    {
+      "op": "shot",
+      "name": "home"
+    }
+  ],
+  "text_scale": 3.0
+}

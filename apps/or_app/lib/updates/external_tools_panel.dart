@@ -296,7 +296,15 @@ class ExternalToolsPanel extends StatefulWidget {
     this.inputDescriber = describeCompanionInput,
     this.runStopper = stopCompanionJob,
     this.pickJobInput,
+    this.onJobOutput,
   });
+
+  /// Called once when a job started here finishes and wrote a file.
+  ///
+  /// The 3D and motion workflows need the result beside the project rather than
+  /// only named as a path in this panel, so the surrounding window can import
+  /// it and place it on the timeline.
+  final Future<void> Function(String path)? onJobOutput;
 
   final CompanionToolLoader loader;
   final CompanionToolChecker checker;
@@ -331,6 +339,8 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
   String? _error;
   Map<String, CompanionRunState> _runs = <String, CompanionRunState>{};
   final Set<String> _runBusy = <String>{};
+  final Set<String> _startedHere = <String>{};
+  final Map<String, String> _importedOutputs = <String, String>{};
 
   /// What the last file chosen for a tool held, by tool id.
   final Map<String, String> _described = <String, String>{};
@@ -358,11 +368,26 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
       final runs = await widget.runLoader();
       if (!mounted) return;
       setState(() => _runs = runs);
+      _notifyOutputs(runs);
       _watchForRunning(runs.values.any((run) => run.running));
     } catch (_) {
       // A run record that cannot be read is not a reason to hide the catalog:
       // the rows still show install state, which is what the screen is for.
       _watchForRunning(false);
+    }
+  }
+
+  void _notifyOutputs(Map<String, CompanionRunState> runs) {
+    final onOutput = widget.onJobOutput;
+    if (onOutput == null) return;
+    for (final entry in runs.entries) {
+      if (!_startedHere.contains(entry.key)) continue;
+      final run = entry.value;
+      final output = run.output;
+      if (run.running || output == null || output.isEmpty) continue;
+      if (_importedOutputs[entry.key] == output) continue;
+      _importedOutputs[entry.key] = output;
+      unawaited(onOutput(output).catchError((Object _) {}));
     }
   }
 
@@ -478,6 +503,7 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
           ? await starter(tool.id, inputPath, chosen)
           : await widget.runStarterWithInput(tool.id, inputPath);
       if (!mounted) return;
+      _startedHere.add(tool.id);
       setState(() => _runs = {..._runs, tool.id: run});
       _notify('${tool.name}: ${run.detail}');
       _watchForRunning(true);
@@ -577,8 +603,6 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
       } on FileSystemException {
         // npm already removed what it installed; a leftover empty folder is a
         // smaller problem than a failed removal reported as a failure.
-        // npm already removed what it installed; a leftover empty folder is a
-        // smaller problem than a failed removal reported as a failure.
       }
     }
     if (result.succeeded) await _check(tool);
@@ -663,24 +687,46 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
                 ),
               ),
               const SizedBox(height: OrSpacing.x3),
-              Row(
-                children: [
-                  Text(
+              // The summary is a sentence and the button beside it has a label
+              // of its own: measured 2026-12-07 at a 320-wide window with a 200 %
+              // text setting this row drew `A RenderFlex overflowed by 731 pixels
+              // on the right.`, and a `Flexible` around the count still left 2.9
+              // px over, because the button cannot shrink. Below 460 px the button
+              // goes UNDER the sentence: the count is what the panel is FOR.
+              LayoutBuilder(
+                builder: (context, rowConstraints) {
+                  final summary = Text(
                     '$ready of ${tools.length} ready on this machine',
                     key: const ValueKey('companion-tools-summary'),
                     style: const TextStyle(
                       color: OrColors.textMuted,
                       fontSize: OrType.metadataCompactSize,
                     ),
-                  ),
-                  const Spacer(),
-                  TextButton.icon(
+                  );
+                  final action = TextButton.icon(
                     key: const ValueKey('companion-tools-refresh'),
                     onPressed: _reload,
                     icon: const Icon(Icons.refresh, size: 16),
                     label: const Text('Check all'),
-                  ),
-                ],
+                  );
+                  if (rowConstraints.maxWidth < 460) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        summary,
+                        const SizedBox(height: OrSpacing.x1),
+                        action,
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: summary),
+                      const SizedBox(width: OrSpacing.x2),
+                      action,
+                    ],
+                  );
+                },
               ),
               if (_error != null) ...[
                 const SizedBox(height: OrSpacing.x2),
@@ -754,7 +800,9 @@ class _Loading extends StatelessWidget {
           child: CircularProgressIndicator(strokeWidth: 2),
         ),
         SizedBox(width: OrSpacing.x3),
-        Text('Checking what this machine can run…'),
+        // Unbounded in a Row: at a 320-wide window with a 200 % text setting this
+        // one sentence is wider than the panel, and the row said so with a stripe.
+        Flexible(child: Text('Checking what this machine can run…')),
       ],
     );
   }
@@ -839,6 +887,7 @@ class _JobChoiceDialogState extends State<_JobChoiceDialog> {
     final machines = _ExternalToolsPanelState._names(chosen['state_machines']);
     final animations = _ExternalToolsPanelState._names(chosen['animations']);
     return AlertDialog(
+      scrollable: true,
       key: const ValueKey('job-choice-dialog'),
       title: Text('What should ${widget.tool.name} draw?'),
       content: Column(
@@ -1018,16 +1067,18 @@ class _ToolRow extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        // The name and the state word are two sentences on one
+                        // line, and at a 200 % text setting the state alone is
+                        // 77 px wider than the 176 px the row was given (measured
+                        // 2026-12-07 at a 320-wide window). `Wrap` puts the state
+                        // under the name when it does not fit, and both keep their
+                        // whole word rather than being cut to an ellipsis.
+                        Wrap(
+                          spacing: OrSpacing.x2,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Flexible(
-                              child: Text(
-                                tool.name,
-                                style: OrType.control,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: OrSpacing.x2),
+                            Text(tool.name, style: OrType.control),
                             Text(
                               _stateLabel,
                               key: ValueKey('companion-tool-${tool.id}-state'),
@@ -1057,7 +1108,13 @@ class _ToolRow extends StatelessWidget {
                       dimension: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  else
+                  // Per-row "check again" is a convenience: the panel's own
+                  // "Check all" does the same thing for every row. Measured
+                  // 2026-12-07 at a 320-wide window with a 200 % text setting the
+                  // row still drew `A RenderFlex overflowed by 8.6 pixels on the
+                  // right.` with the action button present, and this icon beside
+                  // that button was what did not fit.
+                  else if (MediaQuery.sizeOf(context).width >= 560)
                     IconButton(
                       key: ValueKey('companion-tool-${tool.id}-check'),
                       tooltip: 'Check again',

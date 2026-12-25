@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'clip_motion_presets.dart';
 
@@ -71,7 +72,14 @@ Future<StaggerOutcome> applyStagger({
         trackId: trackId,
         clipId: step.clipId,
       );
-      final next = preset.build(animation, step.spanSeconds, step.delaySeconds);
+      // The stagger applies entrances only; `motionExitPresets` are offered
+      // beside them and read the clip's end, which a cascade has no meaning for.
+      final next = preset.build(
+        animation,
+        span: step.spanSeconds,
+        delay: step.delaySeconds,
+        clipSeconds: 0,
+      );
       final result = await gateway.updateTimelineClipAnimation(
         session,
         current,
@@ -80,15 +88,15 @@ Future<StaggerOutcome> applyStagger({
         animation: next,
       );
       if (!result.succeeded) {
-        failure = result.message.isEmpty
-            ? 'The animation was not saved.'
-            : result.message;
+        failure = projectErrorMessage(
+          ProjectGatewayException(result.errorCode, result.message),
+        );
         break;
       }
       current = result.view ?? current;
       applied.add(step.clipId);
     } on ProjectGatewayException catch (error) {
-      failure = error.message;
+      failure = projectErrorMessage(error);
       break;
     }
   }
@@ -125,6 +133,9 @@ class _StaggerDialogState extends State<_StaggerDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       key: const ValueKey('stagger-dialog'),
+      // A delay field per clip: the column grows with the selection, so a long
+      // list cannot be trusted to fit any window it is opened in.
+      scrollable: true,
       title: const Text('Stagger animation'),
       content: SizedBox(
         width: 360,

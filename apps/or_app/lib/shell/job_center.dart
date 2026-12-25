@@ -22,6 +22,7 @@ class OrJobEntry {
     this.total,
     this.detail,
     this.failureMessage,
+    this.queueJobId,
   });
 
   /// The tab this work belongs to.
@@ -46,6 +47,10 @@ class OrJobEntry {
   /// One job-specific fact, such as the encoder an export opened.
   final String? detail;
   final String? failureMessage;
+
+  /// For a queued batch export, the queue's own job id so cancel reaches the
+  /// right row even when one project has several queued exports.
+  final String? queueJobId;
 
   /// Whether the job has not finished, so the centre can say what is still
   /// going rather than only what once happened.
@@ -91,22 +96,29 @@ class JobCenterDialog extends StatelessWidget {
     required this.jobs,
     this.onCancel,
     this.onRefresh,
+    this.onBatchExport,
   });
 
   final List<OrJobEntry> jobs;
   final void Function(OrJobEntry job)? onCancel;
   final VoidCallback? onRefresh;
+  final VoidCallback? onBatchExport;
 
   static Future<void> show(
     BuildContext context, {
     required List<OrJobEntry> jobs,
     void Function(OrJobEntry job)? onCancel,
     VoidCallback? onRefresh,
+    VoidCallback? onBatchExport,
   }) {
     return showDialog<void>(
       context: context,
-      builder: (_) =>
-          JobCenterDialog(jobs: jobs, onCancel: onCancel, onRefresh: onRefresh),
+      builder: (_) => JobCenterDialog(
+        jobs: jobs,
+        onCancel: onCancel,
+        onRefresh: onRefresh,
+        onBatchExport: onBatchExport,
+      ),
     );
   }
 
@@ -137,6 +149,12 @@ class JobCenterDialog extends StatelessWidget {
               ),
       ),
       actions: [
+        if (onBatchExport != null)
+          TextButton(
+            key: const ValueKey('job-center-batch-export'),
+            onPressed: onBatchExport,
+            child: const Text('Queue exports'),
+          ),
         if (onRefresh != null)
           TextButton(
             key: const ValueKey('job-center-refresh'),

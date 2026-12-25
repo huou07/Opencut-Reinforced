@@ -575,3 +575,95 @@ fn a_lossless_matroska_export_keeps_the_alpha_channel_it_was_given() {
         "a transparent pixel must arrive transparent and an opaque one opaque"
     );
 }
+
+/// ProRes in QuickTime: the profile an editor hands to another editor.
+///
+/// The assertion is on the file FFmpeg's own demuxer reads back, not on an
+/// in-memory decision: container `mov`, a `prores` video stream and an
+/// uncompressed PCM track. A profile that names ProRes but writes H.264 would
+/// pass every test that only asks the writer what it planned.
+#[cfg(target_os = "linux")]
+#[test]
+fn writer_publishes_prores_in_quicktime_with_pcm_audio() {
+    ffmpeg::init().unwrap();
+    let directory = TestDirectory::new();
+    let path = directory.0.join("profile.mov");
+    let mut writer = match FfmpegExportWriter::create_with_profile(
+        &path,
+        FfmpegExportProfile::ProresMovPcmS16le,
+        64,
+        48,
+        30,
+        1,
+    ) {
+        Ok(writer) => writer,
+        // A build without the `prores` encoder says so; the capability mean
+        // reported by `describe_export_capability` is what the dialog reads.
+        Err(error) => {
+            eprintln!("skipping: this FFmpeg build carries no ProRes encoder: {error}");
+            return;
+        }
+    };
+    assert_eq!(writer.video_encoder_name(), "prores");
+    let mut rgba = vec![0; 64 * 48 * 4];
+    for pixel in rgba.as_chunks_mut::<4>().0.iter_mut() {
+        *pixel = [70, 120, 200, 255];
+    }
+    for frame_index in 0..5 {
+        writer
+            .write_video_frame(&rgba, 64, 48, frame_index)
+            .unwrap();
+    }
+    writer.write_audio_frames(&vec![0; 4_800 * 2], 0).unwrap();
+    writer.finish().unwrap();
+
+    let mut input = ffmpeg::format::input(&path).unwrap();
+    assert!(
+        input
+            .format()
+            .name()
+            .split(',')
+            .any(|name| name == "mov" || name == "mp4"),
+        "a QuickTime file is demuxed by the mov demuxer, got {:?}",
+        input.format().name()
+    );
+    let streams: Vec<_> = input
+        .streams()
+        .map(|stream| (stream.parameters().id(), stream.parameters().medium()))
+        .collect();
+    assert!(
+        streams
+            .iter()
+            .any(|(id, _)| *id == ffmpeg::codec::Id::PRORES),
+        "the video stream must be ProRes, got {streams:?}"
+    );
+    assert!(
+        streams
+            .iter()
+            .any(|(id, _)| *id == ffmpeg::codec::Id::PCM_S16LE),
+        "the audio stream must be PCM S16LE, got {streams:?}"
+    );
+    // Ten-bit 4:2:2, not a 4:2:0 delivery format: the point of the profile.
+    // Decoded rather than asked of the parameters: the packet's stream header
+    // does not carry a pixel format until the codec has parsed a frame.
+    let mut decoded = None;
+    for entry in input.packets() {
+        let Ok((stream, packet)) = entry else {
+            continue;
+        };
+        if stream.parameters().id() != ffmpeg::codec::Id::PRORES {
+            continue;
+        }
+        let mut decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
+            .unwrap()
+            .decoder()
+            .video()
+            .unwrap();
+        decoder.send_packet(&packet).unwrap();
+        let mut frame = ffmpeg::frame::Video::empty();
+        decoder.receive_frame(&mut frame).unwrap();
+        decoded = Some(frame.format());
+        break;
+    }
+    assert_eq!(decoded, Some(ffmpeg::format::Pixel::YUV422P10LE));
+}

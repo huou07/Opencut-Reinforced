@@ -1,6 +1,6 @@
 # External Tools and Companion Programs
 
-Last reviewed: 2026-11-09
+Last reviewed: 2026-12-19
 
 Scope: how OR detects, explains, launches and records the external programs a
 project can use, and what a result has to satisfy before it counts as part of a
@@ -52,14 +52,28 @@ window and dying.
   version, licence, size, runtime, outputs, the exact install command, the
   official page and the update/removal steps. Expanding a row is read-only;
   nothing downloads or installs from the screen. `Check all` re-probes.
-- **`or tools [list|check <id>|launch <id>|run <id> [-- args...]|start <id> [-- args...]|status [<id>]|stop <id>] [--json]`**
-  prints the same states, opens a companion window, or runs a ready tool's CLI
-  with the arguments given. `start` launches the one-click job in the
-  background, `status` reads the same record the panel reads, and `stop` ends
-  it — so an agent drives exactly what a person would click. `or tools check <id>` exits non-zero for an unknown
-  id, not for a missing tool; `or tools run` refuses an id outside the catalog
-  and a tool that is not ready, so a typo never spawns something else. Arguments
-  are passed to the process, never through a shell.
+- **`or tools <action> … [--json]`** — one usage line per action: `list`,
+  `check <id>`, `launch <id>`, `run <id> [-- args…]`, `start <id> [--input
+  PATH] [--artboard NAME] [--state-machine NAME] [--animation NAME] [-- args…]`,
+  `status [<id>]`, `stop <id>`, `setup <id>`, `remove <id>`, `provenance
+  read|write`. Each answers `--help` about itself and the group lists all ten;
+  before 2026-12-05 six of them answered `no help for` and the block advertised
+  them as one bracketed word, so the job flags (`--input`, `--artboard`,
+  `--state-machine`, `--animation`) were documented nowhere the terminal could
+  reach. `list` prints the same states the panel draws, `launch` opens a
+  companion window, `run` executes a ready tool's CLI, `start` launches the
+  one-click job in the background, `status` reads the same record the panel
+  reads, and `stop` ends it — so an agent drives exactly what a person would
+  click. `or tools check <id>` exits non-zero for an unknown id, not for a
+  missing tool; `or tools run` refuses an id outside the catalog and a tool that
+  is not ready, so a typo never spawns something else. Arguments after `--` are
+  passed to the process, never through a shell, and `--json` BEFORE the `--` is
+  `or`'s while `--json` after it is the tool's — the whole list used to be
+  scanned, so `or tools run node -- script.js --json` took the flag away from
+  node and answered in an envelope nobody asked for. An action also refuses a
+  flag it does not take (`unknown option: --jsonn; or tools list takes no
+  options`) instead of dropping it; `--attach` is refused outright because no
+  `tools` action reaches a session.
 - **`or mcp`** exposes `tools_list` and `tools_check`, so an agent can ask which
   companion tools are installed before promising a workflow.
 - **`or_tools`** is the only crate that spawns a tool. Probes are bounded
@@ -244,7 +258,7 @@ bundled with OR.
 | SVGO | Smaller, cleaner SVG files | `svgo` CLI on a chosen file | Optimised SVG; OR has no SVG importer today | Deferred on the same importer gap |
 | Rive | Interactive vector motion with a state machine | Native runtime needed; editor is proprietary | `.riv` playback, not an editable OR object | Excluded |
 | dotLottie | Lottie-format vector animation | `dotlottie-rs` could parse, but OR has no Lottie renderer | Would need a new asset pipeline | Deferred |
-| Three.js | 3D scenes, camera moves, motion graphics | Headless Chromium sidecar renders frames; OR imports them | PNG frames or a rendered clip; the scene file is provenance | Companion candidate; own ADR and resource envelope required |
+| Three.js | 3D scenes, camera moves, motion graphics | **Native Rust/wgpu implementation in OR Core** now owns editable 3D scene clips, real preview and export; useful Three.js algorithms/shaders/scene semantics are ported with MIT notices, not a headless Chromium render | `or.scene3d/1` project scene documents and live timeline clips; `.glb` models stay project assets | Ported capabilities; no JavaScript runtime or companion job is used for 3D scenes (legacy companion remains only for its own tools) |
 | React Three Fiber | React binding over Three.js | Only inside a browser project | Same as Three.js | Not standalone |
 | Drei | Helpers and assets for R3F | Only inside a browser project; fetches remote assets | Same as Three.js, plus offline-determinism risk | Not standalone |
 | react-three-rapier | Physics for R3F scenes | Rust `rapier3d` is the native path | — | Not adopted |
@@ -264,12 +278,28 @@ deferred rather than done.
 
 - The provenance record for a rendered result and its "update from source"
   action are not implemented yet.
-- Lottie/dotLottie and glTF have no importer; both need a renderer before their
-  output can enter a timeline, and that decision is recorded in
-  [technology-review.md](../reference/technology-review.md).
-- The glTF renderer has no job: it writes an image sequence, and the job
-  contract describes one output file. A job that declares an output folder is
-  what would close it.
+- Lottie/dotLottie still has no importer of its own; its companion job renders
+  it, and a finished companion output is imported automatically when a project
+  is open.
+- A companion job started while no project is open still only reports its output
+  path, because there is no timeline to place it on.
+
+## A finished job reaches the timeline
+
+When a job started from Settings → External tools completes and names an output
+file, the panel calls back into the window once. The window imports that file
+through the ordinary media probe and `media.add`, then places it at the end of
+the first unlocked video track with `timeline.clip.insert`; preview and export
+then see a normal clip. On the Web surface the same flow runs through
+`/api/3d/render` and `/api/3d/status` for the 3D panel, and the editor's **3D**
+tool creates a glTF scene in-app (shape, colour, motion), or takes an existing
+glTF/GLB path, and adds the rendered clip to the timeline.
+
+The glTF renderer now parses `.glb` bytes as well as `.gltf`, uses the requested
+canvas size for its camera and renderer, fits the camera to the model's bounding
+box, and plays the model's own glTF animation clips when present; a model with
+no animation keeps the turntable. The companion job descriptor renders 90 frames
+at 30 fps to a WebM.
 
 ### Setting a tool up from the app
 

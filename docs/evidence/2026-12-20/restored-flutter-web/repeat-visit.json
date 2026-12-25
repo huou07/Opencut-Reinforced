@@ -1,0 +1,755 @@
+{
+  "requests": 74,
+  "total_bytes": 649499,
+  "by_type": {
+    "Document": 198,
+    "Script": 612,
+    "Fetch": 648689,
+    "Other": 0
+  },
+  "disk_cache_hits": 5,
+  "sw_hits": 0,
+  "items": [
+    {
+      "url": "http://127.0.0.1:8737/",
+      "type": "Document",
+      "method": "GET",
+      "status": 200,
+      "mime": "text/html",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 198
+    },
+    {
+      "url": "http://127.0.0.1:8737/flutter_bootstrap.js",
+      "type": "Script",
+      "method": "GET",
+      "status": 200,
+      "mime": "text/javascript",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 204
+    },
+    {
+      "url": "http://127.0.0.1:8737/canvaskit/chromium/canvaskit.js",
+      "type": "Script",
+      "method": "GET",
+      "status": 200,
+      "mime": "text/javascript",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 204
+    },
+    {
+      "url": "http://127.0.0.1:8737/canvaskit/chromium/canvaskit.wasm",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/wasm",
+      "fromDiskCache": true,
+      "fromServiceWorker": false,
+      "bytes": 0
+    },
+    {
+      "url": "http://127.0.0.1:8737/main.dart.js",
+      "type": "Script",
+      "method": "GET",
+      "status": 200,
+      "mime": "text/javascript",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 204
+    },
+    {
+      "url": "http://127.0.0.1:8737/assets/FontManifest.json",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 205
+    },
+    {
+      "url": "http://127.0.0.1:8737/assets/fonts/MaterialIcons-Regular.otf",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "font/otf",
+      "fromDiskCache": true,
+      "fromServiceWorker": false,
+      "bytes": 0
+    },
+    {
+      "url": "http://127.0.0.1:8737/icons/favicon-32.png",
+      "type": "Other",
+      "method": "GET",
+      "status": 200,
+      "mime": "image/png",
+      "fromDiskCache": true,
+      "fromServiceWorker": false,
+      "bytes": 0
+    },
+    {
+      "url": "http://127.0.0.1:8737/assets/fonts/fallback/Roboto-Regular.ttf",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "font/ttf",
+      "fromDiskCache": true,
+      "fromServiceWorker": false,
+      "bytes": 0
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/projects/recent",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 192
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/session",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 192
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/recovery?path=%2Fhome%2Fhuou07%2For-demo%2Fweb-ui-dual-showcase-2026-12-19%2Fprojects%2FWeb+Dual+Showcase+A.orproj",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 192
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/recovery?path=%2Fhome%2Fhuou07%2For-demo%2Fweb-ui-dual-showcase-2026-12-19%2Fprojects%2FWeb+Dual+Showcase+B.orproj",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 192
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/projects/activate",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 141
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/preview/state",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 437
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 586
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/preview/state",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 192
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/session",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 192
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 586
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 586
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/session",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 192
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 52956
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 1655
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/preview/transport",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 384
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/preview/state",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 437
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 586
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 240
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 240
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 240
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 586
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 37622
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 240
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/preview/transport",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 384
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 52957
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 57212
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 52957
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/media/artifact",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 260
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 6094
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 52957
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 5035
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 52957
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 7743
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 52957
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 3452
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 52957
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 1063
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 52957
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 25124
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 52957
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "method": "POST",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 13819
+    },
+    {
+      "url": "https://fonts.gstatic.com/s/notosanssymbols2/v24/I_uyMoGduATTei9eI8daxVHDyfisHr71-vrgfE71.woff2",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "font/woff2",
+      "fromDiskCache": true,
+      "fromServiceWorker": false,
+      "bytes": 0
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/session",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 192
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/projects/recent",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 192
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/session",
+      "type": "Fetch",
+      "method": "GET",
+      "status": 200,
+      "mime": "application/json",
+      "fromDiskCache": false,
+      "fromServiceWorker": false,
+      "bytes": 192
+    }
+  ],
+  "load_ms": 6566
+}

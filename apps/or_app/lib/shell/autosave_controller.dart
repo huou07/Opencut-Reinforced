@@ -36,6 +36,7 @@ class AutosaveController {
 
   Timer? _timer;
   bool _inFlight = false;
+  bool _pending = false;
   AutosaveStatus _status = AutosaveStatus.none;
 
   AutosaveStatus get status => _status;
@@ -47,10 +48,25 @@ class AutosaveController {
   void stop() {
     _timer?.cancel();
     _timer = null;
+    _pending = false;
   }
 
   /// Forgets the last status, e.g. when the active project is cleared.
   void clear() => _set(AutosaveStatus.none);
+
+  /// Requests a checkpoint now, coalescing a request that arrives while one is
+  /// already in flight so the newest revision is written before the next idle
+  /// period instead of waiting for the periodic tick.
+  Future<void> request() async {
+    if (_inFlight) {
+      _pending = true;
+      return;
+    }
+    do {
+      _pending = false;
+      await tick();
+    } while (_pending && _timer != null);
+  }
 
   Future<void> tick() async {
     if (_inFlight) return;

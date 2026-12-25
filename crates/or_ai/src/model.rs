@@ -12,6 +12,73 @@ use uuid::Uuid;
 
 use crate::AiTask;
 
+/// Model manifest for object matting; artifact is installed through the same
+/// verified download/file installation path as speech models.
+pub fn matting_models() -> Vec<ModelManifest> {
+    vec![
+        ModelManifest {
+            schema_version: 1,
+            model_id: "u2netp".to_owned(),
+            version: "1.0".to_owned(),
+            tasks: vec![AiTask::Segment],
+            provider_id: "onnxruntime".to_owned(),
+            runtime: "onnxruntime/1.28".to_owned(),
+            source: "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx"
+                .to_owned(),
+            sha256: "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8"
+                .to_owned(),
+            size_bytes: 4_574_861,
+            license: "Apache-2.0 (U2-Net) / MIT (rembg packaging)".to_owned(),
+            provenance: "xuebinqin/U-2-Net u2netp weights; rembg ONNX release".to_owned(),
+            hardware_requirements: vec!["CPU".to_owned()],
+            languages: vec![],
+        },
+        ModelManifest {
+            schema_version: 1,
+            model_id: "isnet-general".to_owned(),
+            version: "1.0".to_owned(),
+            tasks: vec![AiTask::Segment],
+            provider_id: "onnxruntime".to_owned(),
+            runtime: "onnxruntime/1.28".to_owned(),
+            source: "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx"
+                .to_owned(),
+            sha256: "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a"
+                .to_owned(),
+            size_bytes: 178_648_008,
+            license: "Apache-2.0 (IS-Net/DIS) / MIT (rembg packaging)".to_owned(),
+            provenance: "xuebinqin/DIS IS-Net general-use weights; rembg ONNX release".to_owned(),
+            hardware_requirements: vec!["CPU".to_owned()],
+            languages: vec![],
+        },
+    ]
+}
+
+pub fn matting_model(model_id: &str) -> Option<ModelManifest> {
+    matting_models()
+        .into_iter()
+        .find(|model| model.model_id == model_id)
+}
+
+/// Model manifest for Beat This! small0 used by beat/downbeat detection.
+pub fn beat_model() -> ModelManifest {
+    ModelManifest {
+        schema_version: 1,
+        model_id: "beat-this-small0".to_owned(),
+        version: "1.0".to_owned(),
+        tasks: vec![AiTask::Segment],
+        provider_id: "onnxruntime".to_owned(),
+        runtime: "onnxruntime/1.28".to_owned(),
+        source: "https://github.com/CPJKU/beat_this".to_owned(),
+        sha256: "399dd34ffbaeea053c13edd3bcd4e76fb41e11acd6704bffdd54010bc8a45fcc"
+            .to_owned(),
+        size_bytes: 10_318_025,
+        license: "MIT".to_owned(),
+        provenance: "CPJKU/beat_this small0 (Foscarin, Schlüter, Widmer 2024); ONNX export from Concat's concat-speech assets (model weights MIT)".to_owned(),
+        hardware_requirements: vec!["CPU".to_owned()],
+        languages: vec![],
+    }
+}
+
 pub const MAX_MODEL_ARTIFACT_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_MANIFEST_TEXT_BYTES: usize = 4096;
 
@@ -313,6 +380,13 @@ fn lock_model_store(model_root: &Path) -> Result<File, ModelValidationError> {
 /// multi-gigabyte artifact. The transcription job still calls
 /// [`verify_installed_model`] before running, so a corrupted file is caught
 /// where it matters rather than on every catalog render.
+pub fn model_artifact_path(model_root: &Path, manifest: &ModelManifest) -> Option<PathBuf> {
+    if !model_artifact_present(model_root, manifest) {
+        return None;
+    }
+    Some(manifest.installed_path(model_root))
+}
+
 pub fn model_artifact_present(model_root: &Path, manifest: &ModelManifest) -> bool {
     if manifest.validate().is_err() {
         return false;

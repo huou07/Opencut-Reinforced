@@ -1,0 +1,57 @@
+{
+  "name": "editor-wide-text-300",
+  "harness": "or_ui",
+  "description": "The wide editor at a 300 % text setting: the largest the platforms offer, and the scale at which the top bar's wordmark and save-state word, and the right rail's two panel tabs, all drew past their own edges while every 200 % lane passed. Measured 2026-12-08 on 1440x900: `A RenderFlex overflowed by 34 pixels on the right` inside `BoxConstraints(w=144.0, h=24.0)` from `editor_shell_preview_screen.dart:5166`, `7.4 pixels` from `app_top_bar.dart:106`, then `24 pixels` from `app_top_bar.dart:181` once the wordmark was fixed.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Animated split"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "shot",
+      "name": "wide-300"
+    }
+  ],
+  "text_scale": 3.0
+}

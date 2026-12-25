@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../project/project_gateway.dart';
+import '../production/media_preview_kinds.dart';
+import '../support/file_name.dart';
 import 'media_decode.dart';
 
 /// The small square that shows what an item is: a thumbnail for visual media, a
@@ -25,10 +27,10 @@ class EditorMediaItemPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasVideo = item.videoDetails != null;
+    final hasVideo = item.hasVideo;
     final kind = hasVideo
         ? ProjectMediaArtifactKind.thumbnail
-        : item.audioDetails != null
+        : item.hasAudio
         ? ProjectMediaArtifactKind.waveform
         : null;
     final failed = preview?.state == ProjectMediaArtifactRequestState.failed;
@@ -40,16 +42,20 @@ class EditorMediaItemPreview extends StatelessWidget {
     final label = kind == ProjectMediaArtifactKind.thumbnail
         ? 'Thumbnail preview for ${mediaDisplayName(item.sourceUri)}'
         : 'Waveform preview for ${mediaDisplayName(item.sourceUri)}';
+    // Why the tile failed, in the words the reason asks for. The code was already
+    // on the preview and was never read, so four reasons shared one sentence — and
+    // two of them ("this machine cannot draw a preview") are not worth a retry.
+    final failure = mediaPreviewFailureLabel(preview?.errorCode);
     return SizedBox(
       key: ValueKey('media-preview-${item.mediaId}'),
       width: 52,
       height: 36,
       child: failed
           ? Tooltip(
-              message: 'Preview unavailable. Retry.',
+              message: failure,
               child: Semantics(
                 button: true,
-                label: 'Preview unavailable. Retry.',
+                label: failure,
                 child: MouseRegion(
                   cursor: onRetry == null
                       ? MouseCursor.defer
@@ -121,10 +127,21 @@ class EditorMediaItemPreview extends StatelessWidget {
 }
 
 String mediaDisplayName(String sourceUri) {
+  if (sourceUri == 'or-scene3d://') return '3D scene';
   final uri = Uri.tryParse(sourceUri);
   if (uri != null && uri.pathSegments.isNotEmpty) {
-    return uri.pathSegments.last;
+    return _stripProjectMediaPrefix(uri.pathSegments.last);
   }
-  final normalized = sourceUri.replaceAll('\\', '/');
-  return normalized.split('/').last;
+  return _stripProjectMediaPrefix(fileNameOf(sourceUri));
+}
+
+/// Project-owned audio is stored as `<media-id>_<original-name>` beside the
+/// project so two imports of the same file cannot collide. The id is useful on
+/// disk and noise in a library row, so the name a person reads drops only that
+/// generated prefix.
+String _stripProjectMediaPrefix(String name) {
+  final match = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}_(.+)$',
+  ).firstMatch(name);
+  return match?.group(1) ?? name;
 }

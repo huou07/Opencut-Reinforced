@@ -68,6 +68,28 @@ class BudgetTableCase(unittest.TestCase):
                     self.assertGreater(float(row[kind]), 0.0,
                                        f"{row_id}.{kind} must be a positive bound")
 
+    def test_a_per_host_budget_comes_with_that_host_s_own_baseline(self) -> None:
+        # A budget without a baseline is a number somebody guessed, and the two
+        # maps are what make a row honest on a host the calibration machine never
+        # measured. This is not hypothetical: `motion-scene-profile` carried a
+        # 60 ms budget inherited from macOS and a Windows host was judged by it,
+        # failing 105.7-111.2 ms p50 four runs in a row (2026-12-08). The row read
+        # as a product regression and was a missing entry.
+        for row_id, row in self.rows.items():
+            overrides = {key[:-len("_by_host")]: value
+                         for key, value in row.items() if key.endswith("_by_host")}
+            for key, by_host in overrides.items():
+                with self.subTest(row=row_id, key=key):
+                    baselines = row.get("baseline_by_host") or {}
+                    for host in by_host:
+                        self.assertIn(
+                            host, baselines,
+                            f"{row_id} gives {host} its own {key} but no baseline "
+                            f"on that host; a budget without a measurement is a guess")
+                        self.assertRegex(
+                            baselines[host].get("date", ""), r"^\d{4}-\d{2}-\d{2}$",
+                            f"{row_id}'s {host} baseline has no date")
+
     def test_the_named_rows_the_product_requires_are_all_enforced(self) -> None:
         required = {
             "cli-cold-start", "ffmpeg-export", "export-throughput",

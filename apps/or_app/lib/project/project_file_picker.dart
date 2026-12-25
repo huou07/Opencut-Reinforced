@@ -1,9 +1,13 @@
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
 import 'export_profile.dart';
+import 'web_export_picker_stub.dart'
+    if (dart.library.js_interop) 'web_export_picker.dart'
+    as web_picker;
 
 abstract interface class ProjectFilePicker {
   bool get isSupported;
@@ -20,6 +24,12 @@ abstract interface class ProjectFilePicker {
     required ExportProfile profile,
   });
   Future<String?> openCaptionFile();
+
+  /// Asks for an OpenTimelineIO timeline.
+  ///
+  /// The path names a file on the machine running the window; importing it reads
+  /// the cut and adds the media it can resolve from this host.
+  Future<String?> openTimelineFile();
 
   /// Asks for the one file a companion job cannot run without.
   ///
@@ -56,6 +66,9 @@ const _folderMediaExtensions = {
   'jpg',
   'jpeg',
   'webp',
+  'tif',
+  'tiff',
+  'exr',
   'mp4',
   'm4v',
   'm4a',
@@ -69,12 +82,7 @@ const _folderMediaExtensions = {
   'aiff',
   'aif',
   'avi',
-  'mts',
-  'm2ts',
-  'ts',
   '3gp',
-  'mxf',
-  'wmv',
   'mka',
   'opus',
 };
@@ -155,6 +163,20 @@ class ProjectFileSyncResult {
   final bool verified;
 }
 
+/// What a save that reached the device but not the document says.
+///
+/// One sentence, because three places report it: the platform channel's own code
+/// map below, and two catch-alls in `lib/shell/app_shell.dart` for a throw the
+/// picker did not classify. Three copies of a sentence is three chances to
+/// disagree about what happened to somebody's save.
+/// What a cancelled save of an exported file says, in both places that ask.
+const exportLocationUnavailableSentence =
+    'An output location could not be selected.';
+
+const projectSyncFailedSentence =
+    'The project is saved on this device, but could not be synchronized to the '
+    'selected document.';
+
 class ProjectSafStorageException implements Exception {
   const ProjectSafStorageException(this.message);
 
@@ -175,9 +197,18 @@ class FileSelectorProjectPicker implements ProjectFilePicker {
     extensions: ['srt', 'vtt'],
   );
 
+  static const _timelineType = XTypeGroup(
+    label: 'OpenTimelineIO timelines',
+    extensions: ['otio'],
+  );
+
   @override
+  // `kIsWeb` first, and not because the browser is one of the three: `Platform`
+  // itself throws `Unsupported operation: Platform._operatingSystem` there, and a
+  // getter that threw while the shell was being built turned the page blank
+  // (measured 2026-12-13, `flutter run -d web-server`).
   bool get isSupported =>
-      Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+      !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
 
   @override
   bool get supportsMediaImport => isSupported;
@@ -348,6 +379,13 @@ class FileSelectorProjectPicker implements ProjectFilePicker {
   Future<String?> openCaptionFile() async {
     if (!isSupported) return null;
     final file = await openFile(acceptedTypeGroups: [_captionType]);
+    return file?.path;
+  }
+
+  @override
+  Future<String?> openTimelineFile() async {
+    if (!isSupported) return null;
+    final file = await openFile(acceptedTypeGroups: [_timelineType]);
     return file?.path;
   }
 
@@ -644,6 +682,9 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
   }
 
   @override
+  Future<String?> openTimelineFile() async => null;
+
+  @override
   Future<String?> openCaptionFile() async {
     try {
       final response = await _channel.invokeMapMethod<String, Object?>(
@@ -836,7 +877,7 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
     'PROJECT_PERMISSION_LOST' => 'Project access is no longer available. Use Open Project to choose the document again.',
     'EXTERNAL_PROJECT_CHANGED' =>
       'The external project changed outside OR. Its changes were preserved.',
-    'PROJECT_SYNC_FAILED' => 'The project is saved on this device, but could not be synchronized to the selected document.',
+    'PROJECT_SYNC_FAILED' => projectSyncFailedSentence,
     'MEDIA_FOLDER_TOO_LARGE' => 'This folder contains more than 64 supported media files. Choose a smaller folder.',
     'MEDIA_FOLDER_EMPTY' =>
       'No supported media files were found in the selected folder.',
@@ -844,6 +885,8 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
   });
 }
 
-ProjectFilePicker createDefaultProjectFilePicker() => Platform.isAndroid
+ProjectFilePicker createDefaultProjectFilePicker() => kIsWeb
+    ? web_picker.createWebExportPicker()
+    : Platform.isAndroid
     ? AndroidSafProjectPicker()
     : const FileSelectorProjectPicker();

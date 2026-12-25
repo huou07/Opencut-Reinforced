@@ -73,6 +73,48 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 allowed_in_transaction: false,
             },
             CommandDescriptor {
+                id: "media.set_generation",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "project.ai_generation.set",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "project.agent_context.notes",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "project.agent_context.refresh",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "project.assistant_session.upsert",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "project.assistant_session.remove",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "project.authoring_source.write",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
                 id: "timeline.track.add",
                 schema_version: 2,
                 mutates_project: true,
@@ -140,6 +182,12 @@ fn catalogs_are_exact_unique_and_deterministic() {
             },
             CommandDescriptor {
                 id: "timeline.clip.trim",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "timeline.clip.resize",
                 schema_version: 1,
                 mutates_project: true,
                 allowed_in_transaction: false,
@@ -320,6 +368,30 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 schema_version: 1,
             },
             QueryDescriptor {
+                id: "project.ai_generation",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.agent_context",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.authoring_bundle",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.authoring_source",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.assistant_sessions",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.bundle_verify",
+                schema_version: 1,
+            },
+            QueryDescriptor {
                 id: "project.sequences",
                 schema_version: 1,
             },
@@ -331,6 +403,22 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 id: "project.shaders",
                 schema_version: 1,
             },
+            QueryDescriptor {
+                id: "timeline.problems",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "timeline.clip",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.validate",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "timeline.overview",
+                schema_version: 1,
+            },
         ]
     );
     assert_eq!(command_catalog(), command_catalog());
@@ -339,7 +427,7 @@ fn catalogs_are_exact_unique_and_deterministic() {
     // this project, each time needing the same edit and each time telling nobody
     // anything the equality above had not already said. What actually needs guarding
     // is that the list above and the catalog agree, which the comparison does.
-    assert_eq!(QUERIES.len(), 11);
+    assert_eq!(QUERIES.len(), 21);
 }
 
 #[test]

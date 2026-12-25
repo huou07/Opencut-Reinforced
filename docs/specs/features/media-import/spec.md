@@ -1,7 +1,7 @@
 # Specification — Media import
 
 Status: READY
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-05
 
 Scope: how an external file becomes a media item in a project — accepted
 containers and codecs, refusal semantics, batch behaviour, cancellation, probing
@@ -76,6 +76,34 @@ transcode, install a build, or file a bug.
   command.
 - **R14** Relink MUST replace one item's source under the same `MediaId`, preserve
   timeline references, be undoable, and re-probe the new source.
+- **R14b** A relink that NAMES which catalogue entry the new bytes are MUST restate
+  the recorded credit, and one that says nothing MUST keep it. The engine keeps the
+  credit because a move is not a claim that the file stopped being the same asset
+  (`inheriting_asset_of`), so a window that only ever called the silent relink left
+  a project crediting an asset its bytes no longer were, with no surface able to
+  correct it. The window MUST therefore ask the catalogue which entry the
+  replacement's bytes are — by recorded length first, and by digest only when a
+  catalogue entry has that length, because hashing every relink would cost a read
+  of the file a person may have just picked off a slow disk — and MUST call the
+  relink that states the id when that entry differs from the recorded one. When the
+  bytes are no catalogue entry, the recorded credit is KEPT and the window MUST say
+  so rather than imply the credit was corrected. The matching rule lives in the
+  core (`or_core::catalogue_entry_for_bytes` compares the recorded length AND the
+  recorded digest, and names nothing for an entry that describes no single file),
+  because two surfaces deciding "these are the same asset" differently is a licence
+  that is stated twice and honoured once.
+
+- **R14c** The BATCH relink (`relink_missing_media`, and `or media relink
+  --all-from`) MUST apply the same rule as R14b, because it is the door that
+  matches by FILE NAME: a folder of replacements is exactly where a person swaps
+  one synthesised sound for another, so a batch that inherited the recorded id
+  would relink all four sounds of a project to different ones and go on printing
+  the licences of the originals — in the credits list the export dialog hands a
+  person to paste. Both the window's "Relink Missing…" and the CLI's `--all-from`
+  therefore read the file they are about to relink and restate the id the
+  catalogue names for those bytes, and a file that is no entry keeps the recorded
+  credit.
+
 - **R15** Opening a project MUST NOT probe media; an offline source MUST be shown
   as offline and MUST not be treated as corrupt.
 - **R16** Search filters the library without touching project state; a search with
@@ -290,6 +318,60 @@ transcode, install a build, or file a bug.
 - **AC10** Folder import refuses more than 64 files and non-regular entries before
   mutating state.
 
+- **AC12** Every refusal the import path can answer is shown to a person as a
+  sentence that names the file and the next move, never as the engine's log line.
+  Twenty codes reach this path from three enums (`MediaImportError::code_str`,
+  `MediaProbeErrorCode::as_str`, `SourceFingerprintError::code`); all but
+  `DECODE_UNAVAILABLE` and `VECTOR_IMPORT_FAILED` — whose engine `Display` already
+  writes an actionable sentence, and which `scripts/ui_scenarios/media-decode-refused.json`
+  waits for — are answered by `projectErrorMessage`, and the shell keeps no inline
+  copy of any of them. Proven by
+  `every_media_import_refusal_has_a_sentence_in_the_app_table` (which reads the three
+  enums, so a new code fails the day it is added),
+  `a refused import says what the file is, not what the matrix is` (the real picker
+  path with `UNSUPPORTED_CONTAINER`) and `a refused import names the file, not the
+  import matrix` (all fifteen sentences plus the two engine-written ones).
+
+- **AC41** A batch relink whose replacement file is a DIFFERENT bundled asset's
+  bytes MUST restate the credit, and one whose replacement is the same asset (or
+  no catalogue entry) MUST keep it. Proven through the real window:
+  `scripts/ui_scenarios/relink-missing-credit.json` opens a project whose only
+  media item records `or-sfx-tick` with its file gone, hands "Relink Missing…" a
+  folder holding `or-sfx-click`'s bytes under the name `tick.wav`, and asserts the
+  saved project's `project.media.0.asset_id` is `or-sfx-click`; with the bridge's
+  batch path sending no id it fails at step 14 with
+  `wrong_value: None - expected project.media.0.asset_id to be or-sfx-click but it is or-sfx-tick`.
+  One layer down, `crates/or_app_bridge/src/api/project_media.rs::a_batch_relink_restates_a_credit_whose_bytes_are_another_entry`
+  asserts the recorded id through the library page rather than the credits
+  sentence, because every bundled sound states the same attribution; and
+  `crates/or_cli/tests/commands.rs::a_batch_relink_restates_a_credit_whose_bytes_are_another_entry`
+  plus `::a_batch_relink_of_the_same_sound_keeps_one_credit` pin the terminal's two
+  answers. `crates/or_core/src/asset_catalog.rs::bytes_that_are_not_an_entry_name_no_entry`
+  pins the rule's negatives: empty bytes, arbitrary bytes, and — for every entry
+  that carries a digest — a buffer of exactly that entry's length filled with
+  another byte must name nothing.
+
+- **AC40** Relinking a catalogued item onto a DIFFERENT bundled asset's file
+  restates the credit the project records, and relinking it onto ordinary bytes
+  keeps the recorded credit and says so. Proven through the real window:
+  `scripts/ui_scenarios/relink-credit.json` opens a project whose only media item
+  records `or-sfx-tick` while its file is gone, relinks it to `or-sfx-click`'s
+  bytes through the row menu, and asserts the saved project's
+  `project.media.0.asset_id` is `or-sfx-click`; it fails at step 14 with
+  `timeout: {'label_regex': 'Relinked to Click'}` when the window sends the silent
+  relink. `apps/or_app/test/widget_test.dart::relinking onto a different bundled
+  asset restates the credit` proves the same claim one layer down (one call to
+  `relinkCatalogueAsset`, zero to `relinkMedia`), and
+  `::a relink onto an ordinary file leaves the recorded credit alone` proves the
+  opposite branch (`relinkCatalogueCalls == 0`, `relinkMediaCalls == 1`, the
+  recorded `or-sfx-tick` still there, and the sentence "the credit it owes has not
+  changed"). The rule itself is proven in the core and the bridge by
+  `crates/or_app_bridge/src/api/asset_library.rs::a_digest_names_the_entry_it_is_and_nothing_else`
+  and
+  `crates/or_app_bridge/src/api/project_media.rs::a_relink_that_names_an_asset_restates_the_credit_and_one_that_does_not_keeps_it`
+  — the second fails with `left: Some("or-sfx-tick") / right: Some("or-sfx-click")`
+  when the bridge drops the stated id.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -304,6 +386,9 @@ transcode, install a build, or file a bug.
 | AC7 | `scripts/ui_scenarios/mov-import.json` with `OR_FFPROBE_PATH` pointing at a missing executable | journey |
 | AC8 | `crates/or_core/src/application/tests/media.rs`; `apps/or_app/test/library_screen_test.dart` | unit + widget |
 | AC9 | `crates/or_core/tests/project_storage.rs` (open validates URIs without probing) | integration |
+| AC41, R14c | `scripts/ui_scenarios/relink-missing-credit.json` (17 steps, two fixtures: `scripts/ui_scenarios/relink-credit.orproj` and the folder `scripts/ui_scenarios/folder/` holding the 3 884-byte `or-sfx-click` render under the name `tick.wav`); `crates/or_app_bridge/src/api/project_media.rs::a_batch_relink_restates_a_credit_whose_bytes_are_another_entry`; `crates/or_cli/tests/commands.rs::a_batch_relink_restates_a_credit_whose_bytes_are_another_entry`, `::a_batch_relink_of_the_same_sound_keeps_one_credit`; `crates/or_core/src/asset_catalog.rs::bytes_that_are_not_an_entry_name_no_entry` | unit + cli + app + journey |
+| AC40, R14b | `scripts/ui_scenarios/relink-credit.json` (20 steps, two fixtures: `scripts/ui_scenarios/relink-credit.orproj` and the real 3 884-byte `or-sfx-click.wav` render); `apps/or_app/test/widget_test.dart::relinking onto a different bundled asset restates the credit`, `::a relink onto an ordinary file leaves the recorded credit alone`, `apps/or_app/test/catalogue_bytes_test.dart`; `crates/or_app_bridge/src/api/asset_library.rs::a_digest_names_the_entry_it_is_and_nothing_else`, `crates/or_app_bridge/src/api/project_media.rs::a_relink_that_names_an_asset_restates_the_credit_and_one_that_does_not_keeps_it` | unit + app + journey |
+| AC12 | `crates/or_app_bridge/tests/refusal_sentences.rs::every_media_import_refusal_has_a_sentence_in_the_app_table` (reads the three enums, floor of twenty), `apps/or_app/test/widget_test.dart::a refused import says what the file is, not what the matrix is`, `apps/or_app/test/project_error_message_test.dart::a refused import names the file, not the import matrix`. **Proven red three ways**: renaming the `UNSUPPORTED_CONTAINER` arm reports `a person would read the engine's own words for ["UNSUPPORTED_CONTAINER"]`; dropping the subtraction of the import enums from the staleness lane reports `these sentences answer codes no timeline or media command returns: ["MEDIA_NOT_REGULAR_FILE"]`; and the widget lane shows the engine's `the media container is not in the import matrix` again | unit + widget |
 | AC11 | `apps/or_app/test/widget_test.dart::a search that finds nothing names the part it searched` — the real panel with 212 items and 50 loaded. **Proven red** by disabling the bounded sentence: `Found 0 widgets with text containing of 212 items loaded so` | widget |
 | R21 | `crates/or_core/src/media.rs::the_file_name_fast_path_agrees_with_the_parser_and_declines_the_rest` and the existing `media_list_searches_the_whole_library_before_cutting_a_page`, which pins the ANSWER the fast path must keep. **Proven red**: deleting the percent-escape guard makes the fast path read `two%20words.mp4` where the parser reads `two words.mp4` — `left: Some("two%20words.mp4") / right: Some("two words.mp4")`. The measured numbers are in `docs/evidence/2026-11-28/a-search-that-cost-the-library.md` | unit |
 | R22 | `apps/or_app/test/widget_test.dart::a search that is still being typed asks the engine once` and `::a search with no match keeps its field and can be cleared`, plus the five earlier search lanes, which now all wait through one `_settleSearch` helper. **Proven red**: asking on every keystroke gives `Expected: empty / Actual: ['h', 'ho', 'hol', 'holi', 'holid']` — `a search mid-word must not reach the engine`; drawing the field only while the page has rows gives `a search that found nothing must not take the field with it` | widget |

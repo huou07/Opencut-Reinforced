@@ -1,6 +1,11 @@
+pub mod artifacts;
 pub mod audio_export;
 mod decoder;
+pub mod denoise;
 mod encoder;
+pub mod gif;
+pub mod inventory;
+pub mod matting;
 mod probe;
 #[cfg(unix)]
 mod seekable_io;
@@ -23,6 +28,12 @@ pub use encoder::{
     SoftwareExportProfile, check_export_destination, container_is_writable, copy_packets_until,
     describe_export_capability, keyframe_interval_frames, probe_h264_encoders,
 };
+pub use gif::{
+    GifAnimation, GifConversion, GifConvertOptions, GifError, GifOutputFormat,
+    convert_animation as convert_gif_animation, convert_bytes as convert_gif_bytes,
+    convert_file as convert_gif_file, decode as decode_gif, matroska_alpha_supported,
+    resolve_output_format as resolve_gif_output_format, webm_alpha_supported,
+};
 pub use sequence_export::{
     PngSequenceExportWriter, SequenceContents, check_sequence_destination,
     check_sequence_refresh_destination, inspect_sequence, sequence_refreshes_in_place,
@@ -30,6 +41,121 @@ pub use sequence_export::{
 pub use snapshot_queue::{SnapshotItem, SnapshotQueue, SnapshotQueueSendError};
 
 pub use probe::probe_media_path;
+
+/// The linked FFmpeg runtime, presented as `or_core`'s in-process probe reader.
+struct LinkedRuntimeProbe;
+
+impl or_core::InProcessProbe for LinkedRuntimeProbe {
+    fn probe(&self, path: &std::path::Path) -> Result<Vec<u8>, String> {
+        probe_media_path(path).map_err(|error| error.to_string())
+    }
+}
+
+/// Makes this process read media metadata in-process instead of by helper process.
+///
+/// `ffprobe` is a separate program that has to be installed, found on `PATH` and
+/// trusted to describe the file the same way the runtime this process links
+/// would. On a host whose `PATH` carries another FFmpeg release it answers with
+/// that release's behaviour, so a file can be admitted here and fail at the
+/// first decode. Installing this reader removes the disagreement and the
+/// external dependency together. It is idempotent and safe to call from every
+/// entry point; the first call wins.
+pub fn install_in_process_probe() {
+    or_core::install_in_process_probe(std::sync::Arc::new(LinkedRuntimeProbe));
+}
+
+/// The linked runtime, presented as `or_core`'s in-process picture writer.
+struct LinkedRuntimeArtifacts;
+
+impl or_core::InProcessArtifacts for LinkedRuntimeArtifacts {
+    fn picture(
+        &self,
+        source: &std::path::Path,
+        kind: or_core::CacheArtifactKind,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        let drawn = match kind {
+            or_core::CacheArtifactKind::Thumbnail => artifacts::thumbnail_png(source, cancelled),
+            or_core::CacheArtifactKind::Waveform => artifacts::waveform_png(source, cancelled),
+            // A proxy is a transcode with its own writer and is not a picture;
+            // the service routes it separately.
+            or_core::CacheArtifactKind::Proxy => {
+                return Err("a proxy is not a picture".to_owned());
+            }
+        };
+        drawn.map_err(|error| error.to_string())
+    }
+}
+
+/// Makes this process draw the library's thumbnails and waveforms in-process
+/// instead of through an `ffmpeg` executable.
+pub fn install_in_process_artifacts() {
+    or_core::install_in_process_artifacts(std::sync::Arc::new(LinkedRuntimeArtifacts));
+}
+
+/// The linked runtime, presented as `or_core`'s in-process noise reducer.
+struct LinkedRuntimeAudioCleanup;
+
+impl or_core::InProcessAudioCleanup for LinkedRuntimeAudioCleanup {
+    fn clean(
+        &self,
+        source: &std::path::Path,
+        destination: &std::path::Path,
+        noise_floor_db: i32,
+        reduction_db: u32,
+    ) -> Result<(), String> {
+        denoise::denoise_to_wav(source, destination, noise_floor_db, reduction_db)
+            .map_err(|error| error.to_string())
+    }
+
+    fn window_levels(&self, source: &std::path::Path) -> Result<Vec<f64>, String> {
+        let samples = denoise::decode_mono(source).map_err(|error| error.to_string())?;
+        Ok(denoise::window_levels(&samples))
+    }
+}
+
+/// Makes this process reduce noise and measure a floor in-process instead of
+/// through an `ffmpeg` executable.
+///
+/// The helper path kept this feature behind an installation and made the result
+/// depend on which FFmpeg the host happened to carry: a build without the
+/// `afftdn` filter could measure a floor and then fail to reduce by it. The
+/// algorithm now lives in [`denoise`], so the measurement and the reduction are
+/// the same code on every host.
+pub fn install_in_process_audio_cleanup() {
+    or_core::install_in_process_audio_cleanup(std::sync::Arc::new(LinkedRuntimeAudioCleanup));
+}
+
+/// The linked runtime, presented as `or_core`'s export inventory.
+struct LinkedRuntimeExportInventory;
+
+impl or_core::InProcessExportInventory for LinkedRuntimeExportInventory {
+    fn muxers(&self) -> Vec<String> {
+        inventory::muxer_names()
+    }
+
+    fn encoders(&self) -> Vec<String> {
+        inventory::encoder_names()
+    }
+}
+
+/// Makes this process answer "what can this build write" from the libraries it
+/// links, instead of from an `ffmpeg` program on the host.
+pub fn install_in_process_export_inventory() {
+    or_core::install_in_process_export_inventory(std::sync::Arc::new(LinkedRuntimeExportInventory));
+}
+
+/// Installs every backend this process can serve from the runtime it links.
+///
+/// Entry points call this once before any media work. It exists so a caller
+/// cannot install one backend and forget the other, which would leave a host
+/// with no `ffmpeg` capable of importing a file but unable to show it.
+pub fn install_linked_runtime() {
+    install_in_process_probe();
+    install_in_process_artifacts();
+    install_in_process_audio_cleanup();
+    install_in_process_export_inventory();
+}
 
 /// Probes a seekable Android document through the file descriptor the SAF
 /// capability hands over. It is Unix-only because the capability itself is.

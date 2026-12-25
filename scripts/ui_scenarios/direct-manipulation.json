@@ -1,0 +1,863 @@
+{
+  "name": "direct-manipulation",
+  "harness": "or_ui",
+  "description": "Drives the editor only through direct manipulation: moves, scales and rotates a video clip in the preview; trims both edges with playback-speed compensation; edits a title from the preview; copies the transformed/trimmed clip verbatim to another track at the playhead; undoes and redoes; saves, reopens, and exports the result.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Direct manipulation"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-add-video"
+      }
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "media-import"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720_h264_aac\\.mp4",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert Clip",
+      "budget_ms": 15000
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-insert-start"
+      },
+      "value": "0/1"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-insert-duration"
+      },
+      "value": "6/1"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "spans 0/1 to 6/1",
+      "budget_ms": 25000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "label_regex": "^long720_h264_aac\\.mp4, starts"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "viewer-transform-overlay",
+      "budget_ms": 15000
+    },
+    {
+      "op": "pump",
+      "ms": 500
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "viewer-transform-overlay"
+      },
+      "dx": 60,
+      "dy": 30,
+      "steps": 8
+    },
+    {
+      "op": "tree",
+      "name": "moved"
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "viewer-transform-handle-br"
+      },
+      "dx": 50,
+      "dy": 25,
+      "steps": 8
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "viewer-transform-handle-rotate"
+      },
+      "dx": 40,
+      "dy": 20,
+      "steps": 8
+    },
+    {
+      "op": "shot",
+      "name": "transformed"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.transform.x_milli_canvas",
+      "value": 101
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.transform.y_milli_canvas",
+      "value": 90
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.transform.scale_x_milli",
+      "value": 1164
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.transform.rotation_milli_degrees",
+      "value": 3035
+    },
+    {
+      "op": "key",
+      "chord": "cmd+z"
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.transform.rotation_milli_degrees",
+      "value": 0
+    },
+    {
+      "op": "key",
+      "chord": "cmd+shift+z"
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.settings.value.transform.rotation_milli_degrees",
+      "value": 3035
+    },
+    {
+      "op": "tree",
+      "name": "undone-redone"
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key_regex": "^timeline-trim-handle-end-"
+      },
+      "dx": 64,
+      "steps": 8
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "spans 0/1 to 7/1",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "extended-end"
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key_regex": "^timeline-trim-handle-start-"
+      },
+      "dx": 32,
+      "steps": 8
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "spans 1/2 to 7/1",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "shortened-start"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_start.numerator",
+      "value": 1
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_start.denominator",
+      "value": 2
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_duration.numerator",
+      "value": 13
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.timeline_duration.denominator",
+      "value": 2
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.playback_rate.numerator",
+      "value": 12
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.playback_rate.denominator",
+      "value": 13
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.source_range.start.numerator",
+      "value": 0
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.source_range.duration.numerator",
+      "value": 6
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.source_range.duration.denominator",
+      "value": 1
+    },
+    {
+      "op": "key",
+      "chord": "cmd+c"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Clip copied",
+      "budget_ms": 10000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add video track"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Video track V2",
+      "budget_ms": 20000
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "V2"
+      }
+    },
+    {
+      "op": "expect_state",
+      "selector": {
+        "label_regex": "^Video track V2"
+      },
+      "state": "selected"
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "timeline-ruler-scrub"
+      },
+      "dx": 900,
+      "steps": 12
+    },
+    {
+      "op": "pump",
+      "ms": 500
+    },
+    {
+      "op": "key",
+      "chord": "cmd+v"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Video track V2, 1 clips",
+      "budget_ms": 25000
+    },
+    {
+      "op": "shot",
+      "name": "pasted"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.timeline_start.numerator",
+      "value": 7
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.timeline_start.denominator",
+      "value": 1
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.timeline_duration.numerator",
+      "value": 13
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.timeline_duration.denominator",
+      "value": 2
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.content.playback_rate.numerator",
+      "value": 12
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.content.playback_rate.denominator",
+      "value": 13
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.content.source_range.start.numerator",
+      "value": 0
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.content.source_range.duration.numerator",
+      "value": 6
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.content.source_range.duration.denominator",
+      "value": 1
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.settings.value.transform.x_milli_canvas",
+      "value": 101
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.settings.value.transform.y_milli_canvas",
+      "value": 90
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.settings.value.transform.scale_x_milli",
+      "value": 1164
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.settings.value.transform.scale_y_milli",
+      "value": 1164
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.settings.value.transform.rotation_milli_degrees",
+      "value": 3035
+    },
+    {
+      "op": "key",
+      "chord": "cmd+z"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Video track V2, 0 clips",
+      "budget_ms": 20000
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0",
+      "absent": true
+    },
+    {
+      "op": "key",
+      "chord": "cmd+shift+z"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Video track V2, 1 clips",
+      "budget_ms": 20000
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.1.clips.0.timeline_start.numerator",
+      "value": 7
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add text track"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add title"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 500
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-text-content"
+      },
+      "value": "Hello"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-text-duration"
+      },
+      "value": "3/1"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-save-text"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.2.clips.0.content.text",
+      "value": "Hello"
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.2.clips.0.timeline_duration.numerator",
+      "value": 3
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.2.clips.0.timeline_duration.denominator",
+      "value": 1
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "shot",
+      "name": "title-added"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "label_regex": "^Text: Hello, starts"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "viewer-caption-move",
+      "budget_ms": 15000
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "viewer-caption-move"
+      },
+      "dx": 50,
+      "dy": -25,
+      "steps": 8
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "viewer-caption-resize"
+      },
+      "dx": 20,
+      "dy": 10,
+      "steps": 8
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "viewer-caption-handle-rotate"
+      },
+      "dx": 30,
+      "dy": 15,
+      "steps": 8
+    },
+    {
+      "op": "shot",
+      "name": "text-transformed"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "viewer-caption-move"
+      },
+      "settle": false
+    },
+    {
+      "op": "pump",
+      "ms": 80
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "viewer-caption-move"
+      },
+      "settle": false
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Edit Title",
+      "budget_ms": 10000
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-text-content"
+      },
+      "value": "Hello edited"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-save-text"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "^Text: Hello edited",
+      "budget_ms": 15000
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.2.clips.0.content.text",
+      "value": "Hello edited"
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.2.clips.0.timeline_duration.numerator",
+      "value": 3
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.2.clips.0.timeline_duration.denominator",
+      "value": 1
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.2.clips.0.timeline_start.numerator",
+      "value": 7
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.2.clips.0.settings.value.transform.x_milli_canvas",
+      "value": 84
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.2.clips.0.settings.value.transform.y_milli_canvas",
+      "value": -75
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.2.clips.0.settings.value.transform.scale_x_milli",
+      "value": 1537
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.2.clips.0.settings.value.transform.rotation_milli_degrees",
+      "value": 1042
+    },
+    {
+      "op": "pump",
+      "ms": 2500
+    },
+    {
+      "op": "shot",
+      "name": "edited"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-close"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Direct manipulation",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^recent-project-"
+      },
+      "allow_multiple": true
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "spans 1/2 to 7/1",
+      "budget_ms": 25000
+    },
+    {
+      "op": "shot",
+      "name": "reopened"
+    },
+    {
+      "op": "tree",
+      "name": "reopened"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "export-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Export video",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Continue"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Export complete",
+      "budget_ms": 240000
+    },
+    {
+      "op": "expect_file",
+      "name_regex": "export\\.mp4$"
+    },
+    {
+      "op": "shot",
+      "name": "export-complete"
+    }
+  ]
+}

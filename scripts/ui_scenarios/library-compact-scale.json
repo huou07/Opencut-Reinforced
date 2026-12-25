@@ -1,0 +1,100 @@
+{
+  "name": "library-compact-scale",
+  "harness": "or_ui",
+  "description": "The Library on a phone at 200 % display scale. \u00a774 fixed the panel header for a phone-sized window but said in as many words that nothing measured a badge above a 1.0 text scale, where a badge on its own line can still be wider than the panel.",
+  "viewport": {
+    "width": 320,
+    "height": 440
+  },
+  "steps": [
+    {
+      "op": "key",
+      "chord": "cmd+k"
+    },
+    {
+      "op": "pump",
+      "ms": 700
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "command-palette-query"
+      },
+      "value": "Show the Introduction"
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "command-show-the-introduction"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 700
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Start here",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-welcome-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "expect",
+      "key": "library-tabs"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "library-tab-text"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "expect",
+      "key_regex": "^library-text-add-.*$"
+    },
+    {
+      "op": "shot",
+      "name": "library-compact-text"
+    },
+    {
+      "op": "tree",
+      "name": "library-compact-text"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "library-tab-sound"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "expect",
+      "key": "library-sound-licence"
+    },
+    {
+      "op": "shot",
+      "name": "library-compact-sound"
+    }
+  ],
+  "text_scale": 2.0
+}

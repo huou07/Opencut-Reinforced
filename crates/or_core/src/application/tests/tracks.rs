@@ -87,9 +87,6 @@ fn moving_a_track_past_the_end_or_an_unknown_track_is_refused() {
     assert_eq!(session.project_revision().value(), revision_before.value());
 }
 
-/// A media clip without an explicit rate still plays at identity speed, so its
-/// source window and timeline duration must be exactly equal.
-
 #[test]
 fn timeline_track_add_preserves_requested_id_kind_revision_and_history() {
     let mut session = fixed_session();

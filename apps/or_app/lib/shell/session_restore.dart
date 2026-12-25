@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:path_provider/path_provider.dart';
 
 import '../project/project_gateway.dart';
+import '../support/rust_i64.dart';
 import 'project_tabs.dart';
 
 /// One tab as the window remembers it between launches.
@@ -17,6 +19,8 @@ class RememberedTab {
   const RememberedTab({
     required this.projectId,
     required this.path,
+    this.projectInstanceId,
+    this.name,
     this.playhead,
     this.selectedClipId,
     this.selectedTrackId,
@@ -26,7 +30,17 @@ class RememberedTab {
   });
 
   final String projectId;
+
+  /// The host's run identity for this tab, when the host supplied one.
+  ///
+  /// A browser restores the tabs the host already has open; keeping the run id
+  /// lets the gateway adopt each tab without moving the host's active pointer.
+  final String? projectInstanceId;
+
   final String path;
+
+  /// The project's display name at the time it was remembered.
+  final String? name;
 
   /// The playhead as `numerator/denominator`, or null when none was stored.
   final String? playhead;
@@ -136,25 +150,68 @@ class PersistentSessionStore implements SessionStore {
   final Future<Directory> Function() _supportDirectory;
 
   static const String fileName = 'tabs.json';
+  static const String namesFileName = 'tabs.names.json';
 
   Future<String> _path() async =>
       '${(await _supportDirectory()).path}${Platform.pathSeparator}$fileName';
+
+  Future<String> _namesPath() async =>
+      '${(await _supportDirectory()).path}${Platform.pathSeparator}$namesFileName';
+
+  Future<Map<String, String>> _loadNames() async {
+    try {
+      final file = File(await _namesPath());
+      if (!file.existsSync()) return const {};
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return const {};
+      return {
+        for (final entry in decoded.entries)
+          if (entry.key is String &&
+              entry.value is String &&
+              (entry.value as String).isNotEmpty)
+            entry.key as String: entry.value as String,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> _saveNames(RememberedSession session) async {
+    try {
+      final names = <String, String>{};
+      for (final tab in session.tabs) {
+        final name = tab.name;
+        if (name != null && name.isNotEmpty) {
+          names[tab.projectId] = name;
+        }
+      }
+      final file = File(await _namesPath());
+      final temp = File('${file.path}.tmp');
+      await temp.writeAsString(jsonEncode(names), flush: true);
+      await temp.rename(file.path);
+    } catch (_) {
+      // The names file is a convenience; a read-only support folder must not
+      // stop the tab list itself from being saved.
+    }
+  }
 
   @override
   Future<RememberedSession> load() async {
     try {
       final remembered = await rust.loadWorkspaceSession(path: await _path());
+      final names = await _loadNames();
       return RememberedSession(
         tabs: [
           for (final tab in remembered.tabs)
             RememberedTab(
               projectId: tab.projectId,
               path: tab.path,
+              name: names[tab.projectId],
               playhead: tab.playhead.isEmpty ? null : tab.playhead,
               selectedClipId: tab.selectedClipId,
               selectedTrackId: tab.selectedTrackId,
-              scrollPixels: tab.scrollPixels,
-              zoomPerMille: tab.zoomPerMille,
+              scrollPixels: tab.scrollPixels.toInt(),
+              zoomPerMille: tab.zoomPerMille.toInt(),
               groupId: tab.groupId.isEmpty ? null : tab.groupId,
             ),
         ],
@@ -191,8 +248,8 @@ class PersistentSessionStore implements SessionStore {
               playhead: RememberedTab.encodePlayhead(tab.playheadTime),
               selectedClipId: tab.selectedClipId,
               selectedTrackId: tab.selectedTrackId,
-              scrollPixels: tab.scrollPixels,
-              zoomPerMille: tab.zoomPerMille,
+              scrollPixels: rustI64(tab.scrollPixels),
+              zoomPerMille: rustI64(tab.zoomPerMille),
               groupId: tab.groupId ?? '',
             ),
         ],
@@ -206,6 +263,7 @@ class PersistentSessionStore implements SessionStore {
             ),
         ],
       );
+      await _saveNames(session);
     } catch (_) {
       // A window that cannot write its tab list must still close cleanly, and a
       // project that cannot be saved says so through its own path.
@@ -286,6 +344,7 @@ RememberedSession rememberedFrom(
   /// stores. A callback rather than a field on a tab for the same reason the other
   /// two are: only the tab in front has a live panel to ask.
   ({double zoom, double scrollPixels})? Function(String path)? viewFor,
+  String? Function(String path)? selectedClipIdFor,
 }) {
   final remembered = <RememberedTab>[];
   String? activeProjectId;
@@ -303,7 +362,9 @@ RememberedSession rememberedFrom(
       RememberedTab(
         projectId: id,
         path: tab.path,
+        name: tab.name,
         playhead: RememberedTab.encodePlayhead(playheadFor?.call(tab.path)),
+        selectedClipId: selectedClipIdFor?.call(tab.path),
         // Rounded to the nearest thousandth of a fit and stored as a whole
         // per-mille, because that is the unit the session model validates: a
         // fractional value would be a second way to say the same thing.

@@ -170,6 +170,18 @@ if [[ "$app_version" != "$crate_version" ]]; then
   fail "apps/or_app/pubspec.yaml is $app_version but Cargo.toml [workspace.package] is $crate_version; bump both"
 fi
 
+# A command the documentation tells a person to type must be executable in the
+# index. `scripts/acceptance.sh` was tracked as 100644 while every sibling was
+# 100755, so a fresh clone answered "Permission denied" to the very command
+# AGENTS.md names. Every tracked shell script under `scripts/` is executable,
+# without an exceptions list to keep true.
+while IFS=$'\t' read -r record path; do
+  mode="${record%% *}"
+  if [[ "$mode" != "100755" ]]; then
+    fail "tracked shell script is not executable in the index: $path"
+  fi
+done < <(git ls-files -s -- 'scripts/*.sh')
+
 # One pass over the tracked set, using git's own plumbing instead of two
 # subprocesses per file. The previous form ran `git cat-file -e`, `git show` and
 # `git diff --no-index --check` once per tracked file per side (in index and in
@@ -337,6 +349,21 @@ if ! python3 scripts/check-lane-attributes.py; then
   failed=1
 fi
 
+# A Dart doc comment attaches to the next declaration only when they are adjacent, and
+# nothing says a word when they are not. Three shapes have cost time on this tree: a block
+# followed by a blank line (its declaration reads as undocumented), two blocks above one
+# function (the first is dropped silently), and two summaries concatenated with no `///`
+# blank line (a function reads as documented by two strangers). Inserting a member by
+# anchoring on the text before another one produces the second and third. `flutter analyze`
+# and `dart format` both accept all three.
+if ! python3 scripts/check-dart-doc-comments.py; then
+  failed=1
+fi
+if ! python3 scripts/test_check_dart_doc_comments.py >/dev/null; then
+  python3 scripts/test_check_dart_doc_comments.py || true
+  fail "the Dart doc-comment guard's own checks failed"
+fi
+
 # The acceptance gate's own reporting has to be checkable without running it.
 # It once printed `PROJECT_ACCEPTANCE=FAIL — 0 check(s) failed:` while a lane had
 # just failed, because three hand-written arms set the flag without naming the
@@ -389,6 +416,12 @@ else
   # The claim in the licensing page goes stale the moment a dependency is added, and
   # the audit is the only thing that notices; running it here means the page and the
   # graph are the same fact.
+  if ! command -v cargo >/dev/null 2>&1; then
+    # `audit()` shells out to `cargo metadata`, and a FileNotFoundError used to
+    # exit through the same branch as a licence finding, so a PATH without
+    # Cargo reported "a third-party crate is outside the licence allowlist".
+    fail "the licence audit needs cargo on PATH (export PATH=\"$HOME/.cargo/bin:$PATH\"); it is not installed or not visible here"
+  fi
   if ! python3 scripts/licence_audit.py >/dev/null 2>&1; then
     python3 scripts/licence_audit.py || true
     fail "a third-party crate is outside the licence allowlist (see docs/reference/security-licensing.md)"
@@ -480,6 +513,33 @@ if ! python3 scripts/test_release_gate.py; then
   fail "the aggregate release-gate logic checks failed"
 fi
 
+# The two satellite catalogues ship code and prose, and each has its own test
+# suite. Until 2026-12-08 nothing in this gate ran them, so the checked-in agent
+# bundle sat THREE releases behind its source: `tooling/or-agent-workspace` gained
+# `set-shutter` in `docs/timeline-editing.md`, `docs/cli-first.md` and
+# `or-timeline-edit/SKILL.md`, while `apps/or_app/assets/agent_workspace/bundle.json`
+# — the copy the installed assistant reads — still described the surface without it.
+# `bundle.test.mjs::the checked-in bundle matches the workspace source` failed the
+# whole time and nothing asked. A gate that does not run a suite cannot notice.
+if command -v node >/dev/null 2>&1; then
+  for catalogue in tooling/or-agent-workspace tooling/dsh-or-skills; do
+    [[ -d "$catalogue/test" ]] || continue
+    # Bare `node --test` discovers every `*.test.mjs` under the catalogue, so a
+    # new test file is picked up without anyone editing this gate. Passing the
+    # directory instead (`node --test test`) does NOT work: Node 24 resolves the
+    # path as a module and fails with MODULE_NOT_FOUND, which is how this block
+    # first broke the Windows gate while Debian's older Node accepted it.
+    if ! (cd "$catalogue" && node --test >/dev/null 2>&1); then
+      fail "$catalogue: its own test suite failed (cd $catalogue && node --test)"
+    fi
+  done
+else
+  if [[ -n "${OR_REQUIRE_NODE:-}" ]]; then
+    fail "node is required by OR_REQUIRE_NODE but not installed; the satellite catalogues' suites would not run"
+  fi
+  printf 'WARN: node not available; the satellite catalogues suites were NOT run\n' >&2
+fi
+
 # Lint the repository's own shell gates. A gate that fails to parse is worse
 # than no gate: it looks like a passing check.
 if command -v shellcheck >/dev/null 2>&1; then
@@ -513,4 +573,4 @@ if (( failed != 0 )); then
   exit 1
 fi
 
-printf 'Repository hygiene checks passed (%s tracked files; whitespace, paths, size, license, key-file, docs, claims, dependency boundary and host-appropriate hermetic checks).\n' "$tracked_count"
+printf 'Repository hygiene checks passed (%s tracked files; whitespace, paths, size, script modes, license, key-file, docs, claims, dependency boundary and host-appropriate hermetic checks).\n' "$tracked_count"

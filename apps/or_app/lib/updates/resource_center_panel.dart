@@ -6,6 +6,9 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../widgets/or_widgets.dart';
+import '../assistant/assistant_settings.dart';
+import '../support/byte_size.dart';
+import 'or_panel_rows.dart';
 import 'github_release.dart';
 import 'resource_center.dart';
 import 'update_installer.dart';
@@ -17,8 +20,7 @@ class ResourceCenterPanel extends StatefulWidget {
     required this.currentVersion,
     this.onManageSpeechModels,
     this.service = const ResourceCenterService(),
-    this.assistantInstallUrl =
-        'https://github.com/deepseek-ai/deepseek-harness',
+    this.assistantInstallUrl = defaultAssistantInstallUrl,
   });
 
   final String currentVersion;
@@ -192,7 +194,10 @@ class _ResourceCenterPanelState extends State<ResourceCenterPanel> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                     SizedBox(width: OrSpacing.x3),
-                    Text('Checking bundled runtime…'),
+                    // A sentence in a Row is unbounded: measured 2026-12-07 at a
+                    // 320-wide window with a 200 % text setting this row drew
+                    // `A RenderFlex overflowed by 446 pixels on the right.`
+                    Flexible(child: Text('Checking bundled runtime…')),
                   ],
                 );
               }
@@ -207,7 +212,7 @@ class _ResourceCenterPanelState extends State<ResourceCenterPanel> {
             },
           ),
           const Divider(height: OrSpacing.x6),
-          _ResourceRow(
+          OrIconRow(
             icon: Icons.record_voice_over_outlined,
             title: 'Speech models',
             detail: widget.onManageSpeechModels == null
@@ -224,7 +229,7 @@ class _ResourceCenterPanelState extends State<ResourceCenterPanel> {
                     label: const Text('Manage models…'),
                   ),
           ),
-          _ResourceRow(
+          OrIconRow(
             icon: Icons.auto_awesome_outlined,
             title: 'Assistant harness',
             detail:
@@ -256,48 +261,42 @@ class _ResourceCenterPanelState extends State<ResourceCenterPanel> {
   }
 
   Widget _updateBlock() {
+    const words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Application update',
+          style: TextStyle(
+            fontSize: OrType.metadataSize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        SizedBox(height: 2),
+        Text(
+          'Checked from the public GitHub releases of '
+          'huou07/Opencut-Reinforced.',
+          style: TextStyle(
+            color: OrColors.textSecondary,
+            fontSize: OrType.metadataCompactSize,
+          ),
+        ),
+      ],
+    );
+    final action = _checking
+        ? const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : OutlinedButton.icon(
+            key: const ValueKey('resource-update-check'),
+            onPressed: _checkForUpdates,
+            icon: const Icon(Icons.refresh_outlined, size: 16),
+            label: const Text('Check for updates'),
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Application update',
-                    style: TextStyle(
-                      fontSize: OrType.metadataSize,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  SizedBox(height: 2),
-                  Text(
-                    'Checked from the public GitHub releases of '
-                    'huou07/Opencut-Reinforced.',
-                    style: TextStyle(
-                      color: OrColors.textSecondary,
-                      fontSize: OrType.metadataCompactSize,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (_checking)
-              const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            else
-              OutlinedButton.icon(
-                key: const ValueKey('resource-update-check'),
-                onPressed: _checkForUpdates,
-                icon: const Icon(Icons.refresh_outlined, size: 16),
-                label: const Text('Check for updates'),
-              ),
-          ],
-        ),
+        OrWordsWithAction(words: words, action: action),
         if (_updateError != null) ...[
           const SizedBox(height: OrSpacing.x3),
           Text(
@@ -330,8 +329,7 @@ class _ResourceCenterPanelState extends State<ResourceCenterPanel> {
             ),
             const SizedBox(height: OrSpacing.x2),
             Text(
-              'Downloading ${(_received / (1024 * 1024)).toStringAsFixed(1)} '
-              'of ${(_total / (1024 * 1024)).toStringAsFixed(1)} MiB…',
+              'Downloading ${transferProgressLabel(received: _received, total: _total)}…',
               style: const TextStyle(
                 color: OrColors.textSecondary,
                 fontSize: OrType.metadataCompactSize,
@@ -497,57 +495,6 @@ class _StatusLine extends StatelessWidget {
               ),
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ResourceRow extends StatelessWidget {
-  const _ResourceRow({
-    required this.icon,
-    required this.title,
-    required this.detail,
-    this.action,
-  });
-
-  final IconData icon;
-  final String title;
-  final String detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: OrSpacing.x2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: OrColors.textSecondary),
-          const SizedBox(width: OrSpacing.x3),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: OrType.metadataSize,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  detail,
-                  style: const TextStyle(
-                    color: OrColors.textSecondary,
-                    fontSize: OrType.metadataCompactSize,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (action != null) ...[const SizedBox(width: OrSpacing.x3), action!],
         ],
       ),
     );

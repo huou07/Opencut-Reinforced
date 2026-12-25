@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../project/export_profile.dart';
 import '../project/project_file_picker.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 
 /// Options the owner picked in the export dialog, as the picker and gateway
@@ -154,7 +155,7 @@ class ExportFlow extends ChangeNotifier {
     } on ProjectGatewayException catch (error) {
       if (destination != null) await _discard(destination);
       if (_isCurrent(session)) {
-        _status = error.message;
+        _status = projectErrorMessage(error);
         _failed = true;
         notifyListeners();
       }
@@ -247,7 +248,7 @@ class ExportFlow extends ChangeNotifier {
       settings = await gateway.timelineSequenceSettings(session);
     } on ProjectGatewayException catch (error) {
       if (_isCurrent(session)) {
-        _status = error.message;
+        _status = projectErrorMessage(error);
         _failed = true;
         notifyListeners();
       }
@@ -265,9 +266,9 @@ class ExportFlow extends ChangeNotifier {
       );
       if (!_isCurrent(session)) return false;
       if (!result.succeeded) {
-        _status = result.message.isNotEmpty
-            ? result.message
-            : 'The frame rate could not be set.';
+        _status = projectErrorMessage(
+          ProjectGatewayException(result.errorCode, result.message),
+        );
         _failed = true;
         notifyListeners();
         return false;
@@ -277,7 +278,7 @@ class ExportFlow extends ChangeNotifier {
       return true;
     } on ProjectGatewayException catch (error) {
       if (_isCurrent(session)) {
-        _status = error.message;
+        _status = projectErrorMessage(error);
         _failed = true;
         notifyListeners();
       }

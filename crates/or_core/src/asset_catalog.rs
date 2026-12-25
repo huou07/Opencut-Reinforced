@@ -219,6 +219,37 @@ impl AssetEntry {
     }
 }
 
+/// The catalogue entry whose recorded bytes are exactly these, if any.
+///
+/// Both facts the catalogue records must agree — the length AND the digest — because
+/// either one alone is a guess: a digest with the wrong length is a different file
+/// that was written by a different build, and a length with no digest belongs to an
+/// entry that describes no single file (a template is a recipe, not bytes).
+///
+/// This is the question a RELINK has to ask. A relink states a new file and says
+/// nothing about which catalogue asset the bytes are, so the engine keeps whatever
+/// credit the item recorded (`MediaItem::inheriting_asset_of`) — correct for a file
+/// that moved, wrong for a file that was replaced by a different one, because the
+/// licence the project then prints names an asset the bytes no longer are. A caller
+/// that can see the bytes asks here and restates the credit; the answer lives in the
+/// core rather than in each caller so the window and the terminal cannot disagree
+/// about what counts as "the same asset".
+pub fn catalogue_entry_for_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let digest = crate::sha256_hex(bytes);
+    let length = bytes.len() as u64;
+    ASSETS
+        .iter()
+        .find(|entry| {
+            !entry.source.sha256.is_empty()
+                && entry.source.bytes == length
+                && entry.source.sha256 == digest
+        })
+        .map(|entry| entry.id)
+}
+
 /// The licence shipped content may be used under, written once each.
 ///
 /// These are the licences this build actually carries content under. They are
@@ -582,14 +613,122 @@ pub fn asset_entry(id: &str) -> Option<&'static AssetEntry> {
 /// A project stores an asset **id**, not a copy of its licence, so choosing an
 /// entry here means a licence corrected in a later build applies to every project
 /// that uses it — which is the right direction for a legal fact.
+/// The credit lines a set of asset ids owes, deduplicated and in the order asked for.
+///
+/// A person reads credits in the order the assets appear in their video, not
+/// alphabetically, and two assets that owe the same line owe it once. An id the
+/// catalogue does not hold is skipped rather than reported: the caller is naming
+/// assets it got from this same catalogue, and a stale id should not empty the list.
+///
+/// One implementation because there are two callers — the bridge's
+/// `asset_library_credits` and the web surface's `/api/credits` — and a licence
+/// read differently in a window and in the page served by it is a legal fact stated
+/// twice.
+pub fn credit_lines<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for id in ids {
+        let Some(line) = attribution_for(id) else {
+            continue;
+        };
+        if line.is_empty() || lines.iter().any(|seen| seen == line) {
+            continue;
+        }
+        lines.push(line.to_owned());
+    }
+    lines
+}
+
 pub fn attribution_for(id: &str) -> Option<&'static str> {
     asset_entry(id).and_then(AssetEntry::attribution_line)
+}
+
+#[cfg(test)]
+mod credit_line_tests {
+    use super::*;
+
+    /// Two entries that owe the same line owe it once, and the order is the order asked
+    /// for, because a person reads credits in the order the assets appear in the video.
+    #[test]
+    fn the_lines_are_deduplicated_and_ordered_by_the_asking() {
+        let shared = ASSETS
+            .iter()
+            .filter(|entry| !entry.attribution.is_empty())
+            .map(|entry| entry.attribution)
+            .collect::<Vec<&str>>();
+        let Some(shared_line) = shared
+            .iter()
+            .find(|line| shared.iter().filter(|other| other == line).count() > 1)
+            .copied()
+        else {
+            // No two entries share a line in this build, so the dedupe half is stated
+            // on the same entry twice instead of on a coincidence that could vanish.
+            let entry = ASSETS
+                .iter()
+                .find(|entry| !entry.attribution.is_empty())
+                .expect("the catalogue carries at least one credited entry");
+            let lines = credit_lines([entry.id, entry.id]);
+            assert_eq!(lines, vec![entry.attribution.to_owned()]);
+            return;
+        };
+        let entries: Vec<&AssetEntry> = ASSETS
+            .iter()
+            .filter(|entry| entry.attribution == shared_line)
+            .collect();
+        let ids: Vec<&str> = entries.iter().map(|entry| entry.id).collect();
+        assert_eq!(credit_lines(ids), vec![shared_line.to_owned()]);
+    }
+
+    /// An id nobody holds is skipped, not reported: the caller names ids it got from this
+    /// catalogue, and a stale one should not empty a person's credits.
+    #[test]
+    fn an_id_the_catalogue_does_not_hold_is_skipped() {
+        let credited = ASSETS
+            .iter()
+            .find(|entry| !entry.attribution.is_empty())
+            .expect("the catalogue carries at least one credited entry");
+        assert_eq!(
+            credit_lines(["no-such-asset", credited.id]),
+            vec![credited.attribution.to_owned()]
+        );
+        assert!(credit_lines(["no-such-asset"]).is_empty());
+        assert!(credit_lines([]).is_empty());
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn bytes_that_are_not_an_entry_name_no_entry() {
+        // The negatives are what a relink gets wrong in the dangerous direction: a false
+        // positive restates a credit for an asset the file is not, and every other asset
+        // in the project is then credited by association.
+        assert_eq!(catalogue_entry_for_bytes(&[]), None);
+        assert_eq!(catalogue_entry_for_bytes(&[0u8, 1, 2, 3]), None);
+        // A file of exactly the right LENGTH with the wrong content is the shape a
+        // version skew produces, and both recorded facts have to agree for it to pass.
+        for entry in ASSETS {
+            if entry.source.sha256.is_empty() {
+                continue;
+            }
+            let wrong = vec![7u8; entry.source.bytes as usize];
+            assert_eq!(
+                catalogue_entry_for_bytes(&wrong),
+                None,
+                "{} must not be named by bytes of its own length and other content",
+                entry.id
+            );
+        }
+        // An entry that describes no single file (a template is a recipe) can never be
+        // named by bytes, which is why the empty digest has to be skipped rather than
+        // compared.
+        assert!(
+            ASSETS.iter().any(|entry| entry.source.sha256.is_empty()),
+            "the catalogue still carries an entry with no file, or this guard is vacuous"
+        );
+    }
 
     #[test]
     fn every_entry_id_is_unique() {

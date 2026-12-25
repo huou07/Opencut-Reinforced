@@ -1,0 +1,108 @@
+{
+  "before": {
+    "name": "Flutter Transfer Measure",
+    "revision": 0
+  },
+  "after": {
+    "name": "Flutter Transfer Measure",
+    "revision": 1,
+    "dirty": false
+  },
+  "requests": 15,
+  "total_bytes": 8818,
+  "by_type": {
+    "Fetch": 8818
+  },
+  "items": [
+    {
+      "url": "http://127.0.0.1:8737/api/command",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 593
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 433
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 546
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/preview/transport",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 309
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 527
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 450
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/checkpoint",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 159
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/save",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 169
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/session",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 1281
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/session",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 192
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/projects/recent",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 2368
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 433
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 546
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/preview/state",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 362
+    },
+    {
+      "url": "http://127.0.0.1:8737/api/query",
+      "type": "Fetch",
+      "status": 200,
+      "bytes": 450
+    }
+  ]
+}

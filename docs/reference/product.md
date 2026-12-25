@@ -49,10 +49,12 @@ stepping, follow playhead; undo/redo; save and reopen.
 
 **MVP:** transform and opacity keyframes with four cubic easings and one-tap
 Fade in / Slide up / Zoom in / Pop presets that write those same keyframes,
-sampled in preview and export. **PLANNED:** grouping, compound clips, nested timelines,
-adjustment layers, graph editor, effect-parameter keyframes. **ADVANCED:** speed
-ramps, time remapping, freeze, reverse. **FUTURE:** multicam, audio/timecode sync. Linked-clip semantics are
-deferred until typed semantics and migrations are approved.
+sampled in preview and export; compound clips, where a sequence is drawn as one
+block and opened into its own editable timeline through **Show sequence
+contents** (`docs/features/editing.md`); linked clips through the timeline's own
+link commands. **PLANNED:** grouping, adjustment layers, graph editor,
+effect-parameter keyframes. **ADVANCED:** speed ramps, time remapping, freeze,
+reverse. **FUTURE:** multicam, audio/timecode sync.
 
 ## Viewer
 
@@ -150,8 +152,11 @@ for now.
 
 ## Interchange and extensibility
 
-SRT/WebVTT now; OTIO, Lottie/dotLottie, ASS, audio stems, EDL/XML as bounded
-adapters later. Plugins, a community template marketplace, themes and community
+SRT/WebVTT and OpenTimelineIO now: OTIO export and import are plain JSON in
+`or_core` (`or project export-otio` / `or project import-otio`), with text,
+caption and compound clips reported rather than dropped. Lottie/dotLottie is
+bounded motion interchange; ASS, EDL/XML and a project-level audio-stem bundle
+are later. Plugins, a community template marketplace, themes and community
 distribution are future and default to no code execution. Bundled templates,
 text looks, sound effects and motion scenes ship today and are covered by the
 credits panel in Library → Guide.

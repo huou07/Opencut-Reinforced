@@ -160,7 +160,7 @@
     },
     {
       "op": "wait_label",
-      "label_regex": "1 track · 1 clip",
+      "label_regex": "Video track V1, 1 clip",
       "budget_ms": 20000
     },
     {

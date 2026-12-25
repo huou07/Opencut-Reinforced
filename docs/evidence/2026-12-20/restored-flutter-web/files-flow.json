@@ -1,0 +1,57 @@
+{
+  "activeAfterLoad": {
+    "name": "Flutter Web Verify",
+    "path": "/home/huou07/or-demo/flutter-web-verify.orproj",
+    "tabs": [
+      "Web Dual Showcase A — Main",
+      "Web Dual Showcase B — Short",
+      "Flutter Web Verify"
+    ]
+  },
+  "download": {
+    "suggested": "web-download-fixture.mp4",
+    "bytes": 5242880,
+    "uploadedShaSource": "f2793bdcacb21753483ac7bd7e6b6e89acecc817c81aa84a722ef1562c50824c",
+    "downloadedSha": "f2793bdcacb21753483ac7bd7e6b6e89acecc817c81aa84a722ef1562c50824c",
+    "matches": true,
+    "bytesInDialog": null
+  },
+  "upload": {
+    "doneText": "Uploaded and imported on host: /home/huou07/or-demo/imports/Icon-192.png",
+    "project": "Flutter Web Verify",
+    "mediaUris": [
+      "file:///home/huou07/or-demo/imports/Icon-192.png"
+    ],
+    "calls": [
+      {
+        "method": "POST",
+        "path": "/api/uploads/start",
+        "range": ""
+      },
+      {
+        "method": "PUT",
+        "path": "/api/uploads/239de10b-4f11-49c5-8638-3c6a4767fa74/chunk?offset=0",
+        "range": ""
+      },
+      {
+        "method": "POST",
+        "path": "/api/uploads/239de10b-4f11-49c5-8638-3c6a4767fa74/finish",
+        "range": ""
+      }
+    ],
+    "sourceSha": "ec61019099d72280b05f020a32455aa425e2652e3a3986cc93a39395b850cd3a"
+  },
+  "downloadCalls": [
+    {
+      "method": "GET",
+      "path": "/api/export/download?path=%2Fhome%2Fhuou07%2For-demo%2Fweb-download-fixture.mp4",
+      "range": "bytes=0-4194303"
+    },
+    {
+      "method": "GET",
+      "path": "/api/export/download?path=%2Fhome%2Fhuou07%2For-demo%2Fweb-download-fixture.mp4",
+      "range": "bytes=4194304-8388607"
+    }
+  ],
+  "errors": []
+}

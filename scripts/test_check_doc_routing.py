@@ -76,7 +76,7 @@ def build(root: Path) -> None:
     for name, body in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body)
+        path.write_text(body, encoding="utf-8")
 
 
 class RoutingCheckTest(unittest.TestCase):
@@ -100,7 +100,7 @@ class RoutingCheckTest(unittest.TestCase):
     def test_an_orphaned_document_fails(self):
         def mutate(root):
             (root / "docs/specs/orphan/spec.md").parent.mkdir(parents=True)
-            (root / "docs/specs/orphan/spec.md").write_text("# Orphan\n")
+            (root / "docs/specs/orphan/spec.md").write_text("# Orphan\n", encoding="utf-8")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -111,8 +111,8 @@ class RoutingCheckTest(unittest.TestCase):
     def test_an_incomplete_entry_fails(self):
         def mutate(root):
             (root / "docs/features").mkdir(parents=True)
-            (root / "docs/features/thing.md").write_text("# Thing\n")
-            agents = (root / "AGENTS.md").read_text()
+            (root / "docs/features/thing.md").write_text("# Thing\n", encoding="utf-8")
+            agents = (root / "AGENTS.md").read_text(encoding="utf-8")
             agents += "\n| Features — the capabilities |  | `docs/features/thing.md` |\n"
             (root / "AGENTS.md").write_text(agents)
 
@@ -120,7 +120,7 @@ class RoutingCheckTest(unittest.TestCase):
 
     def test_a_runbook_section_in_agents_fails(self):
         def mutate(root):
-            agents = (root / "AGENTS.md").read_text()
+            agents = (root / "AGENTS.md").read_text(encoding="utf-8")
             agents += "\n## How to build\n\nRun cargo build.\n"
             (root / "AGENTS.md").write_text(agents)
 
@@ -137,8 +137,8 @@ class RoutingCheckTest(unittest.TestCase):
                 "| Workspace guide — layout and bounds | You are editing a guide | `docs/workspace.md` |\n"
                 "| Staged runtime — the CLI the app installs | A tool needs the CLI | `tools/or` |\n"
             )
-            (satellite / "docs/workspace.md").write_text("# Workspace\n")
-            agents = (root / "AGENTS.md").read_text()
+            (satellite / "docs/workspace.md").write_text("# Workspace\n", encoding="utf-8")
+            agents = (root / "AGENTS.md").read_text(encoding="utf-8")
             row = (
                 "| Installed workspace — the shipped assistant catalogue | The task changes it | "
                 "`tooling/or-workspace/AGENTS.md` |\n"
@@ -188,8 +188,8 @@ class RoutingCheckTest(unittest.TestCase):
                 "|---|---|---|\n"
                 "| Workspace guide — layout and bounds | You are editing a guide | `docs/workspace.md` |\n"
             )
-            (satellite / "docs/workspace.md").write_text("# Workspace\n")
-            agents = (root / "AGENTS.md").read_text()
+            (satellite / "docs/workspace.md").write_text("# Workspace\n", encoding="utf-8")
+            agents = (root / "AGENTS.md").read_text(encoding="utf-8")
             row = (
                 "| Installed workspace — the shipped assistant catalogue | The task changes it | "
                 "`tooling/or-workspace/AGENTS.md` |\n"
@@ -231,7 +231,7 @@ class RoutingCheckTest(unittest.TestCase):
                 self.assertEqual(check_doc_routing.check(root), 0)
                 production = root / "tooling/or-workspace/work" / "notes.md"
                 production.parent.mkdir(parents=True)
-                production.write_text("# A developer's local notes\n")
+                production.write_text("# A developer's local notes\n", encoding="utf-8")
                 check_doc_routing.TRACKED_CACHE.clear()
                 _, after, _ = check_doc_routing.walk(root)
                 self.assertEqual(check_doc_routing.check(root), 0)
@@ -296,7 +296,7 @@ class RoutingCheckTest(unittest.TestCase):
                 "# Release\n\n| Artifact | Size | Path |\n|---|---|---|\n"
                 "| `or.dmg` | 1 | `dist/or.dmg` |\n"
             )
-            agents = (root / "AGENTS.md").read_text()
+            agents = (root / "AGENTS.md").read_text(encoding="utf-8")
             row = "| Reference — facts and numbers | You need a fact | `docs/reference/release.md` |\n"
             header = "\n| Name and purpose | When to read | Filepath |\n|---|---|---|\n"
             agents = agents.replace("\nOne rule:", header + row + "\nOne rule:")
@@ -312,7 +312,7 @@ class RoutingCheckTest(unittest.TestCase):
         def mutate(root):
             day = root / "docs/evidence/2026-12-02"
             day.mkdir(parents=True)
-            (day / "a-receipt.md").write_text("# A receipt\n")
+            (day / "a-receipt.md").write_text("# A receipt\n", encoding="utf-8")
             month = root / "docs/evidence/2026-12"
             month.mkdir(exist_ok=True)
             (month / "README.md").write_text(
@@ -321,7 +321,7 @@ class RoutingCheckTest(unittest.TestCase):
                 "`docs/evidence/2026-12-01/another.md` |\n"
             )
             (root / "docs/evidence/2026-12-01").mkdir()
-            (root / "docs/evidence/2026-12-01/another.md").write_text("# Another\n")
+            (root / "docs/evidence/2026-12-01/another.md").write_text("# Another\n", encoding="utf-8")
 
         self.assertEqual(self.run_check(mutate), 1)
 
@@ -329,16 +329,52 @@ class RoutingCheckTest(unittest.TestCase):
         def mutate(root):
             day = root / "docs/evidence/2026-12-02"
             day.mkdir(parents=True)
-            (day / "a-receipt.md").write_text("# A receipt\n")
+            (day / "a-receipt.md").write_text("# A receipt\n", encoding="utf-8")
 
         self.assertEqual(self.run_check(mutate), 1)
+
+    def test_a_month_index_skips_an_index_the_host_cannot_decode(self):
+        """The month index is read as UTF-8, whatever the host defaults to.
+
+        The routing pages were pinned first (the bullet lane above), and the
+        evidence index was not — so a receipt row holding a UTF-8 curly quote made
+        the gate RAISE instead of judging the tree, on the one host whose default
+        is cp1252, where byte 0x9D is undefined. Measured 2026-12-08 on the
+        Windows host: `UnicodeDecodeError: 'charmap' codec can't decode byte 0x9d
+        in position 548`, out of `audit_evidence_months`. Debian and macOS passed.
+        """
+        utf8_default = Path.read_text
+
+        def windows_read_text(self, encoding=None, errors=None):
+            return utf8_default(self, encoding=encoding or "cp1252", errors=errors)
+
+        def mutate(root):
+            day = root / "docs/evidence/2026-12-01"
+            day.mkdir(parents=True)
+            (day / "a.md").write_text("# a\n", encoding="utf-8")
+            month = root / "docs/evidence/2026-12"
+            month.mkdir(exist_ok=True)
+            # The curly quotes are the payload: 0x9D sits inside one of them, and
+            # cp1252 has no mapping for it, so a default-encoding read raises.
+            (month / "README.md").write_text(
+                "# Evidence \u2014 2026-12\n\n| Receipt | Read it when | Filepath |\n"
+                "|---|---|---|\n"
+                "| \u201ca receipt\u201d | you need it | `docs/evidence/2026-12-01/a.md` |\n",
+                encoding="utf-8",
+            )
+
+        Path.read_text = windows_read_text
+        try:
+            self.assertEqual(self.run_check(mutate), 0)
+        finally:
+            Path.read_text = utf8_default
 
     def test_a_matching_evidence_month_passes(self):
         def mutate(root):
             for date, name in (("2026-12-01", "a"), ("2026-12-02", "b")):
                 day = root / "docs/evidence" / date
                 day.mkdir(parents=True)
-                (day / f"{name}.md").write_text(f"# {name}\n")
+                (day / f"{name}.md").write_text(f"# {name}\n", encoding="utf-8")
             month = root / "docs/evidence/2026-12"
             month.mkdir(exist_ok=True)
             (month / "README.md").write_text(

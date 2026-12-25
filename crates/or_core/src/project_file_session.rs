@@ -1,13 +1,13 @@
 use crate::project_storage::create_project_file_new;
 use crate::project_storage::{DESTINATION_OUTLAST, DESTINATION_OUTLAST_BACKOFF};
 use crate::{
-    ApplicationRequest, ApplicationResponse, CommandEnvelope, CommandResult, MediaId,
+    ApplicationRequest, ApplicationResponse, CommandEnvelope, CommandResult, MediaCredit, MediaId,
     MediaImportError, MediaItem, MediaMetadataValidationError, OperationError, OperationErrorCode,
     ProjectDocument, ProjectSession, ProjectStorageError, RecoveryInspection,
     discard_project_recovery, inspect_project_recovery, load_project_file, prepare_media_import,
     save_project_file_atomic, write_recovery_checkpoint,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     error::Error,
     fmt,
@@ -21,6 +21,9 @@ use std::{
 pub enum ProjectFileSessionErrorCode {
     RecoveryRequired,
     ProjectFileChanged,
+    /// A dirty document whose save is blocked cannot be discarded until a salvage
+    /// copy of the live edits exists.
+    SalvageRequired,
     DestinationExists,
     /// The destination was held open by another program for the whole retry
     /// window. Distinct from `StorageFailure` because the user can fix it.
@@ -33,11 +36,44 @@ pub enum ProjectFileSessionErrorCode {
 pub struct ProjectFileSessionError {
     code: ProjectFileSessionErrorCode,
     detail: String,
+    /// On `PROJECT_FILE_CHANGED`: the revision the canonical file holds on disk.
+    disk_revision: Option<u64>,
+    /// On `PROJECT_FILE_CHANGED`: the revision this session opened (its saved base).
+    base_revision: Option<u64>,
 }
 
 impl ProjectFileSessionError {
+    /// The canonical file changed under this session: carries both revisions so
+    /// a caller can show what it would overwrite (disk) against what it holds.
+    fn changed(disk_revision: Option<u64>, base_revision: Option<u64>) -> Self {
+        let detail = match (disk_revision, base_revision) {
+            (Some(disk), Some(base)) => format!(
+                "the project file no longer matches this session's saved base \
+                 (disk revision {disk}, saved base revision {base}); \
+                 resolve with `project resolve-save --take-live` or `--take-disk`"
+            ),
+            _ => "the project file no longer matches this session's saved base".to_owned(),
+        };
+        Self {
+            code: ProjectFileSessionErrorCode::ProjectFileChanged,
+            detail,
+            disk_revision,
+            base_revision,
+        }
+    }
+
     pub const fn code(&self) -> ProjectFileSessionErrorCode {
         self.code
+    }
+
+    /// The disk revision that conflicted with the saved base, when known.
+    pub const fn disk_revision(&self) -> Option<u64> {
+        self.disk_revision
+    }
+
+    /// The session's saved-base revision, when known.
+    pub const fn base_revision(&self) -> Option<u64> {
+        self.base_revision
     }
 }
 
@@ -103,6 +139,7 @@ impl ProjectFileSessionErrorCode {
         match self {
             Self::RecoveryRequired => "RECOVERY_REQUIRED",
             Self::ProjectFileChanged => "PROJECT_FILE_CHANGED",
+            Self::SalvageRequired => "SALVAGE_REQUIRED",
             Self::DestinationExists => "DESTINATION_EXISTS",
             Self::DestinationBusy => "DESTINATION_BUSY",
             Self::StorageFailure => "STORAGE_FAILURE",
@@ -116,6 +153,8 @@ pub struct ProjectFileSession {
     project_path: PathBuf,
     last_saved_project: ProjectDocument,
     last_autosaved_project: Option<ProjectDocument>,
+    /// The salvage copy autosave wrote when the base had moved (`recovered-r<rev>`).
+    last_salvage_copy: Option<PathBuf>,
     session: ProjectSession,
 }
 
@@ -127,13 +166,15 @@ impl ProjectFileSession {
     ) -> Result<Self, ProjectFileSessionError> {
         let project_path = path.as_ref().to_path_buf();
         check_recovery(&project_path)?;
-        let project = ProjectDocument::new(name);
+        let mut project = ProjectDocument::new(name);
+        let _ = crate::portable::sync_portable_data(&mut project, &project_path);
         create_project_file_new(&project_path, &project).map_err(storage_error)?;
 
         Ok(Self {
             project_path,
             last_saved_project: project.clone(),
             last_autosaved_project: None,
+            last_salvage_copy: None,
             session: ProjectSession::open(project),
         })
     }
@@ -141,19 +182,34 @@ impl ProjectFileSession {
     /// Loads a project without applying or discarding any recovery checkpoint.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ProjectFileSessionError> {
         let project_path = path.as_ref().to_path_buf();
-        let project = load_project_file(&project_path).map_err(storage_error)?;
+        let disk_project = load_project_file(&project_path).map_err(storage_error)?;
         check_recovery(&project_path)?;
+        // A project copied to another machine carries its models inside the
+        // authoring bundle; restore missing model/dependency files so the
+        // renderer can resolve the scene's relative model paths immediately.
+        let _ = crate::portable::restore_portable_models(&disk_project, &project_path);
+        let mut live_project = disk_project.clone();
+        // An old project that has no context yet gets one on open, and a project
+        // whose local source files are available gets a fresh bundle. A sync
+        // failure never makes an otherwise readable project unopenable.
+        let _ = crate::portable::sync_portable_data(&mut live_project, &project_path);
 
         Ok(Self {
             project_path,
-            last_saved_project: project.clone(),
+            last_saved_project: disk_project,
             last_autosaved_project: None,
-            session: ProjectSession::open(project),
+            last_salvage_copy: None,
+            session: ProjectSession::open(live_project),
         })
     }
 
     pub fn project_path(&self) -> &Path {
         &self.project_path
+    }
+
+    /// The salvage copy the last autosave wrote when the base had moved.
+    pub fn last_salvage_copy(&self) -> Option<&Path> {
+        self.last_salvage_copy.as_deref()
     }
 
     pub const fn session(&self) -> &ProjectSession {
@@ -218,25 +274,61 @@ impl ProjectFileSession {
             }
         }
 
-        write_recovery_checkpoint(
+        match write_recovery_checkpoint(
             &self.project_path,
             &self.last_saved_project,
             &current_project,
-        )
-        .map_err(|error| match error {
-            crate::ProjectRecoveryError::DiskBaseMismatch => ProjectFileSessionError {
-                code: ProjectFileSessionErrorCode::ProjectFileChanged,
-                detail: "the project file no longer matches this session's saved base".to_owned(),
-            },
-            error => recovery_error(&error.to_string()),
-        })?;
-        self.last_autosaved_project = Some(current_project);
-        Ok(true)
+        ) {
+            Ok(()) => {
+                self.last_autosaved_project = Some(current_project);
+                Ok(true)
+            }
+            // The base moved under us (another owner saved). A checkpoint cannot
+            // be applied over somebody else's save, but the unsaved work must not
+            // vanish: write it beside the canonical file as a salvage copy instead.
+            // Recovery never depends on the save base.
+            Err(crate::ProjectRecoveryError::DiskBaseMismatch) => {
+                let stamp = utc_stamp();
+                let salvage = sibling_copy_path(
+                    &self.project_path,
+                    &format!("recovered-r{}", current_project.revision().value()),
+                    &stamp,
+                );
+                save_project_file_atomic(&salvage, &current_project).map_err(storage_error)?;
+                self.last_salvage_copy = Some(salvage);
+                Ok(true)
+            }
+            Err(error) => Err(recovery_error(&error.to_string())),
+        }
     }
 
     /// Removes this session's recovery snapshot when the user explicitly discards its edits.
     /// An unrelated or conflicting checkpoint is never removed.
+    ///
+    /// A failed save followed by Discard must never destroy the only recoverable
+    /// version: when the document is dirty and the canonical file no longer equals
+    /// this session's saved base (so `save` would be refused), the discard is
+    /// refused with `SALVAGE_REQUIRED` unless a salvage copy of the live document
+    /// was already written for this state.
     pub fn discard_unsaved_recovery_checkpoint(&mut self) -> Result<bool, ProjectFileSessionError> {
+        if self.is_dirty()
+            && self
+                .last_salvage_copy
+                .as_ref()
+                .is_none_or(|path| !path.exists())
+        {
+            let disk = load_project_file(&self.project_path).map_err(storage_error)?;
+            if disk != self.last_saved_project {
+                return Err(ProjectFileSessionError {
+                    code: ProjectFileSessionErrorCode::SalvageRequired,
+                    detail: "unsaved edits cannot be saved (the project file changed); \
+                             write a salvage copy first"
+                        .to_owned(),
+                    disk_revision: Some(disk.revision().value()),
+                    base_revision: Some(self.last_saved_project.revision().value()),
+                });
+            }
+        }
         let discarded = if let Some(autosaved) = &self.last_autosaved_project
             && let RecoveryInspection::Candidate(candidate) =
                 inspect_project_recovery(&self.project_path)
@@ -258,7 +350,55 @@ impl ProjectFileSession {
         &mut self,
         request: ApplicationRequest,
     ) -> ApplicationResponse {
-        self.session.handle_application_request(request)
+        let request = match self.prepare_project_media_request(request) {
+            Ok(request) => request,
+            Err(_) => {
+                return ApplicationResponse::Error(OperationError::new(
+                    OperationErrorCode::MediaStorageFailure,
+                ));
+            }
+        };
+        let is_summary = matches!(
+            &request,
+            ApplicationRequest::Query(envelope) if envelope.query_id == "project.summary"
+        );
+        let response = self.session.handle_application_request(request);
+        if is_summary && let ApplicationResponse::Query(mut result) = response {
+            let status = self.status_snapshot();
+            result.saved_revision = Some(status.saved_revision);
+            result.disk_revision = status.disk_revision;
+            result.recovery_status = Some(status.recovery_status);
+            result.salvage_available = Some(status.salvage_available);
+            return ApplicationResponse::Query(result);
+        }
+        response
+    }
+
+    fn prepare_project_media_request(
+        &self,
+        request: ApplicationRequest,
+    ) -> Result<ApplicationRequest, MediaImportError> {
+        let mut command = match request {
+            ApplicationRequest::Command(command) => command,
+            other => return Ok(other),
+        };
+        if !matches!(command.command_id.as_str(), "media.add" | "media.relink") {
+            return Ok(ApplicationRequest::Command(command));
+        }
+        let Some(item_value) = command.arguments.get("item").cloned() else {
+            return Ok(ApplicationRequest::Command(command));
+        };
+        let Ok(item) = serde_json::from_value::<MediaItem>(item_value) else {
+            return Ok(ApplicationRequest::Command(command));
+        };
+        let project_dir = self.project_path.parent().unwrap_or_else(|| Path::new("."));
+        let stored = crate::media_import::store_audio_in_project(&item, project_dir)?;
+        if stored != item {
+            command.arguments["item"] = serde_json::to_value(&stored).map_err(|_| {
+                MediaImportError::InvalidMetadata(MediaMetadataValidationError::Invalid)
+            })?;
+        }
+        Ok(ApplicationRequest::Command(command))
     }
 
     /// Prepares an external source, then adds it through the normal command path.
@@ -281,17 +421,37 @@ impl ProjectFileSession {
         path: impl AsRef<Path>,
         asset_id: Option<&str>,
     ) -> Result<(MediaItem, CommandResult), ProjectFileMediaImportError> {
+        self.import_media_recording_with_credit(path, asset_id, None)
+    }
+
+    /// The same import, recording non-catalogue credit fields on the item.
+    pub fn import_media_recording_with_credit(
+        &mut self,
+        path: impl AsRef<Path>,
+        asset_id: Option<&str>,
+        credit: Option<MediaCredit>,
+    ) -> Result<(MediaItem, CommandResult), ProjectFileMediaImportError> {
         let project_id = self.session.project_id();
         let project_instance_id = self.session.project_instance_id();
         let expected_revision = self.session.project_revision();
         let prepared = prepare_media_import(path.as_ref())
             .map_err(ProjectFileMediaImportError::Preparation)?;
-        let item = match asset_id {
+        let mut item = match asset_id {
             Some(asset_id) => prepared.with_asset_id(asset_id).map_err(|error| {
                 ProjectFileMediaImportError::Preparation(MediaImportError::UnusableAsset(error))
             })?,
             None => prepared,
         };
+        if let Some(credit) = credit {
+            item = item.with_credit(Some(credit)).map_err(|error| {
+                ProjectFileMediaImportError::Preparation(MediaImportError::InvalidMetadata(error))
+            })?;
+        }
+        let project_dir = self.project_path.parent().unwrap_or_else(|| Path::new("."));
+        // Audio becomes project-owned bytes inside `media/`; the source is then
+        // relative on save and packaged by the authoring bundle.
+        let item = crate::media_import::store_audio_in_project(&item, project_dir)
+            .map_err(ProjectFileMediaImportError::Preparation)?;
         let command = CommandEnvelope::add_media(
             project_id,
             project_instance_id,
@@ -325,6 +485,17 @@ impl ProjectFileSession {
         path: impl AsRef<Path>,
         asset_id: Option<&str>,
     ) -> Result<(MediaItem, CommandResult), ProjectFileMediaRelinkError> {
+        self.relink_media_recording_with_credit(media_id, path, asset_id, None)
+    }
+
+    /// The same relink, restating credit when the caller supplies it.
+    pub fn relink_media_recording_with_credit(
+        &mut self,
+        media_id: MediaId,
+        path: impl AsRef<Path>,
+        asset_id: Option<&str>,
+        credit: Option<MediaCredit>,
+    ) -> Result<(MediaItem, CommandResult), ProjectFileMediaRelinkError> {
         if !self
             .session
             .project()
@@ -351,12 +522,20 @@ impl ProjectFileSession {
                 OperationErrorCode::InvalidArguments,
             ))
         })?;
-        let item = match asset_id {
+        let mut item = match asset_id {
             Some(asset_id) => item.with_asset_id(asset_id).map_err(|error| {
                 ProjectFileMediaRelinkError::Preparation(MediaImportError::UnusableAsset(error))
             })?,
             None => item,
         };
+        if let Some(credit) = credit {
+            item = item.with_credit(Some(credit)).map_err(|error| {
+                ProjectFileMediaRelinkError::Preparation(MediaImportError::InvalidMetadata(error))
+            })?;
+        }
+        let project_dir = self.project_path.parent().unwrap_or_else(|| Path::new("."));
+        let item = crate::media_import::store_audio_in_project(&item, project_dir)
+            .map_err(ProjectFileMediaRelinkError::Preparation)?;
         let result = self
             .session
             .execute_command(CommandEnvelope::relink_media(
@@ -373,19 +552,27 @@ impl ProjectFileSession {
     pub fn save(&mut self) -> Result<(), ProjectFileSessionError> {
         let current_disk = load_project_file(&self.project_path).map_err(storage_error)?;
         if current_disk != self.last_saved_project {
-            return Err(ProjectFileSessionError {
-                code: ProjectFileSessionErrorCode::ProjectFileChanged,
-                detail: "the project file no longer matches this session's saved base".to_owned(),
-            });
+            return Err(ProjectFileSessionError::changed(
+                Some(current_disk.revision().value()),
+                Some(self.last_saved_project.revision().value()),
+            ));
         }
 
-        let current_project = self.session.project();
+        if let Err(error) = self.session.sync_portable_for_storage(&self.project_path) {
+            return Err(ProjectFileSessionError {
+                code: ProjectFileSessionErrorCode::StorageFailure,
+                detail: error.to_string(),
+                disk_revision: None,
+                base_revision: None,
+            });
+        }
+        let current_project = self.session.project().clone();
         match inspect_project_recovery(&self.project_path)
             .map_err(|error| recovery_error(&error.to_string()))?
         {
             RecoveryInspection::None | RecoveryInspection::Stale(_) => {}
             RecoveryInspection::Candidate(candidate)
-                if candidate.recovery_project() == current_project
+                if candidate.recovery_project() == &current_project
                     || self.last_autosaved_project.as_ref()
                         == Some(candidate.recovery_project()) => {}
             RecoveryInspection::Candidate(_) | RecoveryInspection::Conflict { .. } => {
@@ -394,12 +581,98 @@ impl ProjectFileSession {
                 ));
             }
         }
-        self.write_canonical(current_project)?;
+        self.write_canonical(&current_project)?;
         self.last_saved_project = current_project.clone();
         if let Some(autosaved) = self.last_autosaved_project.take() {
             self.discard_superseded_checkpoint(&autosaved);
         }
         Ok(())
+    }
+
+    /// The revision the canonical file holds right now (for a conflict report).
+    pub fn disk_revision(&self) -> Result<u64, ProjectFileSessionError> {
+        load_project_file(&self.project_path)
+            .map(|document| document.revision().value())
+            .map_err(storage_error)
+    }
+
+    /// Small status snapshot for the summary: disk revision, whether a recovery
+    /// candidate or salvage copy exists, and the saved-base revision.
+    pub fn status_snapshot(&self) -> ProjectStatusSnapshot {
+        let disk_revision = self.disk_revision().ok();
+        let recovery_status = match inspect_project_recovery(&self.project_path) {
+            Ok(RecoveryInspection::Candidate(_)) => "candidate",
+            Ok(RecoveryInspection::Conflict { .. }) => "conflict",
+            Ok(RecoveryInspection::Stale(_) | RecoveryInspection::None) | Err(_) => "none",
+        };
+        let salvage_available = self
+            .last_salvage_copy
+            .as_ref()
+            .is_some_and(|path| path.exists());
+        ProjectStatusSnapshot {
+            saved_revision: self.last_saved_project.revision().value(),
+            disk_revision,
+            recovery_status: recovery_status.to_owned(),
+            salvage_available,
+        }
+    }
+
+    /// Resolves a `PROJECT_FILE_CHANGED` conflict by keeping the live document.
+    ///
+    /// Explicit only — never automatic. Before the canonical file is replaced it
+    /// writes `<project>.before-overwrite-<UTC>.orproj` (the live document) and
+    /// `<project>.disk-before-overwrite-<UTC>.orproj` (the disk document it would
+    /// overwrite), so both versions remain recoverable. Returns the two paths.
+    pub fn resolve_save_take_live(&mut self) -> Result<ResolvedSave, ProjectFileSessionError> {
+        let disk = load_project_file(&self.project_path).map_err(storage_error)?;
+        let live = self.session.project().clone();
+        let disk_revision = disk.revision().value();
+        let live_revision = live.revision().value();
+        let stamp = utc_stamp();
+        let live_copy = sibling_copy_path(&self.project_path, "before-overwrite", &stamp);
+        save_project_file_atomic(&live_copy, &live).map_err(storage_error)?;
+        let disk_copy = if disk != self.last_saved_project || disk != live {
+            let copy = sibling_copy_path(&self.project_path, "disk-before-overwrite", &stamp);
+            save_project_file_atomic(&copy, &disk).map_err(storage_error)?;
+            Some(copy)
+        } else {
+            None
+        };
+        self.write_canonical(&live)?;
+        self.last_saved_project = live;
+        if let Some(autosaved) = self.last_autosaved_project.take() {
+            self.discard_superseded_checkpoint(&autosaved);
+        }
+        Ok(ResolvedSave {
+            live_revision,
+            disk_revision,
+            live_copy,
+            disk_copy,
+        })
+    }
+
+    /// Resolves a `PROJECT_FILE_CHANGED` conflict by reloading the disk document.
+    ///
+    /// Explicit only. The live document is first written to
+    /// `<project>.salvaged-<UTC>.orproj` so a discard cannot destroy the only copy
+    /// of the unsaved edits; the session then holds the disk document.
+    pub fn resolve_save_take_disk(&mut self) -> Result<ResolvedSave, ProjectFileSessionError> {
+        let disk = load_project_file(&self.project_path).map_err(storage_error)?;
+        let live = self.session.project().clone();
+        let disk_revision = disk.revision().value();
+        let live_revision = live.revision().value();
+        let stamp = utc_stamp();
+        let live_copy = sibling_copy_path(&self.project_path, "salvaged", &stamp);
+        save_project_file_atomic(&live_copy, &live).map_err(storage_error)?;
+        self.session = ProjectSession::open(disk.clone());
+        self.last_saved_project = disk;
+        self.last_autosaved_project = None;
+        Ok(ResolvedSave {
+            live_revision,
+            disk_revision,
+            live_copy,
+            disk_copy: None,
+        })
     }
 
     /// Writes the canonical file, outlasting a destination another program holds.
@@ -427,11 +700,10 @@ impl ProjectFileSession {
                 if current_disk == self.last_saved_project {
                     Ok(())
                 } else {
-                    Err(ProjectFileSessionError {
-                        code: ProjectFileSessionErrorCode::ProjectFileChanged,
-                        detail: "the project file no longer matches this session's saved base"
-                            .to_owned(),
-                    })
+                    Err(ProjectFileSessionError::changed(
+                        Some(current_disk.revision().value()),
+                        Some(self.last_saved_project.revision().value()),
+                    ))
                 }
             },
             DESTINATION_OUTLAST,
@@ -476,10 +748,7 @@ impl ProjectFileSession {
 /// disk apart from that counter. Every question about the person's work — is this
 /// saved, may this close, is there anything to autosave — is about the content.
 fn holds_same_content(left: &ProjectDocument, right: &ProjectDocument) -> bool {
-    left.id() == right.id()
-        && left.name() == right.name()
-        && left.media_items() == right.media_items()
-        && left.timeline() == right.timeline()
+    left.same_user_content(right)
 }
 
 fn check_recovery(path: &Path) -> Result<(), ProjectFileSessionError> {
@@ -534,6 +803,8 @@ fn storage_error(error: ProjectStorageError) -> ProjectFileSessionError {
     ProjectFileSessionError {
         code,
         detail: error.to_string(),
+        disk_revision: None,
+        base_revision: None,
     }
 }
 
@@ -541,7 +812,63 @@ fn recovery_error(detail: &str) -> ProjectFileSessionError {
     ProjectFileSessionError {
         code: ProjectFileSessionErrorCode::RecoveryRequired,
         detail: detail.to_owned(),
+        disk_revision: None,
+        base_revision: None,
     }
+}
+
+/// Disk/recovery status of a file-backed session, for the summary payload.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectStatusSnapshot {
+    pub saved_revision: u64,
+    pub disk_revision: Option<u64>,
+    /// `none`, `candidate` or `conflict` — the recovery sidecar's state.
+    pub recovery_status: String,
+    pub salvage_available: bool,
+}
+
+/// What an explicit conflict resolution wrote and kept, for the caller to report.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResolvedSave {
+    pub live_revision: u64,
+    pub disk_revision: u64,
+    /// The recoverable copy of the live document (always written).
+    pub live_copy: PathBuf,
+    /// The disk document the resolution replaced, when one existed.
+    pub disk_copy: Option<PathBuf>,
+}
+
+/// A UTC timestamp safe to put in a file name (`20261221T174512Z`).
+fn utc_stamp() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let days = seconds / 86_400;
+    let remaining = seconds % 86_400;
+    let (hour, minute, second) = (remaining / 3600, (remaining % 3600) / 60, remaining % 60);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
+}
+
+/// `<stem>.<kind>-<stamp>.orproj` beside the canonical project file.
+fn sibling_copy_path(project_path: &Path, kind: &str, stamp: &str) -> PathBuf {
+    let parent = project_path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = project_path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "project".to_owned());
+    parent.join(format!("{stem}.{kind}-{stamp}.orproj"))
 }
 
 #[cfg(test)]
@@ -549,8 +876,8 @@ mod tests {
     use super::*;
     use crate::{
         CommandEnvelope, MediaId, MediaItem, MediaMetadata, MediaSourceRef, ProjectRevision,
-        RecoveryInspection, decode_project, inspect_project_recovery, save_project_file_atomic,
-        write_recovery_checkpoint,
+        QueryEnvelope, RecoveryInspection, decode_project, inspect_project_recovery,
+        save_project_file_atomic, write_recovery_checkpoint,
     };
     use serde_json::json;
     use std::{fs, io, str::FromStr};
@@ -1008,6 +1335,28 @@ mod tests {
     }
 
     #[test]
+    fn discard_is_refused_when_save_is_blocked_and_no_salvage_exists() {
+        // A failed save followed by Discard must never destroy the only
+        // recoverable version of a project.
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let base = document("A", 4);
+        save_project_file_atomic(&path, &base).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        session.handle_application_request(rename(session.session(), "Local edit"));
+        let external = document("External edit", 4);
+        save_project_file_atomic(&path, &external).unwrap();
+
+        let error = session.discard_unsaved_recovery_checkpoint().unwrap_err();
+        assert_eq!(error.code(), ProjectFileSessionErrorCode::SalvageRequired);
+
+        // Once a salvage copy exists the discard is allowed.
+        assert!(session.autosave_checkpoint().unwrap());
+        assert!(session.last_salvage_copy().is_some());
+        session.discard_unsaved_recovery_checkpoint().unwrap();
+    }
+
+    #[test]
     fn explicit_discard_preserves_a_recovery_checkpoint_replaced_by_another_session() {
         let directory = TestDirectory::new();
         let path = directory.project_path();
@@ -1173,7 +1522,10 @@ mod tests {
     }
 
     #[test]
-    fn autosave_refuses_to_checkpoint_after_an_exact_disk_base_conflict() {
+    fn autosave_after_an_exact_disk_base_conflict_writes_a_salvage_copy_instead() {
+        // A checkpoint applied over somebody else's save would overwrite it, so
+        // the checkpoint is refused — but the unsaved work must not vanish. The
+        // autosave writes it beside the canonical file as a salvage copy.
         let directory = TestDirectory::new();
         let path = directory.project_path();
         let base = document("A", 4);
@@ -1183,11 +1535,111 @@ mod tests {
         let external = document("External edit", 4);
         save_project_file_atomic(&path, &external).unwrap();
 
+        assert!(session.autosave_checkpoint().unwrap());
+        let salvage = session.last_salvage_copy().unwrap().to_path_buf();
+        assert!(salvage.exists(), "the salvage copy must exist");
+        assert_eq!(load_project_file(&salvage).unwrap().name(), "Local edit");
+        // The canonical file the other owner saved is untouched.
+        assert_eq!(load_project_file(path).unwrap(), external);
+    }
+
+    /// `project.summary` on a file session reports the disk revision, the saved
+    /// base revision, the recovery sidecar's state and whether a salvage exists.
+    #[test]
+    fn project_summary_carries_the_file_status_snapshot() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let base = document("A", 4);
+        save_project_file_atomic(&path, &base).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        let request = ApplicationRequest::Query(QueryEnvelope {
+            query_id: "project.summary".to_owned(),
+            schema_version: 1,
+            project_id: session.session().project_id(),
+            project_instance_id: session.session().project_instance_id(),
+            arguments: json!({}),
+        });
+        let ApplicationResponse::Query(result) = session.handle_application_request(request) else {
+            panic!("expected a summary query result");
+        };
+        assert_eq!(result.saved_revision, Some(4));
+        assert_eq!(result.disk_revision, Some(4));
+        assert_eq!(result.recovery_status.as_deref(), Some("none"));
+        assert_eq!(result.salvage_available, Some(false));
+    }
+
+    /// Reproduces the 2026-12-21 production incident: two owners of the same
+    /// path — the desktop host and the web surface — each hold their own saved
+    /// base; one saves, and from then on the other's save is refused forever.
+    ///
+    /// With the fix the conflict is structured (both revisions reported), the
+    /// unsaved work is salvaged by autosave, and an explicit resolution keeps a
+    /// recoverable copy of both versions instead of a dead end.
+    #[test]
+    fn two_owners_on_one_path_produce_a_structured_resolvable_conflict() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let base = document("A", 4);
+        save_project_file_atomic(&path, &base).unwrap();
+        let mut desktop = ProjectFileSession::open(&path).unwrap();
+        let mut web = ProjectFileSession::open(&path).unwrap();
+
+        // Both edit; the web surface saves first (revision 5 on disk).
+        desktop.handle_application_request(rename(desktop.session(), "Desktop edit"));
+        web.handle_application_request(rename(web.session(), "Web edit"));
+        web.save().unwrap();
+
+        // The desktop session's base is now stale: its save reports the conflict
+        // with both revisions and refuses to overwrite.
+        let error = desktop.save().unwrap_err();
         assert_eq!(
-            session.autosave_checkpoint().unwrap_err().code(),
+            error.code(),
             ProjectFileSessionErrorCode::ProjectFileChanged
         );
-        assert_eq!(load_project_file(path).unwrap(), external);
+        assert_eq!(error.disk_revision(), Some(5));
+        assert_eq!(error.base_revision(), Some(4));
+
+        // Autosave no longer loses the edit: it writes a salvage copy.
+        assert!(desktop.autosave_checkpoint().unwrap());
+        let salvage = desktop.last_salvage_copy().unwrap().to_path_buf();
+        assert_eq!(load_project_file(&salvage).unwrap().name(), "Desktop edit");
+
+        // Explicit resolution: the live document wins, and BOTH versions are
+        // kept as recoverable copies.
+        let resolved = desktop.resolve_save_take_live().unwrap();
+        assert!(resolved.live_copy.exists());
+        assert_eq!(
+            load_project_file(&resolved.live_copy).unwrap().name(),
+            "Desktop edit"
+        );
+        let disk_copy = resolved
+            .disk_copy
+            .expect("the overwritten disk version is kept");
+        assert_eq!(load_project_file(&disk_copy).unwrap().name(), "Web edit");
+        // The canonical file now holds the resolved live document.
+        assert_eq!(load_project_file(&path).unwrap().name(), "Desktop edit");
+        assert!(!desktop.is_dirty());
+    }
+
+    #[test]
+    fn take_disk_salvages_the_live_edits_before_reloading() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let base = document("A", 4);
+        save_project_file_atomic(&path, &base).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        session.handle_application_request(rename(session.session(), "Local edit"));
+        let external = document("External edit", 4);
+        save_project_file_atomic(&path, &external).unwrap();
+
+        let resolved = session.resolve_save_take_disk().unwrap();
+        assert!(resolved.live_copy.exists());
+        assert_eq!(
+            load_project_file(&resolved.live_copy).unwrap().name(),
+            "Local edit"
+        );
+        assert_eq!(session.session().project().name(), "External edit");
+        assert!(!session.is_dirty());
     }
 
     #[test]
@@ -1368,13 +1820,7 @@ mod tests {
                 attempts += 1;
                 busy()
             },
-            || {
-                Err(ProjectFileSessionError {
-                    code: ProjectFileSessionErrorCode::ProjectFileChanged,
-                    detail: "the project file no longer matches this session's saved base"
-                        .to_owned(),
-                })
-            },
+            || Err(ProjectFileSessionError::changed(Some(9), Some(4))),
             DESTINATION_OUTLAST,
             Duration::from_millis(1),
         );

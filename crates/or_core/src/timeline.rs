@@ -199,11 +199,6 @@ impl TimelineScope {
             Self::Sequence(sequence_id) => Some(sequence_id),
         }
     }
-
-    /// Whether this scope is the project's own timeline.
-    pub const fn is_root(self) -> bool {
-        matches!(self, Self::Root)
-    }
 }
 timeline_id!(SequenceId);
 timeline_id!(ShaderId);
@@ -1083,6 +1078,27 @@ impl ChromaKey {
     /// it.
     pub fn removes_nothing(&self) -> bool {
         self.similarity_basis_points == 0 && self.smoothness_basis_points == 0
+    }
+}
+
+/// Model-assisted background removal. The model proposes a trimap; edge pixels
+/// are solved with alpha matting from the picture rather than a colour key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundRemoval {
+    /// Installed matting model identity ("u2netp" or "isnet-general").
+    pub model_id: String,
+    #[serde(default)]
+    pub edge_shift_basis_points: i16,
+    #[serde(default)]
+    pub feather_basis_points: u16,
+}
+
+impl BackgroundRemoval {
+    pub fn is_valid(&self) -> bool {
+        matches!(self.model_id.as_str(), "u2netp" | "isnet-general")
+            && (-5_000..=5_000).contains(&self.edge_shift_basis_points)
+            && self.feather_basis_points <= 10_000
     }
 }
 
@@ -3086,6 +3102,9 @@ pub struct VisualSettings {
     /// when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chroma_key: Option<ChromaKey>,
+    /// Model-assisted alpha matting for this layer. Omitted when unused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_removal: Option<BackgroundRemoval>,
     /// Where the picture's four corners go, so a flat source can sit on a
     /// surface that is not parallel to the camera. Omitted from the file when
     /// the pin is the identity, so a project that never pinned anything
@@ -3255,6 +3274,10 @@ impl VisualSettings {
             && self.audio.is_valid_for_duration(duration)
             && self.mask.is_none_or(|mask| mask.is_valid())
             && self.chroma_key.is_none_or(|key| key.is_valid())
+            && self
+                .background_removal
+                .as_ref()
+                .is_none_or(BackgroundRemoval::is_valid)
             // A pin whose corners do not make a quad has no transform to solve,
             // so a file that stores one is refused when it is loaded rather than
             // when the compositor reaches frame 400 and cannot draw it.
@@ -3273,6 +3296,7 @@ impl Default for VisualSettings {
             blend: BlendMode::Normal,
             mask: None,
             chroma_key: None,
+            background_removal: None,
             corner_pin: None,
             curves: None,
             wheels: None,
@@ -3316,16 +3340,24 @@ pub enum KeyframeEasing {
     EaseOutBack,
     /// Bounces a few times before resting on the target.
     EaseOutBounce,
+    /// Holds the earlier keyframe's value until the next one, then steps to it.
+    ///
+    /// A step is how a counter digit or a typewriter reveal moves: nothing travels
+    /// between the two points, so there is nothing to smooth. The same easing
+    /// also holds across a partial segment cut from a ramp, which is why it is a
+    /// first-class easing rather than a flag on the keyframe.
+    Constant,
 }
 
 impl KeyframeEasing {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Linear,
         Self::EaseIn,
         Self::EaseOut,
         Self::EaseInOut,
         Self::EaseOutBack,
         Self::EaseOutBounce,
+        Self::Constant,
     ];
 
     pub const fn wire_name(self) -> &'static str {
@@ -3336,6 +3368,7 @@ impl KeyframeEasing {
             Self::EaseInOut => "ease_in_out",
             Self::EaseOutBack => "ease_out_back",
             Self::EaseOutBounce => "ease_out_bounce",
+            Self::Constant => "constant",
         }
     }
 
@@ -3363,6 +3396,14 @@ impl KeyframeEasing {
                 const C1: f64 = 1.701_58;
                 const C3: f64 = C1 + 1.0;
                 1.0 + C3 * (t - 1.0).powi(3) + C1 * (t - 1.0).powi(2)
+            }
+            // A hold: every fraction but the end is still the earlier value.
+            Self::Constant => {
+                if permille >= 1_000 {
+                    1.0
+                } else {
+                    0.0
+                }
             }
             Self::EaseOutBounce => {
                 const N1: f64 = 7.562_5;
@@ -6225,6 +6266,52 @@ impl Error for TimelineValidationError {}
 mod tests {
     use super::*;
 
+    /// The two shapes a clip write has to speak.
+    ///
+    /// The browser page builds these bodies itself, and it got both wrong once: it wrote
+    /// `ClipContent` as an externally tagged variant (`{"media": {...}}`) and `ClipSettings`
+    /// as `{"visual": {...}}`, then passed its own lanes because they asserted the same wrong
+    /// shape. Nothing caught it until the serde attributes were read. These two lanes pin the
+    /// contract where it lives, so a page that guesses is caught by a failing build rather
+    /// than by a user whose grade silently fails to apply.
+    #[test]
+    fn a_clip_write_speaks_the_tagged_shapes_this_type_serialises() {
+        let content = ClipContent::Text {
+            text: "Hello".to_owned(),
+            formatting: TextFormatting::default(),
+        };
+        let written = serde_json::to_value(&content).unwrap();
+        assert_eq!(written["type"], "text");
+        assert!(
+            written.get("text").is_some(),
+            "the internally tagged form keeps the fields beside the tag: {written}"
+        );
+        let read: ClipContent = serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(read, content);
+
+        let wrapped = serde_json::json!({ "text": written.clone() });
+        assert!(
+            serde_json::from_value::<ClipContent>(wrapped).is_err(),
+            "the externally tagged form is not this type's: {written}"
+        );
+
+        let settings = ClipSettings::Visual(VisualSettings::default());
+        let written = serde_json::to_value(&settings).unwrap();
+        assert_eq!(written["kind"], "visual");
+        assert!(
+            written.get("value").is_some(),
+            "the adjacently tagged form writes kind and value: {written}"
+        );
+        let read: ClipSettings = serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(read, settings);
+
+        let externally = serde_json::json!({ "visual": written["value"].clone() });
+        assert!(
+            serde_json::from_value::<ClipSettings>(externally).is_err(),
+            "the externally tagged form is not this type's: {written}"
+        );
+    }
+
     #[test]
     fn a_shutter_says_how_many_samples_a_frame_needs() {
         // The count is what an export actually pays, so it has to be the shutter's
@@ -7800,6 +7887,19 @@ mod tests {
     }
 
     #[test]
+    fn constant_holds_the_earlier_value_then_steps() {
+        let held = two_keyframes(KeyframeEasing::Constant);
+        // Every fraction before the next keyframe is still the earlier value.
+        assert_eq!(held.sample_at(time(1, 4), 0), 0);
+        assert_eq!(held.sample_at(time(1, 2), 0), 0);
+        assert_eq!(held.sample_at(time(999, 1_000), 0), 0);
+        // At the keyframe itself the value is the one it steps to.
+        assert_eq!(held.sample_at(time(1, 1), 0), 1_000);
+        // Before the first point and after the last, the track still holds.
+        assert_eq!(held.sample_at(time(0, 1), 0), 0);
+    }
+
+    #[test]
     fn back_overshoots_the_target_and_bounce_stays_inside_it() {
         let back = two_keyframes(KeyframeEasing::EaseOutBack);
         let overshoot = back.sample_at(time(3, 4), 0);
@@ -8754,5 +8854,47 @@ mod transition_easing_tests {
             Some(TransitionEasing::EaseInOut)
         );
         assert_eq!(TransitionEasing::parse("elastic"), None);
+    }
+
+    #[test]
+    fn background_removal_accepts_only_installed_models_and_bounded_edges() {
+        let valid = BackgroundRemoval {
+            model_id: "u2netp".to_owned(),
+            edge_shift_basis_points: -5_000,
+            feather_basis_points: 10_000,
+        };
+        assert!(valid.is_valid());
+        assert!(
+            BackgroundRemoval {
+                model_id: "isnet-general".to_owned(),
+                edge_shift_basis_points: 5_000,
+                feather_basis_points: 0,
+            }
+            .is_valid()
+        );
+        assert!(
+            !BackgroundRemoval {
+                model_id: "chroma".to_owned(),
+                edge_shift_basis_points: 0,
+                feather_basis_points: 0,
+            }
+            .is_valid()
+        );
+        assert!(
+            !BackgroundRemoval {
+                model_id: "u2netp".to_owned(),
+                edge_shift_basis_points: 5_001,
+                feather_basis_points: 0,
+            }
+            .is_valid()
+        );
+        assert!(
+            !BackgroundRemoval {
+                model_id: "u2netp".to_owned(),
+                edge_shift_basis_points: 0,
+                feather_basis_points: 10_001,
+            }
+            .is_valid()
+        );
     }
 }

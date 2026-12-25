@@ -1,6 +1,6 @@
 # Export and render performance
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-12-22
 
 Scope: how export and render throughput is measured on a real host, the hosts it
 is measured on, what the rows prove, the current ceilings, and the index of the
@@ -244,3 +244,59 @@ cross-host claim is made.
   unset.
 - Rows are taken against the prefix each host links, which the Linux and Windows
   hosts now rebuild from the repository scripts instead of a hand-made prefix.
+
+## Debian Linux campaign, 2026-12-22
+
+Host: Debian, 13-debian real project (5 tracks, 94 media, 194 captions,
+9342 frames at 1080p30, FFV1 BGRA source), `export_project_benchmark` 300-frame
+window; FFmpeg 8.1.3 prefix `/home/huou07/or-build/ffmpeg-8.1.3-install`; warm
+cache. The host has Intel UHD 770 VA-API; the linked build probes cleanly (64×64
+NV12 h264_vaapi works, `vainfo` lists VAEntrypointVLD/EncSlice and the Intel iHD
+driver). MP4 uses `h264_vaapi` low-power; WebM uses libvpx VP9; MKV uses FFV1.
+`OR_EXPORT_TRACE=1` named the bottlenecks: MP4 render-thread-bound (render median
+5.0 ms, of which decode median 4.4 ms — swscale BGRA→NV12 — while encode median
+2.7 ms was hidden); WebM encoder-bound (encode median 17.5–20.9 ms, render
+6.8 ms); MKV encoder-bound (encode median 7.4–10.3 ms, render 6.8 ms).
+
+| Arm (300 frames, same project/content/quality) | MP4 (VA-API) | WebM (VP9) | MKV (FFV1) |
+|---|---:|---:|---:|
+| decoder direct packed-RGB fast path OFF (swscale; 16-thread FFV1 new cap) | 150.1 fps / 1.998 s / 1 713 661 B | 47.6 fps / 6.307 s / 623 732 B | 108.3 fps / 2.771 s / 16 276 849 B |
+| fast path ON (direct packed RGB + direct same-size NV12; reusable scaler output) | 168.9 fps / 1.776 s / 1 719 980 B | 46.8 fps / 6.410 s / 623 732 B | 108.4 fps / 2.769 s / 16 276 849 B |
+| peak RSS (VmHWM, 16-thread FFV1, fast ON) | 601 MB | 951 MB | 793 MB |
+
+For WebM and MKV the fast path produced **byte-identical files** (623 732 and
+16 276 849 bytes) and the throughput is encoder-bound, so the decode saving is
+hidden (render median moved but wall time did not). For MP4 the direct NV12
+converter moved decode median 4.4–4.5 → 3.3–3.4 ms (RGBA decode 4.4–4.5 → 2.4 ms)
+and export 150.1 → 168.9 fps (+12.5 %); the H.264 file size moved by 0.37 % and
+the decoded picture is closer to the source than swscale's (reconstruction PSNR
+51.09 vs 51.01 dB, luma byte-identical, chroma max 6 counts on 290 of ~1.04 M
+samples above 1; decoder spec R15). The direct converter is a 0.83 ms C reference
+/ ~1.5 ms safe-Rust loop replacing a 2.8 ms swscale pass. RGBA decode + GPU
+NV12 conversion was rejected: decode 4.4 → 2.4 ms but compose 0.6 → 1.6 ms,
+encode 2.7 → 3.7 ms and 124–128 fps against 146, with a 1–2 % byte change from
+the different colour round trip. FFV1 16 threads was adopted (104.6–108.4 vs
+98.6–98.7 fps at 8, identical 16 276 849 bytes; 20 threads gave no further gain
+on the sweep); VP9 4/8/16-thread sweep was 48.0–48.7 / 44.9 / 48.0–48.7 fps with
+identical bytes, so the 16 clamp stays. VA-API hardware decode was not adopted:
+FFV1 has no VA-API decoder, and software H.264/VP9 decode plus copy is already
+faster than the measured hardware copy-back path; QSV is absent from the linked
+FFmpeg build. Hardware encode therefore stays h264_vaapi, which is already the
+MP4 path and was hidden behind the render thread in this workload.
+
+AI generation benchmark, real 30 s 154-node `nuclear-plant` MotionScene through
+`materialises_at_project_generation_settings_for_benchmark` (FFV1 Matroska,
+FFmpeg linked, same host):
+
+| Target | Frames written | Wall | fps | Bytes | `ffprobe` |
+|---|---:|---:|---:|---:|---|
+| 1920×1080 @ 30/1 | 900 | 11.183 s | 80.5 | 58 492 230 | 1920×1080, 30/1, 900 frames, 30.000 s |
+| 1920×1080 @ 60/1 | 1800 | 25.478 s | 70.7 | 116 932 186 | 1920×1080, 60/1, 1800 frames, 30.000 s |
+| 1280×720 @ 30/1 | 900 | 6.655 s | 135.2 | 38 240 317 | 1280×720, 30/1, 900 frames, 30.000 s |
+
+Frame hashes of the first 20/40 frames show every even 60 fps frame pixel-identical
+to the corresponding 30 fps frame and odd 60 fps frames distinct, confirming
+30 fps is rendered at 30 exact instants (not a 60 fps loop thinned to half) and
+60 fps is a real re-render at twice the instants with the same duration. The
+30→60 cost is 1800 frames / 25.478 s = 70.7 fps against 80.5 fps at 30 (the
+larger canvas/frame writer dominates, not a 2× frame loop); 720p30 is 135.2 fps.

@@ -372,11 +372,7 @@ fn overall_digest(project: &str, sequence: SnapshotSequence, clips: &[ClipSnapsh
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
+    crate::hex_lower(bytes)
 }
 
 /// A clip's settings with every field the file omitted written back out.
@@ -1021,12 +1017,7 @@ pub fn file_digest(path: &Path) -> Result<String, String> {
         }
         hasher.update(&chunk[..read]);
     }
-    let mut hex = String::with_capacity(64);
-    for byte in hasher.finalize() {
-        use std::fmt::Write;
-        let _ = write!(hex, "{byte:02x}");
-    }
-    Ok(hex)
+    Ok(crate::hex_lower(&hasher.finalize()))
 }
 
 #[cfg(test)]

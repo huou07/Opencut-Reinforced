@@ -32,6 +32,31 @@ Protocol v1 is local-only (Unix socket / Windows named pipe), owner-only, with a
 random per-server token and no TCP/HTTP fallback. It is not a boundary against
 malicious code running as the same OS user.
 
+## Embedded web surface
+
+The web surface (`crates/or_web`, Settings → General → Remote (web)) is a
+**deliberately unauthenticated** door onto one open project, bound to
+`0.0.0.0:8737` by default so a machine on the same VPN can reach it. It is off
+until a person turns it on, and the host and port are theirs to choose.
+
+It is not a weaker path than the CLI beside it, and it grants nothing the CLI does
+not already grant: every route dispatches the application's own
+`ApplicationRequest` into the same `SharedProjectHost`, so commands are validated,
+permission-checked and revision-checked there, and a stale tab is refused with the
+current revision. What it adds is reachability, not authority.
+
+Two consequences are accepted rather than mitigated:
+
+- Anyone who can route to the port can edit the project the window has open. There
+  is no token, no login and no per-client revocation. The boundary is the network
+  the person put the service on — loopback, a home LAN, or a VPN — and enabling the
+  surface is the consent.
+- Media is served as bytes from the project's own `MediaSourceRef` and nothing else.
+  A path is never handed to the client, and no route reads an arbitrary path, so the
+  door cannot be turned into a file server for the host.
+
+Export still runs on the host and still writes where the host writes.
+
 ## Agent surface
 
 Agents are clients of the same structured commands and queries as humans. A
@@ -41,9 +66,9 @@ retrieve stored credentials.
 
 The in-editor assistant adds hops, not a new trust path: an external DeepSeek
 Harness process speaks ACP to the app, and the `or` CLI it runs attaches to the
-same local IPC descriptor (the `or mcp` server is the fallback and does the
-same). Neither exposes project files over IPC: both speak project commands and queries,
-and the MCP server cannot execute a shell. The workspace `project.json` pointer
+same local IPC descriptor. It exposes no project files over IPC: it speaks
+project commands and queries only, and has no shell tool of its own beyond the
+harness's own process access. The workspace `project.json` pointer
 names the descriptor but never carries its token; the CLI reads the descriptor
 itself under the user's own file permissions. Provider credentials stay in the
 harness's credential service, and the generated `--patch` overlay contains no
@@ -72,7 +97,7 @@ inside the scene directory or the app-owned library.
 | No secrets in tracked files or history | `gitleaks detect` in the acceptance lane and pinned in CI |
 | Project mutations only through the command path | code review plus command/revision tests |
 | Local IPC cannot reach arbitrary paths or shell | protocol surface plus transport tests |
-| Assistant tools go through the command path | `or mcp` has no file/shell tool; only typed commands and queries |
+| Assistant project tools go through the command path | the `tools/or` CLI exposes only typed commands and queries over the command path |
 | Assistant host can reach the harness credentials | macOS Developer Preview runs unsandboxed on purpose (ADR 0009); the harness keeps the credentials, OR never receives them |
 
 ## Related

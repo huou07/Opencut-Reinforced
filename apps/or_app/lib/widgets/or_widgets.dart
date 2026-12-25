@@ -51,15 +51,52 @@ class OrSnackBar {
           // (measured 2026-10-18 through scripts/or_ui.py's compact journey), and
           // a message that cannot be read because it is clipped is worse than
           // one that ellipsizes.
-          content: Text(message, maxLines: 2, overflow: TextOverflow.ellipsis),
           behavior: SnackBarBehavior.floating,
           margin: margin,
           backgroundColor: OrColors.surface,
           showCloseIcon: true,
           duration: duration,
-          action: actionLabel == null || onAction == null
-              ? null
-              : SnackBarAction(label: actionLabel, onPressed: onAction),
+          // The action is drawn INSIDE the content instead of through
+          // `SnackBar.action`. The framework puts a snackbar action on the
+          // message's own row and only moves it to a row of its own when
+          // `actionAndIconWidth / snackBarWidth > actionOverflowThreshold`, and
+          // in this theme the close button's 48 px tap target is counted as
+          // 24 px, so the estimate passes while the layout does not. Measured
+          // 2026-12-07 at 320 wide with a 200 % text setting: the export
+          // completion message with `Show in Explorer` (the Windows label)
+          // overflowed by 306 px, `Show in Finder` by 195, `Show in Files` by
+          // 165 and even `Reveal` by 5.3 with the close icon on. `content` is
+          // handed to an `Expanded`, so a column there can be as tall as the
+          // message needs and as narrow as the window is.
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(message, maxLines: 2, overflow: TextOverflow.ellipsis),
+              if (actionLabel != null && onAction != null)
+                // A page probe (2026-12-14) found this action as a 68x18 node
+                // whose accessible name was only its text content: the
+                // `aria-label` the page's tree reports was empty. Stating the
+                // label here gives a reader or a driving script the name without
+                // having to read text nodes.
+                Semantics(
+                  button: true,
+                  label: actionLabel,
+                  excludeSemantics: true,
+                  child: TextButton(
+                    key: const ValueKey('or-snackbar-action'),
+                    onPressed: onAction,
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      foregroundColor: OrColors.selection,
+                    ),
+                    child: Text(actionLabel),
+                  ),
+                ),
+            ],
+          ),
         ),
       );
   }
@@ -216,19 +253,42 @@ class OrPanel extends StatelessWidget {
                 OrSpacing.x3,
                 OrSpacing.x3,
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      title!,
-                      style: const TextStyle(
-                        fontSize: OrType.bodySize,
-                        fontWeight: FontWeight.w600,
-                      ),
+              // The header is a title and, when a panel has one, a badge
+              // that states something about the whole panel. The badge is a
+              // sentence rather than a word — `Large centred headline for an
+              // opening frame.` — so at a phone-sized window the two cannot
+              // share a row: measured `A RenderFlex overflowed by 22 pixels on
+              // the right` twice on the Library's Text tab at 320x440, once per
+              // preset card, with the sentence clipped behind the panel's own
+              // border. Below the shell breakpoint the badge gets its own line,
+              // which keeps every word; above it nothing changes.
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final header = Text(
+                    title!,
+                    style: const TextStyle(
+                      fontSize: OrType.bodySize,
+                      fontWeight: FontWeight.w600,
                     ),
-                  ),
-                  ?trailing,
-                ],
+                  );
+                  if (trailing == null) return header;
+                  if (OrBreakpoints.isCompact(constraints.maxWidth)) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        header,
+                        const SizedBox(height: OrSpacing.x2),
+                        trailing!,
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: header),
+                      ?trailing,
+                    ],
+                  );
+                },
               ),
             ),
           if (title != null) const Divider(height: 1),
@@ -399,6 +459,81 @@ class OrUnavailableButton extends StatelessWidget {
               icon: iconWidget,
               label: Text(label),
             ),
+    );
+  }
+}
+
+/// A paragraph and the control that acts on it, side by side or stacked.
+///
+/// A `Row` is the shape every panel in the product reached for, and a `Row` is
+/// wrong the moment the control's own label is wider than the space beside the
+/// words: neither a `Text` nor an `OutlinedButton.icon` shrinks to fit, so the
+/// overflow stripe appears and the button is drawn past the panel's edge.
+/// Measured 2026-12-07 at 320 wide with a 200 % text setting on FOUR rows of the
+/// Settings destination — `A RenderFlex overflowed by 116 to 891 pixels on the
+/// right.` — where two words inside `OutlinedButton.icon` are 300+ px at that
+/// scale.
+///
+/// Below [stackBelow] the action goes UNDER the words, start-aligned so it does
+/// not read as the panel's primary action. Nothing is dropped and no label is
+/// shortened: the words are the reason the row exists and the control is the
+/// reason it is a row.
+class OrWordsWithAction extends StatelessWidget {
+  const OrWordsWithAction({
+    super.key,
+    required this.words,
+    this.action,
+    this.gap = OrSpacing.x3,
+    this.stackBelow = 460,
+  });
+
+  final Widget words;
+  final Widget? action;
+  final double gap;
+
+  /// The row width under which the action moves below the words.
+  final double stackBelow;
+
+  /// The share of the row the action may take before its own content wraps.
+  static const double _actionShare = 0.55;
+
+  @override
+  Widget build(BuildContext context) {
+    final control = action;
+    if (control == null) return words;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < stackBelow) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              words,
+              SizedBox(height: gap),
+              control,
+            ],
+          );
+        }
+        // The action is capped at a little over half the row. Without the cap
+        // it gets the REMAINING width unbounded — a `Row` lays its non-flex
+        // children out with infinite maxWidth — so a `Wrap` of buttons inside it
+        // never wraps and a `Column` of a progress bar plus a rate sentence sizes
+        // to its widest child. Measured 2026-12-07: the speech runtime row at
+        // 1024x360 with a 200 % text setting drew its numbers 60 px past the
+        // panel, past the very bar they describe.
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: words),
+            SizedBox(width: gap),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: constraints.maxWidth * _actionShare,
+              ),
+              child: control,
+            ),
+          ],
+        );
+      },
     );
   }
 }

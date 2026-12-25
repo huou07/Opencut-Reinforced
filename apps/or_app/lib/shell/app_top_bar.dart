@@ -14,6 +14,10 @@ class AppTopBar extends StatelessWidget {
     required this.compact,
     required this.onOpenCommandPalette,
     required this.onHome,
+    this.onOpenProjects,
+    this.onOpenLibrary,
+    this.onOpenFiles,
+    this.onOpenSettings,
     this.onExitEditorPreview,
     this.onExport,
     this.onCancelExport,
@@ -28,13 +32,22 @@ class AppTopBar extends StatelessWidget {
     this.onRedo,
     this.onRenameProject,
     this.onSaveProject,
+    this.onSaveProjectAs,
     this.onCloseProject,
+    this.onOpenTabs,
+    this.tabCount = 0,
+    this.activeTabName = '',
+    this.activeTabDirty = false,
   });
 
   final String title;
   final bool compact;
   final VoidCallback onOpenCommandPalette;
   final VoidCallback onHome;
+  final VoidCallback? onOpenProjects;
+  final VoidCallback? onOpenLibrary;
+  final VoidCallback? onOpenFiles;
+  final VoidCallback? onOpenSettings;
   final VoidCallback? onExitEditorPreview;
   final VoidCallback? onExport;
   final VoidCallback? onCancelExport;
@@ -59,7 +72,14 @@ class AppTopBar extends StatelessWidget {
   final VoidCallback? onRedo;
   final VoidCallback? onRenameProject;
   final VoidCallback? onSaveProject;
+  final VoidCallback? onSaveProjectAs;
   final VoidCallback? onCloseProject;
+
+  /// On a compact window the strip is replaced by a project switcher sheet.
+  final VoidCallback? onOpenTabs;
+  final int tabCount;
+  final String activeTabName;
+  final bool activeTabDirty;
 
   @override
   Widget build(BuildContext context) {
@@ -73,7 +93,7 @@ class AppTopBar extends StatelessWidget {
       key: const ValueKey('app-top-bar'),
       height: OrSpacing.topBarHeight,
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? OrSpacing.x3 : OrSpacing.x5,
+        horizontal: compact ? OrSpacing.x2 : OrSpacing.x5,
       ),
       decoration: const BoxDecoration(
         color: OrColors.backgroundRaised,
@@ -96,7 +116,9 @@ class AppTopBar extends StatelessWidget {
           // 1024 px: the bar showed a grey or amber dot with no readable state
           // at all, and a screen reader had nothing to announce.
           final showsSaveStateWord =
-              !compact && showSaveStateText && statusLabel == null;
+              !compact &&
+              showSaveStateText &&
+              (statusLabel == null || !statusIsError);
           // A project workspace names the project once, here. The developer
           // preview chip is product scaffolding, not editing information, so it
           // stays out of that mode.
@@ -148,11 +170,23 @@ class AppTopBar extends StatelessWidget {
                 ),
               if (showFullBrand) ...[
                 const SizedBox(width: OrSpacing.x3),
-                const Text(
-                  'Opencut Reinforced',
-                  style: TextStyle(
-                    fontSize: OrType.metadataSize,
-                    fontWeight: FontWeight.w600,
+                // The wordmark is the one item in this bar whose width is a
+                // FIXED cost that nothing else can make room for, and it is the
+                // least informative: the brand box beside it already says OR. At
+                // the largest text setting it did not fit — measured 2026-12-08
+                // on 1440x900 at 3.0, `A RenderFlex overflowed by 7.4 pixels on
+                // the right` from this Row. It is a Flexible now, so a window
+                // that needs the room gives it up in the wordmark rather than in
+                // the project's own name, which sits in the Expanded beside it.
+                Flexible(
+                  child: Text(
+                    'Opencut Reinforced',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: OrType.metadataSize,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -187,53 +221,79 @@ class AppTopBar extends StatelessWidget {
                     ),
                     if (dirty != null) ...[
                       const SizedBox(width: OrSpacing.x2),
-                      Tooltip(
-                        message: dirty
-                            ? 'Unsaved changes · ${shortcutLabel('S')} saves'
-                            : 'Every change is on disk',
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Semantics(
-                              label: showsSaveStateWord
-                                  ? null
-                                  : (dirty ? 'Unsaved' : 'Saved'),
-                              child: Container(
-                                key: const ValueKey('project-save-dot'),
-                                width: 7,
-                                height: 7,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: dirty
-                                      ? OrColors.warning
-                                      : OrColors.textMuted,
+                      // Flexible, and the word inside it Flexible too: the dot
+                      // alone is the state when there is no room for the word,
+                      // which is the rule this block already follows — "one
+                      // save-state statement at a time". Measured 2026-12-08 on
+                      // 1440x900 at the largest text setting: the title shrank to
+                      // its 161 px share and the fixed `Unsaved` word beside it
+                      // still overflowed by 24 px, so the row drew past the bar.
+                      Flexible(
+                        child: Tooltip(
+                          message: dirty
+                              ? 'Unsaved changes · ${shortcutLabel('S')} saves'
+                              : 'Every change is on disk',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Semantics(
+                                label: showsSaveStateWord
+                                    ? null
+                                    : (dirty ? 'Unsaved' : 'Saved'),
+                                child: Container(
+                                  key: const ValueKey('project-save-dot'),
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: dirty
+                                        ? OrColors.warning
+                                        : OrColors.textMuted,
+                                  ),
                                 ),
                               ),
-                            ),
-                            // One save-state statement at a time: when the bar
-                            // already carries a transient status (export or a
-                            // recovery problem) the dot alone stands for the
-                            // dirty state.
-                            if (showsSaveStateWord) ...[
-                              const SizedBox(width: OrSpacing.x1),
-                              Text(
-                                dirty ? 'Unsaved' : 'Saved',
-                                key: const ValueKey('project-save-state'),
-                                style: TextStyle(
-                                  color: dirty
-                                      ? OrColors.warning
-                                      : OrColors.textMuted,
-                                  fontSize: OrType.tinySize,
+                              // One save-state statement at a time: when the bar
+                              // already carries a transient status (export or a
+                              // recovery problem) the dot alone stands for the
+                              // dirty state.
+                              if (showsSaveStateWord) ...[
+                                const SizedBox(width: OrSpacing.x1),
+                                Flexible(
+                                  child: Text(
+                                    dirty ? 'Unsaved' : 'Saved',
+                                    key: const ValueKey('project-save-state'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: dirty
+                                          ? OrColors.warning
+                                          : OrColors.textMuted,
+                                      fontSize: OrType.tinySize,
+                                    ),
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ],
                   ],
                 ),
               ),
+              // The tab manager is a navigation control, not a function of the
+              // number of open projects: with zero or one project it still shows
+              // the current one and offers create/open. The phone layout uses
+              // the same button; the desktop strip above the editor remains an
+              // additional view of the same model.
+              if (onOpenTabs != null)
+                _TabsButton(
+                  compact: compact,
+                  tabCount: tabCount,
+                  activeTabName: activeTabName,
+                  activeTabDirty: activeTabDirty,
+                  onPressed: onOpenTabs!,
+                ),
               // All five project actions stay as icons in the one bar. At
               // 800 px the previous design painted Undo and Close off-screen,
               // so the icons are the floor and the labels above them are what
@@ -250,12 +310,24 @@ class AppTopBar extends StatelessWidget {
                         onRenameProject?.call();
                       case 'save':
                         onSaveProject?.call();
+                      case 'saveas':
+                        onSaveProjectAs?.call();
                       case 'undo':
                         onUndo?.call();
                       case 'redo':
                         onRedo?.call();
                       case 'close':
                         onCloseProject?.call();
+                      case 'home':
+                        onHome();
+                      case 'projects':
+                        onOpenProjects?.call();
+                      case 'library':
+                        onOpenLibrary?.call();
+                      case 'files':
+                        onOpenFiles?.call();
+                      case 'settings':
+                        onOpenSettings?.call();
                     }
                   },
                   itemBuilder: (context) => [
@@ -267,6 +339,11 @@ class AppTopBar extends StatelessWidget {
                       value: 'save',
                       enabled: dirty,
                       child: const Text('Save now'),
+                    ),
+                    PopupMenuItem(
+                      value: 'saveas',
+                      enabled: onSaveProjectAs != null,
+                      child: const Text('Save as…'),
                     ),
                     PopupMenuItem(
                       value: 'undo',
@@ -282,6 +359,28 @@ class AppTopBar extends StatelessWidget {
                     const PopupMenuItem(
                       value: 'close',
                       child: Text('Close project'),
+                    ),
+                    const PopupMenuDivider(),
+                    const PopupMenuItem(value: 'home', child: Text('Home')),
+                    PopupMenuItem(
+                      value: 'projects',
+                      enabled: onOpenProjects != null,
+                      child: const Text('Projects'),
+                    ),
+                    PopupMenuItem(
+                      value: 'library',
+                      enabled: onOpenLibrary != null,
+                      child: const Text('Library'),
+                    ),
+                    if (onOpenFiles != null)
+                      const PopupMenuItem(
+                        value: 'files',
+                        child: Text('Host & device files'),
+                      ),
+                    PopupMenuItem(
+                      value: 'settings',
+                      enabled: onOpenSettings != null,
+                      child: const Text('Settings'),
                     ),
                   ],
                 ),
@@ -422,6 +521,16 @@ class AppTopBar extends StatelessWidget {
                 const _PreviewBadge(),
                 const SizedBox(width: OrSpacing.x3),
               ],
+              if (onOpenFiles != null) ...[
+                IconButton(
+                  key: const ValueKey('open-files'),
+                  tooltip: 'Host & device files',
+                  onPressed: onOpenFiles,
+                  icon: const Icon(Icons.folder_copy_outlined, size: 18),
+                  color: OrColors.textSecondary,
+                ),
+                const SizedBox(width: OrSpacing.x1),
+              ],
               if (showFullBrand)
                 OutlinedButton.icon(
                   key: const ValueKey('open-command-palette'),
@@ -464,6 +573,58 @@ class AppTopBar extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+class _TabsButton extends StatelessWidget {
+  const _TabsButton({
+    required this.compact,
+    required this.tabCount,
+    required this.activeTabName,
+    required this.activeTabDirty,
+    required this.onPressed,
+  });
+
+  final bool compact;
+  final int tabCount;
+  final String activeTabName;
+  final bool activeTabDirty;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = tabCount == 0 ? '' : ' ($tabCount)';
+    return IconButton(
+      key: const ValueKey('project-tabs-open'),
+      tooltip:
+          'Open projects$count${activeTabName.isEmpty ? '' : ' · $activeTabName'}',
+      onPressed: onPressed,
+      constraints: BoxConstraints(
+        minWidth: compact ? 44 : 36,
+        minHeight: compact ? 44 : 36,
+      ),
+      padding: EdgeInsets.zero,
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          const Icon(Icons.tab, size: 19),
+          if (activeTabDirty)
+            Positioned(
+              right: -2,
+              top: -1,
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration: const BoxDecoration(
+                  color: OrColors.warning,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+        ],
+      ),
+      color: OrColors.textSecondary,
     );
   }
 }

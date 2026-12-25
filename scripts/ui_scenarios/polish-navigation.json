@@ -1,0 +1,279 @@
+{
+  "name": "polish-navigation",
+  "harness": "or_ui",
+  "description": "Desktop polish pass: the tab manager is present with zero and one projects without switching project; Home, Settings and the tab manager return to the same editor state without closing; only Close Project closes it.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-tabs-open"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "project-tabs-open"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-tabs-sheet"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-tabs-sheet-empty"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "project-tabs-sheet-close"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Polish navigation"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-tabs-open"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-audio"
+      }
+    },
+    {
+      "op": "expect_state",
+      "key": "editor-tool-audio",
+      "state": "selected"
+    },
+    {
+      "op": "shot",
+      "name": "desktop-editor-audio"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "project-tabs-open"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-tabs-sheet"
+      }
+    },
+    {
+      "op": "expect_text",
+      "text": "Active"
+    },
+    {
+      "op": "shot",
+      "name": "desktop-tabs-sheet"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "project-tabs-sheet-close"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "exit-editor-preview"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "workspace-project-name"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "active-project-card"
+      }
+    },
+    {
+      "op": "expect_text",
+      "text": "Polish navigation"
+    },
+    {
+      "op": "shot",
+      "name": "desktop-projects-active"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "active-project-open"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "workspace-project-name"
+      }
+    },
+    {
+      "op": "expect_state",
+      "key": "editor-tool-audio",
+      "state": "selected"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "exit-editor-preview"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "settings-section-advanced"
+      }
+    },
+    {
+      "op": "expect_text",
+      "text": "Back to Editor"
+    },
+    {
+      "op": "shot",
+      "name": "desktop-settings-return"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "settings-open-editor-preview"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "workspace-project-name"
+      }
+    },
+    {
+      "op": "expect_state",
+      "key": "editor-tool-audio",
+      "state": "selected"
+    },
+    {
+      "op": "shot",
+      "name": "desktop-editor-returned"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-close"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Unsaved project changes",
+      "budget_ms": 8000
+    },
+    {
+      "op": "shot",
+      "name": "close-save-dialog"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "label": "Save",
+        "role": "button",
+        "within": {
+          "type": "AlertDialog"
+        }
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "workspace-project-name"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "project-tabs-open"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-tabs-sheet-empty"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "desktop-closed-tabs-empty"
+    }
+  ]
+}

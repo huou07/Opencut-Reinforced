@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -13,8 +12,13 @@ import '../design/or_colors.dart';
 import '../design/or_typography.dart';
 import '../design/or_spacing.dart';
 import '../motion/motion_insert_log.dart';
+import '../motion/motion_insert.dart';
+import '../motion/motion_render_failure.dart';
 import 'editor_media_library.dart';
+import 'editor_media_preview.dart';
 import 'editor_viewer_panel.dart';
+import '../support/timeline_labels.dart';
+import '../support/web_keyboard_inset.dart';
 import 'editor_inspector_panel.dart';
 import 'editor_panel_header.dart';
 import 'editor_timeline_dialogs.dart';
@@ -28,13 +32,18 @@ import 'sequence_name_dialog.dart';
 import 'sequence_output_dialog.dart';
 import 'meter_panel.dart';
 import 'scopes_panel.dart';
+import 'three_d_panel.dart';
+import 'three_d_scene_service.dart';
 import 'editor_tool_actions.dart';
 import '../motion/motion_library_controller.dart';
+import '../motion/motion_library_factory.dart';
 import '../motion/motion_starters.dart';
 import '../production/editor_settings.dart';
+import '../production/editor_settings_factory.dart';
 import '../motion/motion_library_models.dart';
 import '../motion/motion_library_panel.dart';
 import '../project/project_gateway.dart';
+import '../project/project_error_message.dart';
 import '../project/timeline_drop.dart';
 import 'viewer_transform_overlay.dart';
 import '../widgets/or_widgets.dart';
@@ -98,6 +107,14 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertMotionClip,
     this.pickMotionImage,
     this.pickMotionScene,
+    this.threeDService,
+    this.onImportCompanionOutput,
+    this.pickModelFile,
+    this.onPreviewScene3d,
+    this.onAddScene3dClip,
+    this.onUpdateScene3d,
+    this.projectPath = '',
+    this.pickLutTable,
     this.onImportCaptions,
     this.onExportCaptions,
     this.onExport,
@@ -114,6 +131,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onSetTimelineTrackState,
     this.onCreateTimelineBus,
     this.onSetTimelineBusRoom,
+    this.onSetTimelineBusLevel,
     this.onSetTimelineBusState,
     this.onMoveTimelineTrack,
     this.onLoadMoreTimelineClips,
@@ -126,6 +144,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onListProjectSequences,
     this.onCreateProjectSequence,
     this.onRenameSequence,
+    this.onRemoveSequence,
     this.onSetSequenceOutput,
     this.onRenameOpenSequence,
     this.onReadSequenceTimeline,
@@ -133,6 +152,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onRemoveSequenceClip,
     this.onAddSequenceMarker,
     this.onInsertSequenceTitle,
+    this.onInsertSequenceMediaClip,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
     this.onUpdateSequenceTextClip,
@@ -155,13 +175,13 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onResolveTimelineSnap,
     this.onDeleteTimelineClip,
     this.onTrimTimelineClip,
+    this.onResizeTimelineClip,
     this.onSplitTimelineClip,
     this.onSlipTimelineClip,
     this.onRollTimelineClip,
     this.onSlideTimelineClip,
     this.onRippleDeleteTimelineClip,
     this.onAddTimelineMarker,
-    this.onAddSequenceTimelineMarker,
     this.onMoveTimelineMarker,
     this.onRenameTimelineMarker,
     this.onDeleteTimelineMarker,
@@ -170,6 +190,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onUpdateTimelineClipPlaybackRate,
     this.onSetTimelineClipReversed,
     this.onSetTimelineClipFrozen,
+    this.onDetectMediaBeats,
     this.onSave,
     this.onRename,
     this.onUndo,
@@ -268,6 +289,33 @@ class EditorShellPreviewScreen extends StatefulWidget {
 
   /// Returns one `.ormotion.json` path, or null when the picker is cancelled.
   final Future<String?> Function()? pickMotionScene;
+
+  /// The host's Three.js renderer for the 3D panel; null uses the default.
+  final ThreeDSceneService? threeDService;
+
+  /// Imports a finished companion render and places it on the timeline.
+  final Future<void> Function(String path)? onImportCompanionOutput;
+
+  /// Returns one glTF/GLB model path, or null when cancelled.
+  final Future<String?> Function()? pickModelFile;
+  final Future<Uint8List> Function(
+    String sceneJson,
+    int timeMs,
+    int width,
+    int height,
+  )?
+  onPreviewScene3d;
+  final Future<String?> Function(String sceneJson)? onAddScene3dClip;
+  final Future<void> Function(String mediaId, String sceneJson)?
+  onUpdateScene3d;
+
+  /// The project file the generated glTF scene is written beside.
+  final String projectPath;
+
+  /// Returns one `.cube` file to add to the open project's table folder, or null
+  /// when the picker is cancelled. The inspector reads the file through the
+  /// bridge, so only the path crosses this seam.
+  final Future<String?> Function()? pickLutTable;
   final VoidCallback? onImportCaptions;
   final VoidCallback? onExportCaptions;
 
@@ -301,6 +349,10 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// Changes the room on a group tracks already feed.
   final Future<void> Function(ProjectReadModel, String, int, int)?
   onSetTimelineBusRoom;
+
+  /// Changes a group's own fader/pan while keeping its stages and mute/solo.
+  final Future<void> Function(ProjectReadModel, String, int, int)?
+  onSetTimelineBusLevel;
 
   /// Silences a group, or auditions it, keeping everything else it holds.
   final Future<void> Function(ProjectReadModel, String, bool, bool)?
@@ -351,21 +403,37 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// Carried as a callback rather than reached through the gateway here because the
   /// shell owns the session and the project's revision: a screen that dispatched a
   /// command itself would be a second place that knows how a project edit is run.
-  final Future<List<ProjectSequenceSummary>?> Function(String name)?
+  ///
+  /// The answer carries the reason a creation was refused — a null list with a
+  /// sentence — because the engine answers this door with three distinct codes
+  /// (`TIMELINE_SEQUENCE_NAME_INVALID`, `TIMELINE_SEQUENCE_ID_ALREADY_EXISTS`,
+  /// `TIMELINE_SEQUENCE_LIMIT_EXCEEDED`) and all three used to reach the person as
+  /// one guess: "The name may be in use, or the project may have reached its
+  /// sequence limit." A null ANSWER means there was no handler to ask.
+  final Future<(List<ProjectSequenceSummary>?, String?)?> Function(String name)?
   onCreateProjectSequence;
 
-  /// Renames a held sequence, answering whether it landed.
+  /// Renames a held sequence, answering a sentence when it was refused.
   ///
   /// The name is asked for by the shell because the shell owns the sessions and the shell
   /// is what draws dialogs; the screen only knows which sequence is on screen.
-  final Future<bool> Function(String sequenceId, String currentName)?
+  final Future<String?> Function(String sequenceId, String currentName)?
   onRenameSequence;
+
+  /// Removes a held sequence, answering a sentence when it was refused.
+  ///
+  /// `null` means it landed. A REFUSAL is not collapsed into `false`, because the one
+  /// answer worth reading here is the engine's own: a compound clip still drawing the
+  /// sequence (`TIMELINE_SEQUENCE_IN_USE`) is a fact about the project, and a bare
+  /// "could not be removed" would send a person looking for a fault that is not there.
+  final Future<String?> Function(String sequenceId, String currentName)?
+  onRemoveSequence;
 
   /// States a held sequence's own canvas, frame rate and shutter.
   ///
   /// The three values the renderer reads when it draws a compound clip, carried as a callback
   /// for the same reason a rename is: the shell owns the sessions and the dialogs.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     ProjectSequenceTimeline read,
     SequenceOutputAnswer answer,
@@ -385,50 +453,64 @@ class EditorShellPreviewScreen extends StatefulWidget {
   final Future<ProjectSequenceTimeline?> Function(String sequenceId)?
   onReadSequenceTimeline;
 
-  /// Adds a track inside a held sequence, answering whether it landed.
-  final Future<bool> Function(String sequenceId, ProjectTimelineTrackKind kind)?
+  /// Adds a track inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(
+    String sequenceId,
+    ProjectTimelineTrackKind kind,
+  )?
   onAddSequenceTrack;
 
-  /// Takes a clip out of a held sequence, answering whether it landed.
-  final Future<bool> Function(String sequenceId, String clipId)?
+  /// Takes a clip out of a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(String sequenceId, String clipId)?
   onRemoveSequenceClip;
 
-  /// Adds a marker inside a held sequence, answering whether it landed.
+  /// Adds a marker inside a held sequence, answering a sentence when it was refused.
   ///
   /// A marker IS allowed inside a sequence — `timeline.marker.add` is one of the
   /// verbs a sequence may run — so the control is offered at that level.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     ProjectRationalTime timelineTime,
     String label,
   )?
   onAddSequenceMarker;
 
-  /// Puts a title inside a held sequence, answering whether it landed.
+  /// Puts a title inside a held sequence, answering a sentence when it was refused.
   ///
   /// Typed by the panel's own target rather than by three loose strings: the panel decides
   /// which track and where, and a callback taking those apart would make every caller
   /// repeat the decision.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     ProjectSequenceTitleTarget target,
     String text,
   )?
   onInsertSequenceTitle;
 
-  /// Moves a clip inside a held sequence, answering whether it landed.
+  /// Places a media clip inside a held sequence, answering a refusal sentence.
+  final Future<String?> Function(
+    String sequenceId,
+    String trackId,
+    String mediaId,
+    ProjectRationalTime timelineStart,
+    ProjectRationalTime sourceStart,
+    ProjectRationalTime duration,
+  )?
+  onInsertSequenceMediaClip;
+
+  /// Moves a clip inside a held sequence, answering a sentence when it was refused.
   ///
   /// The panel decides WHICH clip and the screen decides WHERE, which is why the time is an
   /// argument here and a dialog there.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     ProjectSequenceClipTarget target,
     ProjectRationalTime timelineStart,
   )?
   onAskMoveSequenceClip;
 
-  /// Trims one edge of a clip inside a held sequence, answering whether it landed.
-  final Future<bool> Function(
+  /// Trims one edge of a clip inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(
     String sequenceId,
     ProjectSequenceClipTarget target,
     ProjectRationalTime timelineTime,
@@ -437,7 +519,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onTrimSequenceClip;
 
   /// Rewrites the words of a text clip inside a held sequence.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String clipId,
     ProjectRationalTime timelineDuration,
@@ -446,7 +528,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onUpdateSequenceTextClip;
 
   /// Moves several clips inside a held sequence by one delta.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String trackId,
     List<String> clipIds,
@@ -455,7 +537,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onMoveSequenceClips;
 
   /// Slips a clip's source inside a held sequence.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String clipId,
     ProjectRationalTime delta,
@@ -463,7 +545,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onSlipSequenceClip;
 
   /// Rolls an edit point inside a held sequence.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String clipId,
     ProjectRationalTime delta,
@@ -471,59 +553,64 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onRollSequenceClip;
 
   /// Slides a clip inside a held sequence.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String clipId,
     ProjectRationalTime delta,
   )?
   onSlideSequenceClip;
 
-  /// Moves a track inside a held sequence, answering whether it landed.
-  final Future<bool> Function(String sequenceId, String trackId, int toIndex)?
+  /// Moves a track inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(
+    String sequenceId,
+    String trackId,
+    int toIndex,
+  )?
   onMoveSequenceTrack;
 
-  /// Removes a track inside a held sequence, answering whether it landed.
-  final Future<bool> Function(String sequenceId, String trackId)?
+  /// Removes a track inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(String sequenceId, String trackId)?
   onRemoveSequenceTrack;
 
-  /// Changes a track's state inside a held sequence, answering whether it landed.
-  final Future<bool> Function(
+  /// Changes a track's state inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(
     String sequenceId,
     String trackId,
     ProjectTimelineTrackState state,
   )?
   onSetSequenceTrackState;
 
-  /// Splits a clip inside a held sequence at a time, answering whether it landed.
-  final Future<bool> Function(
+  /// Splits a clip inside a held sequence at a time, answering a sentence when it was refused.
+  final Future<String?> Function(
     String sequenceId,
     String clipId,
     ProjectRationalTime timelineTime,
   )?
   onSplitSequenceClip;
 
-  /// Removes a clip inside a held sequence and closes the gap, answering whether it landed.
-  final Future<bool> Function(String sequenceId, String clipId)?
+  /// Removes a clip inside a held sequence and closes the gap, answering a sentence when it was refused.
+  final Future<String?> Function(String sequenceId, String clipId)?
   onRippleDeleteSequenceClip;
 
   /// Asks for the words a title will carry, answering null when backed out.
   final Future<String?> Function()? onAskTitleText;
 
-  /// Puts a caption inside a held sequence, answering whether it landed.
-  final Future<bool> Function(
+  /// Puts a caption inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(
     String sequenceId,
     ProjectSequenceTitleTarget target,
     String text,
   )?
   onInsertSequenceCaption;
 
-  /// Moves, renames or deletes a marker inside a held sequence, answering whether it landed.
+  /// Moves, renames or deletes a marker inside a held sequence, answering a sentence when it
+  /// was refused.
   ///
   /// The ruler draws a sequence's markers now, and each one's own menu reached the ROOT verbs:
   /// pressing Delete on a shot's marker asked the project's own timeline for a marker with that
   /// id, which either found nothing or found an unrelated root marker — and the marker on screen
   /// stayed either way.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String markerId, {
     ProjectRationalTime? timelineTime,
@@ -585,6 +672,13 @@ class EditorShellPreviewScreen extends StatefulWidget {
   final Future<void> Function(
     ProjectReadModel project,
     ProjectTimelineClip clip,
+    ProjectTimelineTrimEdge edge,
+    ProjectRationalTime timelineTime,
+  )?
+  onResizeTimelineClip;
+  final Future<void> Function(
+    ProjectReadModel project,
+    ProjectTimelineClip clip,
     ProjectRationalTime timelineTime,
   )?
   onSplitTimelineClip;
@@ -618,13 +712,6 @@ class EditorShellPreviewScreen extends StatefulWidget {
   )?
   onAddTimelineMarker;
 
-  /// Adds a marker to the sequence a drill-in is showing, when one is open.
-  final Future<void> Function(
-    ProjectReadModel project,
-    ProjectRationalTime timelineTime,
-    String label,
-  )?
-  onAddSequenceTimelineMarker;
   final Future<void> Function(
     ProjectReadModel project,
     ProjectTimelineMarker marker,
@@ -677,6 +764,14 @@ class EditorShellPreviewScreen extends StatefulWidget {
     bool frozen,
   )?
   onSetTimelineClipFrozen;
+  final Future<ProjectReadModel?> Function(
+    ProjectReadModel project,
+    String mediaId,
+    ProjectRationalTime timelineOffset,
+    String detector,
+    bool addMarkers,
+  )?
+  onDetectMediaBeats;
   final VoidCallback? onSave;
   final VoidCallback? onRename;
   final VoidCallback? onUndo;
@@ -706,11 +801,13 @@ const _editorTools = [
   _EditorTool('Text', Icons.text_fields_outlined),
   _EditorTool('Audio', Icons.graphic_eq_outlined),
   _EditorTool('Motion', Icons.animation_outlined),
+  _EditorTool('3D', Icons.view_in_ar_outlined),
   _EditorTool('Scopes', Icons.insights_outlined),
   _EditorTool('Levels', Icons.graphic_eq),
 ];
 
-class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
+class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
+    with WidgetsBindingObserver {
   // The keyboard layer sits above both panels, so a command stays reachable
   // from whichever panel holds focus, while each command still runs through
   // the panel that owns the state it changes.
@@ -736,7 +833,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   );
   _RightPanelTab _rightPanelTab = _RightPanelTab.inspector;
   late final EditorSettingsStore _editorSettings =
-      widget.editorSettingsStore ?? EditorSettingsStore();
+      widget.editorSettingsStore ?? defaultEditorSettingsStore();
 
   /// The whole preference file as last read or written.
   ///
@@ -784,12 +881,16 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   @override
   void initState() {
     super.initState();
-    _motionLibrary = MotionLibraryController(insertLog: widget.motionInsertLog);
+    WidgetsBinding.instance.addObserver(this);
+    _motionLibrary = createMotionLibraryController(
+      insertLog: widget.motionInsertLog,
+    );
     _previewState = ValueNotifier(null);
     _assistantReady = widget.assistant?.state == AssistantConnectionState.ready;
     widget.assistant?.addListener(_onAssistantChanged);
     _loadEditorSettings();
     unawaited(_loadSequenceShutter());
+    unawaited(_loadAiGeneration());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncAssistantContext();
     });
@@ -813,6 +914,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     final view = await _motionLibrary.loadStarter(starter);
     if (!mounted) return;
     setState(() => _selectedTool = 'Motion');
+    _syncPreviewScopes();
     if (view == null) {
       OrSnackBar.show(
         context,
@@ -836,6 +938,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
 
   /// Presentation preferences change from three places — Settings, the viewer
   /// header and the guided row itself — so they are written through one method.
+  ///
   /// A failed write keeps the in-session value and says so; it never silently
   /// pretends the preference stuck.
   Future<void> _saveEditorSettings(
@@ -932,6 +1035,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         await _addGuidedTitle();
       case GuidedStepKind.addAudio:
         setState(() => _selectedTool = 'Audio');
+        _syncPreviewScopes();
         widget.onImportMedia?.call();
       case GuidedStepKind.exportVideo:
         widget.onExport?.call();
@@ -1071,6 +1175,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       // states it is re-read whenever the project moves — otherwise an undo of a
       // shutter change would leave the inspector showing the value it undid.
       unawaited(_loadSequenceShutter());
+      unawaited(_loadAiGeneration());
+    }
+    if (projectIdentityChanged) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncPreviewScopes();
+      });
     }
     if (projectIdentityChanged || oldWidget.assistant != widget.assistant) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1172,7 +1282,19 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   }
 
   @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    // The keyboard opening/closing changes the layout viewport height. The
+    // Assistant sheet reads the live MediaQuery height, so nudge its builder
+    // after the new metrics have settled without rebuilding the editor.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scheduleMobileSheetRefresh();
+    });
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.assistant?.removeListener(_onAssistantChanged);
     _compositionWatch.stop();
     _mediaSearchController.dispose();
@@ -1194,25 +1316,24 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       droppedTimelineStart(seconds);
 
   Future<void> _insertMotionAsset(MotionAssetDragData data) async {
-    final directory = widget.motionOutputDirectory;
-    if (directory == null || directory.isEmpty) {
-      OrSnackBar.show(context, 'Open a project before adding a motion clip.');
+    final output = motionOutputPath(widget.motionOutputDirectory, data.name);
+    if (output == null) {
+      OrSnackBar.show(context, motionNeedsProject);
       return;
     }
-    final safe = data.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-');
-    final output =
-        '$directory${Platform.pathSeparator}motion-$safe-'
-        '${DateTime.now().millisecondsSinceEpoch}.mkv';
     final view = await _motionLibrary.materializeDrag(data, output);
     if (!mounted) return;
     if (view == null || !view.succeeded) {
-      final message = view?.message ?? '';
+      // The bridge forwards the rasteriser's refusals as
+      // `failure(error.code(), error.code().to_owned(), …)`, so the message here IS
+      // a wire code for four of them; the table is what turns it into a sentence.
       OrSnackBar.show(
         context,
-        message.isNotEmpty
-            ? message
-            : (_motionLibrary.error ??
-                  'The motion clip could not be rendered.'),
+        motionRenderFailure(
+          view?.code,
+          view?.message,
+          fallback: _motionLibrary.error ?? motionRenderFallback,
+        ),
       );
       return;
     }
@@ -1226,12 +1347,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (added) {
       _motionLibrary.recordInsert(view, MotionInsertSource.asset);
     }
-    OrSnackBar.show(
-      context,
-      added
-          ? 'Motion clip added to the timeline.'
-          : 'The rendered clip could not be inserted.',
-    );
+    OrSnackBar.show(context, motionInsertSentence(added: added));
   }
 
   /// Forgets every track's held level.
@@ -1248,6 +1364,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// Zero until a settings read answers, which is the closed shutter — the state
   /// a project that never asked for one is in.
   int _sequenceShutterBasisPoints = 0;
+
+  /// The project-level AI video generation settings and generated asset status.
+  ProjectAiGenerationStatus? _aiGeneration;
 
   /// Whether this screen can write to a project at all.
   ///
@@ -1313,13 +1432,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     }
   }
 
-  /// Started when the Levels panel opens, stopped when it closes or the screen does.
-  ///
-  /// The interval is slow on purpose. Nothing here is a preview: the read it guards
-  /// re-renders a panel, so a person needs to be told "an image moved" within a
-  /// breath, not within a frame — and a folder polled at 60 Hz would stat every image
-  /// of every render fifteen times a second to learn nothing.
-
   /// Reads the files one render read when it ran, and which moved since.
   ///
   /// Answered on demand rather than with the list: the row already carries how many
@@ -1334,17 +1446,13 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return gateway.compositionDependencies(session, id);
   }
 
-  /// Renders one link again and re-reads the list.
-  ///
-  /// The list is re-read because the answer to "did it work" is the LEDGER's, not this
-  /// function's: a render can succeed and the source move on again in the same second,
-  /// and a row drawn as `current` from an assumption would be a claim nobody checked.
   /// Asks one render to keep itself current, or stops asking, and reads the list again.
   ///
   /// The list is re-read because the row's bell is drawn from the LEDGER: a write this
-  /// screen assumed landed would show a watch the file does not have. The gateway's
-  /// answer is discarded for the same reason — the ledger is the authority, and the
-  /// answer that matters is the one that comes back through `listCompositions`.
+  /// screen assumed landed would show a watch the file does not have, and a render can
+  /// succeed while the source moves on again in the same second. The gateway's answer is
+  /// therefore not drawn — the ledger is the authority, and the answer that matters is
+  /// the one that comes back through `listCompositions`.
   Future<bool> _toggleCompositionWatch(
     String id, {
     required bool watching,
@@ -1472,6 +1580,80 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     }
   }
 
+  Future<void> _loadAiGeneration() async {
+    final rawGateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (rawGateway == null || session == null) return;
+    final gateway = rawGateway is ProjectAiGenerationGateway
+        ? rawGateway as ProjectAiGenerationGateway
+        : null;
+    if (gateway == null) return;
+    try {
+      final status = await gateway.aiGenerationSettings(session);
+      if (!mounted) return;
+      setState(() => _aiGeneration = status);
+      _motionLibrary.setGenerationSettings(status.settings);
+    } catch (_) {
+      // A failed read leaves the previous settings; the inspector still draws.
+    }
+  }
+
+  /// Writes the project-level AI generation settings through the validated
+  /// command path, then re-reads the status so outdated assets are re-derived.
+  Future<void> _setAiGeneration(
+    int width,
+    int height,
+    int numerator,
+    int denominator,
+  ) async {
+    final rawGateway = widget.projectGateway;
+    final session = widget.projectSession;
+    final project = widget.project;
+    if (rawGateway == null || session == null || project == null) return;
+    final gateway = rawGateway is ProjectAiGenerationGateway
+        ? rawGateway as ProjectAiGenerationGateway
+        : null;
+    if (gateway == null) return;
+    try {
+      final result = await gateway.setAiGeneration(
+        session,
+        project,
+        width: width,
+        height: height,
+        frameRateNumerator: numerator,
+        frameRateDenominator: denominator,
+      );
+      if (!mounted) return;
+      if (!result.succeeded) {
+        OrSnackBar.show(
+          context,
+          projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          ),
+        );
+        return;
+      }
+      final view = result.view;
+      if (view != null) {
+        final moved = ProjectAiGenerationSettings(
+          width: width,
+          height: height,
+          frameRateNumerator: numerator,
+          frameRateDenominator: denominator,
+        );
+        _motionLibrary.setGenerationSettings(moved);
+        widget.onProjectChanged?.call(view);
+      }
+      await _loadAiGeneration();
+    } catch (error) {
+      if (!mounted) return;
+      OrSnackBar.show(
+        context,
+        'The AI generation settings could not be changed. ${failureSentence(error)}',
+      );
+    }
+  }
+
   /// Writes the sequence shutter through the ordinary command path, so it
   /// revisions, undoes and saves like every other sequence setting.
   Future<void> _setSequenceShutter(int basisPoints) async {
@@ -1489,9 +1671,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       if (!result.succeeded) {
         OrSnackBar.show(
           context,
-          result.message.isEmpty
-              ? 'The shutter could not be changed.'
-              : result.message,
+          projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          ),
         );
         return;
       }
@@ -1500,7 +1682,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       if (view != null) widget.onProjectChanged?.call(view);
     } catch (error) {
       if (!mounted) return;
-      OrSnackBar.show(context, 'The shutter could not be changed: $error');
+      OrSnackBar.show(
+        context,
+        'The shutter could not be changed. ${failureSentence(error)}',
+      );
     }
   }
 
@@ -1543,7 +1728,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       setState(() => _loudnessCorrection = correction);
     } catch (error) {
       if (!mounted) return;
-      OrSnackBar.show(context, 'The correction could not be measured: $error');
+      OrSnackBar.show(
+        context,
+        'The correction could not be measured. ${failureSentence(error)}',
+      );
     }
   }
 
@@ -1579,9 +1767,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       if (!result.succeeded) {
         OrSnackBar.show(
           context,
-          result.message.isEmpty
-              ? 'The master could not be changed.'
-              : result.message,
+          projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          ),
         );
         return;
       }
@@ -1591,7 +1779,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       });
     } catch (error) {
       if (!mounted) return;
-      OrSnackBar.show(context, 'The master could not be changed: $error');
+      OrSnackBar.show(
+        context,
+        'The master could not be changed. ${failureSentence(error)}',
+      );
     }
   }
 
@@ -1605,7 +1796,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       _onPreviewStateChanged(state);
     } catch (error) {
       if (!mounted) return;
-      OrSnackBar.show(context, 'The meter holds could not be cleared: $error');
+      OrSnackBar.show(
+        context,
+        'The meter holds could not be cleared. ${failureSentence(error)}',
+      );
     }
   }
 
@@ -1619,6 +1813,39 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       // object is never the same instance. The guard now means what it says.
       setState(() {});
     }
+  }
+
+  int _scopesDetailGeneration = 0;
+
+  /// Asks the runtime to measure scopes only while that tool is the open panel.
+  ///
+  /// The viewer ticks at 16 ms whether or not Scopes is open, and a scope walk
+  /// costs every pixel plus worker threads per frame. Keeping the request tied
+  /// to the selected tool means the rest of the editor never pays for it.
+  void _syncPreviewScopes() {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    final generation = ++_scopesDetailGeneration;
+    if (session == null || gateway is! ProjectPreviewScopesGateway) return;
+    final scopesGateway = gateway as ProjectPreviewScopesGateway;
+    final enabled = _selectedTool == 'Scopes';
+    unawaited(
+      scopesGateway.previewSetScopes(session, enabled: enabled).then((state) {
+        if (!mounted || generation != _scopesDetailGeneration) return;
+        final current = _previewState.value;
+        if (current != null) {
+          final order = state.generation.compareTo(current.generation);
+          if (order < 0 ||
+              (order == 0 && state.frameSequence < current.frameSequence)) {
+            return;
+          }
+        }
+        // While playing, the viewer tick carries fresher snapshots; this reply
+        // exists for the paused frame a tool switch re-renders.
+        if (current?.playing ?? false) return;
+        _onPreviewStateChanged(state);
+      }, onError: (Object _) {}),
+    );
   }
 
   void _onTimelineClipSelectionChanged(
@@ -1635,6 +1862,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       _selectedTrackId = trackId;
       _selectedClipId = clipId;
       _selectedTrackKind = kind;
+      // Drop the previous clip's transform at once: a gesture that starts
+      // before the next read returns must not build on another clip's values.
+      _selectedVisualSettings = null;
       // A different clip is not the one whose mask or corners were being
       // placed. Leaving either mode armed would hide the transform box on a clip
       // with no mask or no pin and look like the viewer had stopped working.
@@ -1645,8 +1875,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     unawaited(_refreshSelectedVisualSettings());
   }
 
-  /// Transform of the selected visual clip, kept in step with the selection so
-  /// the viewer can draw handles without asking the inspector.
   /// Blade mode keeps the pointer a cutting tool until the owner leaves it,
   /// which is how every desktop editor lets you make ten cuts without
   /// re-arming a command for each one.
@@ -1655,6 +1883,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// Owns the media search field's text so a keystroke re-filters the library
   /// without rebuilding the editor.
   final TextEditingController _mediaSearchController = TextEditingController();
+
+  /// Transform of the selected visual clip, kept in step with the selection so
+  /// the viewer can draw handles without asking the inspector.
   ProjectTimelineVisualSettings? _selectedVisualSettings;
   int _visualSettingsGeneration = 0;
 
@@ -1781,27 +2012,32 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     };
   }
 
-  Future<void> _commitTextFormatting(
-    ProjectTimelineClip clip,
-    ProjectTextFormatting formatting,
-  ) async {
+  /// Opens the existing text editor for the selected title or caption.
+  ///
+  /// The dialog edits content and formatting only; the clip keeps its
+  /// timeline span, transform and every other property.
+  Future<void> _editSelectedTextClip() async {
     final project = widget.project;
+    final clip = _selectedTextClip;
     final track = _selectedInspectorTrack;
     final onUpdate = widget.onUpdateTimelineTextClip;
-    final text = clip.text;
-    if (project == null || track == null || onUpdate == null || text == null) {
+    if (project == null || clip == null || track == null || onUpdate == null) {
       return;
     }
-    await onUpdate(
-      project,
-      track,
-      clip,
-      clip.timelineDuration,
-      ProjectTimelineTextContent(
-        kind: clip.contentKind,
-        text: text,
-        formatting: formatting,
-      ),
+    if (track.state.locked) {
+      OrSnackBar.show(
+        context,
+        'This track is locked. Unlock it to edit its text.',
+        bottomInset: 0,
+      );
+      return;
+    }
+    await editTimelineTextClip(
+      context: context,
+      project: project,
+      track: track,
+      clip: clip,
+      onUpdate: onUpdate,
     );
   }
 
@@ -1903,8 +2139,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (open == null || widget.onAddSequenceTrack == null) return;
     final added = await widget.onAddSequenceTrack!(open.sequenceId, kind);
     if (!mounted) return;
-    if (!added) {
-      _showTimelineEditError('That track could not be added to the sequence.');
+    if (added != null) {
+      _showTimelineEditError(added);
       return;
     }
     await _reloadOpenSequence();
@@ -1921,6 +2157,267 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// knows WHAT. A button that inserted a clip called "Title" would be a title nobody
   /// asked for, and the text field that would fix it lives in the timeline this panel has
   /// not swapped to.
+  Future<void> _askForSequenceMedia() async {
+    final open = _openSequence;
+    final insert = widget.onInsertSequenceMediaClip;
+    final mediaItems = widget.mediaPage?.items ?? const <ProjectMediaItem>[];
+    if (open == null || insert == null) return;
+    if (mediaItems.isEmpty) {
+      _showTimelineEditError(
+        'Import media into the project before adding it to a sequence.',
+      );
+      return;
+    }
+    final tracks = [
+      for (final track in open.tracks)
+        if ((track.kind == ProjectTimelineTrackKind.video ||
+                track.kind == ProjectTimelineTrackKind.audio) &&
+            !track.state.locked)
+          track,
+    ];
+    if (tracks.isEmpty) {
+      _showTimelineEditError(
+        'Add an unlocked video or audio track inside the sequence first.',
+      );
+      return;
+    }
+    ProjectRationalTime endOfSequence(ProjectSequenceTimeline sequence) {
+      var end = ProjectRationalTime(BigInt.zero, 1);
+      for (final track in sequence.tracks) {
+        for (final clip in track.clips) {
+          if (clip.timelineEnd.compareTo(end) > 0) end = clip.timelineEnd;
+        }
+      }
+      return end;
+    }
+
+    ProjectRationalTime? parseTime(String text) {
+      final direct = ProjectRationalTime.tryParse(text.trim());
+      if (direct != null) return direct;
+      final seconds = double.tryParse(text.trim());
+      if (seconds == null || !seconds.isFinite || seconds <= 0) return null;
+      return ProjectRationalTime(
+        BigInt.from((seconds * 1_000_000).round()),
+        1_000_000,
+      );
+    }
+
+    ProjectRationalTime mediaDuration(
+      ProjectMediaItem media,
+      ProjectTimelineTrackKind kind,
+    ) {
+      final isStill = media.formatNames.any(
+        (format) => const {
+          'image2',
+          'image2pipe',
+          'jpeg_pipe',
+          'png_pipe',
+          'webp_pipe',
+        }.contains(format),
+      );
+      if (kind == ProjectTimelineTrackKind.video && isStill) {
+        return ProjectRationalTime(BigInt.from(5), 1);
+      }
+      return (kind == ProjectTimelineTrackKind.audio
+              ? media.firstAudioDuration
+              : media.firstVideoDuration) ??
+          media.containerDuration ??
+          ProjectRationalTime(BigInt.from(5), 1);
+    }
+
+    ProjectSequenceTrack compatibleTrack(
+      ProjectMediaItem media,
+      List<ProjectSequenceTrack> candidates,
+    ) {
+      for (final track in candidates) {
+        if (track.kind == ProjectTimelineTrackKind.video && media.hasVideo) {
+          return track;
+        }
+        if (track.kind == ProjectTimelineTrackKind.audio && media.hasAudio) {
+          return track;
+        }
+      }
+      return candidates.first;
+    }
+
+    var media = mediaItems.firstWhere(
+      (item) => tracks.any(
+        (track) =>
+            (track.kind == ProjectTimelineTrackKind.video && item.hasVideo) ||
+            (track.kind == ProjectTimelineTrackKind.audio && item.hasAudio),
+      ),
+      orElse: () => mediaItems.first,
+    );
+    var track = compatibleTrack(media, tracks);
+    var startText = endOfSequence(open).canonical;
+    var durationText = mediaDuration(media, track.kind).canonical;
+    final labels = timelineTrackLabels(
+      SequenceTimelineView.of(open).tracks.items,
+    );
+    final values =
+        await showDialog<
+          ({
+            ProjectMediaItem media,
+            ProjectSequenceTrack track,
+            ProjectRationalTime start,
+            ProjectRationalTime duration,
+          })
+        >(
+          context: context,
+          builder: (dialogContext) => StatefulBuilder(
+            builder: (dialogContext, setDialogState) {
+              final start = parseTime(startText);
+              final duration = parseTime(durationText);
+              final valid = start != null && duration != null;
+              return AlertDialog(
+                key: const ValueKey('sequence-media-dialog'),
+                title: const Text('Add media to sequence'),
+                scrollable: true,
+                content: SizedBox(
+                  width: 420,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DropdownButtonFormField<String>(
+                        key: const ValueKey('sequence-media-source'),
+                        initialValue: media.mediaId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Media',
+                          isDense: true,
+                        ),
+                        items: [
+                          for (final item in mediaItems)
+                            DropdownMenuItem(
+                              value: item.mediaId,
+                              child: Text(
+                                mediaDisplayName(item.sourceUri),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) {
+                          if (value == null) return;
+                          final next = mediaItems.firstWhere(
+                            (item) => item.mediaId == value,
+                          );
+                          setDialogState(() {
+                            media = next;
+                            track = compatibleTrack(next, tracks);
+                            durationText = mediaDuration(
+                              next,
+                              track.kind,
+                            ).canonical;
+                          });
+                        },
+                      ),
+                      const SizedBox(height: OrSpacing.x1),
+                      DropdownButtonFormField<String>(
+                        key: const ValueKey('sequence-media-track'),
+                        initialValue: track.trackId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Track inside sequence',
+                          isDense: true,
+                        ),
+                        items: [
+                          for (final candidate in tracks)
+                            DropdownMenuItem(
+                              value: candidate.trackId,
+                              child: Text(
+                                '${labels[candidate.trackId] ?? candidate.trackId} · '
+                                '${trackKindLabel(candidate.kind)}',
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) {
+                          if (value == null) return;
+                          final next = tracks.firstWhere(
+                            (candidate) => candidate.trackId == value,
+                          );
+                          setDialogState(() {
+                            track = next;
+                            durationText = mediaDuration(
+                              media,
+                              next.kind,
+                            ).canonical;
+                          });
+                        },
+                      ),
+                      const SizedBox(height: OrSpacing.x1),
+                      TextFormField(
+                        key: const ValueKey('sequence-media-start'),
+                        initialValue: startText,
+                        decoration: const InputDecoration(
+                          labelText: 'Start in sequence (seconds or N/D)',
+                          isDense: true,
+                        ),
+                        onChanged: (value) {
+                          startText = value;
+                          setDialogState(() {});
+                        },
+                      ),
+                      const SizedBox(height: OrSpacing.x1),
+                      KeyedSubtree(
+                        key: ValueKey(
+                          'sequence-media-duration-${media.mediaId}-${track.trackId}',
+                        ),
+                        child: TextFormField(
+                          key: const ValueKey('sequence-media-duration'),
+                          initialValue: durationText,
+                          decoration: const InputDecoration(
+                            labelText: 'Duration (seconds or N/D)',
+                            isDense: true,
+                          ),
+                          onChanged: (value) {
+                            durationText = value;
+                            setDialogState(() {});
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    key: const ValueKey('sequence-media-apply'),
+                    onPressed: valid
+                        ? () => Navigator.of(dialogContext).pop((
+                            media: media,
+                            track: track,
+                            start: start,
+                            duration: duration,
+                          ))
+                        : null,
+                    child: const Text('Add to sequence'),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+    if (values == null || !mounted) return;
+    final refusal = await insert(
+      open.sequenceId,
+      values.track.trackId,
+      values.media.mediaId,
+      values.start,
+      ProjectRationalTime(BigInt.zero, 1),
+      values.duration,
+    );
+    if (!mounted) return;
+    if (refusal != null) {
+      _showTimelineEditError(refusal);
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   Future<void> _askForSequenceTitle(ProjectSequenceTitleTarget target) async {
     final ask = widget.onAskTitleText;
     final insert = widget.onInsertSequenceTitle;
@@ -1930,8 +2427,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (!mounted || text == null) return;
     final inserted = await insert(open.sequenceId, target, text);
     if (!mounted) return;
-    if (!inserted) {
-      _showTimelineEditError('That title could not be added to the sequence.');
+    if (inserted != null) {
+      _showTimelineEditError(inserted);
       return;
     }
     await _reloadOpenSequence();
@@ -1959,10 +2456,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       label: label,
     );
     if (!mounted) return;
-    if (!landed) {
-      _showTimelineEditError(
-        'That marker could not be changed inside the sequence.',
-      );
+    if (landed != null) {
+      _showTimelineEditError(landed);
       return;
     }
     await _reloadOpenSequence();
@@ -1989,19 +2484,74 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (!mounted || answer == null) return;
     final landed = await apply(read.sequenceId, read, answer);
     if (!mounted) return;
-    if (!landed) {
-      _showTimelineEditError('That sequence output could not be set.');
+    if (landed != null) {
+      _showTimelineEditError(landed);
       return;
     }
     await _reloadOpenSequence();
+  }
+
+  /// Removes the open sequence, after asking.
+  ///
+  /// The question is asked here rather than in the shell because the panel's header is
+  /// where a person is standing when they decide the shot was a mistake, and because a
+  /// removal is not undoable through the timeline's own undo once the project is saved.
+  ///
+  /// What the sentence says afterwards comes from the caller: the engine's refusal
+  /// (`TIMELINE_SEQUENCE_IN_USE`) names the real reason, and installing a generic
+  /// "could not be removed" over it would hide the one thing the person can act on.
+  Future<void> _removeOpenSequence() async {
+    final remove = widget.onRemoveSequence;
+    final open = _openSequence;
+    if (remove == null || open == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('sequence-remove-confirm'),
+        title: Text('Remove ${open.name}?'),
+        content: const Text(
+          'The sequence and everything inside it leaves the project. A clip that '
+          'still draws it keeps the project from being saved, so remove that '
+          'clip first.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('sequence-remove-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            key: const ValueKey('sequence-remove-accept'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final refusal = await remove(open.sequenceId, open.name);
+    if (!mounted) return;
+    if (refusal != null) {
+      _showTimelineEditError(refusal);
+      return;
+    }
+    // The sequence is gone, so the panel that was reading it has nothing left to
+    // read: leaving it open would draw one sequence's tracks under a header whose
+    // id no longer resolves.
+    _closeSequenceContents();
+    widget.onRefreshTimeline?.call();
   }
 
   /// Renames the open sequence, then re-reads it so the header shows the new name.
   Future<void> _renameOpenSequence(ProjectSequenceTimeline read) async {
     final rename = widget.onRenameSequence;
     if (rename == null) return;
-    final landed = await rename(read.sequenceId, read.name);
-    if (!mounted || !landed) return;
+    final refusal = await rename(read.sequenceId, read.name);
+    if (!mounted) return;
+    if (refusal != null) {
+      _showTimelineEditError(refusal);
+      return;
+    }
     await _reloadOpenSequence();
   }
 
@@ -2016,10 +2566,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (!mounted || text == null) return;
     final inserted = await insert(open.sequenceId, target, text);
     if (!mounted) return;
-    if (!inserted) {
-      _showTimelineEditError(
-        'That caption could not be added to the sequence.',
-      );
+    if (inserted != null) {
+      _showTimelineEditError(inserted);
       return;
     }
     await _reloadOpenSequence();
@@ -2062,10 +2610,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         ProjectTimelineTrackKind.text,
       );
       if (!mounted) return false;
-      if (!added) {
-        _showTimelineEditError(
-          'A text track could not be added to the sequence.',
-        );
+      if (added != null) {
+        _showTimelineEditError(added);
         return false;
       }
       await _reloadOpenSequence();
@@ -2085,8 +2631,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (!mounted || text == null) return false;
     final inserted = await insert(open.sequenceId, target, text);
     if (!mounted) return false;
-    if (!inserted) {
-      _showTimelineEditError('That title could not be added to the sequence.');
+    if (inserted != null) {
+      _showTimelineEditError(inserted);
       return false;
     }
     await _reloadOpenSequence();
@@ -2118,10 +2664,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         ProjectTimelineTrackKind.caption,
       );
       if (!mounted) return false;
-      if (!added) {
-        _showTimelineEditError(
-          'A caption track could not be added to the sequence.',
-        );
+      if (added != null) {
+        _showTimelineEditError(added);
         return false;
       }
       await _reloadOpenSequence();
@@ -2141,10 +2685,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (!mounted || text == null) return false;
     final inserted = await insert(open.sequenceId, target, text);
     if (!mounted) return false;
-    if (!inserted) {
-      _showTimelineEditError(
-        'That caption could not be added to the sequence.',
-      );
+    if (inserted != null) {
+      _showTimelineEditError(inserted);
       return false;
     }
     await _reloadOpenSequence();
@@ -2166,15 +2708,14 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// decides WHAT to do and the target decides WHERE, and a handler per control would repeat
   /// the same four lines and the same reload.
   Future<void> _editClipsInsideOpenSequence(
-    Future<bool> Function(String sequenceId) edit,
-    String failure,
+    Future<String?> Function(String sequenceId) edit,
   ) async {
     final open = _openSequence;
     if (open == null) return;
-    final done = await edit(open.sequenceId);
+    final refusal = await edit(open.sequenceId);
     if (!mounted) return;
-    if (!done) {
-      _showTimelineEditError(failure);
+    if (refusal != null) {
+      _showTimelineEditError(refusal);
       return;
     }
     await _reloadOpenSequence();
@@ -2190,10 +2731,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (open == null || move == null) return;
     final moved = await move(open.sequenceId, track.trackId, toIndex);
     if (!mounted) return;
-    if (!moved) {
-      _showTimelineEditError(
-        'That track could not be moved inside the sequence.',
-      );
+    if (moved != null) {
+      _showTimelineEditError(moved);
       return;
     }
     await _reloadOpenSequence();
@@ -2208,10 +2747,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (open == null || remove == null) return;
     final removed = await remove(open.sequenceId, track.trackId);
     if (!mounted) return;
-    if (!removed) {
-      _showTimelineEditError(
-        'That track could not be removed from the sequence.',
-      );
+    if (removed != null) {
+      _showTimelineEditError(removed);
       return;
     }
     await _reloadOpenSequence();
@@ -2227,10 +2764,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (open == null || set == null) return;
     final changed = await set(open.sequenceId, track.trackId, state);
     if (!mounted) return;
-    if (!changed) {
-      _showTimelineEditError(
-        'That track could not be changed inside the sequence.',
-      );
+    if (changed != null) {
+      _showTimelineEditError(changed);
       return;
     }
     await _reloadOpenSequence();
@@ -2254,10 +2789,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     }
     final split_ = await split(open.sequenceId, clip.clipId, at);
     if (!mounted) return;
-    if (!split_) {
-      _showTimelineEditError(
-        'That clip could not be split inside the sequence.',
-      );
+    if (split_ != null) {
+      _showTimelineEditError(split_);
       return;
     }
     await _reloadOpenSequence();
@@ -2272,10 +2805,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (open == null || remove == null) return;
     final removed = await remove(open.sequenceId, clip.clipId);
     if (!mounted) return;
-    if (!removed) {
-      _showTimelineEditError(
-        'That clip could not be removed from the sequence.',
-      );
+    if (removed != null) {
+      _showTimelineEditError(removed);
       return;
     }
     await _reloadOpenSequence();
@@ -2289,10 +2820,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       clip.clipId,
     );
     if (!mounted) return;
-    if (!removed) {
-      _showTimelineEditError(
-        'That clip could not be taken out of the sequence.',
-      );
+    if (removed != null) {
+      _showTimelineEditError(removed);
       return;
     }
     await _reloadOpenSequence();
@@ -2318,10 +2847,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       time,
     );
     if (!mounted) return;
-    if (!moved) {
-      _showTimelineEditError(
-        'That clip could not be moved inside the sequence.',
-      );
+    if (moved != null) {
+      _showTimelineEditError(moved);
       return;
     }
     await _reloadOpenSequence();
@@ -2354,10 +2881,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       edge,
     );
     if (!mounted) return;
-    if (!trimmed) {
-      _showTimelineEditError(
-        'That clip could not be trimmed inside the sequence.',
-      );
+    if (trimmed != null) {
+      _showTimelineEditError(trimmed);
       return;
     }
     await _reloadOpenSequence();
@@ -2418,6 +2943,14 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return (zoom: panel.timelineZoom, scrollPixels: panel.timelineScrollPixels);
   }
 
+  /// The clip selected in this tab, for the shell to carry across a switch.
+  String? get selectedClipId => _selectedClipId;
+
+  /// Selects a clip by id when its timeline page has loaded; false when the
+  /// clip is not reachable yet, so the caller can retry after a tab switch.
+  bool selectClipById(String clipId) =>
+      _timelineKey.currentState?.selectClipById(clipId) ?? false;
+
   /// Puts the timeline where a remembered tab left it.
   void restoreTimelineView({
     required double zoom,
@@ -2449,14 +2982,32 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   void rippleDeleteSelectedClip() =>
       _timelineKey.currentState?.rippleDeleteSelectedClip();
 
+  /// Opens what the selected compound clip draws, from wherever the owner can
+  /// reach a method: the clip body's double tap, the selection strip, a menu, or
+  /// the command palette. Returns true when a sequence was asked for, so a
+  /// keyboard route can say why nothing happened.
+  bool openSelectedCompoundClip() {
+    final clipId = _selectedClipId;
+    if (clipId == null) return false;
+    for (final entry in widget.timelineClipPages.entries) {
+      for (final clip in entry.value.items) {
+        if (clip.clipId != clipId) continue;
+        if (clip.contentKind != ProjectTimelineClipContentKind.compound) {
+          return false;
+        }
+        _showSequenceContents(clip);
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// The left panel's category, so number keys reach the same state the tab
   /// strip owns.
   void setBladeMode(bool enabled) {
     if (_bladeMode == enabled) return;
     setState(() => _bladeMode = enabled);
   }
-
-  void toggleBladeMode() => setBladeMode(!_bladeMode);
 
   /// Reverse the selected media clip, wherever the owner invoked it from.
   ///
@@ -2511,9 +3062,18 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     }
   }
 
+  /// Moves the timeline selection to the next or previous clip.
+  ///
+  /// The palette's door onto the timeline's keyboard order; without it a browser
+  /// had no way to change the selected clip except by clicking at its pixels.
+  void selectAdjacentClip(int direction) {
+    _timelineKey.currentState?.selectAdjacentClip(direction);
+  }
+
   void selectTool(String tool) {
     if (_selectedTool == tool) return;
     setState(() => _selectedTool = tool);
+    _syncPreviewScopes();
     // `selectTool` is the second door onto the same state as the tool panel, so the
     // watch is started and stopped HERE too: a shortcut that opened the Levels panel
     // without it would show a list that never refreshed, and one that left it would
@@ -2574,9 +3134,33 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
               // (docs/archive/legacy/EDITOR_WORKSPACE_DESIGN.md §3).
               if (!widget.isProjectWorkspace) const _EditorPreviewHeader(),
               if (widget.notice != null)
-                _ProjectNotice(
-                  message: widget.notice!,
-                  onDiscardRecovery: widget.onDiscardRecovery,
+                // The row sits above the panes, so its height is taken from them.
+                // An import's summary is a long sentence, and at a 300 % text
+                // setting it was taller than the editor itself: measured
+                // 2026-12-09 on `compact-300` (320x440, `text_scale: 3.0`),
+                // `A RenderFlex overflowed by 586 pixels on the bottom` from this
+                // Column (`:2636`, `constraints: 320.0x262.0`), and
+                // `compact-editor-200` said 88 px at the same size. Two bounds,
+                // both honest: the row honours a text scale two lines can carry,
+                // and never takes more than a third of the workspace, scrolling
+                // inside that instead of clipping. A message is not worth the
+                // workspace it is about.
+                MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 2.0,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: (constraints.maxHeight * 0.33).clamp(
+                        0.0,
+                        220.0,
+                      ),
+                    ),
+                    child: SingleChildScrollView(
+                      child: _ProjectNotice(
+                        message: widget.notice!,
+                        onDiscardRecovery: widget.onDiscardRecovery,
+                      ),
+                    ),
+                  ),
                 ),
               Expanded(
                 child: compact
@@ -2607,6 +3191,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   selectedTool: _selectedTool,
                   onSelectedTool: (picked) {
                     setState(() => _selectedTool = picked);
+                    _syncPreviewScopes();
                     // The Levels panel states the master's real setting and whether
                     // each render is current, so both reads happen when the panel that
                     // shows them opens rather than on every frame.
@@ -2653,9 +3238,20 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onReloadSequence: _openSequence == null
                       ? null
                       : _reloadOpenSequence,
-                  onCloseSequence: _openSequence == null
+                  // Offered whenever the panel is showing a drill-in, not only
+                  // when the read succeeded: a sequence removed in another
+                  // window left the error state with no way back — the panel
+                  // named the problem and the only exit it has was gone
+                  // (measured on the served editor 2026-12-15, where the
+                  // media library was reachable only after a project reload).
+                  onCloseSequence:
+                      _openSequence == null && _openSequenceError == null
                       ? null
                       : _closeSequenceContents,
+                  onRemoveOpenSequence:
+                      widget.onRemoveSequence == null || _openSequence == null
+                      ? null
+                      : _removeOpenSequence,
                   onAddSequenceTrack: _openSequence == null
                       ? null
                       : _addTrackInsideOpenSequence,
@@ -2679,6 +3275,16 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                       widget.onAskTitleText == null || _openSequence == null
                       ? null
                       : _addCaptionInsideOpenSequence,
+                  onAskSequenceMedia:
+                      widget.onInsertSequenceMediaClip == null ||
+                          _openSequence == null
+                      ? null
+                      : _askForSequenceMedia,
+                  onEditSequenceOutput:
+                      widget.onSetSequenceOutput == null ||
+                          _openSequence == null
+                      ? null
+                      : (read) => _editOpenSequenceOutput(read),
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
                   loudnessCorrection: _loudnessCorrection,
@@ -2750,6 +3356,13 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onInsertMotionClip: widget.onInsertMotionClip,
                   pickMotionImage: widget.pickMotionImage,
                   pickMotionScene: widget.pickMotionScene,
+                  threeDService: widget.threeDService,
+                  projectPath: widget.projectPath,
+                  onImportCompanionOutput: widget.onImportCompanionOutput,
+                  pickModelFile: widget.pickModelFile,
+                  onPreviewScene3d: widget.onPreviewScene3d,
+                  onAddScene3dClip: widget.onAddScene3dClip,
+                  onUpdateScene3d: widget.onUpdateScene3d,
                   onNotice: (message) => OrSnackBar.show(context, message),
                 ),
               ),
@@ -2768,7 +3381,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   selectedVisualSettings: _selectedVisualSettings,
                   onCommitTransform: _commitSelectedTransform,
                   selectedTextClip: _selectedTextClip,
-                  onCommitTextFormatting: _commitTextFormatting,
+                  onEditText: _editSelectedTextClip,
                   showGuides: _showGuides,
                   onShowGuidesChanged: (value) => unawaited(
                     _saveEditorSettings(
@@ -2817,6 +3430,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                             )
                           : EditorInspectorPanel(
                               showHeader: widget.assistant == null,
+                              pickLutTable: widget.pickLutTable,
                               isProjectWorkspace: widget.isProjectWorkspace,
                               project: widget.project,
                               gateway: widget.projectGateway,
@@ -2847,6 +3461,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                               onSetSequenceShutter: _canWrite
                                   ? _setSequenceShutter
                                   : null,
+                              aiGeneration: _aiGeneration,
+                              onSetAiGeneration: _canWrite
+                                  ? _setAiGeneration
+                                  : null,
                               trackCount:
                                   widget.timelineTracks?.items.length ?? 0,
                               clipCount: widget.timelineClipPages.values
@@ -2856,6 +3474,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                                   ),
                               onUpdate:
                                   widget.onUpdateTimelineClipVisualSettings,
+                              onDetectBeats: widget.onDetectMediaBeats,
                               onUpdateAudio:
                                   widget.onUpdateTimelineClipAudioSettings,
                               onUpdatePlaybackRate:
@@ -2930,6 +3549,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                       _setTrackStateInsideOpenSequence(track, state),
             onCreateBus: widget.onCreateTimelineBus,
             onSetBusRoom: widget.onSetTimelineBusRoom,
+            onSetBusLevel: widget.onSetTimelineBusLevel,
             onSetBusState: widget.onSetTimelineBusState,
             onMoveTrack: _openSequence == null
                 ? widget.onMoveTimelineTrack
@@ -2960,7 +3580,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                           clipIds,
                           delta,
                         ),
-                        'Those clips could not be moved inside the sequence.',
                       ),
             onDuplicateClip: widget.onDuplicateTimelineClip,
             onResolveSnap: widget.onResolveTimelineSnap,
@@ -2983,6 +3602,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                         ),
                         edge.name,
                       ),
+            onResizeClip: _openSequence == null
+                ? widget.onResizeTimelineClip
+                : null,
             onSplitClip: _openSequence == null
                 ? widget.onSplitTimelineClip
                 : (expected, clip, at) => _splitClipInsideOpenSequence(clip),
@@ -2993,21 +3615,18 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 ? widget.onSlipTimelineClip
                 : (expected, clip, delta) => _editClipsInsideOpenSequence(
                     (id) => widget.onSlipSequenceClip!(id, clip.clipId, delta),
-                    'That clip could not be slipped inside the sequence.',
                   ),
             onRollClip:
                 _openSequence == null || widget.onRollSequenceClip == null
                 ? widget.onRollTimelineClip
                 : (expected, clip, delta) => _editClipsInsideOpenSequence(
                     (id) => widget.onRollSequenceClip!(id, clip.clipId, delta),
-                    'That edit point could not be rolled inside the sequence.',
                   ),
             onSlideClip:
                 _openSequence == null || widget.onSlideSequenceClip == null
                 ? widget.onSlideTimelineClip
                 : (expected, clip, delta) => _editClipsInsideOpenSequence(
                     (id) => widget.onSlideSequenceClip!(id, clip.clipId, delta),
-                    'That clip could not be slid inside the sequence.',
                   ),
             onRippleDeleteClip: _openSequence == null
                 ? widget.onRippleDeleteTimelineClip
@@ -3027,7 +3646,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                           duration,
                           content,
                         ),
-                        'Those words could not be changed inside the sequence.',
                       ),
             // Inside a drill-in these three act on the SEQUENCE's marker. They used to reach
             // the root verbs, and the ruler draws the shot's markers: the delete either found
@@ -3089,244 +3707,362 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
 
   Widget _compactLayout() {
     final guided = _guidedBar();
-    return Column(
-      children: [
-        Expanded(
-          flex: 4,
-          child: EditorViewerPanel(
-            key: _viewerKey,
-            compact: true,
-            gateway: widget.projectGateway,
-            session: widget.projectSession,
-            project: widget.project,
-            previewSeekPosition: widget.previewSeekPosition,
-            onPreviewSeekConsumed: widget.onPreviewSeekConsumed,
-            onStateChanged: _onPreviewStateChanged,
-            onProjectChanged: widget.onProjectChanged,
-            selectedTextClip: _selectedTextClip,
-            onCommitTextFormatting: _commitTextFormatting,
-            showGuides: _showGuides,
-            onShowGuidesChanged: (value) => unawaited(
-              _saveEditorSettings(
-                (current) => current.copyWith(showGuides: value),
+    // The split is 4:2 because a viewer needs twice the room of a timeline —
+    // on a window that has both. When the window has NEITHER, the ratio is what
+    // takes the timeline away: measured 2026-12-07 at 320x440 with a 200 % text
+    // setting, the two bars above the workspace and the tool dock below it left
+    // 197 px, so the timeline was given 18 px, its empty state rendered three
+    // buttons below its own clip, and tapping one was answered `not_hittable …
+    // covered by RenderDecoratedBox` — a phone with large text could not import
+    // a file or add a track at all. Below 360 px AND above a 130 % text setting
+    // the timeline takes two thirds instead, because the work is in the
+    // timeline: the viewer at 65 px still shows the frame (it drops its own
+    // transport below 90), while a timeline under ~130 px cannot show even its
+    // first step. Both conditions, because a short window at a normal text
+    // setting still fits the old split and a tall one at 200 % text has room
+    // for both panels.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final short =
+            constraints.maxHeight < 420 &&
+            MediaQuery.textScalerOf(context).scale(1) > 1.3;
+        // Phone-width screens get the tall-portrait split. Orientation is a
+        // width breakpoint, never `width > height`: the virtual keyboard only
+        // changes height and must not flip the layout tree while typing.
+        final phoneWidth = constraints.maxWidth < 480;
+        final tallPortrait = phoneWidth && constraints.maxHeight >= 600;
+        final viewerFlex = short ? 1 : (tallPortrait ? 5 : 4);
+        final timelineFlex = short ? 2 : (tallPortrait ? 6 : 2);
+        // A vertical left tool rail mirrors the desktop window and keeps every
+        // tool visible at a touch-size width, instead of a bottom strip that
+        // hid tools off to the right. Viewer + timeline stack in the rest of
+        // the width.
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _MobileToolDock(
+              selected: _selectedTool,
+              hasClipSelection: _selectedClipId != null,
+              isProjectWorkspace: widget.isProjectWorkspace,
+              assistantAvailable: widget.assistant != null,
+              onSelected: _showMobileToolSheet,
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: Column(
+                children: [
+                  Expanded(
+                    flex: viewerFlex,
+                    child: EditorViewerPanel(
+                      key: _viewerKey,
+                      compact: true,
+                      gateway: widget.projectGateway,
+                      session: widget.projectSession,
+                      project: widget.project,
+                      previewSeekPosition: widget.previewSeekPosition,
+                      onPreviewSeekConsumed: widget.onPreviewSeekConsumed,
+                      onStateChanged: _onPreviewStateChanged,
+                      onProjectChanged: widget.onProjectChanged,
+                      selectedTextClip: _selectedTextClip,
+                      onEditText: _editSelectedTextClip,
+                      // The same three answers the desktop viewer gets. Without them a
+                      // phone-sized window drew NO transform box for a selected clip (the
+                      // overlay is built only when `selectedVisualSettings` and
+                      // `onCommitTransform` are both present), so a clip could be selected
+                      // and moved on the timeline but never moved in the picture; and with
+                      // `hasTimelineContent` false the placeholder said "Drag a clip to the
+                      // timeline to preview it" beside a timeline that already held clips.
+                      selectedVisualSettings: _selectedVisualSettings,
+                      onCommitTransform: _commitSelectedTransform,
+                      hasTimelineContent: widget.timelineClipPages.values.any(
+                        (page) => page.totalCount > 0,
+                      ),
+                      showGuides: _showGuides,
+                      onShowGuidesChanged: (value) => unawaited(
+                        _saveEditorSettings(
+                          (current) => current.copyWith(showGuides: value),
+                        ),
+                      ),
+                      maskEditing: _maskEditing,
+                      pinEditing: _pinEditing,
+                      onPinEditingChanged: (value) =>
+                          setState(() => _pinEditing = value),
+                      onMaskEditingChanged: (value) =>
+                          setState(() => _maskEditing = value),
+                    ),
+                  ),
+                  Expanded(
+                    flex: timelineFlex,
+                    child: EditorTimelinePanel(
+                      // On a tall portrait screen the top bar already carries Export;
+                      // dropping the guided promo from the horizontally scrolling
+                      // toolbar keeps cut/zoom/fit/snap/+ from being cut off at the
+                      // right edge.
+                      guidance: tallPortrait ? null : guided,
+                      onMotionAssetDropped: _insertMotionAsset,
+                      key: _timelineKey,
+                      compact: true,
+                      // The blade tool, the sequence-clip picker and "add marker" are the
+                      // same controls on both layouts, and the mount below has to hand the
+                      // panel the same four answers the desktop mount does: without them the
+                      // blade button is DRAWN disabled (its `onPressed` is null) and the +
+                      // menu silently lost two rows — a phone-sized window could not arm the
+                      // blade, place a shot or drop a marker at all.
+                      bladeMode: _bladeMode,
+                      onToggleBladeMode: () => setBladeMode(!_bladeMode),
+                      onInsertSequenceClip:
+                          widget.onInsertTimelineCompoundClip != null &&
+                              widget.onListProjectSequences != null
+                          ? _showAddTimelineSequenceClip
+                          : null,
+                      onRequestMarker: widget.isProjectWorkspace
+                          ? _showAddTimelineMarker
+                          : null,
+                      gateway: widget.projectGateway,
+                      session: widget.projectSession,
+                      previewState: _previewState,
+                      onScrubTo: widget.projectSession == null
+                          ? null
+                          : scrubPreviewTo,
+                      isProjectWorkspace: widget.isProjectWorkspace,
+                      onCopyClip: widget.onCopyClip,
+                      onPasteClip: widget.onPasteClip,
+                      project: widget.project,
+                      editTarget: _timelineEditTarget,
+                      tracks: _timelineData.tracks,
+                      clipPages: _timelineData.pages,
+                      markerPage: _timelineData.markers,
+                      loadingMoreTracks: widget.timelineLoadingMoreTracks,
+                      loadingMoreMarkers: widget.timelineLoadingMoreMarkers,
+                      loading: widget.timelineLoading,
+                      error: widget.timelineLoadError,
+                      busy: widget.busy,
+                      onImportMedia: widget.busy ? null : widget.onImportMedia,
+                      // A track is added to the timeline the panel is DRAWING. Inside a sequence that
+                      // is the sequence, so the four controls reach the scoped verb instead of the
+                      // root one — and `add_sequence_track` mints the id in the engine, so nothing here
+                      // has to know how a track is named.
+                      onAddVideoTrack: _openSequence == null
+                          ? widget.onAddVideoTrack
+                          : () => _addTrackInsideOpenSequence(
+                              ProjectTimelineTrackKind.video,
+                            ),
+                      onAddAudioTrack: _openSequence == null
+                          ? widget.onAddAudioTrack
+                          : () => _addTrackInsideOpenSequence(
+                              ProjectTimelineTrackKind.audio,
+                            ),
+                      onAddTextTrack: _openSequence == null
+                          ? widget.onAddTextTrack
+                          : () => _addTrackInsideOpenSequence(
+                              ProjectTimelineTrackKind.text,
+                            ),
+                      onAddCaptionTrack: _openSequence == null
+                          ? widget.onAddCaptionTrack
+                          : () => _addTrackInsideOpenSequence(
+                              ProjectTimelineTrackKind.caption,
+                            ),
+                      onRemoveTrack: _openSequence == null
+                          ? widget.onRemoveTimelineTrack
+                          : (expected, track) =>
+                                _removeTrackInsideOpenSequence(track),
+                      onSetTrackState: _openSequence == null
+                          ? widget.onSetTimelineTrackState
+                          : (expected, track, state) =>
+                                _setTrackStateInsideOpenSequence(track, state),
+                      onCreateBus: widget.onCreateTimelineBus,
+                      onSetBusRoom: widget.onSetTimelineBusRoom,
+                      onSetBusLevel: widget.onSetTimelineBusLevel,
+                      onSetBusState: widget.onSetTimelineBusState,
+                      onMoveTrack: _openSequence == null
+                          ? widget.onMoveTimelineTrack
+                          : (expected, track, toIndex) =>
+                                _moveTrackInsideOpenSequence(track, toIndex),
+                      onLoadMore: widget.onLoadMoreTimelineClips,
+                      onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,
+                      onRefresh: widget.onRefreshTimeline,
+                      onMoveClip: _openSequence == null
+                          ? widget.onMoveTimelineClip
+                          : (expected, clip, trackId, start) =>
+                                _moveClipInsideOpenSequence(
+                                  ProjectSequenceClipTarget(
+                                    clipId: clip.clipId,
+                                    trackId: trackId,
+                                    timelineStart: clip.timelineStart,
+                                    timelineDuration: clip.timelineDuration,
+                                  ),
+                                ),
+                      onMoveClips:
+                          _openSequence == null ||
+                              widget.onMoveSequenceClips == null
+                          ? widget.onMoveTimelineClips
+                          : (expected, trackId, clipIds, delta) =>
+                                _editClipsInsideOpenSequence(
+                                  (id) => widget.onMoveSequenceClips!(
+                                    id,
+                                    trackId,
+                                    clipIds,
+                                    delta,
+                                  ),
+                                ),
+                      onDuplicateClip: widget.onDuplicateTimelineClip,
+                      onResolveSnap: widget.onResolveTimelineSnap,
+                      // While a drill-in is open the panel is drawing the SEQUENCE's clips, so a
+                      // deletion must be the sequence's. The target above already made the panel show
+                      // sequence data; leaving the callback pointing at the root verbs would delete a
+                      // root clip that happens to share the id — the accident the scope exists for.
+                      onDeleteClip: _openSequence == null
+                          ? widget.onDeleteTimelineClip
+                          : (expected, clip) =>
+                                _removeClipInsideOpenSequence(clip),
+                      onTrimClip: _openSequence == null
+                          ? widget.onTrimTimelineClip
+                          : (expected, clip, edge, time, ripple) =>
+                                _trimClipInsideOpenSequence(
+                                  ProjectSequenceClipTarget(
+                                    clipId: clip.clipId,
+                                    trackId: _trackOfClip(clip.clipId) ?? '',
+                                    timelineStart: clip.timelineStart,
+                                    timelineDuration: clip.timelineDuration,
+                                  ),
+                                  edge.name,
+                                ),
+                      onResizeClip: _openSequence == null
+                          ? widget.onResizeTimelineClip
+                          : null,
+                      onSplitClip: _openSequence == null
+                          ? widget.onSplitTimelineClip
+                          : (expected, clip, at) =>
+                                _splitClipInsideOpenSequence(clip),
+                      onSlipClip:
+                          _openSequence == null ||
+                              widget.onSlipSequenceClip == null
+                          ? widget.onSlipTimelineClip
+                          : (expected, clip, delta) =>
+                                _editClipsInsideOpenSequence(
+                                  (id) => widget.onSlipSequenceClip!(
+                                    id,
+                                    clip.clipId,
+                                    delta,
+                                  ),
+                                ),
+                      onRollClip:
+                          _openSequence == null ||
+                              widget.onRollSequenceClip == null
+                          ? widget.onRollTimelineClip
+                          : (expected, clip, delta) =>
+                                _editClipsInsideOpenSequence(
+                                  (id) => widget.onRollSequenceClip!(
+                                    id,
+                                    clip.clipId,
+                                    delta,
+                                  ),
+                                ),
+                      onSlideClip:
+                          _openSequence == null ||
+                              widget.onSlideSequenceClip == null
+                          ? widget.onSlideTimelineClip
+                          : (expected, clip, delta) =>
+                                _editClipsInsideOpenSequence(
+                                  (id) => widget.onSlideSequenceClip!(
+                                    id,
+                                    clip.clipId,
+                                    delta,
+                                  ),
+                                ),
+                      onRippleDeleteClip: _openSequence == null
+                          ? widget.onRippleDeleteTimelineClip
+                          : (expected, clip) =>
+                                _rippleDeleteClipInsideOpenSequence(clip),
+                      onSetClipReversed: widget.onSetTimelineClipReversed,
+                      onSetClipFrozen: widget.onSetTimelineClipFrozen,
+                      onUpdatePlaybackRate:
+                          widget.onUpdateTimelineClipPlaybackRate,
+                      onAdjustClipVolume: widget.onAdjustClipVolume,
+                      onUpdateTextClip:
+                          _openSequence == null ||
+                              widget.onUpdateSequenceTextClip == null
+                          ? widget.onUpdateTimelineTextClip
+                          : (expected, track, clip, duration, content) =>
+                                _editClipsInsideOpenSequence(
+                                  (id) => widget.onUpdateSequenceTextClip!(
+                                    id,
+                                    clip.clipId,
+                                    duration,
+                                    content,
+                                  ),
+                                ),
+                      // Inside a drill-in these three act on the SEQUENCE's marker. They used to reach
+                      // the root verbs, and the ruler draws the shot's markers: the delete either found
+                      // nothing or found an unrelated root marker, and the row on screen stayed.
+                      onMoveMarker: _openSequence == null
+                          ? widget.onMoveTimelineMarker
+                          : (project, marker, time) => _editSequenceMarker(
+                              project,
+                              marker,
+                              timelineTime: time,
+                            ),
+                      onRenameMarker: _openSequence == null
+                          ? widget.onRenameTimelineMarker
+                          : (project, marker, label) => _editSequenceMarker(
+                              project,
+                              marker,
+                              label: label,
+                            ),
+                      onDeleteMarker: _openSequence == null
+                          ? widget.onDeleteTimelineMarker
+                          : (project, marker) =>
+                                _editSequenceMarker(project, marker),
+                      snapEnabled: _snapEnabled,
+                      onSnapChanged: widget.isProjectWorkspace
+                          ? (value) => setState(() => _snapEnabled = value)
+                          : null,
+                      onImportCaptions: widget.onImportCaptions,
+                      onExportCaptions: widget.onExportCaptions,
+                      onAddTitle: _openSequence == null
+                          ? () => _showAddTimelineTextClip(
+                              ProjectTimelineClipContentKind.text,
+                            )
+                          : () => unawaited(_addTitleInsideOpenSequence()),
+                      onAddCaption: _openSequence == null
+                          ? () => _showAddTimelineTextClip(
+                              ProjectTimelineClipContentKind.caption,
+                            )
+                          : () =>
+                                unawaited(_addCaptionInsideOpenSequenceTrack()),
+                      onShowSequenceContents:
+                          widget.onReadSequenceTimeline == null
+                          ? null
+                          : _showSequenceContents,
+                      onTimelineEditError: _showTimelineEditError,
+                      mediaItems: widget.mediaPage?.items ?? const [],
+                      mediaPreviews: widget.mediaPreviews,
+                      onAddMediaToTimeline: widget.onAddMediaToTimeline,
+                      onClipSelectionChanged: _onTimelineClipSelectionChanged,
+                      onViewChanged: widget.onTimelineViewChanged,
+                    ),
+                  ),
+                ],
               ),
             ),
-            maskEditing: _maskEditing,
-            pinEditing: _pinEditing,
-            onPinEditingChanged: (value) => setState(() => _pinEditing = value),
-            onMaskEditingChanged: (value) =>
-                setState(() => _maskEditing = value),
-          ),
-        ),
-        Expanded(
-          flex: 2,
-          child: EditorTimelinePanel(
-            guidance: guided,
-            onMotionAssetDropped: _insertMotionAsset,
-            key: _timelineKey,
-            compact: true,
-            gateway: widget.projectGateway,
-            session: widget.projectSession,
-            previewState: _previewState,
-            onScrubTo: widget.projectSession == null ? null : scrubPreviewTo,
-            isProjectWorkspace: widget.isProjectWorkspace,
-            onCopyClip: widget.onCopyClip,
-            onPasteClip: widget.onPasteClip,
-            project: widget.project,
-            editTarget: _timelineEditTarget,
-            tracks: _timelineData.tracks,
-            clipPages: _timelineData.pages,
-            markerPage: _timelineData.markers,
-            loadingMoreTracks: widget.timelineLoadingMoreTracks,
-            loadingMoreMarkers: widget.timelineLoadingMoreMarkers,
-            loading: widget.timelineLoading,
-            error: widget.timelineLoadError,
-            busy: widget.busy,
-            onImportMedia: widget.busy ? null : widget.onImportMedia,
-            // A track is added to the timeline the panel is DRAWING. Inside a sequence that
-            // is the sequence, so the four controls reach the scoped verb instead of the
-            // root one — and `add_sequence_track` mints the id in the engine, so nothing here
-            // has to know how a track is named.
-            onAddVideoTrack: _openSequence == null
-                ? widget.onAddVideoTrack
-                : () => _addTrackInsideOpenSequence(
-                    ProjectTimelineTrackKind.video,
-                  ),
-            onAddAudioTrack: _openSequence == null
-                ? widget.onAddAudioTrack
-                : () => _addTrackInsideOpenSequence(
-                    ProjectTimelineTrackKind.audio,
-                  ),
-            onAddTextTrack: _openSequence == null
-                ? widget.onAddTextTrack
-                : () => _addTrackInsideOpenSequence(
-                    ProjectTimelineTrackKind.text,
-                  ),
-            onAddCaptionTrack: _openSequence == null
-                ? widget.onAddCaptionTrack
-                : () => _addTrackInsideOpenSequence(
-                    ProjectTimelineTrackKind.caption,
-                  ),
-            onRemoveTrack: _openSequence == null
-                ? widget.onRemoveTimelineTrack
-                : (expected, track) => _removeTrackInsideOpenSequence(track),
-            onSetTrackState: _openSequence == null
-                ? widget.onSetTimelineTrackState
-                : (expected, track, state) =>
-                      _setTrackStateInsideOpenSequence(track, state),
-            onCreateBus: widget.onCreateTimelineBus,
-            onSetBusRoom: widget.onSetTimelineBusRoom,
-            onSetBusState: widget.onSetTimelineBusState,
-            onMoveTrack: _openSequence == null
-                ? widget.onMoveTimelineTrack
-                : (expected, track, toIndex) =>
-                      _moveTrackInsideOpenSequence(track, toIndex),
-            onLoadMore: widget.onLoadMoreTimelineClips,
-            onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,
-            onRefresh: widget.onRefreshTimeline,
-            onMoveClip: _openSequence == null
-                ? widget.onMoveTimelineClip
-                : (expected, clip, trackId, start) =>
-                      _moveClipInsideOpenSequence(
-                        ProjectSequenceClipTarget(
-                          clipId: clip.clipId,
-                          trackId: trackId,
-                          timelineStart: clip.timelineStart,
-                          timelineDuration: clip.timelineDuration,
-                        ),
-                      ),
-            onMoveClips:
-                _openSequence == null || widget.onMoveSequenceClips == null
-                ? widget.onMoveTimelineClips
-                : (expected, trackId, clipIds, delta) =>
-                      _editClipsInsideOpenSequence(
-                        (id) => widget.onMoveSequenceClips!(
-                          id,
-                          trackId,
-                          clipIds,
-                          delta,
-                        ),
-                        'Those clips could not be moved inside the sequence.',
-                      ),
-            onDuplicateClip: widget.onDuplicateTimelineClip,
-            onResolveSnap: widget.onResolveTimelineSnap,
-            // While a drill-in is open the panel is drawing the SEQUENCE's clips, so a
-            // deletion must be the sequence's. The target above already made the panel show
-            // sequence data; leaving the callback pointing at the root verbs would delete a
-            // root clip that happens to share the id — the accident the scope exists for.
-            onDeleteClip: _openSequence == null
-                ? widget.onDeleteTimelineClip
-                : (expected, clip) => _removeClipInsideOpenSequence(clip),
-            onTrimClip: _openSequence == null
-                ? widget.onTrimTimelineClip
-                : (expected, clip, edge, time, ripple) =>
-                      _trimClipInsideOpenSequence(
-                        ProjectSequenceClipTarget(
-                          clipId: clip.clipId,
-                          trackId: _trackOfClip(clip.clipId) ?? '',
-                          timelineStart: clip.timelineStart,
-                          timelineDuration: clip.timelineDuration,
-                        ),
-                        edge.name,
-                      ),
-            onSplitClip: _openSequence == null
-                ? widget.onSplitTimelineClip
-                : (expected, clip, at) => _splitClipInsideOpenSequence(clip),
-            onSlipClip:
-                _openSequence == null || widget.onSlipSequenceClip == null
-                ? widget.onSlipTimelineClip
-                : (expected, clip, delta) => _editClipsInsideOpenSequence(
-                    (id) => widget.onSlipSequenceClip!(id, clip.clipId, delta),
-                    'That clip could not be slipped inside the sequence.',
-                  ),
-            onRollClip:
-                _openSequence == null || widget.onRollSequenceClip == null
-                ? widget.onRollTimelineClip
-                : (expected, clip, delta) => _editClipsInsideOpenSequence(
-                    (id) => widget.onRollSequenceClip!(id, clip.clipId, delta),
-                    'That edit point could not be rolled inside the sequence.',
-                  ),
-            onSlideClip:
-                _openSequence == null || widget.onSlideSequenceClip == null
-                ? widget.onSlideTimelineClip
-                : (expected, clip, delta) => _editClipsInsideOpenSequence(
-                    (id) => widget.onSlideSequenceClip!(id, clip.clipId, delta),
-                    'That clip could not be slid inside the sequence.',
-                  ),
-            onRippleDeleteClip: _openSequence == null
-                ? widget.onRippleDeleteTimelineClip
-                : (expected, clip) => _rippleDeleteClipInsideOpenSequence(clip),
-            onSetClipReversed: widget.onSetTimelineClipReversed,
-            onSetClipFrozen: widget.onSetTimelineClipFrozen,
-            onUpdatePlaybackRate: widget.onUpdateTimelineClipPlaybackRate,
-            onAdjustClipVolume: widget.onAdjustClipVolume,
-            onUpdateTextClip:
-                _openSequence == null || widget.onUpdateSequenceTextClip == null
-                ? widget.onUpdateTimelineTextClip
-                : (expected, track, clip, duration, content) =>
-                      _editClipsInsideOpenSequence(
-                        (id) => widget.onUpdateSequenceTextClip!(
-                          id,
-                          clip.clipId,
-                          duration,
-                          content,
-                        ),
-                        'Those words could not be changed inside the sequence.',
-                      ),
-            // Inside a drill-in these three act on the SEQUENCE's marker. They used to reach
-            // the root verbs, and the ruler draws the shot's markers: the delete either found
-            // nothing or found an unrelated root marker, and the row on screen stayed.
-            onMoveMarker: _openSequence == null
-                ? widget.onMoveTimelineMarker
-                : (project, marker, time) =>
-                      _editSequenceMarker(project, marker, timelineTime: time),
-            onRenameMarker: _openSequence == null
-                ? widget.onRenameTimelineMarker
-                : (project, marker, label) =>
-                      _editSequenceMarker(project, marker, label: label),
-            onDeleteMarker: _openSequence == null
-                ? widget.onDeleteTimelineMarker
-                : (project, marker) => _editSequenceMarker(project, marker),
-            snapEnabled: _snapEnabled,
-            onSnapChanged: widget.isProjectWorkspace
-                ? (value) => setState(() => _snapEnabled = value)
-                : null,
-            onImportCaptions: widget.onImportCaptions,
-            onExportCaptions: widget.onExportCaptions,
-            onAddTitle: _openSequence == null
-                ? () => _showAddTimelineTextClip(
-                    ProjectTimelineClipContentKind.text,
-                  )
-                : () => unawaited(_addTitleInsideOpenSequence()),
-            onAddCaption: _openSequence == null
-                ? () => _showAddTimelineTextClip(
-                    ProjectTimelineClipContentKind.caption,
-                  )
-                : () => unawaited(_addCaptionInsideOpenSequenceTrack()),
-            onShowSequenceContents: widget.onReadSequenceTimeline == null
-                ? null
-                : _showSequenceContents,
-            onTimelineEditError: _showTimelineEditError,
-            mediaItems: widget.mediaPage?.items ?? const [],
-            mediaPreviews: widget.mediaPreviews,
-            onAddMediaToTimeline: widget.onAddMediaToTimeline,
-            onClipSelectionChanged: _onTimelineClipSelectionChanged,
-            onViewChanged: widget.onTimelineViewChanged,
-          ),
-        ),
-        _MobileToolDock(
-          selected: _selectedTool,
-          hasClipSelection: _selectedClipId != null,
-          isProjectWorkspace: widget.isProjectWorkspace,
-          onSelected: _showMobileToolSheet,
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 
   Future<void> _showMobileToolSheet(String tool) async {
     setState(() => _selectedTool = tool);
-    final height = MediaQuery.of(context).size.height * 0.82;
+    _syncPreviewScopes();
+    // The desktop rail states the master's real setting and keeps the render
+    // list current while its Levels panel is open; the sheet has to do the same
+    // reads to say anything true, and to stop watching when it closes — a poll
+    // nobody is looking at is a stat per file for nothing.
+    if (tool == 'Levels') {
+      _compositionWatch.start();
+      unawaited(_loadMasterSettings());
+      unawaited(_reloadCompositionsByHand());
+    }
     await showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
@@ -3335,6 +4071,21 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       builder: (sheetContext) => AnimatedBuilder(
         animation: _mobileSheetRevision,
         builder: (context, child) {
+          // Read the live viewport on every rebuild: capturing the height when
+          // the sheet opened left it sized for the pre-keyboard/layout viewport
+          // after the mobile keyboard closed or the window rotated.
+          //
+          // On the web `interactive-widget=resizes-content` already makes the
+          // layout viewport exclude the keyboard, so subtracting
+          // `viewInsets.bottom` again (and padding by it) reserved the keyboard
+          // a second time and left the Assistant floating with a black band
+          // when an Android close did not blur the input. Web uses the layout
+          // viewport alone; native still shifts above the keyboard inset.
+          final media = MediaQuery.of(context);
+          final keyboardInset = kIsWeb ? 0.0 : media.viewInsets.bottom;
+          final height =
+              (media.size.height - keyboardInset).clamp(0.0, double.infinity) *
+              0.82;
           void onClose() => Navigator.of(sheetContext).pop();
 
           final selectedTrack = _selectedInspectorTrack;
@@ -3361,6 +4112,32 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                     widget.onSetSequenceOutput == null || _openSequence == null
                     ? null
                     : () => _editOpenSequenceOutput(_openSequence!),
+                // The same three answers the desktop rail's drill-in gets. The
+                // panel draws each control only when its callback arrived
+                // (`sequence-contents-remove` under `if (onRemove != null)`, and
+                // `_titleOffer`/`_captionOffer` return null without theirs), so
+                // omitting them here meant a phone-sized window could not remove
+                // a sequence, add a title to it or add a caption to it — while
+                // the rail beside it drew all three. Measured at 800x900 on the
+                // Inspector sheet's drill-in: the header held four buttons and
+                // neither offer appeared over an empty sequence.
+                onRemove:
+                    widget.onRemoveSequence == null || _openSequence == null
+                    ? null
+                    : _removeOpenSequence,
+                onAskTitle:
+                    widget.onAskTitleText == null || _openSequence == null
+                    ? null
+                    : _askForSequenceTitle,
+                onAskCaption:
+                    widget.onAskTitleText == null || _openSequence == null
+                    ? null
+                    : _addCaptionInsideOpenSequence,
+                onAskMedia:
+                    widget.onInsertSequenceMediaClip == null ||
+                        _openSequence == null
+                    ? null
+                    : _askForSequenceMedia,
                 onAskMove: _moveClipInsideOpenSequence,
                 onTrimClip: _trimClipInsideOpenSequence,
               ),
@@ -3370,6 +4147,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             return SizedBox(
               height: height,
               child: EditorInspectorPanel(
+                pickLutTable: widget.pickLutTable,
                 isProjectWorkspace: widget.isProjectWorkspace,
                 project: widget.project,
                 gateway: widget.projectGateway,
@@ -3387,6 +4165,20 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 busy: widget.busy,
                 sequenceFrameRate: _previewState.value?.sequenceFrameRate,
                 contentEnd: _previewState.value?.contentEnd,
+                // The same four answers the desktop rail's inspector gets. A row
+                // whose callback is null is not drawn at all
+                // (`_reverseRow`/`_freezeRow` return `SizedBox.shrink()`, and the
+                // shutter becomes a fact row), so omitting them here meant a
+                // phone-sized window could not reverse or freeze a clip, and could
+                // not change the sequence's frame rate or shutter, from the one
+                // inspector it had.
+                onSetSequenceFrameRate: widget.onSetSequenceFrameRate,
+                sequenceShutterBasisPoints: _sequenceShutterBasisPoints,
+                onSetSequenceShutter: _canWrite ? _setSequenceShutter : null,
+                aiGeneration: _aiGeneration,
+                onSetAiGeneration: _canWrite ? _setAiGeneration : null,
+                onSetReversed: widget.onSetTimelineClipReversed,
+                onSetFrozen: widget.onSetTimelineClipFrozen,
                 playhead: _previewState.value?.position,
                 trackCount: widget.timelineTracks?.items.length ?? 0,
                 clipCount: widget.timelineClipPages.values.fold<int>(
@@ -3394,6 +4186,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   (total, page) => total + page.totalCount,
                 ),
                 onUpdate: widget.onUpdateTimelineClipVisualSettings,
+                onDetectBeats: widget.onDetectMediaBeats,
                 onUpdateAudio: widget.onUpdateTimelineClipAudioSettings,
                 onUpdatePlaybackRate: widget.onUpdateTimelineClipPlaybackRate,
                 onClose: onClose,
@@ -3401,28 +4194,81 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             );
           }
           if (tool == 'Assistant' && widget.assistant != null) {
-            return SizedBox(
-              height: height,
-              child: AssistantPanel(
-                controller: widget.assistant!,
-                compact: true,
-              ),
+            return ValueListenableBuilder<double>(
+              valueListenable: webKeyboardOverlayInset,
+              builder: (context, webOverlayInset, _) {
+                final liveMedia = MediaQuery.of(context);
+                // Single padding source: Flutter's own viewInsets on native
+                // (or a browser that reports them) wins; on web the fallback
+                // visualViewport delta lifts the sheet only when
+                // resizes-content was ignored by the browser.
+                final bottomInset = effectiveKeyboardBottomInset(
+                  viewInsetsBottom: liveMedia.viewInsets.bottom,
+                  webOverlayInset: webOverlayInset,
+                );
+                final liveHeight =
+                    (liveMedia.size.height - bottomInset).clamp(
+                      0.0,
+                      double.infinity,
+                    ) *
+                    0.82;
+                return Padding(
+                  padding: EdgeInsets.only(bottom: bottomInset),
+                  child: SizedBox(
+                    height: liveHeight,
+                    child: AssistantPanel(
+                      controller: widget.assistant!,
+                      compact: true,
+                    ),
+                  ),
+                );
+              },
             );
           }
+          // Levels and Scopes belong to this list for the same reason Media
+          // does: the three of them read state the screen already holds, and
+          // without a branch here a phone-sized window answered the dock's
+          // Levels and Scopes buttons with "Unavailable in this Developer
+          // Preview" while the desktop rail drew both panels.
           if ((tool == 'Media' ||
                   tool == 'Text' ||
                   tool == 'Audio' ||
-                  tool == 'Motion') &&
+                  tool == 'Motion' ||
+                  tool == '3D' ||
+                  tool == 'Levels' ||
+                  tool == 'Scopes') &&
               widget.isProjectWorkspace) {
             return SizedBox(
               height: height,
               child: _EditorToolPanel(
+                compact: true,
                 motionLibrary: _motionLibrary,
+                compositions: _compositionRows,
+                onReloadCompositions:
+                    widget.projectGateway != null &&
+                        widget.projectSession != null
+                    ? _reloadCompositionsByHand
+                    : null,
+                onOpenCompositionClip: _openCompositionClip,
+                onLoadCompositionDependencies: _loadCompositionDependencies,
+                onRenderComposition: _renderComposition,
+                onCompositionRenderStatus: _compositionRenderStatus,
+                onCancelCompositionRender: _cancelCompositionRender,
+                onCompositionRenderFinished: () =>
+                    unawaited(_loadCompositions()),
+                onToggleCompositionWatch: _toggleCompositionWatch,
                 motionOutputDirectory: widget.motionOutputDirectory,
                 motionInsertLog: widget.motionInsertLog,
                 onInsertMotionClip: widget.onInsertMotionClip,
                 pickMotionImage: widget.pickMotionImage,
                 pickMotionScene: widget.pickMotionScene,
+                threeDService: widget.threeDService,
+                projectPath: widget.projectPath,
+                onImportCompanionOutput: widget.onImportCompanionOutput,
+                pickModelFile: widget.pickModelFile,
+                onPreviewScene3d: widget.onPreviewScene3d,
+                onAddScene3dClip: widget.onAddScene3dClip,
+                onUpdateScene3d: widget.onUpdateScene3d,
                 onNotice: (message) => OrSnackBar.show(context, message),
                 // Null when there is no session, so the reset is absent rather
                 // than a button that cannot reset.
@@ -3444,7 +4290,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 selectedTool: tool,
                 onSelectedTool: (picked) {
                   setState(() => _selectedTool = picked);
-                  if (picked == 'Levels') unawaited(_loadMasterSettings());
+                  _syncPreviewScopes();
+                  if (picked == 'Levels') {
+                    _compositionWatch.start();
+                    unawaited(_loadMasterSettings());
+                    unawaited(_reloadCompositionsByHand());
+                  }
                 },
                 mediaSearchController: _mediaSearchController,
                 isProjectWorkspace: true,
@@ -3485,6 +4336,15 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 onAddMediaToTimeline: widget.busy
                     ? null
                     : widget.onAddMediaToTimeline,
+                // The rail passes this and the sheet did not, so on a phone-sized
+                // window adding a clip to an empty timeline answered "Add a
+                // compatible Video or Audio track first." — the dead end the
+                // media dialog had already closed by creating the track its
+                // insert needs (`showInsertTimelineDialog`). Same rule on both
+                // mounts, because the sentence is the same sentence.
+                onEnsureTrack: widget.isProjectWorkspace && !widget.busy
+                    ? widget.onEnsureTrack
+                    : null,
                 onAddTextTrack: widget.busy ? null : widget.onAddTextTrack,
                 onAddCaptionTrack: widget.busy
                     ? null
@@ -3506,6 +4366,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         },
       ),
     );
+    if (tool == 'Levels' && mounted) _compositionWatch.stop();
   }
 
   void _showTimelineEditError(String message) {
@@ -3534,15 +4395,13 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         context: context,
         project: project,
         onAdd: (expected, time, label) async {
-          final landed = await onAddInside(sequenceId, time, label);
+          final refusal = await onAddInside(sequenceId, time, label);
           if (!mounted) return;
-          if (landed) {
-            await _reloadOpenSequence();
-          } else {
-            _showTimelineEditError(
-              'That marker could not be added inside the sequence.',
-            );
+          if (refusal != null) {
+            _showTimelineEditError(refusal);
+            return;
           }
+          await _reloadOpenSequence();
         },
       );
       return;
@@ -3581,64 +4440,183 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       return;
     }
     var sequences = read;
-    // An empty project is not a dead end: the picker offers to MAKE one, because
-    // telling somebody to go elsewhere and create it is an instruction about the code
-    // rather than about their edit. The name is asked for here because a sequence's
-    // name is the only thing that tells two of them apart in the list.
+    const newSequenceChoice = '__new_sequence__';
     if (sequences.isEmpty) {
       final name = await _askForSequenceName();
       if (name == null || !mounted) return;
       final made = await onCreateSequence?.call(name);
-      if (made == null) {
+      if (made == null) return;
+      final (listed, refusal) = made;
+      if (listed == null) {
         if (mounted) {
-          _showTimelineEditError(
-            'That sequence could not be made. The name may be in use, or the project may have reached its sequence limit.',
-          );
+          _showTimelineEditError(refusal ?? 'That sequence could not be made.');
         }
         return;
       }
-      sequences = made;
+      sequences = listed;
       if (sequences.isEmpty) return;
     }
-    final track = () {
-      for (final candidate
-          in widget.timelineTracks?.items ?? const <ProjectTimelineTrack>[]) {
-        if (candidate.kind == ProjectTimelineTrackKind.video &&
-            !candidate.state.locked) {
-          return candidate;
-        }
-      }
-      return null;
-    }();
-    if (track == null) {
-      _showTimelineEditError('Add an unlocked video track first.');
-      return;
-    }
     if (!mounted) return;
-    final start =
-        _previewState.value?.position ?? ProjectRationalTime(BigInt.zero, 1);
-    final chosen = await showDialog<ProjectSequenceSummary>(
+    final picked = await showDialog<Object>(
       context: context,
       builder: (dialogContext) => SimpleDialog(
         title: const Text('Place a sequence clip'),
         children: [
           for (final sequence in sequences)
             SimpleDialogOption(
+              key: ValueKey('sequence-picker-${sequence.id}'),
               onPressed: () => Navigator.of(dialogContext).pop(sequence),
               child: Text('${sequence.name} · ${sequence.clips} clip(s)'),
             ),
+          const Divider(height: 1),
+          SimpleDialogOption(
+            key: const ValueKey('sequence-picker-new'),
+            onPressed: () => Navigator.of(dialogContext).pop(newSequenceChoice),
+            child: const Row(
+              children: [
+                Icon(Icons.add, size: 18),
+                SizedBox(width: 8),
+                Text('New sequence…'),
+              ],
+            ),
+          ),
         ],
       ),
     );
-    if (chosen != null && mounted) {
-      await onInsert(
-        project,
-        track,
-        start,
-        ProjectRationalTime(BigInt.from(5), 1),
-        chosen.id,
+    if (picked == null || !mounted) return;
+    ProjectSequenceSummary? chosen;
+    if (picked is ProjectSequenceSummary) {
+      chosen = picked;
+    } else if (picked == newSequenceChoice) {
+      final name = await _askForSequenceName();
+      if (name == null || !mounted) return;
+      final made = await onCreateSequence?.call(name);
+      if (made == null || !mounted) return;
+      final (listed, refusal) = made;
+      if (listed == null) {
+        if (mounted) {
+          _showTimelineEditError(refusal ?? 'That sequence could not be made.');
+        }
+        return;
+      }
+      sequences = listed;
+      if (sequences.isEmpty) return;
+      chosen = sequences.firstWhere(
+        (sequence) => sequence.name.trim() == name.trim(),
+        orElse: () => sequences.last,
       );
     }
+    if (chosen == null) return;
+    ProjectTimelineTrack? track = _firstVideoTrack(
+      widget.timelineTracks?.items,
+    );
+    if (track == null) {
+      // The media dialog creates the track its insert needs (`showInsertTimelineDialog`
+      // calls `onEnsureTrack`), and this one used to answer "Add an unlocked video track
+      // first" for the same situation — two dialogs, two rules, one of them a dead end
+      // that names a chore instead of doing it. A locked video track is NOT created
+      // around: the lock is a statement about this timeline and unlocking is not this
+      // handler's decision.
+      final locked =
+          (widget.timelineTracks?.items ?? const <ProjectTimelineTrack>[]).any(
+            (candidate) =>
+                candidate.kind == ProjectTimelineTrackKind.video &&
+                candidate.state.locked,
+          );
+      if (locked) {
+        _showTimelineEditError('Unlock the video track first.');
+        return;
+      }
+      final ensure = widget.onEnsureTrack;
+      if (ensure == null) {
+        _showTimelineEditError('Add an unlocked video track first.');
+        return;
+      }
+      final ensured = await ensure(ProjectTimelineTrackKind.video);
+      if (!mounted || ensured == null) return;
+      track = _firstVideoTrack(ensured.$2.items);
+      if (track == null) {
+        _showTimelineEditError('Add an unlocked video track first.');
+        return;
+      }
+    }
+    if (!mounted) return;
+    final start =
+        _previewState.value?.position ?? ProjectRationalTime(BigInt.zero, 1);
+    // How long the clip is decides how much of the shot a person gets. The content
+    // length is the default, and the person can shorten or extend this placement
+    // without changing the nested sequence itself.
+    final contentLength = await _sequenceContentLength(chosen);
+    if (contentLength == null || !mounted) return;
+    final duration = await _askSequenceClipDuration(contentLength);
+    if (duration == null || !mounted) return;
+    // Re-read rather than reuse the snapshot taken on entry: MAKING a sequence from
+    // this picker bumps the project's revision, so the snapshot from before that call
+    // was refused as a revision conflict and the shot was never placed.
+    final latest = widget.project;
+    if (latest == null) return;
+    await onInsert(latest, track, start, duration, chosen.id);
+  }
+
+  Future<ProjectRationalTime?> _askSequenceClipDuration(
+    ProjectRationalTime contentLength,
+  ) => showDialog<ProjectRationalTime>(
+    context: context,
+    builder: (_) => _SequenceClipDurationDialog(contentLength: contentLength),
+  );
+
+  /// The first video track a compound clip may land on, if any.
+  ///
+  /// A function rather than an inline closure because the picker asks twice: once for the
+  /// tracks it already holds, and once for the list an ensure-track call just answered.
+  ProjectTimelineTrack? _firstVideoTrack(List<ProjectTimelineTrack>? tracks) {
+    for (final candidate in tracks ?? const <ProjectTimelineTrack>[]) {
+      if (candidate.kind == ProjectTimelineTrackKind.video &&
+          !candidate.state.locked) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  /// How long a sequence's own content is, or five seconds when it holds nothing.
+  ///
+  /// Read rather than guessed: the summary a picker draws carries a track count and a
+  /// clip count, and neither answers "how long is this". The read happens after the
+  /// choice so the list itself stays one query, and a sequence that cannot be read
+  /// places the old five-second default rather than refusing the edit a person already
+  /// asked for — with the sentence, so a truncated clip is not a surprise later.
+  Future<ProjectRationalTime?> _sequenceContentLength(
+    ProjectSequenceSummary chosen,
+  ) async {
+    final fallback = ProjectRationalTime(BigInt.from(5), 1);
+    final read = widget.onReadSequenceTimeline;
+    if (read == null) return fallback;
+    final contents = await read(chosen.id);
+    if (contents == null) {
+      if (mounted) {
+        _showTimelineEditError(
+          'The sequence "${chosen.name}" could not be read, so the clip was placed five seconds long. Drag its edge to match the shot.',
+        );
+      }
+      return fallback;
+    }
+    ProjectRationalTime? end;
+    for (final track in contents.tracks) {
+      for (final clip in track.clips) {
+        final clipEnd = clip.timelineEnd;
+        if (end == null || clipEnd.compareTo(end) > 0) {
+          end = clipEnd;
+        }
+      }
+    }
+    if (end == null || !end.isPositive) {
+      // An empty shot has no length of its own. Five seconds is a placeholder a person
+      // can see and drag; the alternative — a zero-length clip — is one the engine
+      // refuses, and refusing here would leave the shot unplaceable until it is filled.
+      return fallback;
+    }
+    return end;
   }
 
   /// Asks for the name a new sequence will carry.
@@ -3797,6 +4775,7 @@ String _toolDescription(String label) => switch (label) {
   'Text' => 'Titles and captions',
   'Audio' => 'Audio tools',
   'Motion' => 'Illustration video (MotionScene)',
+  '3D' => '3D scene',
   _ => label,
 };
 
@@ -3824,61 +4803,182 @@ class _ToolTabs extends StatelessWidget {
         color: OrColors.backgroundRaised,
         border: Border(bottom: BorderSide(color: OrColors.border)),
       ),
-      child: Row(
-        children: [
-          for (final tool in _editorTools)
-            Expanded(
-              child: Semantics(
-                button: true,
-                selected: selected == tool.label,
-                label: _toolSemanticsLabel(tool.label),
-                child: Tooltip(
-                  message: _toolDescription(tool.label),
-                  waitDuration: const Duration(milliseconds: 600),
-                  child: OrFocusRing(
-                    radius: OrRadii.small,
-                    child: InkWell(
-                      key: ValueKey('editor-tool-${_toolKey(tool.label)}'),
-                      onTap: () => onSelected(tool.label),
-                      borderRadius: BorderRadius.circular(OrRadii.small),
-                      child: Container(
-                        height: double.infinity,
-                        margin: const EdgeInsets.symmetric(horizontal: 1),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: selected == tool.label
-                              ? OrColors.surface
-                              : Colors.transparent,
-                          border: Border.all(
-                            color: selected == tool.label
-                                ? OrColors.selection
-                                : Colors.transparent,
-                          ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final showLabels = constraints.maxWidth >= 560;
+          return Row(
+            children: [
+              for (final tool in _editorTools)
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: selected == tool.label,
+                    label: _toolSemanticsLabel(tool.label),
+                    child: Tooltip(
+                      message: _toolDescription(tool.label),
+                      waitDuration: const Duration(milliseconds: 600),
+                      child: OrFocusRing(
+                        radius: OrRadii.small,
+                        child: InkWell(
+                          key: ValueKey('editor-tool-${_toolKey(tool.label)}'),
+                          onTap: () => onSelected(tool.label),
                           borderRadius: BorderRadius.circular(OrRadii.small),
-                        ),
-                        child: Text(
-                          _shortToolLabel(tool.label),
-                          maxLines: 1,
-                          textAlign: TextAlign.center,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: selected == tool.label
-                                ? OrColors.text
-                                : OrColors.textMuted,
-                            fontSize: OrType.metadataCompactSize,
-                            fontWeight: selected == tool.label
-                                ? FontWeight.w600
-                                : FontWeight.w500,
+                          child: Container(
+                            height: double.infinity,
+                            margin: const EdgeInsets.symmetric(horizontal: 1),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: selected == tool.label
+                                  ? OrColors.surface
+                                  : Colors.transparent,
+                              border: Border.all(
+                                color: selected == tool.label
+                                    ? OrColors.selection
+                                    : Colors.transparent,
+                              ),
+                              borderRadius: BorderRadius.circular(
+                                OrRadii.small,
+                              ),
+                            ),
+                            child: showLabels
+                                ? Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        tool.icon,
+                                        size: 14,
+                                        color: selected == tool.label
+                                            ? OrColors.text
+                                            : OrColors.textMuted,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          _shortToolLabel(tool.label),
+                                          maxLines: 1,
+                                          textAlign: TextAlign.center,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: selected == tool.label
+                                                ? OrColors.text
+                                                : OrColors.textMuted,
+                                            fontSize:
+                                                OrType.metadataCompactSize,
+                                            fontWeight: selected == tool.label
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                : Icon(
+                                    tool.icon,
+                                    size: 16,
+                                    color: selected == tool.label
+                                        ? OrColors.text
+                                        : OrColors.textMuted,
+                                  ),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _SequenceClipDurationDialog extends StatefulWidget {
+  const _SequenceClipDurationDialog({required this.contentLength});
+
+  final ProjectRationalTime contentLength;
+
+  @override
+  State<_SequenceClipDurationDialog> createState() =>
+      _SequenceClipDurationDialogState();
+}
+
+class _SequenceClipDurationDialogState
+    extends State<_SequenceClipDurationDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.contentLength.canonical,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  ProjectRationalTime? _parse() {
+    final text = _controller.text.trim();
+    final direct = ProjectRationalTime.tryParse(text);
+    if (direct != null) return direct.isPositive ? direct : null;
+    final seconds = double.tryParse(text);
+    if (seconds == null || !seconds.isFinite || seconds <= 0) return null;
+    return ProjectRationalTime(
+      BigInt.from((seconds * 1_000_000).round()),
+      1_000_000,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final parsed = _parse();
+    return AlertDialog(
+      key: const ValueKey('sequence-clip-duration-dialog'),
+      scrollable: true,
+      title: const Text('Sequence clip duration'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'The sequence itself is ${widget.contentLength.secondsForDisplay.toStringAsFixed(2)} s. '
+              'This controls how much of it the placed clip shows; the shot is not changed.',
+              style: const TextStyle(
+                color: OrColors.textSecondary,
+                fontSize: 12,
               ),
             ),
-        ],
+            const SizedBox(height: OrSpacing.x2),
+            TextField(
+              key: const ValueKey('sequence-clip-duration-field'),
+              controller: _controller,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Clip duration (seconds or N/D)',
+                isDense: true,
+              ),
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) {
+                final value = _parse();
+                if (value != null) Navigator.of(context).pop(value);
+              },
+            ),
+          ],
+        ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('sequence-clip-duration-apply'),
+          onPressed: parsed == null
+              ? null
+              : () => Navigator.of(context).pop(parsed),
+          child: const Text('Place clip'),
+        ),
+      ],
     );
   }
 }
@@ -3927,6 +5027,13 @@ class _EditorToolPanel extends StatelessWidget {
     this.onInsertMotionClip,
     this.pickMotionImage,
     this.pickMotionScene,
+    this.threeDService,
+    this.projectPath = '',
+    this.onImportCompanionOutput,
+    this.pickModelFile,
+    this.onPreviewScene3d,
+    this.onAddScene3dClip,
+    this.onUpdateScene3d,
     required this.onNotice,
     this.onClose,
     this.sequence,
@@ -3934,13 +5041,16 @@ class _EditorToolPanel extends StatelessWidget {
     this.sequenceError,
     this.onReloadSequence,
     this.onCloseSequence,
+    this.onRemoveOpenSequence,
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
     this.onRenameOpenSequence,
     this.onAskSequenceTitle,
     this.onAskSequenceCaption,
+    this.onAskSequenceMedia,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
+    this.onEditSequenceOutput,
     this.onResetMeterHolds,
     this.compositions = const [],
     this.onReloadCompositions,
@@ -3957,9 +5067,17 @@ class _EditorToolPanel extends StatelessWidget {
     this.onAskLoudnessCorrection,
     this.onApplyLoudnessCorrection,
     this.onSetMaster,
+    this.compact = false,
   });
 
   final String selectedTool;
+
+  /// Whether the panel is drawn inside a narrow sheet rather than beside the
+  /// viewer.
+  ///
+  /// The scopes stack instead of sitting side by side at that width, which is
+  /// the difference between three readable shapes and three slivers.
+  final bool compact;
   final ValueChanged<String> onSelectedTool;
 
   /// Opens the clip a render went into, by the media item the link names.
@@ -3974,6 +5092,13 @@ class _EditorToolPanel extends StatelessWidget {
   final String? sequenceError;
   final VoidCallback? onReloadSequence;
   final VoidCallback? onCloseSequence;
+
+  /// Asks to remove the sequence whose contents are on screen.
+  ///
+  /// Carried as its own callback rather than folded into [onRenameOpenSequence],
+  /// because the two ask different questions: a rename is answerable by the panel, a
+  /// removal has to be confirmed and can be refused by the engine.
+  final VoidCallback? onRemoveOpenSequence;
   final ValueChanged<ProjectTimelineTrackKind>? onAddSequenceTrack;
   final ValueChanged<ProjectTimelineClip>? onRemoveSequenceClip;
 
@@ -3992,6 +5117,9 @@ class _EditorToolPanel extends StatelessWidget {
   /// Asks for a caption's words inside the open sequence.
   final Future<void> Function(ProjectSequenceTitleTarget)? onAskSequenceCaption;
 
+  /// Opens the media picker for the open sequence.
+  final Future<void> Function()? onAskSequenceMedia;
+
   /// Asks the screen where a clip inside the sequence should start.
   ///
   /// The screen owns the dialog for the same reason it owns the title one: a time is a
@@ -4001,6 +5129,14 @@ class _EditorToolPanel extends StatelessWidget {
   /// Asks the screen to trim one edge of a clip inside the sequence.
   final void Function(ProjectSequenceClipTarget target, String edge)?
   onTrimSequenceClip;
+
+  /// Asks the screen to restate the open sequence's canvas, rate and shutter.
+  ///
+  /// The dialog is the screen's, for the same reason the title's is: the panel is a
+  /// list of rows and the three values are a form. Carried separately from the other
+  /// sequence answers because it is the only one whose question is about the SHOT
+  /// rather than about something inside it.
+  final ValueChanged<ProjectSequenceTimeline>? onEditSequenceOutput;
 
   /// Reads the files one render read, when a row is expanded.
   ///
@@ -4118,6 +5254,20 @@ class _EditorToolPanel extends StatelessWidget {
   final InsertMotionClip? onInsertMotionClip;
   final Future<String?> Function()? pickMotionImage;
   final Future<String?> Function()? pickMotionScene;
+  final ThreeDSceneService? threeDService;
+  final String projectPath;
+  final Future<void> Function(String path)? onImportCompanionOutput;
+  final Future<String?> Function()? pickModelFile;
+  final Future<Uint8List> Function(
+    String sceneJson,
+    int timeMs,
+    int width,
+    int height,
+  )?
+  onPreviewScene3d;
+  final Future<String?> Function(String sceneJson)? onAddScene3dClip;
+  final Future<void> Function(String mediaId, String sceneJson)?
+  onUpdateScene3d;
   final ValueChanged<String> onNotice;
   final VoidCallback? onClose;
 
@@ -4139,6 +5289,37 @@ class _EditorToolPanel extends StatelessWidget {
   }
 
   Widget _toolBody(BuildContext context) {
+    // The drill-in sits ABOVE every tool, Media included: a person who asked what a
+    // sequence holds is reading one answer, and a tool tab that replaced it would lose
+    // the question they were in the middle of answering.
+    //
+    // It has to be the FIRST branch, not merely the first non-Media one. Media is the
+    // tab a project opens on (`_selectedTool = 'Media'`), so a drill-in placed after it
+    // returned the library instead: "Show sequence contents" ran, read the sequence, set
+    // the state — and drew nothing, which is a dead button by another route.
+    if (sequence != null || sequenceError != null) {
+      return SequenceContentsPanel(
+        sequence: sequence,
+        loading: sequenceLoading,
+        error: sequenceError,
+        onRefresh: onReloadSequence,
+        onClose: onCloseSequence,
+        onAddTrack: onAddSequenceTrack,
+        onRemoveClip: onRemoveSequenceClip,
+        onRename: onRenameOpenSequence == null || sequence == null
+            ? null
+            : () => onRenameOpenSequence!(sequence!),
+        onRemove: onRemoveOpenSequence,
+        onAskTitle: onAskSequenceTitle,
+        onAskCaption: onAskSequenceCaption,
+        onAskMedia: onAskSequenceMedia,
+        onAskMove: onAskMoveSequenceClip,
+        onTrimClip: onTrimSequenceClip,
+        onEditOutput: onEditSequenceOutput == null || sequence == null
+            ? null
+            : () => onEditSequenceOutput!(sequence!),
+      );
+    }
     if (selectedTool == 'Media' && isProjectWorkspace) {
       final page = mediaPage;
       final currentProject = project;
@@ -4196,27 +5377,6 @@ class _EditorToolPanel extends StatelessWidget {
       );
     }
 
-    // The drill-in sits ABOVE the tool switch so it appears in every tool: a person who
-    // asked what a sequence holds is reading one answer, and a tool tab that replaced it
-    // would lose the question they were in the middle of answering.
-    if (sequence != null || sequenceError != null) {
-      return SequenceContentsPanel(
-        sequence: sequence,
-        loading: sequenceLoading,
-        error: sequenceError,
-        onRefresh: onReloadSequence,
-        onClose: onCloseSequence,
-        onAddTrack: onAddSequenceTrack,
-        onRemoveClip: onRemoveSequenceClip,
-        onRename: onRenameOpenSequence == null || sequence == null
-            ? null
-            : () => onRenameOpenSequence!(sequence!),
-        onAskTitle: onAskSequenceTitle,
-        onAskCaption: onAskSequenceCaption,
-        onAskMove: onAskMoveSequenceClip,
-        onTrimClip: onTrimSequenceClip,
-      );
-    }
     if (selectedTool == 'Text') {
       return _ToolActionsPanel(
         title: 'Text',
@@ -4253,21 +5413,12 @@ class _EditorToolPanel extends StatelessWidget {
       // UUID. Every track is named, not just the audio ones: a video track's
       // own soundtrack is mixed too, and a row reading a UUID is a row nobody
       // can match to the timeline.
-      final tracks = <String, String>{};
-      var audioIndex = 0;
-      var videoIndex = 0;
-      var textIndex = 0;
-      var captionIndex = 0;
-      for (final track
-          in timelineTracks?.items ?? const <ProjectTimelineTrack>[]) {
-        final label = switch (track.kind) {
-          ProjectTimelineTrackKind.audio => 'A${++audioIndex}',
-          ProjectTimelineTrackKind.video => 'V${++videoIndex}',
-          ProjectTimelineTrackKind.text => 'T${++textIndex}',
-          ProjectTimelineTrackKind.caption => 'C${++captionIndex}',
-        };
-        tracks[track.trackId] = label;
-      }
+      // One rule, shared with the timeline header and the insert dialog: a third
+      // copy of this numbering lived here, so a meter row could name a track
+      // `A2` that the timeline had just called `A1`.
+      final tracks = timelineTrackLabels(
+        timelineTracks?.items ?? const <ProjectTimelineTrack>[],
+      );
       return ColoredBox(
         color: OrColors.backgroundRaised,
         child: Column(
@@ -4338,11 +5489,25 @@ class _EditorToolPanel extends StatelessWidget {
               child: SingleChildScrollView(
                 key: const ValueKey('scopes-scroll'),
                 padding: const EdgeInsets.all(OrSpacing.x2),
-                child: ScopesPanel(scopes: previewState?.scopes),
+                child: ScopesPanel(
+                  scopes: previewState?.scopes,
+                  compact: compact,
+                ),
               ),
             ),
           ],
         ),
+      );
+    }
+    if (selectedTool == '3D') {
+      return ThreeDPanel(
+        service: threeDService ?? createThreeDSceneService(),
+        projectPath: projectPath,
+        onImportOutput: onImportCompanionOutput ?? (_) async {},
+        pickModel: pickModelFile,
+        onPreviewScene: onPreviewScene3d,
+        onAddScene: onAddScene3dClip,
+        onUpdateScene: onUpdateScene3d,
       );
     }
     if (selectedTool == 'Motion') {
@@ -4425,6 +5590,16 @@ class _ToolActionsPanel extends StatelessWidget {
           ],
           Expanded(
             child: ListView(
+              // Keyed so the list can be travelled to, not guessed at: at the
+              // largest text setting the subtitle is several lines tall and the
+              // last actions of a long group are below the viewport, so they are
+              // never built and `ensureVisible` cannot bring them into view.
+              // Measured 2026-12-08 through `scripts/ui_scenarios/
+              // record-voice-permission.json` at `text_scale: 3.0`: the tap for
+              // `tool-record-voice` answered `no widget matched`, at 1.0 the same
+              // lane passes. The library panel and the Inspector already carry a
+              // key for the same reason.
+              key: const ValueKey('editor-tool-actions-scroll'),
               padding: const EdgeInsets.all(OrSpacing.x3),
               children: [
                 Text(
@@ -4493,57 +5668,120 @@ class _ToolbarScrollState extends State<_ToolbarScroll> {
   );
 }
 
+/// The tools whose panels the compact sheet can actually draw.
+///
+/// One list, read by both the sheet's branch and the dock's own tooltip: the
+/// dock used to describe every tool it did not name as "unavailable in this
+/// Developer Preview", which was false for Levels and Scopes (the sheet drew
+/// both once its branch named them) and false for Text, Audio and Motion on a
+/// project with no track of that kind (the sheet draws them, they are simply
+/// empty). A description that disagrees with the control is a small lie that
+/// costs a person a tap and their trust.
+const _toolSheetTools = {
+  'Media',
+  'Text',
+  'Audio',
+  'Motion',
+  '3D',
+  'Scopes',
+  'Levels',
+};
+
+/// The sentence a dock button carries, in the same voice the rest of the app
+/// uses: what the tap does, not what this build lacks.
+String _toolDockDescription(
+  String tool, {
+  required bool isProjectWorkspace,
+  required bool hasClipSelection,
+  required bool assistantAvailable,
+}) {
+  if (tool == 'Media' && isProjectWorkspace) {
+    return 'Open the project media library';
+  }
+  if (tool == 'Inspector') {
+    return hasClipSelection
+        ? 'Edit selected clip settings'
+        : 'Read this project and sequence';
+  }
+  if (tool == 'Assistant' && assistantAvailable) {
+    return 'Open the assistant';
+  }
+  if (isProjectWorkspace && _toolSheetTools.contains(tool)) {
+    return 'Open $tool';
+  }
+  return '$tool — unavailable in this Developer Preview';
+}
+
+/// The accessible name of a dock button, shorter than its tooltip.
+String _toolDockName(
+  String tool, {
+  required bool isProjectWorkspace,
+  required bool hasClipSelection,
+}) {
+  if (tool == 'Media' && isProjectWorkspace) return 'Media library';
+  if (tool == 'Inspector') {
+    return hasClipSelection ? 'Clip settings' : 'Project facts';
+  }
+  return tool;
+}
+
 class _MobileToolDock extends StatelessWidget {
   const _MobileToolDock({
     required this.selected,
     required this.hasClipSelection,
     required this.isProjectWorkspace,
+    required this.assistantAvailable,
     required this.onSelected,
   });
 
   final String selected;
   final bool hasClipSelection;
   final bool isProjectWorkspace;
+
+  /// Whether the screen holds an assistant, which is what the sheet's own
+  /// Assistant branch tests. The dock asks instead of assuming.
+  final bool assistantAvailable;
   final ValueChanged<String> onSelected;
 
   @override
   Widget build(BuildContext context) {
+    // The compact editor's version of the desktop left tool rail: every tool
+    // stays visible in one vertical column, at a 48 px touch target, with the
+    // viewer and timeline keeping the rest of the screen. A small window can
+    // scroll the rail instead of hiding tools off-screen.
     return Container(
       key: const ValueKey('mobile-editor-tool-dock'),
-      height: 58,
+      width: 52,
       decoration: const BoxDecoration(
         color: OrColors.backgroundRaised,
-        border: Border(top: BorderSide(color: OrColors.border)),
+        border: Border(right: BorderSide(color: OrColors.border)),
       ),
       child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
+        child: Column(
           children: [
             for (final tool in [
               _editorTools.first,
-              if (hasClipSelection)
+              if (isProjectWorkspace)
                 const _EditorTool('Inspector', Icons.tune_outlined),
               if (isProjectWorkspace)
                 const _EditorTool('Assistant', Icons.chat_bubble_outline),
               ..._editorTools.skip(1),
             ])
               Tooltip(
-                message: tool.label == 'Media' && isProjectWorkspace
-                    ? 'Open the project media library'
-                    : tool.label == 'Inspector' && hasClipSelection
-                    ? 'Edit selected clip settings'
-                    : '${tool.label} — unavailable in this Developer Preview',
-                // The dock carries the same semantics as the desktop tool
-                // rail, so an icon-only control is not silent to a screen
-                // reader on one layout and not the other.
+                message: _toolDockDescription(
+                  tool.label,
+                  isProjectWorkspace: isProjectWorkspace,
+                  hasClipSelection: hasClipSelection,
+                  assistantAvailable: assistantAvailable,
+                ),
                 child: Semantics(
                   button: true,
                   selected: selected == tool.label,
-                  label: tool.label == 'Media' && isProjectWorkspace
-                      ? 'Media library'
-                      : tool.label == 'Inspector' && hasClipSelection
-                      ? 'Clip settings'
-                      : tool.label,
+                  label: _toolDockName(
+                    tool.label,
+                    isProjectWorkspace: isProjectWorkspace,
+                    hasClipSelection: hasClipSelection,
+                  ),
                   child: OrFocusRing(
                     child: InkWell(
                       key: ValueKey(
@@ -4551,11 +5789,9 @@ class _MobileToolDock extends StatelessWidget {
                       ),
                       onTap: () => onSelected(tool.label),
                       child: Container(
-                        width: 62,
-                        height: 56,
-                        // Selection is carried by a fill and a border as
-                        // well as colour, so it survives a colour-blind or
-                        // greyscale reading.
+                        width: 48,
+                        height: 48,
+                        margin: const EdgeInsets.symmetric(vertical: 1),
                         decoration: BoxDecoration(
                           color: selected == tool.label
                               ? OrColors.surface
@@ -4568,29 +5804,13 @@ class _MobileToolDock extends StatelessWidget {
                           ),
                           borderRadius: BorderRadius.circular(OrRadii.small),
                         ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              tool.icon,
-                              size: 18,
-                              color: selected == tool.label
-                                  ? OrColors.textSecondary
-                                  : OrColors.textMuted,
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              _shortToolLabel(tool.label),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: selected == tool.label
-                                    ? OrColors.textSecondary
-                                    : OrColors.textMuted,
-                                fontSize: OrType.tinySize,
-                              ),
-                            ),
-                          ],
+                        alignment: Alignment.center,
+                        child: Icon(
+                          tool.icon,
+                          size: 20,
+                          color: selected == tool.label
+                              ? OrColors.textSecondary
+                              : OrColors.textMuted,
                         ),
                       ),
                     ),
@@ -4673,14 +5893,28 @@ class _RightPanelTabs extends StatelessWidget {
   });
 
   final _RightPanelTab selected;
+
+  /// Whether the Inspector tab is offered at all.
+  ///
+  /// `docs/design/ux-invariants.md` says the Inspector is "hidden unless the user
+  /// enables Show inspector panel in Settings or opens it from the palette", and
+  /// this value carries that decision. Measured 2026-12-08: it was computed from
+  /// three conditions and then never read, so the tab was drawn on every editor
+  /// window and the Settings switch changed nothing at all.
+  ///
+  /// A tab that is currently SELECTED is always drawn: hiding the surface the
+  /// person is looking at would leave the rail with no way back to it.
   final bool showInspector;
   final bool assistantBusy;
   final ValueChanged<_RightPanelTab> onSelected;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 38,
+    final inspectorTab = showInspector || selected == _RightPanelTab.inspector;
+    // A floor, for the same reason §141 gave the tab buttons one: the rail is a
+    // Column, and a fixed header that outgrows its box draws past the panel.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 38),
       child: Padding(
         padding: const EdgeInsets.symmetric(
           horizontal: OrSpacing.x2,
@@ -4688,15 +5922,17 @@ class _RightPanelTabs extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Expanded(
-              child: _RightPanelTabButton(
-                keyName: 'editor-tab-inspector',
-                label: 'Inspector',
-                selected: selected == _RightPanelTab.inspector,
-                onTap: () => onSelected(_RightPanelTab.inspector),
+            if (inspectorTab) ...[
+              Expanded(
+                child: _RightPanelTabButton(
+                  keyName: 'editor-tab-inspector',
+                  label: 'Inspector',
+                  selected: selected == _RightPanelTab.inspector,
+                  onTap: () => onSelected(_RightPanelTab.inspector),
+                ),
               ),
-            ),
-            const SizedBox(width: OrSpacing.x1),
+              const SizedBox(width: OrSpacing.x1),
+            ],
             Expanded(
               child: _RightPanelTabButton(
                 keyName: 'editor-tab-assistant',
@@ -4740,8 +5976,17 @@ class _RightPanelTabButton extends StatelessWidget {
           key: ValueKey(keyName),
           onTap: onTap,
           borderRadius: BorderRadius.circular(OrRadii.small),
+          // A 28 px FLOOR and an ellipsised label, not a fixed 28 px box around
+          // a label of any width. Measured 2026-12-08 on a 1440x900 window at the
+          // largest text setting: `A RenderFlex overflowed by 34 pixels on the
+          // right` inside `BoxConstraints(w=144.0, h=24.0)` — the tab's own label
+          // was wider than the tab, so the name of the panel was the half that got
+          // clipped. The ellipsis is the honest answer for a tab (its tooltip and
+          // its semantics label carry the whole word); growing the tab instead
+          // would let two labels take the rail's width from the content beside it.
           child: Container(
-            height: 28,
+            constraints: const BoxConstraints(minHeight: 28),
+            padding: const EdgeInsets.symmetric(vertical: OrSpacing.x1),
             decoration: BoxDecoration(
               color: selected ? OrColors.surfaceSelected : Colors.transparent,
               border: Border.all(
@@ -4763,12 +6008,16 @@ class _RightPanelTabButton extends StatelessWidget {
                   ),
                   const SizedBox(width: OrSpacing.x1),
                 ],
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: selected ? OrColors.text : OrColors.textSecondary,
-                    fontSize: OrType.tinySize,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: selected ? OrColors.text : OrColors.textSecondary,
+                      fontSize: OrType.tinySize,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    ),
                   ),
                 ),
               ],

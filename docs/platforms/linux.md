@@ -1,6 +1,6 @@
 # Linux — platform notes
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-20
 
 Scope: what is specific to running and shipping Opencut Reinforced on Linux
 (Debian/Ubuntu amd64 as the release target) — toolchain, `.deb` and Flatpak
@@ -25,6 +25,66 @@ environment gaps. Commands are in [operations/local-lab.md](../operations/local-
   engine's binary messenger for this reason; anything else that registers a
   texture or a channel must do the same. See
   [evidence](../evidence/2026-11-14/linux-viewer-texture-lifetime.md).
+- **Remote web surface.** The embedded server (ADR 0027) serves the Flutter web
+  build from `data/web` beside the executable when one is staged (see
+  `scripts/stage_web_bundle.sh`); no fallback editor is served when none is staged.
+  `flutter build linux` rewrites the whole bundle directory, so the web build must
+  be staged *after* it and before `scripts/package_linux_deb.sh`; the packaging lane
+  rebuilds `flutter build web --release --no-web-resources-cdn` and stages it, and
+  `.deb` packaging copies the staged tree unchanged. It listens on
+  `0.0.0.0:8737` when enabled, so a machine on the same tailnet or VPN reaches it
+  without a proxy. The address the Settings row prints is the host's outbound
+  address, found by opening a UDP socket toward `192.0.2.1:9` and reading the local
+  endpoint; on a host with no route out it prints `127.0.0.1`. There is no auth and
+  no firewall rule is added: if the port must be reachable from outside the VPN,
+  that is the person's firewall change, not the app's.
+- **Getting an app change onto the page.** The page is the `data/web` tree, not
+  the running Dart code, so a change to the Flutter app only reaches a browser
+  after `flutter build web --release --no-web-resources-cdn` in `apps/or_app` and
+  `scripts/stage_web_bundle.sh apps/or_app/build/linux/x64/release/bundle
+  apps/or_app/build/web`, then a host restart. The script's first argument is the
+  native bundle (a bare `build/linux/...` path is not found — the bundle lives
+  under `apps/or_app/build/`). Restarting from a shell with no `DISPLAY` fails
+  with `Gtk-WARNING: cannot open display`; under Xvfb this host serves on `:99`.
+  Verify the host serves the new tree by comparing `sha256sum main.dart.js` in
+  `data/web` with `curl -s http://127.0.0.1:8737/main.dart.js | sha256sum`; the
+  hashes matched after the 2026-12-14 stage.
+
+- **What the window paints under Xvfb.** `X_GetImage` on the GTK window
+  answers `BadMatch`, which makes the usual screenshot helpers look like a black
+  or unreadable window; the window is drawing. `xwd -id <window> -silent` dumps
+  it (1280×720×4 here) and its payload converts to a normal picture: the Demo
+  project's viewer, inspector and timeline are all there (2026-12-14, display
+  `:99`, bundle built from `219bd43d`). Capture with
+  `DISPLAY=:99 xwd -id $(xwininfo -root -tree | grep -o '0x[0-9a-f]*' | head -1) -silent > win.xwd`
+  and read the 32-bit BGRA payload after the header, colour map and window name.
+  So the desktop surface *can* be verified by a screenshot lane; only the
+  `X_GetImage` route is unusable.
+- **Running the development bundle.** A `flutter build linux` tree does not ship
+  the FFmpeg shared libraries: `libor_app_bridge.so` needs `libavutil.so.60` and
+  friends from the FFmpeg install it was built against, so launching the bundle
+  without them makes the bridge fail to load and the window shows "Opencut
+  Reinforced could not start its Rust bridge" (on a display without a compositor
+  it can instead stay black, because nothing paints before the first frame).
+  Launch it with the install's `lib` on the loader path, e.g.
+  `LD_LIBRARY_PATH=$HOME/or-build/ffmpeg-8.1.3-install/lib ./or_app`; a packaged
+  install carries the libraries itself and needs nothing. Measured on
+  2026-12-13 while restarting the host behind `http://127.0.0.1:8737/`.
+- **Starting a host by hand.** `OR_OPEN_PROJECT=/path/to/project.orproj` opens that
+  project at launch instead of whatever the window last had, which is what a
+  headless test host, an agent run, or a scripted restart needs; the remembered
+  session is deliberately not consulted when it is set. `OR_RECOVERY=apply` (or
+  `discard`) settles a pending recovery checkpoint without the dialog — that
+  dialog otherwise waits for a person, and a launch with nobody at the keyboard
+  parks at "1 recovery available" with the browser surface never starting.
+  Unset, both behave as before: restore the session, ask about recovery.
+- **Staging a web bundle survives no rebuild.** `scripts/stage_web_bundle.sh`
+  copies `build/web` beside the desktop binary at `data/web`; `flutter build
+  linux` replaces that tree, and a running host resolves the bundle directory
+  once, at startup. The order that works is build, stage, then launch — measured
+  2026-12-14 when a host launched after a rebuild served the small fallback page
+  at `/` (577 characters of text, no canvas, no `flt-semantics` nodes) while the
+  API answered normally.
 - **Lane lock.** The native UI lane holds `/tmp/aeh-native-ui-<uid>.lock`. A killed
   lane can leave a child holding it; find the holder with `fuser` and let it exit,
   never delete the lock.

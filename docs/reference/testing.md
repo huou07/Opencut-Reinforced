@@ -34,9 +34,18 @@ paths without a device run.
 
   ```sh
   # Debian: /home/huou07/or-mission
-  export PATH="$HOME/.cargo/bin:$HOME/or-build/flutter/bin:$PATH"
+  export PATH="$HOME/.cargo/bin:$PATH"
   cd apps/or_app && flutter pub get && flutter analyze --no-pub && flutter test
   ```
+
+  This host has three Flutter SDKs; **do not pick one by habit**. The tree is
+  resolved against whatever `apps/or_app/.dart_tool/package_config.json` names
+  (currently `$HOME/.local/share/flutter`, 3.47.7), and a different SDK on `PATH`
+  fails with `Can't load Kernel binary: Invalid SDK hash.` then
+  `Building native assets failed` and exit 253 — a message that blames the project
+  for a `PATH` mistake. `scripts/local_gate.sh` re-points `PATH` at the resolved SDK
+  and prints which one it chose; after switching deliberately, run `flutter pub get`
+  and delete `apps/or_app/.dart_tool/hooks_runner`.
 
   ```bat
   :: Windows: C:\Users\hp\src\or-mission (cmd.exe, not bash)
@@ -63,12 +72,65 @@ paths without a device run.
   `error: could not compile libsqlite3-sys (lib)`. Deleting that temp directory
   before the run fixes it; it is a stale cache, never a defect in the tree.
 - UI behaviour: run the affected scenario with `scripts/or_ui.py`; add a scenario
-  for a new journey. On macOS the harness stages the cached FFmpeg dylibs into the
+  for a new journey. The runner starts the app on an EMPTY host — `sessionStore:
+  MemorySessionStore()`, `deliveryMemoryStore: InMemoryDeliveryMemoryStore()`,
+  `editorSettingsStore: EditorSettingsStore(loader: …, saver: …)`,
+  `recentProjectStore: InMemoryRecentProjectStore()` — because until 2026-12-04 it
+  inherited `tabs.json` from `~/.local/share/io.github.huou07.or_app`, so it opened
+  inside whatever project the previous scenario left behind. A scenario whose first
+  step is `nav-projects` then failed with `no widget matched {key: nav-projects}` and
+  the same file passed once `tabs.json` was deleted by hand:
+  `scripts/ui_scenarios/missing-media.json` and
+  `scripts/ui_scenarios/existing-project-import.json` were both failing for that
+  reason alone. `scripts/test_or_ui.py` now asserts each injected store, because a
+  runner that inherits host state is not a runner whose verdict means anything. On macOS the harness stages the cached FFmpeg dylibs into the
   debug bundle before launching it, because a plain `flutter build macos --debug`
   links `or_app_bridge` against `@rpath/libavutil.60.dylib` and ships none — the
   launch then fails with `Failed to foreground app; open returned 1`, which names
   the window server and means a missing library. The run log says
   `staged N FFmpeg dylibs into the debug bundle` on every macOS run.
+- A scenario that depends on HOST STATE declares it, and the harness refuses rather
+  than fails. Four fields, all checked before anything launches:
+  `hosts` (`require_supported_host`, a scenario that cannot run on this OS at all — five
+  journeys once lacked it and cost the Debian sweep four 60-second timeouts for
+  `h264_videotoolbox`, `h264_mf` and `Linh (vi_VN)`, none of which a Linux build can print;
+  `test_a_scenario_that_names_one_platforms_hardware_declares_it` in `scripts/test_or_ui.py`
+  now requires the declaration whenever a step names one platform's encoder or voice) and
+  `requires.companion` — a map from companion tool to `ready` or `missing`, read from
+  the built CLI's own `or tools list --json` (`require_companion_state`). The second
+  exists because three shipped journeys assert the OPPOSITE of what a working machine
+  has: `companion-tools-catalog` and `companion-install-uninstall` assert glTF is
+  missing so a Setup button exists, and `companion-lottie-run` starts the Lottie
+  renderer's job. On a host with glTF installed they failed at
+  `step 19 (expect) not_found: {'key': 'companion-tool-gltf-setup'}` — a true
+  statement about the machine, read as a product defect — and the `precondition`
+  prose they carried was enforced by nothing. The refusal names the tool, both states
+  and the folder: `this scenario needs gltf to be missing, and it is ready in
+  /home/huou07/.or/companions`, with `OR_COMPANION_ROOT` in the settle line. The
+  harness never installs a companion: `npm i puppeteer-lottie` is 500 MB of host
+  mutation, and a verification lane does not change host privileges.
+- Three more declared states, all read from the app's own folders and checked before
+  the app launches (`scripts/or_ui.py`):
+  `requires.speech` — `speech-runtime` or `speech-model`, `installed` or `absent`,
+  answered from `<app data>/speech-runtime/.or-speech-install.json` and
+  `<app data>/Models/*.model`. `speech-model-manager` asserts a remove control for a
+  model it never said had to be downloaded, and fails on any host whose one model is
+  not Small — `no widget matched {key: speech-model-remove-whisper-small-multilingual}`;
+  `speech-runtime-install` asserts `tools-speech-install`, drawn only while
+  `!_canRemoveSpeech && !engineInstalled`. `requires.local_tts` — `voiceover-local`
+  narrates through a server on `127.0.0.1:8000` and fails at step 19 waiting for
+  `Connected` when none answers; the refusal names
+  `python3 scripts/fake_local_tts.py --port 8000`. `requires.provider` — set to `live`
+  on `assistant-edit` and `assistant-motion`, whose last steps wait for what a MODEL
+  said; they are refused unless `OR_UI_LIVE_PROVIDER=1`, which is what this file
+  always said ("run it where a model is configured, not as a regression check") and
+  nothing enforced.
+- Every runner prints the failing STEP, not the harness. Linux and Windows used to
+  answer `the scenario runner exited 1:   Test failed. See exception logs above.` while
+  macOS named the step; the transcript already held
+  `step 9 (expect_text) not_found no visible text "Choose a file and run…"`. One
+  `failure_reason()` now serves all three (`scripts/or_ui.py`), asserted hermetically
+  by `scripts/test_or_ui.py`.
 
 ## The workspace suite, measured on three hosts at `ad533b7c`
 
@@ -167,6 +229,28 @@ while a runtime `markTestSkipped` is not (Windows' `~7`). That is why the
 runner's two counts differ for the same suite, and why the totals must not be
 compared across hosts as if one host's number covered another — the passing count
 plus the declared skips is the number that matches.
+
+### One Rust lane needs a real companion, and now says so
+
+`crates/or_cli/tests/commands.rs::the_json_flag_stops_being_ours_at_the_separator`
+drives `or tools run node -- script.js --json`, because `or tools run` only runs a
+catalog tool and node is the only entry with a generic command line. The gate's PATH
+is not the person's: on macOS it has no `/opt/homebrew/bin`, so the lane failed with
+
+    or's own --json must still answer in JSON:
+
+— empty stdout — while the real answer was `Node.js is not ready: node: No such file
+or directory (os error 2)`. It now asks the app's own probe first in two steps: `or
+tools check node --json` (cheap, and it names the state), then a probe through the
+SAME door the lane is about to use — `or tools run node -- <script> --probe` — because
+on the macOS gate those two disagree: `check` answers
+`{"state": "ready", "version": "24.19.0"}` from the catalog while `run` answers
+`Node.js is not ready: node: No such file or directory (os error 2)`, exit 2, because
+the gate prepends the rust toolchain and the FFmpeg shims to a PATH with no
+`/opt/homebrew/bin`. Either refusal prints its own sentence and returns; a host with
+node runs every assertion as before. Same rule as a UI scenario's declared `requires`:
+a lane that needs a program says so, rather than failing on a host that never claimed
+to have it — and it must ask the door it will actually run.
 
 ### The Rust lane differs per host for a second, separate reason
 

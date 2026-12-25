@@ -5,6 +5,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/production/voiceover_service.dart';
 import 'package:or_app/support/host_platform.dart';
 
+class _NoEspeakHost extends HostPlatform {
+  _NoEspeakHost({required super.environment})
+    : super(
+        isWindows: false,
+        isMacOS: false,
+        isLinux: true,
+        executablePath: '/usr/bin/or_app',
+      );
+
+  @override
+  String? findExecutable(
+    String name, {
+    Iterable<String> extraDirectories = const [],
+  }) => null;
+}
+
 Uint8List pcmWav({
   required int sampleRate,
   required int channels,
@@ -166,15 +182,11 @@ void main() {
 
   test('a Linux host without espeak-ng explains the install step', () async {
     final service = VoiceoverService(
-      platform: HostPlatform(
-        isWindows: false,
-        isMacOS: false,
-        isLinux: true,
+      platform: _NoEspeakHost(
         environment: {
           'HOME': Directory.systemTemp.path,
           'PATH': '/nonexistent',
         },
-        executablePath: '/usr/bin/or_app',
       ),
     );
     await expectLater(

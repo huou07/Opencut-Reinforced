@@ -43,6 +43,11 @@ pub enum HelperProvenance {
     /// A bare name, resolved by the operating system against `PATH` because no
     /// packaged sibling exists (an unpackaged development run).
     Path,
+    /// No program was asked at all: the answer came from the FFmpeg this process
+    /// links. It is the only provenance that describes the build the product
+    /// actually exports with, which is why it is also the only one that needs no
+    /// caution beside it.
+    Linked,
 }
 
 impl HelperProvenance {
@@ -52,12 +57,15 @@ impl HelperProvenance {
             Self::Override => "override",
             Self::Packaged => "packaged",
             Self::Path => "path",
+            Self::Linked => "linked",
         }
     }
 
     /// Whether this is the program the product actually ships.
     pub const fn is_packaged(self) -> bool {
-        matches!(self, Self::Packaged)
+        // The linked runtime is the build the product ships, more surely than a
+        // sibling program is: there is no second copy of the libraries involved.
+        matches!(self, Self::Packaged | Self::Linked)
     }
 }
 
@@ -115,6 +123,21 @@ fn helper_file_name(binary_name: &str) -> String {
     } else {
         binary_name.to_owned()
     }
+}
+
+/// Whether the environment names the `ffprobe` program this process must use.
+///
+/// An explicit override is the operator saying "inspect files with this one",
+/// and it has to beat the in-process reader for the same reason it beats the
+/// packaged sibling: a caller who named a program gets that program, including
+/// the canned answer a test lane installs on a machine with no real media.
+pub fn ffprobe_program_named_by_environment() -> bool {
+    env::var_os(FFPROBE_PATH_ENVIRONMENT_VARIABLE).is_some_and(|value| !value.is_empty())
+}
+
+/// The same question for `ffmpeg`.
+pub fn ffmpeg_program_named_by_environment() -> bool {
+    env::var_os(FFMPEG_PATH_ENVIRONMENT_VARIABLE).is_some_and(|value| !value.is_empty())
 }
 
 /// Resolves the `ffprobe` program: override, packaged sibling, or `PATH`.

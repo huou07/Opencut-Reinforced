@@ -4,6 +4,7 @@ import '../design/or_spacing.dart';
 import '../project/active_project_card.dart';
 import '../project/project_gateway.dart';
 import '../project/recent_projects.dart';
+import '../support/host_platform.dart';
 import '../widgets/or_widgets.dart';
 import 'recent_projects_list.dart';
 import 'workspace_panel.dart';
@@ -56,19 +57,34 @@ class ProjectsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const androidMessage = 'Project file access is unavailable in this build.';
+    const androidMessage = HostPlatform.projectFileAccessUnavailableReason;
 
     return OrPageLayout(
       title: 'Projects',
       subtitle: 'Create or open an .orproj project',
-      action: canPickProjects
-          ? FilledButton.icon(
+      // Named so a scenario can travel this page instead of guessing at the first
+      // Scrollable. Measured 2026-12-08 at `text_scale: 3.0`: the Workspace panel
+      // above Recent Projects is tall enough that the first recent row is built at
+      // `top 1069` in a 800 px window, and `save-reopen`, `reopen-twice` and
+      // `clip-speed` all answered `not_hittable … covered by RenderAnimatedOpacity`,
+      // which is a tap refused over a row it cannot reach. `home`, `library` and
+      // `settings` already carry this key for the same reason.
+      scrollKey: const ValueKey('projects-scroll'),
+      action: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: OrSpacing.x2,
+        runSpacing: OrSpacing.x1,
+        children: [
+          if (canPickProjects)
+            FilledButton.icon(
               key: const ValueKey('projects-new-project'),
               onPressed: onNewProject,
               icon: const Icon(Icons.add_outlined),
               label: const Text('New Project'),
             )
-          : OrUnavailableButton(
+          else
+            OrUnavailableButton(
               key: const ValueKey('projects-new-project'),
               label: 'New Project',
               icon: Icons.add_outlined,
@@ -76,6 +92,15 @@ class ProjectsScreen extends StatelessWidget {
               reason: androidMessage,
               onPressed: onNewProject,
             ),
+          if (canPickProjects)
+            OutlinedButton.icon(
+              key: const ValueKey('projects-open-project-action'),
+              onPressed: onOpenProject,
+              icon: const Icon(Icons.folder_open_outlined),
+              label: const Text('Open Project'),
+            ),
+        ],
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -118,19 +143,26 @@ class ProjectsScreen extends StatelessWidget {
               ),
             ),
           const SizedBox(height: OrSpacing.x6),
-          if (workspace case final tree?)
+          // A series that could NOT be read draws the panel too. The shell nulls the
+          // tree when the read throws, so drawing on `workspace != null` alone showed
+          // nothing at all: the failure report was built, passed down, and then never
+          // mounted, and a person got an empty Projects screen instead of the reason.
+          // The panel checks `error` before it checks for an empty tree, so the reason
+          // is what appears.
+          if (workspace != null || workspaceError != null)
             OrPanel(
               title: 'Workspace',
               padding: EdgeInsets.zero,
               child: WorkspacePanel(
-                tree: tree,
+                tree: workspace ?? WorkspaceTree.empty,
                 loading: workspaceLoading,
                 error: workspaceError,
                 findings: workspaceFindings,
                 onOpenProject: onOpenWorkspaceProject,
               ),
             ),
-          if (workspace != null) const SizedBox(height: OrSpacing.x6),
+          if (workspace != null || workspaceError != null)
+            const SizedBox(height: OrSpacing.x6),
           OrPanel(
             title: 'Recent Projects',
             padding: EdgeInsets.zero,

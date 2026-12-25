@@ -1,0 +1,151 @@
+{
+  "id": "pier",
+  "kind": "group",
+  "transform": { "position": [0, 0, 0] },
+  "children": [
+    {
+      "id": "pier_deck",
+      "kind": "box",
+      "geometry": { "type": "box", "size": [3.0, 0.22, 15.6], "bevel": 0.02 },
+      "transform": { "position": [0, 1.18, -4.8] },
+      "material": { "base_color": [0.30, 0.19, 0.10], "roughness": 0.8 }
+    },
+    {
+      "id": "pier_head",
+      "kind": "box",
+      "geometry": { "type": "box", "size": [4.8, 0.24, 3.6], "bevel": 0.02 },
+      "transform": { "position": [0, 1.18, 1.5] },
+      "material": { "base_color": [0.34, 0.22, 0.12], "roughness": 0.8 }
+    },
+    {
+      "id": "pier_seams",
+      "kind": "box",
+      "geometry": {
+        "type": "repeat",
+        "count": 26,
+        "step": [0, 0, 0.58],
+        "geometry": { "type": "box", "size": [2.9, 0.015, 0.05] }
+      },
+      "transform": { "position": [0, 1.305, -12.25] },
+      "material": { "base_color": [0.12, 0.075, 0.045], "roughness": 0.85 }
+    },
+    {
+      "id": "pier_posts_left",
+      "kind": "cylinder",
+      "geometry": {
+        "type": "repeat",
+        "count": 8,
+        "step": [0, 0, 2.0],
+        "geometry": { "type": "cylinder", "radius": 0.11, "height": 2.9, "segments": 12 }
+      },
+      "transform": { "position": [-1.55, 0.0, -11.8] },
+      "material": { "base_color": [0.16, 0.10, 0.06], "roughness": 0.85 }
+    },
+    {
+      "id": "pier_posts_right",
+      "kind": "cylinder",
+      "geometry": {
+        "type": "repeat",
+        "count": 8,
+        "step": [0, 0, 2.0],
+        "geometry": { "type": "cylinder", "radius": 0.11, "height": 2.9, "segments": 12 }
+      },
+      "transform": { "position": [1.55, 0.0, -11.8] },
+      "material": { "base_color": [0.16, 0.10, 0.06], "roughness": 0.85 }
+    },
+    {
+      "id": "pier_head_posts",
+      "kind": "group",
+      "transform": { "position": [0, 0, 0] },
+      "children": [
+        {
+          "id": "pier_head_post_1",
+          "kind": "cylinder",
+          "geometry": { "type": "cylinder", "radius": 0.13, "height": 2.55, "segments": 12 },
+          "transform": { "position": [-2.3, 0.05, -0.15] },
+          "material": { "base_color": [0.15, 0.095, 0.055], "roughness": 0.85 }
+        },
+        {
+          "id": "pier_head_post_2",
+          "kind": "cylinder",
+          "geometry": { "type": "cylinder", "radius": 0.13, "height": 2.55, "segments": 12 },
+          "transform": { "position": [2.3, 0.05, -0.15] },
+          "material": { "base_color": [0.15, 0.095, 0.055], "roughness": 0.85 }
+        },
+        {
+          "id": "pier_head_post_3",
+          "kind": "cylinder",
+          "geometry": { "type": "cylinder", "radius": 0.13, "height": 2.55, "segments": 12 },
+          "transform": { "position": [-2.3, 0.05, 3.15] },
+          "material": { "base_color": [0.15, 0.095, 0.055], "roughness": 0.85 }
+        },
+        {
+          "id": "pier_head_post_4",
+          "kind": "cylinder",
+          "geometry": { "type": "cylinder", "radius": 0.13, "height": 2.55, "segments": 12 },
+          "transform": { "position": [2.3, 0.05, 3.15] },
+          "material": { "base_color": [0.15, 0.095, 0.055], "roughness": 0.85 }
+        }
+      ]
+    },
+    {
+      "id": "mooring_post",
+      "kind": "cylinder",
+      "geometry": { "type": "cylinder", "radius": 0.16, "height": 0.85, "segments": 14 },
+      "transform": { "position": [-2.12, 1.74, 2.75] },
+      "material": { "base_color": [0.14, 0.09, 0.055], "roughness": 0.8 }
+    },
+    {
+      "id": "pier_lamp_post",
+      "kind": "cylinder",
+      "geometry": { "type": "cylinder", "radius": 0.07, "height": 2.35, "segments": 12 },
+      "transform": { "position": [1.85, 2.5, 0.45] },
+      "material": { "base_color": [0.06, 0.07, 0.08], "metallic": 0.5, "roughness": 0.5 }
+    },
+    {
+      "id": "pier_lamp_arm",
+      "kind": "box",
+      "geometry": { "type": "box", "size": [0.62, 0.07, 0.07] },
+      "transform": { "position": [1.55, 3.62, 0.45] },
+      "material": { "base_color": [0.06, 0.07, 0.08], "metallic": 0.5, "roughness": 0.5 }
+    },
+    {
+      "id": "pier_lamp_glow",
+      "kind": "group",
+      "transform": { "position": [1.25, 3.38, 0.45], "scale": [0.001, 0.001, 0.001] },
+      "animation": { "keyframes": [
+        { "at_ms": 0, "scale": [0.001, 0.001, 0.001], "easing": "linear" },
+        { "at_ms": 14500, "scale": [0.001, 0.001, 0.001], "easing": "linear" },
+        { "at_ms": 15800, "scale": [1, 1, 1], "easing": "ease_out" },
+        { "at_ms": 24000, "scale": [1, 1, 1], "easing": "linear" }
+      ] },
+      "children": [
+        {
+          "id": "pier_lamp_core",
+          "kind": "sphere",
+          "geometry": { "type": "sphere", "radius": 0.12, "rings": 10, "sectors": 12 },
+          "transform": { "position": [0, 0, 0] },
+          "material": {
+            "base_color": [1.0, 0.78, 0.45],
+            "emissive": [1.0, 0.58, 0.22],
+            "emissive_strength": 7.0,
+            "roughness": 0.4
+          }
+        },
+        {
+          "id": "pier_lamp_halo",
+          "kind": "sphere",
+          "geometry": { "type": "sphere", "radius": 0.48, "rings": 10, "sectors": 12 },
+          "transform": { "position": [0, 0, 0] },
+          "material": {
+            "base_color": [1.0, 0.72, 0.36],
+            "alpha": 0.14,
+            "alpha_mode": "blend",
+            "unlit": true,
+            "double_sided": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "command": {
+    "after_revision": 5,
+    "before_revision": 4,
+    "change_set": {
+      "changes": [
+        {
+          "index": 2,
+          "item": {
+            "credit": {
+              "attribution": "Original synthesized harbor ambience generated for The Last Lantern",
+              "author": "OR Assistant (ffmpeg filter synthesis)",
+              "license": "CC0-1.0",
+              "url": "local synthesis (ffmpeg anoisesrc/tremolo)"
+            },
+            "id": "9c85e347-a1fb-4837-b107-f2af30dfc1d8",
+            "metadata": {
+              "duration": {
+                "denominator": 1,
+                "numerator": 24
+              },
+              "file_size_bytes": 4608078,
+              "format_names": [
+                "wav"
+              ],
+              "streams": [
+                {
+                  "kind": "audio",
+                  "metadata": {
+                    "channel_layout": null,
+                    "channels": 2,
+                    "codec_name": "pcm_s16le",
+                    "duration": {
+                      "denominator": 1,
+                      "numerator": 24
+                    },
+                    "index": 0,
+                    "sample_rate": 48000
+                  }
+                }
+              ]
+            },
+            "source": {
+              "kind": "local_file",
+              "uri": "file:///home/huou07/Projects/OR/showcase/last-lantern/media/9c85e347-a1fb-4837-b107-f2af30dfc1d8_harbor_ambience.wav"
+            }
+          },
+          "kind": "media_added"
+        }
+      ]
+    },
+    "changed": true,
+    "command_id": "media.add",
+    "project_id": "4d68529f-f4aa-48f5-963d-f6a9f038e2fe",
+    "project_instance_id": "844cba1a-518c-4a30-a3ae-37a656fbc564",
+    "schema_version": 1
+  },
+  "media": {
+    "credit": {
+      "attribution": "Original synthesized harbor ambience generated for The Last Lantern",
+      "author": "OR Assistant (ffmpeg filter synthesis)",
+      "license": "CC0-1.0",
+      "url": "local synthesis (ffmpeg anoisesrc/tremolo)"
+    },
+    "id": "9c85e347-a1fb-4837-b107-f2af30dfc1d8",
+    "metadata": {
+      "duration": {
+        "denominator": 1,
+        "numerator": 24
+      },
+      "file_size_bytes": 4608078,
+      "format_names": [
+        "wav"
+      ],
+      "streams": [
+        {
+          "kind": "audio",
+          "metadata": {
+            "channel_layout": null,
+            "channels": 2,
+            "codec_name": "pcm_s16le",
+            "duration": {
+              "denominator": 1,
+              "numerator": 24
+            },
+            "index": 0,
+            "sample_rate": 48000
+          }
+        }
+      ]
+    },
+    "source": {
+      "kind": "local_file",
+      "uri": "file:///home/huou07/Projects/OR/showcase/last-lantern/media/9c85e347-a1fb-4837-b107-f2af30dfc1d8_harbor_ambience.wav"
+    }
+  }
+}

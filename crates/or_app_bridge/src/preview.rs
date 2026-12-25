@@ -52,6 +52,16 @@ pub(crate) struct PreviewSnapshot {
     pub spectrum_edges_hz: Vec<f32>,
 }
 
+/// The subset of runtime state the frame relay needs to answer one picture.
+///
+/// Building the full [`PreviewSnapshot`] also reads audio meters, loudness and
+/// the spectrum analyser; a frame request needs none of those and runs at the
+/// frame rate, so it asks for just the transport and canvas facts.
+#[derive(Clone, Debug)]
+pub(crate) struct FrameStatus {
+    pub playback: PlaybackSnapshot,
+}
+
 #[derive(Debug)]
 pub(crate) struct PreviewError {
     pub code: String,
@@ -186,7 +196,8 @@ pub(crate) struct PreviewPreparation {
 ))]
 mod desktop {
     use super::{
-        ExportFailure, PreviewError, PreviewPreparation, PreviewPreparationAction, PreviewSnapshot,
+        ExportFailure, FrameStatus, PreviewError, PreviewPreparation, PreviewPreparationAction,
+        PreviewSnapshot,
     };
     use crate::viewer_texture;
     use or_audio::{
@@ -529,6 +540,7 @@ mod desktop {
                         ExportProfile::MatroskaFfv1PcmS16le => ("mkv", "Matroska"),
                         ExportProfile::WebmVp9Opus => ("webm", "WebM"),
                         ExportProfile::Mp4H264Aac => ("mp4", "MP4"),
+                        ExportProfile::ProresMovPcmS16le => ("mov", "QuickTime"),
                         ExportProfile::WavPcmS16le => ("wav", "WAV"),
                         ExportProfile::PngSequence => ("png", "PNG sequence"),
                     };
@@ -898,6 +910,7 @@ mod desktop {
                         .iter()
                         .map(|item| item.id().to_string())
                         .collect();
+                    let generation = session.project().effective_ai_generation_settings();
                     let submit = self.export_jobs.submit_owned(
                         owner,
                         JobPriority::Interactive,
@@ -920,6 +933,7 @@ mod desktop {
                                 &link_id,
                                 Some(&media),
                                 Some(sink),
+                                Some(generation),
                             ) {
                                 Ok(view) => {
                                     if view.rendered {
@@ -1048,9 +1062,58 @@ mod desktop {
             }
         }
 
+        /// Turns scope measurement on or off for the Scopes tool.
+        ///
+        /// Enabling while paused re-renders the frame that is already on screen
+        /// once, so opening the panel shows a reading without making the person
+        /// scrub or play first. Turning it off drops the retained reading and the
+        /// next snapshot carries none.
+        pub fn set_scopes(
+            &self,
+            host: &LiveProjectHost,
+            enabled: bool,
+        ) -> Result<PreviewSnapshot, PreviewError> {
+            let _ = self.ensure_program(host)?;
+            let (changed, playing, position) = {
+                let mut state = lock(&self.state);
+                let changed = state.scopes_enabled != enabled;
+                state.scopes_enabled = enabled;
+                if !enabled {
+                    state.scopes = None;
+                }
+                let playback = state.transport.snapshot();
+                (
+                    changed,
+                    playback.playing,
+                    playback.presented_time.unwrap_or(playback.position),
+                )
+            };
+            if enabled && changed && !playing {
+                self.seek_with_mode(host, position, RenderMode::Immediate)?;
+            }
+            Ok(self.snapshot())
+        }
+
         pub fn status(&self, host: &LiveProjectHost) -> Result<PreviewSnapshot, PreviewError> {
             self.ensure_program(host)?;
             Ok(self.snapshot())
+        }
+
+        /// Transport and canvas facts only, for the web frame relay.
+        pub(crate) fn frame_status(
+            &self,
+            host: &LiveProjectHost,
+        ) -> Result<FrameStatus, PreviewError> {
+            self.ensure_program(host)?;
+            let state = lock(&self.state);
+            Ok(FrameStatus {
+                playback: state.transport.snapshot(),
+            })
+        }
+
+        /// The project revision the loaded program belongs to, when one is loaded.
+        pub fn program_revision(&self) -> Option<u64> {
+            lock(&self.state).key.map(|key| key.revision.value())
         }
 
         /// Forgets every track's held level.
@@ -1173,6 +1236,104 @@ mod desktop {
 
         pub fn play(&self, host: &LiveProjectHost) -> Result<PreviewSnapshot, PreviewError> {
             self.play_with_audio(host, true)
+        }
+
+        /// Starts the transport without opening the host's audio device.
+        ///
+        /// A browser page plays the programme sound itself from
+        /// [`Self::render_audio_window`], so the host must not also play it out
+        /// of the machine running OR: two outputs of one mix drift and echo.
+        pub fn play_without_audio(
+            &self,
+            host: &LiveProjectHost,
+        ) -> Result<PreviewSnapshot, PreviewError> {
+            self.play_with_audio(host, false)
+        }
+
+        /// Renders a window of the programme mix as interleaved stereo f32 at
+        /// 48 kHz, starting at a timeline time.
+        ///
+        /// This runs the same mixer, clip DSP chain, buses and master stage the
+        /// device output and the export run, so a browser hearing this hears the
+        /// same programme an export writes — only delivered in windows the page
+        /// can stream while the transport plays.
+        pub fn render_audio_window(
+            &self,
+            host: &LiveProjectHost,
+            start: RationalTime,
+            duration: RationalTime,
+        ) -> Result<Vec<f32>, PreviewError> {
+            let program = self.ensure_program(host)?;
+            if program.audio_clips.is_empty() {
+                return Ok(Vec::new());
+            }
+            let frames = audio_frames_floor(duration).map_err(|_| {
+                PreviewError::new(
+                    "WEB_INVALID_TIME",
+                    "the audio window duration cannot be represented",
+                )
+            })?;
+            if frames <= 0 {
+                return Ok(Vec::new());
+            }
+            let budgets = self.render_resources.budgets.clone();
+            let cancellation = CancellationToken::new();
+            let error = Mutex::new(None);
+            let mut gates: HashMap<String, ClipDsp> = HashMap::new();
+            let mut bus_mixer = BusMixer::new(program.buses.clone());
+            let mut track_levels: std::collections::HashMap<or_core::TrackId, Levels> =
+                std::collections::HashMap::new();
+            let mut limiter = or_audio::Limiter::OPEN;
+            prime_clip_dsp(
+                &program.audio_clips,
+                program.key,
+                start,
+                budgets.clone(),
+                &cancellation,
+                &mut gates,
+                &error,
+            );
+            let mut output = Vec::with_capacity(frames as usize * 2);
+            let mut cursor = 0_u64;
+            while cursor < frames as u64 {
+                let frame_count = (frames as u64 - cursor).min(AUDIO_BUFFER_FRAMES as u64) as usize;
+                let offset = audio_time_for_frames(cursor).map_err(|_| {
+                    PreviewError::new(
+                        "WEB_INVALID_TIME",
+                        "the audio window time cannot be represented",
+                    )
+                })?;
+                let block_start = start.checked_add(offset).map_err(|_| {
+                    PreviewError::new("WEB_INVALID_TIME", "the audio window time overflowed")
+                })?;
+                let mut samples = vec![0.0_f32; frame_count * 2];
+                track_levels.clear();
+                mix_audio_window_bussed(
+                    &mut samples,
+                    &program.audio_clips,
+                    &mut gates,
+                    program.key,
+                    block_start,
+                    budgets.clone(),
+                    &cancellation,
+                    &error,
+                    true,
+                    &mut track_levels,
+                    &mut bus_mixer,
+                )
+                .map_err(|message| PreviewError::new("AUDIO_MIX_FAILED", message))?;
+                apply_master_bus(&mut samples, &program.master, &mut limiter);
+                for sample in &mut samples {
+                    *sample = if sample.is_finite() {
+                        sample.clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                }
+                output.extend_from_slice(&samples);
+                cursor += frame_count as u64;
+            }
+            Ok(output)
         }
 
         fn play_with_audio(
@@ -1772,8 +1933,10 @@ mod desktop {
                 return;
             }
             let trace_render = or_render::trace::start();
-            let rendered =
-                self.render_at(&program, request.time, external_generation, &cancellation);
+            let rendered = {
+                let _decode_threads = PreviewDecodeThreadsGuard::apply();
+                self.render_at(&program, request.time, external_generation, &cancellation)
+            };
             or_render::trace::record_at("preview_render", trace_render);
             match rendered {
                 Ok(presentation) => {
@@ -1796,15 +1959,21 @@ mod desktop {
                     // not a reason to refuse it: a frame whose pixels could not be
                     // measured still presents, with the panel's previous reading
                     // cleared.
-                    let trace_scopes = or_render::trace::start();
-                    let measured = or_render::scopes::measure(
-                        presentation.width,
-                        presentation.height,
-                        &presentation.pixels,
-                    )
-                    .ok()
-                    .map(|scopes| crate::api::views::PreviewScopesView::from_scopes(&scopes));
-                    or_render::trace::record_at("preview_scopes", trace_scopes);
+                    let scopes_enabled = lock(&self.state).scopes_enabled;
+                    let measured = if scopes_enabled {
+                        let trace_scopes = or_render::trace::start();
+                        let measured = or_render::scopes::measure(
+                            presentation.width,
+                            presentation.height,
+                            &presentation.pixels,
+                        )
+                        .ok()
+                        .map(|scopes| crate::api::views::PreviewScopesView::from_scopes(&scopes));
+                        or_render::trace::record_at("preview_scopes", trace_scopes);
+                        measured
+                    } else {
+                        None
+                    };
                     let published = viewer_texture::publish_rgba_frame(
                         external_generation,
                         presentation.width,
@@ -1824,7 +1993,7 @@ mod desktop {
                                 state.height = presentation.height;
                                 state.error_code = presentation.error_code;
                                 state.error_message = presentation.error_message;
-                                state.scopes = measured.clone();
+                                state.scopes = measured;
                             }
                         }
                         Err(or_runtime::ViewerTextureError::StaleGeneration) => {}
@@ -1852,6 +2021,7 @@ mod desktop {
             cancellation: &CancellationToken,
         ) -> Result<Presentation, PreviewError> {
             let fixed_size = program.canvas.map(preview_canvas_size);
+            let _preview_render = PreviewFrameRenderGuard::enter();
             self.render_resources.render_with_size(
                 program,
                 time,
@@ -1877,6 +2047,52 @@ mod desktop {
         program: ProgramKey,
         source: String,
         output: DecodeOutput,
+        decode_threads: Option<usize>,
+    }
+
+    thread_local! {
+        /// Preview decode-thread limit for video decoders opened on this thread.
+        ///
+        /// Export jobs run on their own worker threads and leave this `None`, so
+        /// their automatic thread count is unchanged. Preview rendering enters a
+        /// guard with a smaller budget: a frame-threaded decoder keeps one picture
+        /// per thread, and on the reference project's benchmark the automatic
+        /// sixteen threads peaked at 1.17 GB against 751 MB at eight, with the
+        /// same 30 fps mid-playback and scrub p50 48.5 ms against 33.4 ms. Four
+        /// threads saved more memory but slowed scrubbing to 53.6 ms, so eight is
+        /// the balance the shortlist keeps.
+        static VIDEO_DECODE_THREADS: std::cell::Cell<Option<usize>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    fn preview_decode_thread_count() -> usize {
+        std::env::var("OR_DECODE_THREADS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or_else(|| {
+                let ceiling = if cfg!(target_os = "android") { 4 } else { 8 };
+                std::thread::available_parallelism()
+                    .map(|count| count.get().min(ceiling))
+                    .unwrap_or(2)
+                    .max(1)
+            })
+    }
+
+    struct PreviewDecodeThreadsGuard(Option<usize>);
+
+    impl PreviewDecodeThreadsGuard {
+        fn apply() -> Self {
+            let previous = VIDEO_DECODE_THREADS
+                .with(|limit| limit.replace(Some(preview_decode_thread_count())));
+            Self(previous)
+        }
+    }
+
+    impl Drop for PreviewDecodeThreadsGuard {
+        fn drop(&mut self) {
+            VIDEO_DECODE_THREADS.with(|limit| limit.set(self.0));
+        }
     }
 
     struct VideoSessionEntry {
@@ -1932,10 +2148,12 @@ mod desktop {
             output: DecodeOutput,
             cancellation: &CancellationToken,
         ) -> Result<Option<or_media::VideoFrame>, or_media::DecodeError> {
+            let decode_threads = VIDEO_DECODE_THREADS.with(std::cell::Cell::get);
             let key = VideoSessionKey {
                 program,
                 source: source.uri().to_owned(),
                 output,
+                decode_threads,
             };
             let entry = {
                 let mut sessions = lock(&self.video_sessions);
@@ -1954,6 +2172,7 @@ mod desktop {
                     or_render::trace::count("decoder_opened", 1);
                     let trace_open = or_render::trace::start();
                     let session = media_decoder(source, self.budgets.clone())?
+                        .with_video_threading(decode_threads)
                         .open_video_session_with_output(output, cancellation)?;
                     or_render::trace::record_at("decoder_open", trace_open);
                     VideoSessionEntry { key, session }
@@ -2179,7 +2398,7 @@ mod desktop {
             // so it is neither decoded nor drawn: it marks where the stack below it
             // stops and gets graded. Keeping it in this list (rather than skipping
             // it) is what preserves the stack order a grade's scope depends on.
-            let mut adjustments: Vec<(usize, &VideoClip)> = Vec::new();
+            let mut adjustments: Vec<&VideoClip> = Vec::new();
             // The kind of failure decides which sentence the viewer can act on:
             // a source this host cannot see needs "find the file", a decoder that
             // refused the bytes needs "this file cannot be read". A string would
@@ -2210,7 +2429,7 @@ mod desktop {
                         matches!(output, RenderOutput::Nv12)
                             .then(|| covers_canvas_clip_at(program, time))
                             .flatten()
-                            .filter(|clip| !clip.adjustment && clip_covers_output(clip))
+                            .filter(|clip| !clip.adjustment && clip_covers_output_at(clip, time))
                     })
             {
                 let trace_direct = or_render::trace::start();
@@ -2221,7 +2440,9 @@ mod desktop {
                 // 2x consumes two units of source per unit of timeline, and a reversed
                 // clip walks that same span backwards.
                 let source_time = clip_source_time(clip, offset)?;
-                if matches!(output, RenderOutput::Nv12) {
+                if matches!(output, RenderOutput::Nv12)
+                    && !source_may_have_transparency(&clip.source)
+                {
                     let decoded = self.decode_video_frame_nv12(
                         program.key,
                         &clip.source,
@@ -2400,7 +2621,7 @@ mod desktop {
                 // boundary list, because a later stage has to know where the stack
                 // stops.
                 if clip.adjustment {
-                    adjustments.push((frames.len(), clip));
+                    adjustments.push(clip);
                     continue;
                 }
                 let offset = time.checked_sub(clip.timeline_start).map_err(|error| {
@@ -2462,7 +2683,32 @@ mod desktop {
                 // gains nothing from a YUV detour: it would pay the swscale pass
                 // twice and, for an RGB source, lose chroma precision on the way.
                 let wants_planes = layer_wants_planes(output, clip);
-                let nv12_size = fixed_size.filter(|_| wants_planes && clip_covers_output(clip));
+                let nv12_size =
+                    fixed_size.filter(|_| wants_planes && clip_covers_output_at(clip, time));
+                if let MediaSourceRef::Scene3d { scene } = &clip.source {
+                    let scene_dims = or_core::Scene3dDocument::parse(scene)
+                        .map(|document| (document.width, document.height))
+                        .unwrap_or((1920, 1080));
+                    let (scene_w, scene_h) = clip.source_dimensions.unwrap_or(scene_dims);
+                    let (frame_w, frame_h) = fixed_size.unwrap_or((scene_w, scene_h));
+                    let seconds = source_time.numerator() as f64
+                        / f64::from(source_time.denominator().max(1));
+                    let base_dir = scene3d_base_dir(program.key.project_id);
+                    let pixels = renderer()?
+                        .render_scene3d(scene, seconds, frame_w, frame_h, base_dir.as_deref())
+                        .map_err(|error| {
+                            PreviewError::new("SCENE3D_RENDER_FAILED", error.to_string())
+                        })?;
+                    frames.push((
+                        DecodedVideoFrame::Drawn(DrawnFrame {
+                            width: frame_w,
+                            height: frame_h,
+                            pixels,
+                        }),
+                        clip,
+                    ));
+                    continue;
+                }
                 let decoded = if let Some(size) = nv12_size {
                     self.decode_video_frame_nv12(
                         program.key,
@@ -2506,11 +2752,18 @@ mod desktop {
                 ));
             }
 
+            // `size()`, not `descriptor()`: a compound clip pushes a `Drawn` frame,
+            // which came from the compositor rather than a decoder and therefore has
+            // no descriptor to give. Asking for one panicked — `a drawn frame is
+            // sized, not described` — and the viewer's own title bar showed
+            // `PanicException(internal error: …)` for a project whose first live
+            // layer was a compound clip on any path that did not state a size.
             let (width, height) = fixed_size.unwrap_or_else(|| {
                 frames
                     .first()
                     .map(|(frame, _)| {
-                        fit_size(frame.descriptor().width(), frame.descriptor().height())
+                        let (drawn_width, drawn_height) = frame.size();
+                        fit_size(drawn_width, drawn_height)
                     })
                     .unwrap_or((MAX_BLANK_WIDTH, MAX_BLANK_HEIGHT))
             });
@@ -2545,11 +2798,37 @@ mod desktop {
                     // grade would be a layer that cannot be styled.
                     DecodedVideoFrame::Rgba(_) | DecodedVideoFrame::Drawn(_) => {
                         let (frame_width, frame_height) = frame.size();
-                        let frame_pixels = frame
+                        let original_pixels = frame
                             .rgba_pixels()
                             .expect("a packed or drawn frame carries RGBA");
-                        if !rgba_frame_needs_processing(clip, &transitions) {
+                        let matte_pixels = if let Some(removal) = &clip.background_removal {
+                            let trace_matte = or_render::trace::start();
+                            let offset =
+                                time.checked_sub(clip.timeline_start).map_err(|error| {
+                                    PreviewError::new("INVALID_TIMELINE_TIME", error.to_string())
+                                })?;
+                            let source_time = clip_source_time(clip, offset)?;
+                            let pixels = Some(matte_cutout(
+                                self,
+                                program.key,
+                                program.frame_rate,
+                                clip,
+                                removal,
+                                original_pixels,
+                                frame_width,
+                                frame_height,
+                                source_time,
+                                cancellation,
+                            )?);
+                            or_render::trace::record_at("matte", trace_matte);
+                            pixels
+                        } else {
                             None
+                        };
+                        let frame_pixels: &[u8] =
+                            matte_pixels.as_deref().unwrap_or(original_pixels);
+                        if !rgba_frame_needs_processing(clip, &transitions) {
+                            matte_pixels
                         } else {
                             // A decoded frame is not necessarily the render canvas:
                             // a source larger than the canvas stays at its own size
@@ -2633,7 +2912,7 @@ mod desktop {
                 };
                 processed_video_pixels.push(processed);
             }
-            let mut layers: Vec<CompositorLayer<'_>> = frames
+            let mut ordered_layers: Vec<(usize, CompositorLayer<'_>)> = frames
                 .iter()
                 .zip(&processed_video_pixels)
                 .map(|((frame, clip), processed)| match frame {
@@ -2652,13 +2931,16 @@ mod desktop {
                         );
                         let mask =
                             animated_mask(&clip.animation, clip.mask, clip.timeline_start, time);
-                        Ok(CompositorLayer::Rgba(
-                            RgbaVideoLayer::new(frame_size.0, frame_size.1, pixels)?
-                                .with_visual_settings(transform, clip.crop, opacity)?
-                                .with_blend(clip.blend)
-                                .with_mask(mask)
-                                .with_chroma_key(clip.chroma_key)
-                                .with_corner_pin(clip.corner_pin),
+                        Ok((
+                            clip.layer_order,
+                            CompositorLayer::Rgba(
+                                RgbaVideoLayer::new(frame_size.0, frame_size.1, pixels)?
+                                    .with_visual_settings(transform, clip.crop, opacity)?
+                                    .with_blend(clip.blend)
+                                    .with_mask(mask)
+                                    .with_chroma_key(clip.chroma_key)
+                                    .with_corner_pin(clip.corner_pin),
+                            ),
                         ))
                     }
                     DecodedVideoFrame::Nv12(nv12) => {
@@ -2673,26 +2955,30 @@ mod desktop {
                         // the mask is absent or the identity. It is still
                         // threaded rather than assumed: the two decoders must
                         // not disagree about a layer that has one.
-                        Ok(CompositorLayer::Nv12(
-                            Nv12VideoLayer::from_contiguous(width, height, nv12.bytes())?
-                                .with_visual_settings(transform, clip.crop, opacity)?
-                                .with_mask(animated_mask(
-                                    &clip.animation,
-                                    clip.mask,
-                                    clip.timeline_start,
-                                    time,
-                                ))
-                                .with_corner_pin(clip.corner_pin),
+                        Ok((
+                            clip.layer_order,
+                            CompositorLayer::Nv12(
+                                Nv12VideoLayer::from_contiguous(width, height, nv12.bytes())?
+                                    .with_visual_settings(transform, clip.crop, opacity)?
+                                    .with_mask(animated_mask(
+                                        &clip.animation,
+                                        clip.mask,
+                                        clip.timeline_start,
+                                        time,
+                                    ))
+                                    .with_corner_pin(clip.corner_pin),
+                            ),
                         ))
                     }
                 })
                 .collect::<Result<Vec<_>, or_render::RenderError>>()
                 .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
             // The stack a grade's scope depends on, in the order the timeline
-            // draws it. Inserting in reverse keeps the earlier indices valid.
-            for (index, clip) in adjustments.iter().rev() {
-                layers.insert(
-                    *index,
+            // draws it. Sorting every visual layer by the authored track order
+            // keeps video, text, caption and adjustment layers in one stack.
+            for clip in &adjustments {
+                ordered_layers.push((
+                    clip.layer_order,
                     CompositorLayer::Adjustment(or_render::AdjustmentLayer {
                         effects: &clip.effects,
                         bypassed: clip.bypassed,
@@ -2715,7 +3001,7 @@ mod desktop {
                                 or_render::RenderScale::for_widths(width, canvas.width())
                             }),
                     }),
-                );
+                ));
             }
             or_render::trace::record_at("layers", trace_layers);
             or_render::trace::record_at("decode", trace_decode);
@@ -2723,6 +3009,7 @@ mod desktop {
             let trace_compose = trace_stage();
             let trace_text_scan = or_render::trace::start();
             let mut active_text_clips = Vec::new();
+            let mut active_text_adjustments = Vec::new();
             for clip in &program.text_clips {
                 let end = clip
                     .timeline_start
@@ -2731,7 +3018,11 @@ mod desktop {
                         PreviewError::new("INVALID_TIMELINE_TIME", error.to_string())
                     })?;
                 if time >= clip.timeline_start && time < end {
-                    active_text_clips.push(clip);
+                    if clip.adjustment {
+                        active_text_adjustments.push(clip);
+                    } else {
+                        active_text_clips.push(clip);
+                    }
                 }
             }
             or_render::trace::record_at("text_scan", trace_text_scan);
@@ -2783,10 +3074,13 @@ mod desktop {
                     curves,
                     lut,
                 };
+                let track_effects_live =
+                    live_track_effect_count(&clip.track_effects, clip.track_bypassed) != 0;
                 let processed = if clip.effects.is_empty()
                     && transitions.is_empty()
                     && clip.shader.is_none()
                     && !grade.changes_the_picture()
+                    && !track_effects_live
                 {
                     (pixels, Some(rasterized.id), ink)
                 } else {
@@ -2803,6 +3097,22 @@ mod desktop {
                     .map_err(|error| {
                         PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
                     })?;
+                    let processed = if track_effects_live {
+                        or_render::process_visual_rgba_bypassed(
+                            width,
+                            height,
+                            &processed,
+                            &clip.track_effects,
+                            clip.track_bypassed,
+                            &[],
+                            text_scale,
+                        )
+                        .map_err(|error| {
+                            PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
+                        })?
+                    } else {
+                        processed
+                    };
                     let processed = draw_clip_shader(
                         renderer()?,
                         width,
@@ -2865,9 +3175,36 @@ mod desktop {
                 if let Some((x, y, width, height)) = text_scissor(clip, untouched, *ink) {
                     layer = layer.with_scissor(x, y, width, height);
                 }
-                layers.push(CompositorLayer::Rgba(layer));
+                ordered_layers.push((clip.layer_order, CompositorLayer::Rgba(layer)));
+            }
+            for clip in &active_text_adjustments {
+                ordered_layers.push((
+                    clip.layer_order,
+                    CompositorLayer::Adjustment(or_render::AdjustmentLayer {
+                        effects: &clip.effects,
+                        bypassed: clip.bypassed,
+                        grade: or_render::GradeControls {
+                            wheels: clip.wheels.as_ref(),
+                            curves: clip.curves.as_ref().filter(|curves| !curves.is_identity()),
+                            lut: clip
+                                .lut
+                                .as_ref()
+                                .map(|(lut, amount)| (lut.as_ref(), *amount)),
+                        },
+                        opacity: clip.opacity,
+                        mask: animated_mask(&clip.animation, clip.mask, clip.timeline_start, time),
+                        scale: program
+                            .canvas
+                            .map_or(or_render::RenderScale::UNITY, |canvas| {
+                                or_render::RenderScale::for_widths(width, canvas.width())
+                            }),
+                    }),
+                ));
             }
             or_render::trace::record_at("text_layers", trace_text_layers);
+            ordered_layers.sort_by_key(|(order, _)| *order);
+            let layers: Vec<CompositorLayer<'_>> =
+                ordered_layers.into_iter().map(|(_, layer)| layer).collect();
             let trace_renderer = or_render::trace::start();
             let renderer = renderer()?;
             or_render::trace::record_at("renderer_get", trace_renderer);
@@ -3110,6 +3447,14 @@ mod desktop {
         /// publish time is also what makes the panel agree with the picture —
         /// a scope computed later would describe whatever frame existed then.
         scopes: Option<crate::api::views::PreviewScopesView>,
+        /// Whether a surface is currently reading scopes.
+        ///
+        /// Measuring scopes walks every pixel and splits the frame over worker
+        /// threads (3.4 ms and up to sixteen thread spawns per rendered frame on
+        /// the reference host). The Scopes tool is closed most of the time, so
+        /// the runtime measures only while the panel asks for it and carries
+        /// `None` otherwise.
+        scopes_enabled: bool,
         /// One meter per audio track, kept across blocks so the hold means
         /// something: the block that clipped is gone before the eye arrives.
         ///
@@ -3164,6 +3509,7 @@ mod desktop {
                 error_message: None,
                 audio_error: None,
                 scopes: None,
+                scopes_enabled: false,
                 track_meters: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
                 track_order: Vec::new(),
                 carries_sound: false,
@@ -3193,7 +3539,11 @@ mod desktop {
                     .error_message
                     .clone()
                     .or_else(|| self.audio_error.as_ref().map(AudioFailure::message)),
-                scopes: self.scopes.clone(),
+                scopes: if self.scopes_enabled {
+                    self.scopes.clone()
+                } else {
+                    None
+                },
                 carries_sound: self.carries_sound,
                 track_levels: {
                     let meters = lock(&self.track_meters);
@@ -3326,6 +3676,31 @@ mod desktop {
         shutter: or_core::ShutterInterval,
     }
 
+    /// Applies a clip playback rate, quantizing to microseconds when a restored
+    /// or scrubbed playhead is too precise for the u32 rational denominator once
+    /// multiplied by the rate. A microsecond is far below any video frame; the
+    /// exact result is still used whenever it is representable.
+    fn apply_rate_for_preview(
+        rate: RationalRate,
+        time: RationalTime,
+    ) -> Result<RationalTime, or_core::TimeError> {
+        match rate.apply(time) {
+            Err(or_core::TimeError::ArithmeticOverflow) => {
+                let numerator = i128::from(time.numerator()) * 1_000_000;
+                let denominator = i128::from(time.denominator());
+                let rounded = if numerator >= 0 {
+                    (numerator + denominator / 2) / denominator
+                } else {
+                    (numerator - denominator / 2) / denominator
+                };
+                let micros =
+                    i64::try_from(rounded).map_err(|_| or_core::TimeError::ArithmeticOverflow)?;
+                rate.apply(RationalTime::new(micros, 1_000_000)?)
+            }
+            result => result,
+        }
+    }
+
     /// Source time for a timeline offset inside one clip.
     ///
     /// A forward clip walks its source from `source_start`; a reversed clip walks the
@@ -3368,8 +3743,8 @@ mod desktop {
             // A frozen clip shows the frame at its source start for the whole duration.
             return Ok(source_start);
         }
-        let scaled = playback_rate.apply(offset).map_err(invalid)?;
-        let span = playback_rate.apply(duration).map_err(invalid)?;
+        let scaled = apply_rate_for_preview(playback_rate, offset).map_err(invalid)?;
+        let span = apply_rate_for_preview(playback_rate, duration).map_err(invalid)?;
         let walked = if reversed {
             span.checked_sub(scaled).map_err(invalid)?
         } else {
@@ -3396,7 +3771,7 @@ mod desktop {
         // which it must, so a sequence of compounds is measurable — the size test stopped
         // excluding it, and the accident became a defect. A predicate that is right for the
         // wrong reason fails the day the reason goes away.
-        if clip.nested.is_some() {
+        if clip.nested.is_some() || matches!(clip.source, MediaSourceRef::Scene3d { .. }) {
             return None;
         }
         if clip.source_dimensions != Some(output_size) {
@@ -3424,16 +3799,6 @@ mod desktop {
     }
 
     impl DecodedVideoFrame {
-        fn descriptor(&self) -> &or_runtime::FrameDescriptor {
-            match self {
-                Self::Rgba(frame) | Self::Nv12(frame) => frame.descriptor(),
-                // Nothing outside this module asks for a descriptor without asking
-                // for the size first, and a drawn frame has no descriptor to give:
-                // panicking here would make a nested sequence crash a preview.
-                Self::Drawn(_) => unreachable!("a drawn frame is sized, not described"),
-            }
-        }
-
         /// The frame's own size, whatever produced it.
         ///
         /// A source frame takes it from its descriptor; a drawn one carries it. This
@@ -3502,6 +3867,459 @@ mod desktop {
     /// existed first. A curve added without this predicate silently exported the
     /// ungraded frame while the panel showed the curve: measured as a flat `0x28`
     /// frame sitting unchanged under a curve that maps 40 to 67.
+    fn frame_fingerprint(pixels: &[u8], width: u32, height: u32) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        hash ^= u64::from(width) << 32 | u64::from(height);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        let (chunks, remainder) = pixels.as_chunks::<8>();
+        for chunk in chunks {
+            let word = u64::from_le_bytes(*chunk);
+            hash ^= word;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for &byte in remainder {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+
+    thread_local! {
+        /// Set only while `PreviewRuntime::render_at` draws a transient preview
+        /// frame. Export renders call `render_integrated` directly and keep the
+        /// exact temporal matte pass.
+        static PREVIEW_FRAME_RENDER: std::cell::Cell<u32> =
+            const { std::cell::Cell::new(0) };
+    }
+
+    struct PreviewFrameRenderGuard;
+
+    impl PreviewFrameRenderGuard {
+        fn enter() -> Self {
+            PREVIEW_FRAME_RENDER.with(|depth| depth.set(depth.get().saturating_add(1)));
+            Self
+        }
+    }
+
+    impl Drop for PreviewFrameRenderGuard {
+        fn drop(&mut self) {
+            PREVIEW_FRAME_RENDER.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        }
+    }
+
+    fn preview_frame_render() -> bool {
+        PREVIEW_FRAME_RENDER.with(|depth| depth.get() > 0)
+    }
+
+    struct MatteCache {
+        entries: std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>,
+        order: std::collections::VecDeque<String>,
+        bytes: usize,
+        preview_samples: Vec<PreviewMatteSample>,
+    }
+
+    struct PreviewMatteSample {
+        group: String,
+        pixels: std::sync::Arc<Vec<u8>>,
+        cutout: std::sync::Arc<Vec<u8>>,
+    }
+
+    static MATTE_CACHE: std::sync::OnceLock<std::sync::Mutex<MatteCache>> =
+        std::sync::OnceLock::new();
+    static MATTE_VERIFIED: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<String>>,
+    > = std::sync::OnceLock::new();
+    const MATTE_CACHE_BYTE_LIMIT: usize = 160 * 1024 * 1024;
+    const MATTE_CACHE_ENTRIES: usize = 2048;
+    const PREVIEW_MATTE_SAMPLES: usize = 4;
+
+    fn matte_cache() -> &'static std::sync::Mutex<MatteCache> {
+        MATTE_CACHE.get_or_init(|| {
+            std::sync::Mutex::new(MatteCache {
+                entries: std::collections::HashMap::new(),
+                order: std::collections::VecDeque::new(),
+                bytes: 0,
+                preview_samples: Vec::new(),
+            })
+        })
+    }
+
+    fn matte_cache_key(group: &str, fingerprint: u64) -> String {
+        format!("{group}|{fingerprint:016x}")
+    }
+
+    fn insert_matte_cache(key: String, shared: std::sync::Arc<Vec<u8>>) {
+        let Ok(mut state) = matte_cache().lock() else {
+            return;
+        };
+        if let Some(previous) = state.entries.remove(&key) {
+            state.bytes = state.bytes.saturating_sub(previous.len());
+        }
+        state.order.retain(|entry| entry != &key);
+        state.bytes = state.bytes.saturating_add(shared.len());
+        state
+            .entries
+            .insert(key.clone(), std::sync::Arc::clone(&shared));
+        state.order.push_back(key);
+        while (state.bytes > MATTE_CACHE_BYTE_LIMIT && state.order.len() > 1)
+            || state.order.len() > MATTE_CACHE_ENTRIES
+        {
+            if let Some(oldest) = state.order.pop_front()
+                && let Some(removed) = state.entries.remove(&oldest)
+            {
+                state.bytes = state.bytes.saturating_sub(removed.len());
+            }
+        }
+    }
+
+    fn cached_matte_cutout(key: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+        let Ok(mut state) = matte_cache().lock() else {
+            return None;
+        };
+        let hit = state.entries.get(key).cloned()?;
+        state.order.retain(|entry| entry != key);
+        state.order.push_back(key.to_owned());
+        Some(hit)
+    }
+
+    /// Whether two source frames differ only by tiny codec noise.
+    ///
+    /// Preview playback may skip frames while an expensive model runs; the next
+    /// decoded frame then differs by a handful of codec-noise levels. Reusing a
+    /// matte for that frame avoids a 600 ms inference for a visually identical
+    /// picture. The limits are deliberately tight; moving content fails at the
+    /// first changed pixel above the delta cap.
+    pub(super) fn nearly_identical_matte_input(
+        a: &[u8],
+        b: &[u8],
+        width: u32,
+        height: u32,
+    ) -> bool {
+        if a.len() != b.len()
+            || a.len() != (width as usize) * (height as usize) * 4
+            || width == 0
+            || height == 0
+        {
+            return false;
+        }
+        let total_pixels = a.len() / 4;
+        let mut changed = 0usize;
+        for (pa, pb) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter()) {
+            let mut differs = false;
+            for channel in 0..4 {
+                let delta = pa[channel].abs_diff(pb[channel]);
+                if delta > 8 {
+                    return false;
+                }
+                differs |= delta > 0;
+            }
+            if differs {
+                changed += 1;
+                if changed.saturating_mul(200) > total_pixels {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn matte_model_group(
+        clip: &VideoClip,
+        removal: &or_core::BackgroundRemoval,
+        width: u32,
+        height: u32,
+    ) -> Option<String> {
+        let manifest = or_ai::matting_model(&removal.model_id)?;
+        let root = crate::transcription::model_store_root()?;
+        let model_path = or_ai::model_artifact_path(&root, &manifest)?;
+        let stamp = std::fs::metadata(&model_path)
+            .ok()
+            .map(|meta| {
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0);
+                format!("{}:{}", meta.len(), modified)
+            })
+            .unwrap_or_else(|| "missing".to_owned());
+        Some(format!(
+            "{}|{width}x{height}|{}|{}|{}|{stamp}",
+            clip.source.uri(),
+            removal.model_id,
+            removal.edge_shift_basis_points,
+            removal.feather_basis_points,
+        ))
+    }
+
+    fn preview_cached_neighbour_cutout(
+        clip: &VideoClip,
+        removal: &or_core::BackgroundRemoval,
+        width: u32,
+        height: u32,
+        fingerprint: u64,
+    ) -> Option<std::sync::Arc<Vec<u8>>> {
+        let group = matte_model_group(clip, removal, width, height)?;
+        cached_matte_cutout(&matte_cache_key(&group, fingerprint))
+    }
+
+    fn raw_matte_cutout(
+        clip: &VideoClip,
+        removal: &or_core::BackgroundRemoval,
+        pixels: &[u8],
+        width: u32,
+        height: u32,
+        fingerprint: u64,
+    ) -> Result<std::sync::Arc<Vec<u8>>, PreviewError> {
+        let cache = matte_cache();
+        let verified_cache =
+            MATTE_VERIFIED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+        let manifest = or_ai::matting_model(&removal.model_id).ok_or_else(|| {
+            PreviewError::new(
+                "MATTING_MODEL_UNKNOWN",
+                format!("unknown matting model {}", removal.model_id),
+            )
+        })?;
+        let root = crate::transcription::model_store_root().ok_or_else(|| {
+            PreviewError::new(
+                "MATTING_MODEL_MISSING",
+                "the host has no model folder to hold the matting model",
+            )
+        })?;
+        let model_path = or_ai::model_artifact_path(&root, &manifest).ok_or_else(|| {
+            PreviewError::new(
+                "MATTING_MODEL_MISSING",
+                format!(
+                    "download and install the {} matting model in this host's model store before using background removal",
+                    removal.model_id
+                ),
+            )
+        })?;
+        // The model file can be removed and reinstalled at the same path. Its
+        // length and mtime stamp make both the verification memo and the frame
+        // cache invalidate when that happens.
+        let stamp = std::fs::metadata(&model_path)
+            .ok()
+            .map(|meta| {
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0);
+                format!("{}:{}", meta.len(), modified)
+            })
+            .unwrap_or_else(|| "missing".to_owned());
+        let verification_key = format!("{}|{stamp}", model_path.display());
+        let verified = verified_cache
+            .lock()
+            .ok()
+            .is_some_and(|set| set.contains(&verification_key));
+        if !verified {
+            or_ai::verify_installed_model(&root, &manifest)
+                .map_err(|error| PreviewError::new("MATTING_MODEL_INVALID", error.to_string()))?;
+            if let Ok(mut set) = verified_cache.lock() {
+                set.insert(verification_key);
+            }
+        }
+        // The frame's content, not its timeline time, names the cached cutout:
+        // a still image or a held frame decodes the same picture at every
+        // timestamp, and relinking a file with different bytes must miss the
+        // cache. The model stamp invalidates the same entry when a model file
+        // is replaced or reinstalled.
+        let group = format!(
+            "{}|{width}x{height}|{}|{}|{}|{stamp}",
+            clip.source.uri(),
+            removal.model_id,
+            removal.edge_shift_basis_points,
+            removal.feather_basis_points,
+        );
+        let key = matte_cache_key(&group, fingerprint);
+        if let Some(hit) = cached_matte_cutout(&key) {
+            or_render::trace::count("matte_cache_hits", 1);
+            return Ok(hit);
+        }
+        if preview_frame_render()
+            && let Ok(state) = cache.lock()
+            && let Some(sample) = state
+                .preview_samples
+                .iter()
+                .find(|sample| sample.group == group)
+            && nearly_identical_matte_input(&sample.pixels, pixels, width, height)
+        {
+            let hit = std::sync::Arc::clone(&sample.cutout);
+            drop(state);
+            insert_matte_cache(key, std::sync::Arc::clone(&hit));
+            or_render::trace::count("matte_near_duplicate_hits", 1);
+            return Ok(hit);
+        }
+        or_render::trace::count("matte_inferences", 1);
+        let trace_inference = or_render::trace::start();
+        let cutout = or_media::matting::apply_background_removal(
+            &model_path,
+            &removal.model_id,
+            pixels,
+            width,
+            height,
+            or_media::matting::MatteSettings {
+                edge_shift_basis_points: removal.edge_shift_basis_points,
+                feather_basis_points: removal.feather_basis_points,
+            },
+        )
+        .map_err(|error| match error {
+            or_media::matting::MatteError::ModelUnavailable(detail) => {
+                PreviewError::new("MATTING_MODEL_MISSING", detail)
+            }
+            other => PreviewError::new("MATTING_INFERENCE_FAILED", other.to_string()),
+        })?;
+        or_render::trace::record_at("matte_inference", trace_inference);
+        let shared = std::sync::Arc::new(cutout);
+        insert_matte_cache(key, std::sync::Arc::clone(&shared));
+        if preview_frame_render()
+            && let Ok(mut state) = cache.lock()
+        {
+            state.preview_samples.retain(|sample| sample.group != group);
+            state.preview_samples.push(PreviewMatteSample {
+                group,
+                pixels: std::sync::Arc::new(pixels.to_vec()),
+                cutout: std::sync::Arc::clone(&shared),
+            });
+            while state.preview_samples.len() > PREVIEW_MATTE_SAMPLES {
+                state.preview_samples.remove(0);
+            }
+        }
+        Ok(shared)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn matte_cutout(
+        resources: &RenderResources,
+        program_key: ProgramKey,
+        frame_rate: Option<or_core::RationalRate>,
+        clip: &VideoClip,
+        removal: &or_core::BackgroundRemoval,
+        pixels: &[u8],
+        width: u32,
+        height: u32,
+        source_time: RationalTime,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<u8>, PreviewError> {
+        let fingerprint = frame_fingerprint(pixels, width, height);
+        let current = raw_matte_cutout(clip, removal, pixels, width, height, fingerprint)?;
+        if clip.frozen
+            || clip.nested.is_some()
+            || matches!(clip.source, MediaSourceRef::Scene3d { .. })
+        {
+            return Ok((*current).clone());
+        }
+        let Some(frame_rate) = frame_rate else {
+            return Ok((*current).clone());
+        };
+        let Ok(one_frame) =
+            RationalTime::new(i64::from(frame_rate.denominator()), frame_rate.numerator())
+        else {
+            return Ok((*current).clone());
+        };
+        let Ok(source_delta) = clip.playback_rate.apply(one_frame) else {
+            return Ok((*current).clone());
+        };
+        let mut neighbours: Vec<(bool, or_media::VideoFrame, std::sync::Arc<Vec<u8>>)> =
+            Vec::with_capacity(2);
+        for (is_previous, neighbour_time) in [
+            (true, source_time.checked_sub(source_delta)),
+            (false, source_time.checked_add(source_delta)),
+        ] {
+            let Ok(neighbour_time) = neighbour_time else {
+                continue;
+            };
+            if neighbour_time.numerator() < 0 {
+                continue;
+            }
+            match resources.decode_video_frame(
+                program_key,
+                &clip.source,
+                neighbour_time,
+                cancellation,
+            ) {
+                Ok(Some(frame)) => {
+                    let descriptor = frame.descriptor();
+                    if descriptor.width() != width || descriptor.height() != height {
+                        continue;
+                    }
+                    let frame_pixels = frame.pixels();
+                    if frame_pixels.len() != (width as usize) * (height as usize) * 4 {
+                        continue;
+                    }
+                    let neighbour_fingerprint = frame_fingerprint(frame_pixels, width, height);
+                    if neighbour_fingerprint == fingerprint {
+                        continue;
+                    }
+                    let cutout = if preview_frame_render() {
+                        // Preview playback may be skipping frames. Do not pay a
+                        // model inference for a neighbour just to stabilise the
+                        // current frame's edge pixels; reuse it only when a
+                        // previous render already cached that exact frame.
+                        match preview_cached_neighbour_cutout(
+                            clip,
+                            removal,
+                            width,
+                            height,
+                            neighbour_fingerprint,
+                        ) {
+                            Some(cached) => cached,
+                            None => continue,
+                        }
+                    } else {
+                        raw_matte_cutout(
+                            clip,
+                            removal,
+                            frame_pixels,
+                            width,
+                            height,
+                            neighbour_fingerprint,
+                        )?
+                    };
+                    neighbours.push((is_previous, frame, cutout));
+                }
+                Ok(None) => {}
+                Err(or_media::DecodeError::Cancelled) => {
+                    return Err(PreviewError::new(
+                        "PREVIEW_CANCELLED",
+                        "preview request was superseded",
+                    ));
+                }
+                Err(_) => {}
+            }
+        }
+        if neighbours.is_empty() {
+            return Ok((*current).clone());
+        }
+        let previous = neighbours
+            .iter()
+            .find(|(is_previous, _, _)| *is_previous)
+            .map(|(_, frame, cutout)| or_media::matting::TemporalMatteFrame {
+                source_rgba: frame.pixels(),
+                cutout_rgba: cutout.as_slice(),
+            });
+        let next = neighbours
+            .iter()
+            .find(|(is_previous, _, _)| !*is_previous)
+            .map(|(_, frame, cutout)| or_media::matting::TemporalMatteFrame {
+                source_rgba: frame.pixels(),
+                cutout_rgba: cutout.as_slice(),
+            });
+        or_media::matting::refine_temporal(
+            pixels,
+            current.as_slice(),
+            width,
+            height,
+            previous,
+            next,
+        )
+        .map_err(|error| PreviewError::new("MATTING_INFERENCE_FAILED", error.to_string()))
+    }
+
     fn rgba_frame_needs_processing(clip: &VideoClip, transitions: &[VisualTransition]) -> bool {
         !clip.effects.is_empty()
             // A track grade is a per-layer decision too. Ninth time this shortcut
@@ -3519,6 +4337,7 @@ mod desktop {
                 .as_ref()
                 .is_some_and(|wheels| !wheels.is_neutral())
             || clip.shader.is_some()
+            || clip.background_removal.is_some()
     }
 
     /// How many of a clip's track effects are switched on.
@@ -3526,10 +4345,14 @@ mod desktop {
     /// A bypassed entry keeps its place and its parameters but does not run, so
     /// the count is what decides whether the processor is needed at all.
     fn live_track_effects(clip: &VideoClip) -> usize {
-        clip.track_effects
+        live_track_effect_count(&clip.track_effects, clip.track_bypassed)
+    }
+
+    fn live_track_effect_count(effects: &[EffectReference], bypassed: u32) -> usize {
+        effects
             .iter()
             .enumerate()
-            .filter(|(index, _)| clip.track_bypassed & (1 << index) == 0)
+            .filter(|(index, _)| bypassed & (1 << index) == 0)
             .count()
     }
 
@@ -3559,10 +4382,57 @@ mod desktop {
         }
     }
 
+    fn source_may_have_transparency(source: &MediaSourceRef) -> bool {
+        let uri = source.uri().to_ascii_lowercase();
+        let path = uri.split(['?', '#']).next().unwrap_or(&uri);
+        matches!(
+            path.rsplit('.').next(),
+            Some("png" | "apng" | "webp" | "gif" | "tif" | "tiff" | "bmp" | "svg")
+        )
+    }
+
+    /// Whether a clip is an untransformed, opaque full-canvas source at `time`.
+    ///
+    /// A transition on the clip only disqualifies the frames where that
+    /// transition is actually drawn. Refusing the whole clip because an edge
+    /// join exists sent every interior frame through the GPU compositor even
+    /// though the join contributes nothing there; preview and export share this
+    /// rule, so both take the same direct path for the same frames.
+    fn clip_covers_output_at(clip: &VideoClip, time: RationalTime) -> bool {
+        if !clip_covers_output_base(clip) {
+            return false;
+        }
+        if let Some(transition) = clip.transition_in
+            && let Ok(elapsed) = time.checked_sub(clip.timeline_start)
+            && elapsed <= transition.duration
+        {
+            return false;
+        }
+        if let Some(transition) = clip.transition_out
+            && let Ok(end) = clip.timeline_start.checked_add(clip.duration)
+            && let Ok(remaining) = end.checked_sub(time)
+            && remaining <= transition.duration
+        {
+            return false;
+        }
+        true
+    }
+
+    /// The static form of [`clip_covers_output_at`] used by construction tests:
+    /// a clip that carries any transition is never statically "covers".
+    #[cfg(test)]
     fn clip_covers_output(clip: &VideoClip) -> bool {
+        clip_covers_output_base(clip)
+            && clip.transition_in.is_none()
+            && clip.transition_out.is_none()
+    }
+
+    fn clip_covers_output_base(clip: &VideoClip) -> bool {
         // The same rule as `direct_video_clip_at`, for the NV12 fallback: a compound clip
         // has no source to hand a decoder, so it can never take a decode shortcut.
-        clip.nested.is_none()
+        !matches!(clip.source, MediaSourceRef::Scene3d { .. })
+            && clip.nested.is_none()
+            && !source_may_have_transparency(&clip.source)
             && clip.transform == Transform::IDENTITY
             && clip.crop == Crop::NONE
             && clip.opacity == Opacity::OPAQUE
@@ -3570,8 +4440,6 @@ mod desktop {
             // draws, so it may take the shortcut; one live effect anywhere means
             // the frame has to be processed.
             && clip.live_effect_count() == 0
-            && clip.transition_in.is_none()
-            && clip.transition_out.is_none()
             // A blend mode composites the layer over whatever is already in the
             // frame, which the direct path does not draw at all: it returns the
             // source frame as the output. Multiply over black would have to be
@@ -3583,6 +4451,7 @@ mod desktop {
             && clip.mask.is_none_or(|mask| mask.is_identity())
             // A chroma key removes pixels by colour, which a copy cannot do.
             && clip.chroma_key.is_none_or(|key| key.removes_nothing())
+            && clip.background_removal.is_none()
             // A pinned layer is not a rectangle, and the direct path hands back
             // the source frame as it was decoded. The identity pin is spelled
             // out as a value rather than left to `is_some`, because a pin the
@@ -3644,7 +4513,7 @@ mod desktop {
             .iter()
             .filter(|clip| active(clip.timeline_start, clip.duration));
         let clip = video_clips.next()?;
-        if video_clips.next().is_some() || !clip_covers_output(clip) {
+        if video_clips.next().is_some() || !clip_covers_output_at(clip, time) {
             return None;
         }
         Some(clip)
@@ -3763,6 +4632,7 @@ mod desktop {
 
         fn video_clip(blend: BlendMode) -> VideoClip {
             VideoClip {
+                background_removal: None,
                 shader: None,
                 playback_rate: RationalRate::ONE,
                 reversed: false,
@@ -3775,6 +4645,7 @@ mod desktop {
                 .unwrap(),
                 source_dimensions: Some((1920, 1080)),
                 packed_rgb: true,
+                layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
                 duration: RationalTime::new(10, 1).unwrap(),
@@ -4014,6 +4885,7 @@ mod desktop {
                 frame_rate: Some(RationalRate::new(24, 1).unwrap()),
                 content_end: Some(RationalTime::new(10, 1).unwrap()),
                 video_clips: vec![VideoClip {
+                    background_removal: None,
                     shader: None,
                     playback_rate: RationalRate::ONE,
                     reversed: false,
@@ -4021,6 +4893,7 @@ mod desktop {
                     source: MediaSourceRef::local_file(local_media_uri("identity.mp4")).unwrap(),
                     source_dimensions: Some((1920, 1080)),
                     packed_rgb: true,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
                     duration: RationalTime::new(10, 1).unwrap(),
@@ -4063,6 +4936,34 @@ mod desktop {
                     .is_none()
             );
 
+            // An edge transition only refuses the frames inside its window.
+            program.video_clips[0].transition_in = Some(TransitionReference {
+                kind: or_core::TransitionKind::CrossDissolve,
+                duration: RationalTime::new(2, 5).unwrap(),
+                easing: or_core::TransitionEasing::Linear,
+            });
+            program.video_clips[0].transition_out = Some(TransitionReference {
+                kind: or_core::TransitionKind::CrossDissolve,
+                duration: RationalTime::new(2, 5).unwrap(),
+                easing: or_core::TransitionEasing::Linear,
+            });
+            assert!(
+                direct_video_clip_at(&program, RationalTime::new(1, 5).unwrap(), (1920, 1080))
+                    .is_none(),
+                "the opening join is drawn at its start"
+            );
+            assert!(
+                direct_video_clip_at(&program, RationalTime::new(49, 5).unwrap(), (1920, 1080))
+                    .is_none(),
+                "the closing join is drawn at its end"
+            );
+            assert!(
+                direct_video_clip_at(&program, middle, (1920, 1080)).is_some(),
+                "an interior frame has no transition to draw"
+            );
+            program.video_clips[0].transition_in = None;
+            program.video_clips[0].transition_out = None;
+
             program.video_clips[0].transform.rotation_milli_degrees = 1_000;
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_none());
             program.video_clips[0].transform = Transform::IDENTITY;
@@ -4091,6 +4992,7 @@ mod desktop {
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_some());
 
             program.video_clips.push(VideoClip {
+                background_removal: None,
                 shader: None,
                 playback_rate: RationalRate::ONE,
                 reversed: false,
@@ -4098,6 +5000,7 @@ mod desktop {
                 source: MediaSourceRef::local_file(local_media_uri("second.mp4")).unwrap(),
                 source_dimensions: Some((1920, 1080)),
                 packed_rgb: true,
+                layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
                 duration: RationalTime::new(10, 1).unwrap(),
@@ -4127,6 +5030,7 @@ mod desktop {
                 shader: None,
                 text: "title".to_owned(),
                 formatting: TextFormatting::default(),
+                layer_order: 0,
                 timeline_start: RationalTime::new(4, 1).unwrap(),
                 duration: RationalTime::new(2, 1).unwrap(),
                 transform: Transform::IDENTITY,
@@ -4144,6 +5048,9 @@ mod desktop {
                 bypassed: 0,
                 transition_in: None,
                 transition_out: None,
+                adjustment: false,
+                track_effects: Vec::new(),
+                track_bypassed: 0,
             });
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_none());
         }
@@ -4218,6 +5125,9 @@ mod desktop {
         /// copy while asking for NV12 costs a swscale pass and a chroma
         /// subsampling the picture did not have.
         packed_rgb: bool,
+        /// Authored layer position across every visual track, so video, text,
+        /// caption and adjustment layers sort into one stack in timeline order.
+        layer_order: usize,
         timeline_start: RationalTime,
         source_start: RationalTime,
         duration: RationalTime,
@@ -4237,6 +5147,8 @@ mod desktop {
         mask: Option<Mask>,
         /// A colour in this layer that becomes transparent.
         chroma_key: Option<ChromaKey>,
+        /// Model-assisted alpha matting for this layer.
+        background_removal: Option<or_core::BackgroundRemoval>,
         /// Where this layer's four corners go, or `None` for the frame as shot.
         corner_pin: Option<CornerPin>,
         /// Tone curves shaped for this layer, applied after the effect stack and
@@ -4355,6 +5267,8 @@ mod desktop {
     pub(super) struct TextClip {
         pub(super) text: String,
         pub(super) formatting: TextFormatting,
+        /// Authored layer position across every visual track.
+        pub(super) layer_order: usize,
         pub(super) timeline_start: RationalTime,
         pub(super) duration: RationalTime,
         pub(super) transform: Transform,
@@ -4376,6 +5290,9 @@ mod desktop {
         pub(super) bypassed: u32,
         pub(super) transition_in: Option<TransitionReference>,
         pub(super) transition_out: Option<TransitionReference>,
+        pub(super) adjustment: bool,
+        pub(super) track_effects: Vec<EffectReference>,
+        pub(super) track_bypassed: u32,
     }
 
     /// True when any keyframe track changes where a layer's ink lands.
@@ -5060,6 +5977,7 @@ mod desktop {
         host: &LiveProjectHost,
         key: ProgramKey,
     ) -> Result<PreviewProgram, PreviewError> {
+        remember_scene3d_base_dir(key.project_id, host.project_path().as_deref());
         let libraries = VisualLibraries {
             luts: load_lut_tables(host.project_path().as_deref()),
             shaders: HashMap::new(),
@@ -5076,6 +5994,7 @@ mod desktop {
             project_instance_id: session.project_instance_id(),
             revision: session.project_revision(),
         };
+        remember_scene3d_base_dir(key.project_id, project_path);
         let libraries = VisualLibraries {
             luts: load_lut_tables(project_path),
             shaders: HashMap::new(),
@@ -5452,6 +6371,7 @@ mod desktop {
         // track's clips are resolved before the tracks are laid out. The resolved
         // programmes go in beside the clips rather than inside them, because the
         // layout owns them and a clip value is cloned into every history entry.
+        let mut visual_order = 0usize;
         let mut nested = HashMap::new();
         for clips in &track_clips {
             for clip in clips {
@@ -5488,10 +6408,14 @@ mod desktop {
                     })
             })
             .collect();
-        let has_audio_solo = tracks
-            .iter()
-            .zip(&carries_sound)
-            .any(|(track, carries)| *carries && track.state.solo());
+        // A solo belongs to the output whose row was soloed: soloing a video
+        // track isolates the picture, not the mix. Only an audio track's solo
+        // isolates sound, so a visual solo leaves every audio track audible —
+        // Showcase's V1 was soloed solely to isolate its picture and that solo
+        // made the whole Web preview silent.
+        let has_audio_solo = tracks.iter().zip(&carries_sound).any(|(track, carries)| {
+            *carries && track.kind == TrackKind::Audio && track.state.solo()
+        });
         for (index, track) in tracks.into_iter().enumerate() {
             // Two questions, two answers, and they must not share a flag.
             //
@@ -5518,6 +6442,8 @@ mod desktop {
             );
             let visual_solo_holds = !obeys_visual_solo || !has_visual_solo || track.state.solo();
             let audio_solo_holds = !carries_sound[index] || !has_audio_solo || track.state.solo();
+            // An audio solo silences the soundtrack of a video track too; a
+            // visual solo leaves audio tracks and their mix untouched (R8j).
             let render_track = visible && visual_solo_holds;
             // Two questions, two answers. `render_track` decides whether the track
             // contributes a picture; `render_audio` decides whether it reaches the
@@ -5536,6 +6462,13 @@ mod desktop {
             }
             for clip in std::mem::take(&mut track_clips[index]) {
                 let nested = nested.remove(&clip.clip_id);
+                let layer_order = visual_order;
+                if matches!(
+                    track.kind,
+                    TrackKind::Video | TrackKind::Text | TrackKind::Caption
+                ) {
+                    visual_order += 1;
+                }
                 add_clip(
                     nested,
                     track.track_id,
@@ -5555,6 +6488,7 @@ mod desktop {
                     track.kind,
                     render_track,
                     render_audio,
+                    layer_order,
                     clip,
                     media_sources,
                     media_dimensions,
@@ -5718,6 +6652,7 @@ mod desktop {
         track_kind: TrackKind,
         render_track: bool,
         render_audio: bool,
+        layer_order: usize,
         clip: TimelineClipState,
         sources: &HashMap<MediaId, MediaSourceRef>,
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
@@ -5804,6 +6739,7 @@ mod desktop {
                     source: source.clone(),
                     source_dimensions: media_dimensions.get(&media_id).copied(),
                     packed_rgb: media_packed_rgb.contains(&media_id),
+                    layer_order,
                     timeline_start: clip.timeline_start,
                     source_start: source_range.start(),
                     duration: clip.timeline_duration,
@@ -5816,6 +6752,7 @@ mod desktop {
                     blend: settings.blend,
                     mask: settings.mask,
                     chroma_key: settings.chroma_key,
+                    background_removal: settings.background_removal.clone(),
                     corner_pin: settings.corner_pin,
                     curves: settings.curves,
                     wheels: settings.wheels,
@@ -5872,6 +6809,7 @@ mod desktop {
                 text_clips.push(TextClip {
                     text,
                     formatting,
+                    layer_order,
                     timeline_start: clip.timeline_start,
                     duration: clip.timeline_duration,
                     transform: settings.transform,
@@ -5890,6 +6828,9 @@ mod desktop {
                     bypassed: settings.bypassed,
                     transition_in: settings.transition_in,
                     transition_out: settings.transition_out,
+                    adjustment: settings.adjustment,
+                    track_effects: track_effects.to_vec(),
+                    track_bypassed,
                 });
             }
             (
@@ -5993,6 +6934,7 @@ mod desktop {
                         // picture for no reason.
                         source_dimensions: Some(nested_canvas_size(&nested, None)),
                         packed_rgb: false,
+                        layer_order,
                         timeline_start: compound_span.1,
                         source_start: RationalTime::ZERO,
                         duration: compound_span.2,
@@ -6005,6 +6947,7 @@ mod desktop {
                         blend: settings.blend,
                         mask: settings.mask,
                         chroma_key: settings.chroma_key,
+                        background_removal: settings.background_removal.clone(),
                         corner_pin: settings.corner_pin,
                         curves: settings.curves,
                         wheels: settings.wheels,
@@ -6075,6 +7018,32 @@ mod desktop {
         renderer()
             .map(|device| device.adapter_info().clone())
             .map_err(|error| error.to_string())
+    }
+
+    fn scene3d_base_dirs()
+    -> &'static std::sync::Mutex<HashMap<or_core::ProjectId, std::path::PathBuf>> {
+        static DIRS: std::sync::OnceLock<
+            std::sync::Mutex<HashMap<or_core::ProjectId, std::path::PathBuf>>,
+        > = std::sync::OnceLock::new();
+        DIRS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+    }
+
+    fn scene3d_base_dir(project_id: or_core::ProjectId) -> Option<std::path::PathBuf> {
+        scene3d_base_dirs()
+            .lock()
+            .ok()
+            .and_then(|dirs| dirs.get(&project_id).cloned())
+    }
+
+    fn remember_scene3d_base_dir(
+        project_id: or_core::ProjectId,
+        project_path: Option<&std::path::Path>,
+    ) {
+        let Some(path) = project_path else { return };
+        let Some(parent) = path.parent() else { return };
+        if let Ok(mut dirs) = scene3d_base_dirs().lock() {
+            dirs.insert(project_id, parent.to_path_buf());
+        }
     }
 
     fn renderer() -> Result<&'static RenderDevice, PreviewError> {
@@ -6438,6 +7407,107 @@ mod desktop {
                 "a name that resolves to nothing draws the layer unshaded"
             );
         }
+
+        /// Text, caption and video layers share one authored order, and a text
+        /// track's grade travels with its clips instead of being dropped.
+        #[test]
+        fn text_layers_carry_their_track_order_and_track_effects() {
+            use or_core::{EffectReference, RationalTime, TextFormatting, TrackKind, TrackState};
+
+            let document = or_core::ProjectDocument::new("Layer order");
+            let mut session = or_core::ProjectSession::open(document);
+            let project_id = session.project_id();
+            let instance = session.project_instance_id();
+            let text_track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    text_track,
+                    TrackKind::Text,
+                ))
+                .expect("a text track");
+            let state = TrackState::DEFAULT
+                .with_effects(vec![EffectReference::Brightness { amount_milli: 200 }], 0);
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    text_track,
+                    state,
+                ))
+                .expect("a graded text track");
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    text_track,
+                    RationalTime::ZERO,
+                    RationalTime::new(2, 1).expect("two seconds"),
+                    or_core::ClipContent::Text {
+                        text: "Below".to_owned(),
+                        formatting: TextFormatting::default(),
+                    },
+                    or_core::ClipSettings::Visual(or_core::VisualSettings::default()),
+                ))
+                .expect("a title");
+            let adjustment_track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    adjustment_track,
+                    TrackKind::Text,
+                ))
+                .expect("an adjustment track");
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    adjustment_track,
+                    RationalTime::ZERO,
+                    RationalTime::new(2, 1).expect("two seconds"),
+                    or_core::ClipContent::Text {
+                        text: "Grade".to_owned(),
+                        formatting: TextFormatting::default(),
+                    },
+                    or_core::ClipSettings::Visual(or_core::VisualSettings {
+                        adjustment: true,
+                        ..or_core::VisualSettings::default()
+                    }),
+                ))
+                .expect("a text adjustment layer");
+
+            let program = load_program_from_session(&session, None).expect("the programme loads");
+            assert_eq!(program.text_clips.len(), 2);
+            let title = program
+                .text_clips
+                .iter()
+                .find(|clip| clip.text == "Below")
+                .expect("the title");
+            assert_eq!(
+                title.layer_order, 0,
+                "the first visual track sits at the bottom of the stack"
+            );
+            assert_eq!(title.track_effects.len(), 1);
+            assert!(
+                !title.adjustment,
+                "the title itself is not an adjustment layer"
+            );
+            let adjustment = program
+                .text_clips
+                .iter()
+                .find(|clip| clip.adjustment)
+                .expect("the adjustment");
+            assert_eq!(adjustment.layer_order, 1);
+        }
     }
 
     #[cfg(test)]
@@ -6575,6 +7645,7 @@ mod desktop {
                 TrackKind::Video,
                 true,
                 true,
+                0,
                 or_core::TimelineClipState {
                     clip_id,
                     timeline_start: RationalTime::new(10, 1).expect("a start"),
@@ -7398,6 +8469,7 @@ mod desktop {
             }
             ExportProfile::WebmVp9Opus => or_media::FfmpegExportProfile::WebmVp9Opus,
             ExportProfile::Mp4H264Aac => or_media::FfmpegExportProfile::Mp4H264Aac,
+            ExportProfile::ProresMovPcmS16le => or_media::FfmpegExportProfile::ProresMovPcmS16le,
             // Handled above: a stem and a sequence never reach the video writer.
             ExportProfile::WavPcmS16le | ExportProfile::PngSequence => {
                 unreachable!("the stem and the sequence take their own paths")
@@ -8464,8 +9536,13 @@ mod desktop {
             );
         };
         if !destination.is_file() {
+            // The FIRST delivery, which is the ordinary case: the sentence is read
+            // in the job detail of an export that is about to succeed, so it must
+            // say why nothing was reused rather than read as a complaint about the
+            // destination ("… is not a file this export could stand on" read as a
+            // refusal of a path the export had just been told to write).
             return or_core::DeliveryReuse::refused(format!(
-                "{} is not a file this export could stand on.",
+                "Nothing is at {} yet, so every frame is rendered.",
                 destination.display()
             ));
         }
@@ -11513,10 +12590,12 @@ mod desktop {
         #[test]
         fn a_bypassed_entry_is_not_a_live_effect() {
             let clip = |effects: Vec<EffectReference>, bypassed: u32| VideoClip {
+                background_removal: None,
                 shader: None,
                 source: MediaSourceRef::local_file("file:///tmp/or-bypass.wav").unwrap(),
                 source_dimensions: None,
                 packed_rgb: false,
+                layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
                 duration: RationalTime::new(1, 1).unwrap(),
@@ -11899,6 +12978,86 @@ mod desktop {
                 soloed.video_clips.len(),
                 1,
                 "an audio solo must not hide the picture"
+            );
+        }
+
+        /// A visual solo must not silence the audio tracks.
+        ///
+        /// The mirror of the audio-solo test: soloing a video track isolates the
+        /// picture, while an audio track has no picture to hide. Counting the
+        /// video track's solo as an audio solo silently dropped every audio track
+        /// from the mix (Showcase's V1 was soloed and its Web preview went silent).
+        #[test]
+        fn a_video_solo_leaves_audio_tracks_in_the_mix() {
+            let video_media = r#"{"id":"00000043-2222-4222-8222-222222222222","source":{"kind":"local_file","uri":"file:///fixture-solo-video.mp4"},"metadata":{"format_names":["mp4"],"duration":{"numerator":4,"denominator":1},"file_size_bytes":4096,"streams":[{"kind":"video","metadata":{"index":0,"codec_name":"h264","width":16,"height":16,"pixel_format":"yuv420p","average_frame_rate":{"numerator":30,"denominator":1},"duration":{"numerator":4,"denominator":1}}},{"kind":"audio","metadata":{"index":1,"codec_name":"aac","sample_rate":48000,"channels":2,"channel_layout":"stereo","duration":{"numerator":4,"denominator":1}}}]}}"#;
+            let audio_media = r#"{"id":"00000044-2222-4222-8222-222222222222","source":{"kind":"local_file","uri":"file:///fixture-solo-voice.wav"},"metadata":{"format_names":["wav"],"duration":{"numerator":4,"denominator":1},"file_size_bytes":1024,"streams":[{"kind":"audio","metadata":{"index":0,"codec_name":"pcm_s16le","sample_rate":48000,"channels":2,"channel_layout":"stereo","duration":{"numerator":4,"denominator":1}}}]}}"#;
+            let project = decode_project(&format!(r#"{{"format":"opencut-reinforced-project","schema_version":7,"project":{{"id":"01234567-89ab-4def-8123-456789abcdff","revision":0,"name":"Visual solo","media":[{video_media},{audio_media}],"timeline":{{"tracks":[],"markers":[],"sequence_frame_rate":{{"numerator":30,"denominator":1}}}}}}}}"#)).unwrap();
+            let mut session = ProjectSession::open(project);
+            let video_track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    video_track,
+                    TrackKind::Video,
+                ))
+                .unwrap();
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    video_track,
+                    session.project().media_items()[0].id(),
+                    RationalTime::ZERO,
+                    TimeRange::new(RationalTime::ZERO, RationalTime::new(2, 1).unwrap()).unwrap(),
+                ))
+                .unwrap();
+            let voice_track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    voice_track,
+                    TrackKind::Audio,
+                ))
+                .unwrap();
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    voice_track,
+                    session.project().media_items()[1].id(),
+                    RationalTime::ZERO,
+                    TimeRange::new(RationalTime::ZERO, RationalTime::new(2, 1).unwrap()).unwrap(),
+                ))
+                .unwrap();
+            let video_state = session.project().timeline().tracks()[0].state().clone();
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    video_track,
+                    or_core::TrackState::new(
+                        video_state.locked(),
+                        video_state.visible(),
+                        video_state.muted(),
+                        true,
+                    ),
+                ))
+                .unwrap();
+
+            let program = load_program_from_session(&session, None).unwrap();
+            assert_eq!(
+                program.audio_clips.len(),
+                2,
+                "a visual solo must keep the video soundtrack and the audio track in the mix"
             );
         }
 
@@ -12927,7 +14086,7 @@ mod desktop {
         #[test]
         fn a_prepared_tick_at_a_non_unit_speed_starts_the_mixer_the_same_way() {
             let _test = lock(&TEST_LOCK);
-            let (_directory, runtime, mut host) = test_host();
+            let (_directory, runtime, host) = test_host();
             let play = runtime
                 .prepare(&host, PreviewPreparationAction::Play)
                 .unwrap();
@@ -13092,7 +14251,7 @@ mod desktop {
         #[test]
         fn a_speed_change_leaves_the_transport_playing() {
             let _test = lock(&TEST_LOCK);
-            let (_directory, runtime, mut host) = test_host();
+            let (_directory, runtime, host) = test_host();
             runtime
                 .prepare(&host, PreviewPreparationAction::Play)
                 .unwrap();
@@ -13122,7 +14281,7 @@ mod desktop {
         #[test]
         fn ticks_do_not_cancel_slow_binding_or_completion() {
             let _test = lock(&TEST_LOCK);
-            let (_directory, runtime, mut host) = test_host();
+            let (_directory, runtime, host) = test_host();
             let first = runtime
                 .prepare(&host, PreviewPreparationAction::Play)
                 .unwrap()
@@ -13162,7 +14321,7 @@ mod desktop {
         #[test]
         fn current_seek_waits_for_old_completion_and_rejects_edit_during_binding() {
             let _test = lock(&TEST_LOCK);
-            let (_directory, runtime, mut host) = test_host();
+            let (_directory, runtime, host) = test_host();
             runtime
                 .prepare(&host, PreviewPreparationAction::Play)
                 .unwrap();
@@ -13237,7 +14396,7 @@ mod desktop {
             save_project_file_atomic(&path, &late_source_project()).unwrap();
             let runtime = Arc::new(PreviewRuntime::new());
             let handler: Arc<dyn ExportRequestHandler> = runtime.clone();
-            let mut host = LiveProjectHost::in_process_with_export_handler(
+            let host = LiveProjectHost::in_process_with_export_handler(
                 ProjectFileSession::open(path).unwrap(),
                 handler,
             );
@@ -13393,10 +14552,12 @@ mod desktop {
                 frame_rate: Some(rate),
                 content_end: Some(duration),
                 video_clips: vec![VideoClip {
+                    background_removal: None,
                     shader: None,
                     source,
                     source_dimensions: Some(dimensions),
                     packed_rgb: false,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
                     duration,
@@ -14884,6 +16045,7 @@ mod desktop {
                         },
                         ..TextFormatting::default()
                     },
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     duration,
                     transform: Transform::IDENTITY,
@@ -14917,6 +16079,9 @@ mod desktop {
                     bypassed: 0,
                     transition_in: None,
                     transition_out: None,
+                    adjustment: false,
+                    track_effects: Vec::new(),
+                    track_bypassed: 0,
                 }],
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
@@ -15242,6 +16407,9 @@ mod desktop {
                     }
                     ExportProfile::WebmVp9Opus => Some(or_media::FfmpegExportProfile::WebmVp9Opus),
                     ExportProfile::Mp4H264Aac => Some(or_media::FfmpegExportProfile::Mp4H264Aac),
+                    ExportProfile::ProresMovPcmS16le => {
+                        Some(or_media::FfmpegExportProfile::ProresMovPcmS16le)
+                    }
                     ExportProfile::WavPcmS16le | ExportProfile::PngSequence => None,
                 }) else {
                     return;
@@ -15296,12 +16464,14 @@ mod desktop {
                 frame_rate: Some(rate),
                 content_end: Some(duration),
                 video_clips: vec![VideoClip {
+                    background_removal: None,
                     shader: None,
                     source: MediaSourceRef::from_file_path(&source).expect("source path"),
                     source_dimensions: Some((source_width, source_height)),
                     // The bench fixture is an ordinary YUV camera file, so the
                     // plane path is the one its historical rows measured.
                     packed_rgb: false,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
                     duration,
@@ -15346,6 +16516,7 @@ mod desktop {
                         shader: None,
                         text: "Export benchmark".to_owned(),
                         formatting: TextFormatting::DEFAULT,
+                        layer_order: 0,
                         timeline_start: RationalTime::ZERO,
                         duration,
                         transform: Transform::IDENTITY,
@@ -15363,6 +16534,9 @@ mod desktop {
                         bypassed: 0,
                         transition_in: None,
                         transition_out: None,
+                        adjustment: false,
+                        track_effects: Vec::new(),
+                        track_bypassed: 0,
                     }]
                 } else {
                     Vec::new()
@@ -16234,6 +17408,7 @@ mod desktop {
                     shader: None,
                     text: "A".to_owned(),
                     formatting: TextFormatting::DEFAULT,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     duration,
                     transform: Transform::IDENTITY,
@@ -16251,6 +17426,9 @@ mod desktop {
                     bypassed: 0,
                     transition_in: None,
                     transition_out: None,
+                    adjustment: false,
+                    track_effects: Vec::new(),
+                    track_bypassed: 0,
                 }],
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
@@ -16901,6 +18079,7 @@ mod desktop {
                     shader: None,
                     text: "A".to_owned(),
                     formatting: TextFormatting::DEFAULT,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     duration,
                     transform: Transform::IDENTITY,
@@ -16918,6 +18097,9 @@ mod desktop {
                     bypassed: 0,
                     transition_in: None,
                     transition_out: None,
+                    adjustment: false,
+                    track_effects: Vec::new(),
+                    track_bypassed: 0,
                 }],
                 audio_clips: Vec::new(),
                 audio_tracks: Vec::new(),
@@ -17428,6 +18610,7 @@ mod desktop {
                 canvas: Some(or_core::SequenceCanvas::new(WIDTH, HEIGHT).expect("canvas")),
                 shutter: or_core::ShutterInterval::CLOSED,
                 video_clips: vec![VideoClip {
+                    background_removal: None,
                     shader: None,
                     // Never opened: a compound clip has no source, and this lane
                     // would fail loudly if the renderer ever tried to decode one.
@@ -17439,6 +18622,7 @@ mod desktop {
                     .expect("a source"),
                     source_dimensions: None,
                     packed_rgb: true,
+                    layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
                     duration,
@@ -18526,6 +19710,7 @@ mod desktop {
         ) -> PreviewProgram {
             let mut outer = inner_program(key, duration);
             outer.video_clips = vec![VideoClip {
+                background_removal: None,
                 shader: None,
                 source: MediaSourceRef::from_file_path(if cfg!(windows) {
                     r"C:\fixture\nested-never-decoded.png"
@@ -18535,6 +19720,7 @@ mod desktop {
                 .expect("a source"),
                 source_dimensions: None,
                 packed_rgb: true,
+                layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
                 duration,
@@ -18615,6 +19801,7 @@ mod desktop {
                     size_milli_points: 30_000,
                     ..TextFormatting::DEFAULT
                 },
+                layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 duration,
                 transform: Transform::IDENTITY,
@@ -18648,6 +19835,9 @@ mod desktop {
                 bypassed: 0,
                 transition_in: None,
                 transition_out: None,
+                adjustment: false,
+                track_effects: Vec::new(),
+                track_bypassed: 0,
             }
         }
 
@@ -19020,6 +20210,20 @@ mod desktop {
         pub fn play(&self, _host: &LiveProjectHost) -> Result<PreviewSnapshot, PreviewError> {
             Err(Self::unavailable())
         }
+        pub fn play_without_audio(
+            &self,
+            _host: &LiveProjectHost,
+        ) -> Result<PreviewSnapshot, PreviewError> {
+            Err(Self::unavailable())
+        }
+        pub fn render_audio_window(
+            &self,
+            _host: &LiveProjectHost,
+            _start: RationalTime,
+            _duration: RationalTime,
+        ) -> Result<Vec<f32>, PreviewError> {
+            Err(Self::unavailable())
+        }
         pub fn pause(&self, _host: &LiveProjectHost) -> Result<PreviewSnapshot, PreviewError> {
             Err(Self::unavailable())
         }
@@ -19108,6 +20312,7 @@ mod text_scissor_tests {
             shader: None,
             text: "Title".into(),
             formatting: TextFormatting::DEFAULT,
+            layer_order: 0,
             timeline_start: RationalTime::new(0, 1).expect("valid"),
             duration: RationalTime::new(1, 1).expect("valid"),
             transform,
@@ -19125,6 +20330,9 @@ mod text_scissor_tests {
             bypassed: 0,
             transition_in: None::<TransitionReference>,
             transition_out: None::<TransitionReference>,
+            adjustment: false,
+            track_effects: Vec::new(),
+            track_bypassed: 0,
         }
     }
 
@@ -19185,6 +20393,28 @@ mod text_scissor_tests {
             text_scissor(&clip(Transform::IDENTITY), true, TextInkBounds::EMPTY),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod preview_matte_cache_tests {
+    use super::desktop::nearly_identical_matte_input;
+
+    #[test]
+    fn near_identical_frames_only_reuse_tiny_codec_noise() {
+        let width = 40;
+        let height = 40;
+        let mut a = vec![128u8; (width * height * 4) as usize];
+        let b = a.clone();
+        assert!(nearly_identical_matte_input(&a, &b, width, height));
+        // A handful of changed pixels by codec-noise levels still shares a matte.
+        for pixel in 0..4 {
+            a[pixel * 4] = 131;
+        }
+        assert!(nearly_identical_matte_input(&a, &b, width, height));
+        // A moved/edited picture does not reuse the old matte.
+        a[400] = 200;
+        assert!(!nearly_identical_matte_input(&a, &b, width, height));
     }
 }
 
@@ -19253,6 +20483,28 @@ mod source_time_tests {
         )
         .expect("forward mapping");
         assert_eq!(mapped, seconds(3));
+    }
+
+    #[test]
+    fn a_high_precision_playhead_maps_through_a_non_unit_rate() {
+        let playhead = RationalTime::new(1_061_073_027, 125_000_000).expect("playhead");
+        let clip_start = RationalTime::new(91, 30).expect("clip start");
+        let offset = playhead.checked_sub(clip_start).expect("offset");
+        let mapped = mapped_source_time(
+            RationalTime::new(18, 5).expect("source start"),
+            RationalTime::new(6, 1).expect("duration"),
+            RationalRate::new(53, 30).expect("rate"),
+            offset,
+            false,
+            false,
+        )
+        .expect("a fine-grained restored playhead maps instead of overflowing");
+        let seconds = mapped.numerator() as f64 / f64::from(mapped.denominator());
+        let expected = 3.6 + (1_061_073_027.0 / 125_000_000.0 - 91.0 / 30.0) * 53.0 / 30.0;
+        assert!(
+            (seconds - expected).abs() < 0.000_002,
+            "mapped {seconds}s differs from {expected}s"
+        );
     }
 
     #[test]

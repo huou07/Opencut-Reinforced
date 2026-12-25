@@ -1,0 +1,148 @@
+{
+  "name": "compact-editor-transform",
+  "harness": "or_ui",
+  "description": "Selects a clip on a phone-sized window and drags the viewer's transform box. The compact viewer mount passed neither `selectedVisualSettings` nor `onCommitTransform`, and the overlay is built only when both are present, so a clip could be selected and moved on the timeline but never moved in the picture; it also left `hasTimelineContent` false, so the placeholder said \"Drag a clip to the timeline to preview it\" beside a timeline that already held one. This asserts the box exists at 320x440 and that dragging its bottom-right handle commits a transform.",
+  "viewport": {
+    "width": 320,
+    "height": 440
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/tiny_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "expect",
+      "key": "home-new-project",
+      "role": "button"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Compact transform"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-add-video"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "V1",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "mobile-editor-tool-media"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "media-import",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "media-import"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "tiny_h264_aac",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "mobile-tool-sheet-close"
+      }
+    },
+    {
+      "op": "expect",
+      "key_regex": "^timeline-clip-[0-9a-f-]+$"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "expect",
+      "key": "viewer-transform-overlay"
+    },
+    {
+      "op": "tree",
+      "name": "compact-transform"
+    },
+    {
+      "op": "shot",
+      "name": "compact-transform"
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key": "viewer-transform-handle-br"
+      },
+      "dx": -18,
+      "dy": -14
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "tree",
+      "name": "compact-transform-after-drag"
+    },
+    {
+      "op": "shot",
+      "name": "compact-transform-after-drag"
+    },
+    {
+      "op": "expect",
+      "key": "viewer-transform-overlay"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # Feature — Workspace and UI Shell
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-05
 
 Scope: the application shell, where controls live, and the interaction rules the
 UI must keep. Visual language is in [design/design-language.md](../design/design-language.md);
@@ -29,6 +29,16 @@ has one. The panel is three sentences and three actions (New Project, Open
 Library, Read Guide) — no tour, no overlay, no modal. Dismissal is stored in
 `welcome.json` beside the other preferences, and a preference file that cannot
 be read shows the panel rather than hiding the only explanation a beginner gets.
+The command palette is keyboard-first: typing narrows the list, the arrow keys
+move a highlighted row, and Enter runs it. It did not use to — pressing Enter after
+typing did nothing at all, because the search field has no `onSubmitted` and the
+rows are reachable only by Tab (`?` on a bare host: `afterDownEnter open=1
+ran=[]`). The palette now reads the arrows and Enter from an ancestor of the
+field, draws the highlighted row in `OrColors.surfaceSelected`, and puts the
+highlight back on the first match whenever the query changes, so a stale index
+cannot point Enter at a command no longer on screen. `test/command_palette_test.dart`
+holds all five behaviours and fails when the ancestor stops listening.
+
 The command palette's **Show the Introduction** action brings the panel back
 without restarting: a person who dismissed it without reading the machine facts
 has no other route to them, and the panel is the only place the machine warning
@@ -70,12 +80,21 @@ a sound can be browsed before a project exists. Four tabs:
   imported through the ordinary media command; the music generator stays one
   action away.
 - **Guide** — the in-app manual: start, import, edit, text, audio, export,
-  shortcuts, files and troubleshooting. Shortcut rows render `Cmd` on macOS and
-  `Ctrl` elsewhere from the platform seam, and the list matches the shell's real
-  shortcut map. It ends with **Bundled content and licences**: every bundled font
-  and every generated asset, with the licence as a person reads it, what it
-  permits and where it came from (`library/content_credits.dart` is the one
-  source). The Text tab states the font licence beside the looks and the Sound
+  shortcuts, files and troubleshooting. The `shortcuts` section draws the SAME
+  rows the `?` sheet draws: `lib/library/shortcut_rows.dart` holds the list,
+  `lib/shell/shortcut_sheet.dart` and `lib/screens/library_screen.dart` both read
+  it, and `shortcutKeysForHost` spells `Ctrl/⌘` as `Cmd` on macOS and `Ctrl`
+  elsewhere. The guide used to keep its own 24-row copy beside the sheet's 33;
+  the two drifted, and the guide told a first-time user the bracket keys zoom
+  while `[` and `]` seek five seconds (`GuideSection` has no `shortcuts` field
+  any more, so a second table is a compile error). It ends with **Bundled content and licences**: the bundled catalogue
+  read as licence rows — one per kind, with the licence, the attribution it
+  obliges and whether paid videos are allowed, each DERIVED from the entries
+  rather than written beside them (`library/asset_kinds.dart` holds the one list
+  of kinds both this panel and the assets tab use) — and then the content the
+  catalogue does not describe: the two bundled fonts, the per-project music
+  generator and the motion library, which `library/content_credits.dart` states
+  by hand with where each came from. The Text tab states the font licence beside the looks and the Sound
   tab states that the effects are synthesised rather than recorded.
 
 **My assets** is a fifth thing on that tab, above the bundled catalogue: the files
@@ -140,7 +159,9 @@ is missing.
   common request, and **Variation** reseeds the bed without changing the read.
   **Record voice…** will not close while a take runs — Cancel, Escape and the
   barrier all say why — and tearing the dialog down stops the capture instead of
-  leaving the microphone open.
+  leaving the microphone open. On the Web page the browser's MediaRecorder records the
+  take and the host imports it; the desktop dialog's **Save as sample** action is not
+  on the page.
   Generation is a bounded batch of ordinary commands, not
   a second project model. The voice a narration run uses is chosen in
   **Settings → Narration**, where it can be searched and previewed at the
@@ -236,8 +257,20 @@ file holds. A version-1 settings file opens in guided mode.
 - Every binding is readable on screen: `?` (Shift+slash) or `Ctrl/Cmd+/` opens
   the shortcut sheet, the palette carries **Keyboard Shortcuts**, and the
   library's Guide tab ends with a pointer to both. The sheet is a mirror of the
-  shell map, and `test/shortcut_sheet_test.dart` fails when a key is bound
-  without a printed row, so a new binding cannot ship undocumented. `?` is bound
+  shell map in BOTH directions, and `test/shortcut_sheet_test.dart` fails when a
+  key is bound without a printed row AND when a printed chord does not dispatch:
+  the sheet promised `Ctrl/⌘ N`, `Ctrl/⌘ O` and `Ctrl/⌘ ⇧ I` while nothing bound
+  the first two — a menu's `shortcut:` is a displayed label that Flutter does not
+  handle — and the third was really a bare `Shift+I`. `Ctrl/⌘ ,` was in the menu
+  bar and absent here. All four now dispatch, and a second lane fails when a
+  command chord exists only as a menu label, and a further lane compares key AND
+  modifier, because key names alone hide `Ctrl/⌘ C`/`Ctrl/⌘ V` (copy and paste a
+  clip, bound at `app_shell.dart:273-274`) behind the `C`/`V` they share with
+  blade mode. The Library Guide draws that same
+  list — `test/library_screen_test.dart` walks every row of `orShortcutGroups`
+  and fails when the guide stops drawing one, and `test/library_catalog_test.dart`
+  fails when the zoom step names a key the map does not bind to
+  `ZoomTimelineIntent`. `?` is bound
   as slash plus shift because the logical key stays slash on a real keyboard —
   binding `question` looks right and never fires.
 - One gesture dispatches one command; no optimistic edit geometry in Flutter.

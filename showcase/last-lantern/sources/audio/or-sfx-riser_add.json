@@ -1,0 +1,87 @@
+{
+  "command": {
+    "after_revision": 8,
+    "before_revision": 7,
+    "change_set": {
+      "changes": [
+        {
+          "index": 5,
+          "item": {
+            "asset_id": "or-sfx-riser",
+            "id": "4d09f4fa-ef67-44f1-87b6-0049726eae01",
+            "metadata": {
+              "duration": {
+                "denominator": 5,
+                "numerator": 7
+              },
+              "file_size_bytes": 134444,
+              "format_names": [
+                "wav"
+              ],
+              "streams": [
+                {
+                  "kind": "audio",
+                  "metadata": {
+                    "channel_layout": null,
+                    "channels": 1,
+                    "codec_name": "pcm_s16le",
+                    "duration": {
+                      "denominator": 5,
+                      "numerator": 7
+                    },
+                    "index": 0,
+                    "sample_rate": 48000
+                  }
+                }
+              ]
+            },
+            "source": {
+              "kind": "local_file",
+              "uri": "file:///home/huou07/Projects/OR/showcase/last-lantern/media/4d09f4fa-ef67-44f1-87b6-0049726eae01_or-sfx-riser.wav"
+            }
+          },
+          "kind": "media_added"
+        }
+      ]
+    },
+    "changed": true,
+    "command_id": "media.add",
+    "project_id": "4d68529f-f4aa-48f5-963d-f6a9f038e2fe",
+    "project_instance_id": "0e035109-97f3-4673-ab43-503dfdd198df",
+    "schema_version": 1
+  },
+  "media": {
+    "asset_id": "or-sfx-riser",
+    "id": "4d09f4fa-ef67-44f1-87b6-0049726eae01",
+    "metadata": {
+      "duration": {
+        "denominator": 5,
+        "numerator": 7
+      },
+      "file_size_bytes": 134444,
+      "format_names": [
+        "wav"
+      ],
+      "streams": [
+        {
+          "kind": "audio",
+          "metadata": {
+            "channel_layout": null,
+            "channels": 1,
+            "codec_name": "pcm_s16le",
+            "duration": {
+              "denominator": 5,
+              "numerator": 7
+            },
+            "index": 0,
+            "sample_rate": 48000
+          }
+        }
+      ]
+    },
+    "source": {
+      "kind": "local_file",
+      "uri": "file:///home/huou07/Projects/OR/showcase/last-lantern/media/4d09f4fa-ef67-44f1-87b6-0049726eae01_or-sfx-riser.wav"
+    }
+  }
+}

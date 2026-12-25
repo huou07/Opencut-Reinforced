@@ -1,0 +1,1480 @@
+{
+  "continuity": {
+    "camera_cuts": [
+      0,
+      4500,
+      10000,
+      14500,
+      18000,
+      21500,
+      25000
+    ],
+    "checked_objects": [
+      {
+        "at_ms": 5916,
+        "max_speed_mps": 1.7884325981140137,
+        "object_id": "rover_head"
+      },
+      {
+        "at_ms": 6018,
+        "max_speed_mps": 1.7765755653381348,
+        "object_id": "rover_shoulder"
+      },
+      {
+        "at_ms": 5916,
+        "max_speed_mps": 1.7694997787475586,
+        "object_id": "rover_neck"
+      },
+      {
+        "at_ms": 5916,
+        "max_speed_mps": 1.7552582025527954,
+        "object_id": "rover_elbow"
+      },
+      {
+        "at_ms": 5610,
+        "max_speed_mps": 1.750773549079895,
+        "object_id": "rover_hand"
+      },
+      {
+        "at_ms": 5610,
+        "max_speed_mps": 1.750773549079895,
+        "object_id": "rover_wrist"
+      },
+      {
+        "at_ms": 5814,
+        "max_speed_mps": 1.7489252090454102,
+        "object_id": "rover_wheel_fl_spin"
+      },
+      {
+        "at_ms": 5848,
+        "max_speed_mps": 1.748896837234497,
+        "object_id": "rover_wheel_rl_spin"
+      },
+      {
+        "at_ms": 5950,
+        "max_speed_mps": 1.7188503742218018,
+        "object_id": "rover_body"
+      },
+      {
+        "at_ms": 5814,
+        "max_speed_mps": 1.71651029586792,
+        "object_id": "rover"
+      },
+      {
+        "at_ms": 5814,
+        "max_speed_mps": 1.6844186782836914,
+        "object_id": "rover_wheel_fr_spin"
+      },
+      {
+        "at_ms": 5848,
+        "max_speed_mps": 1.6844091415405273,
+        "object_id": "rover_wheel_rr_spin"
+      },
+      {
+        "at_ms": 20332,
+        "max_speed_mps": 0.6080190539360046,
+        "object_id": "crystal_shard_1"
+      },
+      {
+        "at_ms": 20332,
+        "max_speed_mps": 0.6080190539360046,
+        "object_id": "crystal_shard_2"
+      },
+      {
+        "at_ms": 20332,
+        "max_speed_mps": 0.6080190539360046,
+        "object_id": "crystal_shard_3"
+      },
+      {
+        "at_ms": 20332,
+        "max_speed_mps": 0.6080190539360046,
+        "object_id": "crystal_shard_4"
+      },
+      {
+        "at_ms": 20332,
+        "max_speed_mps": 0.6080190539360046,
+        "object_id": "crystal_shard_5"
+      },
+      {
+        "at_ms": 20332,
+        "max_speed_mps": 0.6080190539360046,
+        "object_id": "crystal_shard_6"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "crystal"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "crystal_glow_inner"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "crystal_glow_outer"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "crystal_light_pool"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "stars"
+      }
+    ],
+    "cuts": [
+      {
+        "ambient_delta": 8.910894393920898e-6,
+        "at_ms": 4500,
+        "camera_position_jump_m": 19.10606575012207,
+        "camera_target_jump_m": 9.835885047912598,
+        "exposure_delta": 4.5299530029296875e-6,
+        "from_shot": "establish",
+        "max_focus_object_jump_m": 0.0031769375782459974,
+        "sun_angle_delta_deg": 0.0,
+        "sun_intensity_delta": 0.000133514404296875,
+        "to_shot": "rover_track",
+        "worst_object": "rover"
+      },
+      {
+        "ambient_delta": 0.000010013580322265625,
+        "at_ms": 10000,
+        "camera_position_jump_m": 5.934022426605225,
+        "camera_target_jump_m": 0.44846370816230774,
+        "exposure_delta": 0.000015020370483398438,
+        "from_shot": "rover_track",
+        "max_focus_object_jump_m": 0.0015466311015188694,
+        "sun_angle_delta_deg": 0.0,
+        "sun_intensity_delta": 0.00034999847412109375,
+        "to_shot": "rover_close",
+        "worst_object": "rover"
+      },
+      {
+        "ambient_delta": 9.98377799987793e-6,
+        "at_ms": 14500,
+        "camera_position_jump_m": 4.876133918762207,
+        "camera_target_jump_m": 1.365796446800232,
+        "exposure_delta": 0.000014901161193847656,
+        "from_shot": "rover_close",
+        "max_focus_object_jump_m": 0.0,
+        "sun_angle_delta_deg": 0.0,
+        "sun_intensity_delta": 0.00034999847412109375,
+        "to_shot": "crystal_orbit",
+        "worst_object": null
+      },
+      {
+        "ambient_delta": 0.000022858381271362305,
+        "at_ms": 18000,
+        "camera_position_jump_m": 5.437924861907959,
+        "camera_target_jump_m": 0.26999998092651367,
+        "exposure_delta": 0.00003421306610107422,
+        "from_shot": "crystal_orbit",
+        "max_focus_object_jump_m": 0.0011893929913640022,
+        "sun_angle_delta_deg": 0.0,
+        "sun_intensity_delta": 0.0009140968322753906,
+        "to_shot": "reach_close",
+        "worst_object": "rover_hand"
+      },
+      {
+        "ambient_delta": 0.00011330842971801758,
+        "at_ms": 21500,
+        "camera_position_jump_m": 2.741007089614868,
+        "camera_target_jump_m": 0.16999995708465576,
+        "exposure_delta": 0.00005328655242919922,
+        "from_shot": "reach_close",
+        "max_focus_object_jump_m": 0.0,
+        "sun_angle_delta_deg": 0.01978234015405178,
+        "sun_intensity_delta": 0.0005666613578796387,
+        "to_shot": "ignite_crane",
+        "worst_object": null
+      },
+      {
+        "ambient_delta": 0.00001537799835205078,
+        "at_ms": 25000,
+        "camera_position_jump_m": 4.735177040100098,
+        "camera_target_jump_m": 0.20000000298023224,
+        "exposure_delta": 6.079673767089844e-6,
+        "from_shot": "ignite_crane",
+        "max_focus_object_jump_m": 0.0,
+        "sun_angle_delta_deg": 0.0,
+        "sun_intensity_delta": 0.00003075599670410156,
+        "to_shot": "twilight_wide",
+        "worst_object": null
+      }
+    ]
+  },
+  "error_count": 1,
+  "errors": [
+    {
+      "code": "MANIFEST_FAILED",
+      "message": "component manifest `Crystal Expedition — rover, ancient crystal and red canyon` has 2 error(s)",
+      "severity": "error"
+    }
+  ],
+  "file": "showcase/crystal-expedition/sources/scene.or3d",
+  "format": "or.scene3d-review/1",
+  "issues": [
+    {
+      "code": "MANIFEST_FAILED",
+      "message": "component manifest `Crystal Expedition — rover, ancient crystal and red canyon` has 2 error(s)",
+      "severity": "error"
+    }
+  ],
+  "manifest": {
+    "errors": [
+      {
+        "code": "MATERIAL_MISSING",
+        "message": "'crystal' has no material block",
+        "object_id": "crystal",
+        "requirement": "crystal",
+        "severity": "error"
+      },
+      {
+        "code": "EMISSIVE_TOO_DIM",
+        "message": "'crystal' emissive strength 1.000 is below 2.000",
+        "object_id": "crystal",
+        "requirement": "crystal",
+        "severity": "error"
+      }
+    ],
+    "format": "or.component-manifest/1",
+    "ok": false,
+    "requirements": [
+      {
+        "count": 1,
+        "id": "crystal",
+        "issues": [
+          {
+            "code": "MATERIAL_MISSING",
+            "message": "'crystal' has no material block",
+            "object_id": "crystal",
+            "requirement": "crystal",
+            "severity": "error"
+          },
+          {
+            "code": "EMISSIVE_TOO_DIM",
+            "message": "'crystal' emissive strength 1.000 is below 2.000",
+            "object_id": "crystal",
+            "requirement": "crystal",
+            "severity": "error"
+          }
+        ],
+        "matched_objects": [
+          "crystal"
+        ],
+        "required": true,
+        "satisfied": false
+      },
+      {
+        "count": 1,
+        "id": "crystal_core",
+        "issues": [],
+        "matched_objects": [
+          "crystal_core"
+        ],
+        "required": true,
+        "satisfied": true
+      },
+      {
+        "count": 2,
+        "id": "crystal_glow",
+        "issues": [],
+        "matched_objects": [
+          "crystal_glow_inner",
+          "crystal_glow_outer"
+        ],
+        "required": true,
+        "satisfied": true
+      },
+      {
+        "count": 1,
+        "id": "rover",
+        "issues": [],
+        "matched_objects": [
+          "rover"
+        ],
+        "required": true,
+        "satisfied": true
+      },
+      {
+        "count": 1,
+        "id": "rover_body",
+        "issues": [],
+        "matched_objects": [
+          "rover_body"
+        ],
+        "required": true,
+        "satisfied": true
+      },
+      {
+        "count": 4,
+        "id": "rover_wheels",
+        "issues": [],
+        "matched_objects": [
+          "rover_wheel_fl_spin",
+          "rover_wheel_fr_spin",
+          "rover_wheel_rl_spin",
+          "rover_wheel_rr_spin"
+        ],
+        "required": true,
+        "satisfied": true
+      },
+      {
+        "count": 4,
+        "id": "rover_hand",
+        "issues": [],
+        "matched_objects": [
+          "rover_hand",
+          "rover_palm",
+          "rover_finger_a",
+          "rover_finger_b"
+        ],
+        "required": true,
+        "satisfied": true
+      },
+      {
+        "count": 5,
+        "id": "environment_rocks",
+        "issues": [],
+        "matched_objects": [
+          "mesas",
+          "mesas_light",
+          "rock_scatter",
+          "rock_moon_01",
+          "rock_moon_04"
+        ],
+        "required": true,
+        "satisfied": true
+      },
+      {
+        "count": 1,
+        "id": "ground",
+        "issues": [],
+        "matched_objects": [
+          "ground"
+        ],
+        "required": true,
+        "satisfied": true
+      },
+      {
+        "count": 1,
+        "id": "stars",
+        "issues": [],
+        "matched_objects": [
+          "stars"
+        ],
+        "required": true,
+        "satisfied": true
+      }
+    ],
+    "subject": "Crystal Expedition — rover, ancient crystal and red canyon",
+    "unmatched_objects": [
+      "environment",
+      "path",
+      "dunes",
+      "mountains",
+      "pedestal",
+      "planet",
+      "crystal_spike_1",
+      "crystal_spike_2",
+      "crystal_spike_3",
+      "crystal_spike_4",
+      "crystal_light_pool",
+      "crystal_shard_1",
+      "crystal_shard_2",
+      "crystal_shard_3",
+      "crystal_shard_4",
+      "crystal_shard_5",
+      "crystal_shard_6",
+      "rover_hull",
+      "rover_deck",
+      "rover_bumper_front",
+      "rover_bumper_rear",
+      "rover_lightbar",
+      "rover_chest_light",
+      "rover_accent_l",
+      "rover_headlight_l",
+      "rover_fender_l",
+      "rover_accent_r",
+      "rover_headlight_r",
+      "rover_fender_r",
+      "rover_neck",
+      "rover_mast",
+      "rover_neck_collar",
+      "rover_head",
+      "rover_head_shell",
+      "rover_visor",
+      "rover_eye",
+      "rover_antenna",
+      "rover_antenna_tip",
+      "rover_ear_l",
+      "rover_ear_r",
+      "rover_shoulder",
+      "rover_upper_arm",
+      "rover_shoulder_joint",
+      "rover_elbow",
+      "rover_forearm",
+      "rover_elbow_joint",
+      "rover_wrist",
+      "rover_wrist_joint",
+      "rover_tire_fl",
+      "rover_rim_fl",
+      "rover_marker_fl",
+      "rover_tire_fr",
+      "rover_rim_fr",
+      "rover_marker_fr",
+      "rover_tire_rl",
+      "rover_rim_rl",
+      "rover_marker_rl",
+      "rover_tire_rr",
+      "rover_rim_rr",
+      "rover_marker_rr"
+    ],
+    "warnings": []
+  },
+  "ok": false,
+  "scene": {
+    "brief": "Một đoạn phim điện ảnh 3D 30 giây: trên hành tinh đỏ lúc hoàng hôn, robot thám hiểm nhỏ tiến qua thung lũng đá tới một tinh thể năng lượng cổ; nó dừng lại, đưa cánh tay chạm vào tinh thể, tinh thể thức giấc bùng sáng, các mảnh tinh thể trồi lên khi màn đêm buông xuống và ánh sáng xanh hắt lên cả thung lũng. Cần nhiều góc quay điện ảnh: establishing tilt, low tracking, close dolly, orbit, close-up, crane reveal, wide final; ánh sáng chuyển từ hoàng hôn ấm sang chạng vạng xanh; nhịp phim liền mạch.",
+    "declared_shots": true,
+    "duration_ms": 30000,
+    "fps": 30,
+    "height": 1080,
+    "name": "Crystal Expedition — Dusk on the Red Canyon",
+    "width": 1920
+  },
+  "shots": [
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 42.0,
+          "position": [
+            -10.904012680053711,
+            1.149999976158142,
+            8.430004119873047
+          ],
+          "target": [
+            -7.130786418914795,
+            0.6200000047683716,
+            6.673511028289795
+          ]
+        },
+        "fov_max": 52.0,
+        "fov_min": 42.0,
+        "middle": {
+          "fov_degrees": 52.0,
+          "position": [
+            8.0,
+            3.0,
+            10.5
+          ],
+          "target": [
+            0.0,
+            1.0999999046325684,
+            0.0
+          ]
+        },
+        "position_path_m": 19.306781768798828,
+        "start": {
+          "fov_degrees": 50.0,
+          "position": [
+            8.0,
+            3.200000047683716,
+            10.5
+          ],
+          "target": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        "target_path_m": 11.65566635131836
+      },
+      "camera_motion": "tilt",
+      "cut_from_previous": false,
+      "description": null,
+      "duration_ms": 4500,
+      "end_ms": 4500,
+      "environment": {
+        "ambient_intensity": 0.4099999964237213,
+        "exposure": 1.024999976158142,
+        "fog_density": 0.0012499999720603228,
+        "sky_horizon": [
+          0.987500011920929,
+          0.4599999785423279,
+          0.17500001192092896
+        ],
+        "sky_top": [
+          0.13500000536441803,
+          0.1899999976158142,
+          0.4449999928474426
+        ],
+        "sun_azimuth_deg": 64.50244903564453,
+        "sun_color": [
+          1.0,
+          0.5900000333786011,
+          0.29999998211860657
+        ],
+        "sun_direction": [
+          0.8311334252357483,
+          0.3899933993816376,
+          0.3963867127895355
+        ],
+        "sun_elevation_deg": 22.95408821105957,
+        "sun_intensity": 4.650000095367432
+      },
+      "focus": [
+        "crystal"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              -0.0034911513794213533,
+              -0.15132255852222443
+            ],
+            "coverage": 0.006317035295069218,
+            "depth": 13.365839004516602,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.0034724450670182705,
+              -0.04811106622219086
+            ],
+            "coverage": 0.006283694878220558,
+            "depth": 13.398762702941895,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "crystal",
+          "start": {
+            "center_ndc": [
+              -0.0034704101271927357,
+              0.0533844530582428
+            ],
+            "coverage": 0.006306334398686886,
+            "depth": 13.39793872833252,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "establish",
+      "preview": {
+        "bright_fraction": 0.0025925925001502037,
+        "dark_fraction": 0.0,
+        "height": 270,
+        "luma_std": 0.17689427733421326,
+        "mean_luma": 0.3146502673625946,
+        "mean_saturation": 0.5621862411499023,
+        "time_ms": 2250,
+        "width": 480
+      },
+      "purpose": "Establish the red canyon, dormant crystal and arriving rover at golden hour",
+      "start_ms": 0,
+      "title": "Red canyon at dusk"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 34.0,
+          "position": [
+            -0.6072895526885986,
+            0.6499999761581421,
+            -1.2458306550979614
+          ],
+          "target": [
+            -1.9895000457763672,
+            0.6200000047683716,
+            1.2907999753952026
+          ]
+        },
+        "fov_max": 42.0,
+        "fov_min": 34.0,
+        "middle": {
+          "fov_degrees": 42.0,
+          "position": [
+            -8.092779159545898,
+            1.149999976158142,
+            4.439563751220703
+          ],
+          "target": [
+            -4.117584228515625,
+            0.6200000047683716,
+            3.206627607345581
+          ]
+        },
+        "position_path_m": 14.428445816040039,
+        "start": {
+          "fov_degrees": 42.0,
+          "position": [
+            -10.904012680053711,
+            1.149999976158142,
+            8.430004119873047
+          ],
+          "target": [
+            -7.130786418914795,
+            0.6200000047683716,
+            6.673511028289795
+          ]
+        },
+        "target_path_m": 7.988991737365723
+      },
+      "camera_motion": "tracking",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 5500,
+      "end_ms": 10000,
+      "environment": {
+        "ambient_intensity": 0.38777777552604675,
+        "exposure": 1.0361111164093018,
+        "fog_density": 0.001361111062578857,
+        "sky_horizon": [
+          0.9597222208976746,
+          0.41555556654930115,
+          0.16388888657093048
+        ],
+        "sky_top": [
+          0.12388888746500015,
+          0.16777777671813965,
+          0.4116666615009308
+        ],
+        "sun_azimuth_deg": 68.12205505371094,
+        "sun_color": [
+          1.0,
+          0.5233333110809326,
+          0.25555554032325745
+        ],
+        "sun_direction": [
+          0.890247106552124,
+          0.2822566330432892,
+          0.357479065656662
+        ],
+        "sun_elevation_deg": 16.394933700561523,
+        "sun_intensity": 4.316666603088379
+      },
+      "focus": [
+        "rover"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              0.016777075827121735,
+              -0.0926366001367569
+            ],
+            "coverage": 0.29622966051101685,
+            "depth": 3.870123863220215,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              0.018037987872958183,
+              -0.09222310036420822
+            ],
+            "coverage": 0.2955946922302246,
+            "depth": 3.8727633953094482,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "rover",
+          "start": {
+            "center_ndc": [
+              0.014972560107707977,
+              -0.11811104416847229
+            ],
+            "coverage": 0.2952265739440918,
+            "depth": 3.867124319076538,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "rover_track",
+      "preview": {
+        "bright_fraction": 0.008302468806505203,
+        "dark_fraction": 0.01988425850868225,
+        "height": 270,
+        "luma_std": 0.19293303787708282,
+        "mean_luma": 0.22012700140476227,
+        "mean_saturation": 0.4672541916370392,
+        "time_ms": 7250,
+        "width": 480
+      },
+      "purpose": "Low tracking beside the rover as it rolls toward the crystal",
+      "start_ms": 4500,
+      "title": "Rover crossing"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 42.0,
+          "position": [
+            3.4404385089874268,
+            2.1000001430511475,
+            2.4090209007263184
+          ],
+          "target": [
+            0.0,
+            0.8500000238418579,
+            0.0
+          ]
+        },
+        "fov_max": 42.0,
+        "fov_min": 34.0,
+        "middle": {
+          "fov_degrees": 34.0,
+          "position": [
+            0.20161962509155273,
+            0.574999988079071,
+            -1.131539225578308
+          ],
+          "target": [
+            -1.182800054550171,
+            0.6200000047683716,
+            0.7200499773025513
+          ]
+        },
+        "position_path_m": 6.280774116516113,
+        "start": {
+          "fov_degrees": 34.0,
+          "position": [
+            -0.6072895526885986,
+            0.6499999761581421,
+            -1.2458306550979614
+          ],
+          "target": [
+            -1.9895000457763672,
+            0.6200000047683716,
+            1.2907999753952026
+          ]
+        },
+        "target_path_m": 2.3928987979888916
+      },
+      "camera_motion": "dolly",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 4500,
+      "end_ms": 14500,
+      "environment": {
+        "ambient_intensity": 0.36375001072883606,
+        "exposure": 1.0643750429153442,
+        "fog_density": 0.0015624999068677425,
+        "sky_horizon": [
+          0.909375011920929,
+          0.3512499928474426,
+          0.1599999964237213
+        ],
+        "sky_top": [
+          0.10171875357627869,
+          0.13359375298023224,
+          0.3512499928474426
+        ],
+        "sun_azimuth_deg": 72.23514556884766,
+        "sun_color": [
+          1.0,
+          0.4350000023841858,
+          0.20749999582767487
+        ],
+        "sun_direction": [
+          0.9361820816993713,
+          0.183297798037529,
+          0.2999418377876282
+        ],
+        "sun_elevation_deg": 10.561906814575195,
+        "sun_intensity": 3.6312499046325684
+      },
+      "focus": [
+        "rover"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              0.11156347393989563,
+              -0.2813122570514679
+            ],
+            "coverage": 1.0,
+            "depth": 1.6017091274261475,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              0.0833381712436676,
+              -0.19071778655052185
+            ],
+            "coverage": 0.9724189639091492,
+            "depth": 2.1749844551086426,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "rover",
+          "start": {
+            "center_ndc": [
+              0.049591824412345886,
+              -0.14271600544452667
+            ],
+            "coverage": 0.7388035655021667,
+            "depth": 2.700688123703003,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "rover_close",
+      "preview": {
+        "bright_fraction": 0.36895832419395447,
+        "dark_fraction": 0.08024691045284271,
+        "height": 270,
+        "luma_std": 0.3848400413990021,
+        "mean_luma": 0.4871380031108856,
+        "mean_saturation": 0.3845363259315491,
+        "time_ms": 12250,
+        "width": 480
+      },
+      "purpose": "Push in as the rover brakes, looks up and begins to raise its arm",
+      "start_ms": 10000,
+      "title": "Rover stops to scan"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 31.0,
+          "position": [
+            1.149999976158142,
+            0.8199999928474426,
+            2.0
+          ],
+          "target": [
+            0.0,
+            1.1200000047683716,
+            0.0
+          ]
+        },
+        "fov_max": 42.0,
+        "fov_min": 31.0,
+        "middle": {
+          "fov_degrees": 42.0,
+          "position": [
+            -0.7286034226417542,
+            2.1000001430511475,
+            4.131839752197266
+          ],
+          "target": [
+            0.0,
+            0.8500000238418579,
+            0.0
+          ]
+        },
+        "position_path_m": 14.389043807983398,
+        "start": {
+          "fov_degrees": 42.0,
+          "position": [
+            3.4404385089874268,
+            2.1000001430511475,
+            2.4090209007263184
+          ],
+          "target": [
+            0.0,
+            0.8500000238418579,
+            0.0
+          ]
+        },
+        "target_path_m": 0.26999998092651367
+      },
+      "camera_motion": "orbit",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 3500,
+      "end_ms": 18000,
+      "environment": {
+        "ambient_intensity": 0.34375,
+        "exposure": 1.0943750143051147,
+        "fog_density": 0.0017625000327825546,
+        "sky_horizon": [
+          0.859375,
+          0.29124999046325684,
+          0.1599999964237213
+        ],
+        "sky_top": [
+          0.07921875268220901,
+          0.10109374672174454,
+          0.29124999046325684
+        ],
+        "sun_azimuth_deg": 75.67375946044922,
+        "sun_color": [
+          1.0,
+          0.35500001907348633,
+          0.16749998927116394
+        ],
+        "sun_direction": [
+          0.9632166028022766,
+          0.10817664116621017,
+          0.24599072337150574
+        ],
+        "sun_elevation_deg": 6.210217475891113,
+        "sun_intensity": 2.9312500953674316
+      },
+      "focus": [
+        "crystal"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              0.0008259862661361694,
+              -0.0480981171131134
+            ],
+            "coverage": 0.11683341860771179,
+            "depth": 4.358548164367676,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.010554274544119835,
+              -0.045093100517988205
+            ],
+            "coverage": 0.09635426104068756,
+            "depth": 4.374537944793701,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "crystal",
+          "start": {
+            "center_ndc": [
+              -0.013411292806267738,
+              -0.037429966032505035
+            ],
+            "coverage": 0.09943626075983047,
+            "depth": 4.417174339294434,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "crystal_orbit",
+      "preview": {
+        "bright_fraction": 0.04380401223897934,
+        "dark_fraction": 0.1042206808924675,
+        "height": 270,
+        "luma_std": 0.19246944785118103,
+        "mean_luma": 0.1742956042289734,
+        "mean_saturation": 0.5656642317771912,
+        "time_ms": 16250,
+        "width": 480
+      },
+      "purpose": "Orbit the ancient crystal while the sun sets and the rover prepares to reach",
+      "start_ms": 14500,
+      "title": "Dormant crystal"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 47.0,
+          "position": [
+            2.4000000953674316,
+            1.25,
+            4.400000095367432
+          ],
+          "target": [
+            0.0,
+            0.9500000476837158,
+            0.0
+          ]
+        },
+        "fov_max": 47.0,
+        "fov_min": 31.0,
+        "middle": {
+          "fov_degrees": 31.0,
+          "position": [
+            1.149999976158142,
+            0.8199999928474426,
+            2.0
+          ],
+          "target": [
+            0.0,
+            1.1200000047683716,
+            0.0
+          ]
+        },
+        "position_path_m": 2.7399635314941406,
+        "start": {
+          "fov_degrees": 31.0,
+          "position": [
+            1.149999976158142,
+            0.8199999928474426,
+            2.0
+          ],
+          "target": [
+            0.0,
+            1.1200000047683716,
+            0.0
+          ]
+        },
+        "target_path_m": 0.16999995708465576
+      },
+      "camera_motion": "close_up",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 3500,
+      "end_ms": 21500,
+      "environment": {
+        "ambient_intensity": 0.37142857909202576,
+        "exposure": 1.1471428871154785,
+        "fog_density": 0.001957142958417535,
+        "sky_horizon": [
+          0.5357142686843872,
+          0.21714285016059875,
+          0.2542857229709625
+        ],
+        "sky_top": [
+          0.051428571343421936,
+          0.06749999523162842,
+          0.21714285016059875
+        ],
+        "sun_azimuth_deg": 78.80103302001953,
+        "sun_color": [
+          0.8035714626312256,
+          0.2928571403026581,
+          0.2385714203119278
+        ],
+        "sun_direction": [
+          0.9800788164138794,
+          0.04234401136636734,
+          0.19404245913028717
+        ],
+        "sun_elevation_deg": 2.426858901977539,
+        "sun_intensity": 1.5428571701049805
+      },
+      "focus": [
+        "crystal",
+        "rover_hand"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              -0.027190962806344032,
+              -0.5403033494949341
+            ],
+            "coverage": 0.46891504526138306,
+            "depth": 2.263843059539795,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.037670932710170746,
+              -0.5397075414657593
+            ],
+            "coverage": 0.5061876773834229,
+            "depth": 2.2861814498901367,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "crystal",
+          "start": {
+            "center_ndc": [
+              -0.03791932016611099,
+              -0.5396555662155151
+            ],
+            "coverage": 0.5066816806793213,
+            "depth": 2.287010431289673,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        },
+        {
+          "end": {
+            "center_ndc": [
+              -0.27364465594291687,
+              -0.2593435049057007
+            ],
+            "coverage": 0.009841053746640682,
+            "depth": 2.9078328609466553,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.2882753610610962,
+              -0.21532641351222992
+            ],
+            "coverage": 0.009651686996221542,
+            "depth": 2.93692946434021,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "rover_hand",
+          "start": {
+            "center_ndc": [
+              -0.24257270991802216,
+              -1.0257914066314697
+            ],
+            "coverage": 0.004439517389982939,
+            "depth": 2.638554573059082,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "reach_close",
+      "preview": {
+        "bright_fraction": 0.2773456871509552,
+        "dark_fraction": 0.1154475286602974,
+        "height": 270,
+        "luma_std": 0.38291114568710327,
+        "mean_luma": 0.3772835433483124,
+        "mean_saturation": 0.4538142681121826,
+        "time_ms": 19750,
+        "width": 480
+      },
+      "purpose": "Close on the crystal as the rover touches it and the first glow awakens",
+      "start_ms": 18000,
+      "title": "The touch"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 47.0,
+          "position": [
+            7.453559875488281,
+            3.200000047683716,
+            6.306697845458984
+          ],
+          "target": [
+            0.20000000298023224,
+            0.9500000476837158,
+            0.0
+          ]
+        },
+        "fov_max": 47.0,
+        "fov_min": 47.0,
+        "middle": {
+          "fov_degrees": 47.0,
+          "position": [
+            2.700000047683716,
+            2.5250003337860107,
+            6.100000381469727
+          ],
+          "target": [
+            0.0,
+            0.9500000476837158,
+            0.0
+          ]
+        },
+        "position_path_m": 8.817367553710938,
+        "start": {
+          "fov_degrees": 47.0,
+          "position": [
+            2.4000000953674316,
+            1.25,
+            4.400000095367432
+          ],
+          "target": [
+            0.0,
+            0.9500000476837158,
+            0.0
+          ]
+        },
+        "target_path_m": 0.20000000298023224
+      },
+      "camera_motion": "crane",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 3500,
+      "end_ms": 25000,
+      "environment": {
+        "ambient_intensity": 0.5358333587646484,
+        "exposure": 1.2333333492279053,
+        "fog_density": 0.002183333272114396,
+        "sky_horizon": [
+          0.12916666269302368,
+          0.18166667222976685,
+          0.2800000011920929
+        ],
+        "sky_top": [
+          0.023916665464639664,
+          0.03433333337306976,
+          0.12666666507720947
+        ],
+        "sun_azimuth_deg": 82.0069351196289,
+        "sun_color": [
+          0.4749999940395355,
+          0.34416666626930237,
+          0.40666663646698
+        ],
+        "sun_direction": [
+          0.9901187419891357,
+          -0.018318137153983116,
+          0.13902996480464935
+        ],
+        "sun_elevation_deg": -1.0496106147766113,
+        "sun_intensity": 0.4208333492279053
+      },
+      "focus": [
+        "crystal",
+        "rover"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              -0.0024318345822393894,
+              -0.04562224820256233
+            ],
+            "coverage": 0.022883914411067963,
+            "depth": 8.765826225280762,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.0055210888385772705,
+              -0.057874374091625214
+            ],
+            "coverage": 0.030177779495716095,
+            "depth": 6.8648858070373535,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "crystal",
+          "start": {
+            "center_ndc": [
+              -0.008559951558709145,
+              -0.07777620851993561
+            ],
+            "coverage": 0.051153842359781265,
+            "depth": 5.079665660858154,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        },
+        {
+          "end": {
+            "center_ndc": [
+              -0.17228654026985168,
+              -0.09045048803091049
+            ],
+            "coverage": 0.03892739489674568,
+            "depth": 8.747685432434082,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.22154340147972107,
+              -0.10669150203466415
+            ],
+            "coverage": 0.061371494084596634,
+            "depth": 6.8765869140625,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "rover",
+          "start": {
+            "center_ndc": [
+              -0.298542857170105,
+              -0.1307271271944046
+            ],
+            "coverage": 0.11081976443529129,
+            "depth": 5.161467552185059,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "ignite_crane",
+      "preview": {
+        "bright_fraction": 0.006396605167537928,
+        "dark_fraction": 0.13131944835186005,
+        "height": 270,
+        "luma_std": 0.13716614246368408,
+        "mean_luma": 0.09641183167695999,
+        "mean_saturation": 0.3862265646457672,
+        "time_ms": 23250,
+        "width": 480
+      },
+      "purpose": "The crystal blooms, shards rise and the camera cranes up to reveal the valley",
+      "start_ms": 21500,
+      "title": "Crystal wakes"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 47.0,
+          "position": [
+            7.453559875488281,
+            3.200000047683716,
+            6.306697845458984
+          ],
+          "target": [
+            0.20000000298023224,
+            0.9500000476837158,
+            0.0
+          ]
+        },
+        "fov_max": 47.0,
+        "fov_min": 47.0,
+        "middle": {
+          "fov_degrees": 47.0,
+          "position": [
+            7.453559875488281,
+            3.200000047683716,
+            6.306697845458984
+          ],
+          "target": [
+            0.20000000298023224,
+            0.9500000476837158,
+            0.0
+          ]
+        },
+        "position_path_m": 0.0,
+        "start": {
+          "fov_degrees": 47.0,
+          "position": [
+            7.453559875488281,
+            3.200000047683716,
+            6.306697845458984
+          ],
+          "target": [
+            0.20000000298023224,
+            0.9500000476837158,
+            0.0
+          ]
+        },
+        "target_path_m": 0.0
+      },
+      "camera_motion": "wide",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 5000,
+      "end_ms": 30000,
+      "environment": {
+        "ambient_intensity": 0.5192307829856873,
+        "exposure": 1.2276923656463623,
+        "fog_density": 0.0023230770602822304,
+        "sky_horizon": [
+          0.08153846114873886,
+          0.14923076331615448,
+          0.2492307722568512
+        ],
+        "sky_top": [
+          0.017076922580599785,
+          0.025846153497695923,
+          0.09846153855323792
+        ],
+        "sun_azimuth_deg": 83.0229721069336,
+        "sun_color": [
+          0.38846153020858765,
+          0.33153843879699707,
+          0.4384615421295166
+        ],
+        "sun_direction": [
+          0.9919365048408508,
+          -0.03641724959015846,
+          0.12139083445072174
+        ],
+        "sun_elevation_deg": -2.0870161056518555,
+        "sun_intensity": 0.2884615361690521
+      },
+      "focus": [
+        "crystal",
+        "rover"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              -0.019188951700925827,
+              -0.032153040170669556
+            ],
+            "coverage": 0.016719840466976166,
+            "depth": 10.019140243530273,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.02047419361770153,
+              -0.03178165853023529
+            ],
+            "coverage": 0.01440886314958334,
+            "depth": 10.026165962219238,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "crystal",
+          "start": {
+            "center_ndc": [
+              -0.02094781957566738,
+              -0.03157748654484749
+            ],
+            "coverage": 0.013636164367198944,
+            "depth": 10.030099868774414,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        },
+        {
+          "end": {
+            "center_ndc": [
+              -0.14926467835903168,
+              -0.03878019377589226
+            ],
+            "coverage": 0.027875680476427078,
+            "depth": 10.524930953979492,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.14926467835903168,
+              -0.03878019377589226
+            ],
+            "coverage": 0.027875680476427078,
+            "depth": 10.524930953979492,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "rover",
+          "start": {
+            "center_ndc": [
+              -0.14885567128658295,
+              -0.03877725079655647
+            ],
+            "coverage": 0.028017962351441383,
+            "depth": 10.523807525634766,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "twilight_wide",
+      "preview": {
+        "bright_fraction": 0.003356481436640024,
+        "dark_fraction": 0.36661264300346375,
+        "height": 270,
+        "luma_std": 0.11848032474517822,
+        "mean_luma": 0.07579027116298676,
+        "mean_saturation": 0.3573126196861267,
+        "time_ms": 27500,
+        "width": 480
+      },
+      "purpose": "Wide hero frame of the glowing crystal and rover under the blue twilight sky",
+      "start_ms": 25000,
+      "title": "Blue hour"
+    }
+  ],
+  "summary": "Review checks rendered preview metrics, declared focus framing, shot coverage, object motion continuity and lighting continuity; aesthetic approval still requires looking at the previews.",
+  "warning_count": 0,
+  "warnings": []
+}

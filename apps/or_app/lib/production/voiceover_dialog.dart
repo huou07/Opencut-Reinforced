@@ -1,10 +1,17 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
+import '../widgets/or_widgets.dart';
+import '../support/browser_file_picker_stub.dart'
+    if (dart.library.js_interop) '../support/browser_file_picker_web.dart';
+import '../project/local_tts_engine_gateway.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'cloud_voice_service.dart';
 import 'local_tts_server_manager.dart';
@@ -12,6 +19,7 @@ import 'local_tts_service.dart';
 import 'narration_settings.dart';
 import 'narration_settings_dialog.dart';
 import 'record_voice_dialog.dart';
+import 'voiceover_factory.dart';
 import 'voiceover_service.dart';
 
 /// Collects a script and runs offline narration into the open project.
@@ -25,11 +33,25 @@ class VoiceoverDialog extends StatefulWidget {
     required this.gateway,
     required this.session,
     required this.project,
+    this.voiceover,
+    this.settings,
+    this.localTts,
   });
 
   final ProjectGateway gateway;
   final ProjectSessionHandle session;
   final ProjectReadModel project;
+
+  /// The narration source, replaceable so a lane can make the installed-voice
+  /// list fail the way a Linux box without `espeak-ng` does. The saved source
+  /// must survive that, and a test needs to be able to say so.
+  final VoiceoverService? voiceover;
+
+  /// Where the saved narration choices come from. Same reason.
+  final NarrationSettingsStore? settings;
+
+  /// The loopback server client, replaceable so a lane does not open a socket.
+  final LocalTtsService? localTts;
 
   @override
   State<VoiceoverDialog> createState() => _VoiceoverDialogState();
@@ -37,10 +59,12 @@ class VoiceoverDialog extends StatefulWidget {
 
 class _VoiceoverDialogState extends State<VoiceoverDialog> {
   final TextEditingController _script = TextEditingController();
-  final VoiceoverService _voiceover = VoiceoverService();
+  late final VoiceoverService _voiceover =
+      widget.voiceover ?? createVoiceoverService();
   final CloudTtsService _cloud = CloudTtsService();
-  final LocalTtsService _local = LocalTtsService();
-  final NarrationSettingsStore _settings = NarrationSettingsStore();
+  late final LocalTtsService _local = widget.localTts ?? LocalTtsService();
+  late final NarrationSettingsStore _settings =
+      widget.settings ?? NarrationSettingsStore();
   final TextEditingController _localUrl = TextEditingController();
   final TextEditingController _localVoiceName = TextEditingController();
   final TextEditingController _localCommand = TextEditingController();
@@ -73,6 +97,15 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
   LocalTtsHealth? _localHealth;
   bool _localLoading = false;
   bool _localEnrolling = false;
+  List<LocalTtsEngineInfo>? _hostEngines;
+  String _hostEngineId = 'vieneu';
+  bool _hostEngineBusy = false;
+  String? _hostEngineError;
+  Uint8List? _hostReferenceBytes;
+  String _hostReferenceName = '';
+  bool _hostEnrolling = false;
+  String? _hostCloneError;
+  String? _hostCloneNotice;
   String? _connectError;
   String? _cloneError;
   String? _cloneNameError;
@@ -92,6 +125,7 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
     super.initState();
     _ttsServer.addListener(_onTtsServer);
     _loadVoices();
+    unawaited(_loadHostEngines());
   }
 
   @override
@@ -108,44 +142,65 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
     setState(() {
       _error = null;
     });
+    // The saved choices are read FIRST, before the installed voices.
+    //
+    // They used to be read after `listVoices()`, inside the same `try`, so a host
+    // whose system voice is unavailable never got as far as them: `listVoices()`
+    // throws `The system voice is unavailable (No such file or directory). Install
+    // espeak-ng ...` on a Linux box without it, the catch below set `_error`, and the
+    // dialog stayed on `system` with an empty picker — even when the person had
+    // chosen the LOCAL server, whose URL and voice id were sitting in the file the
+    // whole time. Reopening the dialog therefore threw the choice away, and
+    // `scripts/ui_scenarios/voiceover-local.json` failed at its step 19 waiting for
+    // `Connected` on a server that was up. Which source a person narrates through is
+    // their decision, not a fact about which binary this machine has.
+    NarrationSettings saved;
+    try {
+      saved = await _settings.load();
+    } on Object {
+      // A damaged or unreadable settings file must not take the voice list down
+      // with it: the dialog falls back to the defaults and keeps going.
+      saved = const NarrationSettings();
+    }
+    if (!mounted) return;
+    // Adopted before the list is asked for, so the fields the dialog draws from
+    // `_provider` (the local URL, the cloud region) describe the saved choice even
+    // if the local catalog is the only one this machine can answer.
+    setState(() {
+      _saved = saved;
+      // A browser cannot start or listen to a loopback TTS engine; the host owns
+      // those voices. Only the host-backed installed voice source is offered on
+      // the page, even if a desktop's saved preference names a local server.
+      _provider = kIsWeb ? 'system' : saved.provider;
+      _cloudVoiceId = saved.cloudVoiceId;
+      _azureRegion = saved.azureRegion;
+      _rate = saved.rate.toDouble();
+      _gapMs = saved.gapMs.toDouble();
+      _localBaseUrl = saved.localBaseUrl.isEmpty
+          ? LocalTtsService.defaultBaseUrl
+          : saved.localBaseUrl;
+      _localUrl.text = _localBaseUrl;
+      _localVoiceId = saved.localVoiceId;
+      _localVoiceName.text = saved.localVoiceName;
+      _localReferencePath = saved.localReferencePath;
+      _localCloneAcknowledged = saved.localCloneAcknowledged;
+    });
+    // The INSTALLED voice list is one source of four, so failing to read it must
+    // not stop the other three from being read. It is its own `try` for exactly
+    // that reason: the block below it asks whichever source the person chose.
     try {
       final voices = await _voiceover.listVoices();
-      // A damaged or unreadable settings file must not take the voice list
-      // down with it: the dialog falls back to the defaults and keeps going.
-      NarrationSettings saved;
-      try {
-        saved = await _settings.load();
-      } on Object {
-        saved = const NarrationSettings();
-      }
       if (!mounted) return;
       final preferred =
           NarrationSettings.preferredVoiceName(voices, saved) ??
           (voices.isEmpty ? null : voices.first.name);
       setState(() {
         _voices = voices;
-        _saved = saved;
         _voice = preferred;
-        _provider = saved.provider;
-        _cloudVoiceId = saved.cloudVoiceId;
-        _azureRegion = saved.azureRegion;
-        _rate = saved.rate.toDouble();
-        _gapMs = saved.gapMs.toDouble();
-        _localBaseUrl = saved.localBaseUrl.isEmpty
-            ? LocalTtsService.defaultBaseUrl
-            : saved.localBaseUrl;
-        _localUrl.text = _localBaseUrl;
-        _localVoiceId = saved.localVoiceId;
-        _localVoiceName.text = saved.localVoiceName;
-        _localReferencePath = saved.localReferencePath;
-        _localCloneAcknowledged = saved.localCloneAcknowledged;
       });
-      _checkTtsEngine();
-      if (_provider == 'local' && mounted) {
-        await _loadLocalVoices();
-      } else if (_provider != 'system' && mounted) {
-        await _loadCloudVoices();
-      }
+      // The page has no local engine to inspect. Calling the manager's dart:io
+      // check here used to reject an unawaited future and surface as a page error.
+      if (!kIsWeb) _checkTtsEngine();
     } on VoiceoverException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on Object catch (error) {
@@ -154,6 +209,12 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
       if (mounted) {
         setState(() => _error = 'The voice list could not be loaded: $error');
       }
+    }
+    if (!mounted) return;
+    if (_provider == 'local') {
+      await _loadLocalVoices();
+    } else if (_provider != 'system') {
+      await _loadCloudVoices();
     }
   }
 
@@ -180,6 +241,7 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
 
   Future<void> _setProvider(String provider) async {
     if (provider == _provider) return;
+    if (kIsWeb && provider != 'system') return;
     if (_provider == 'local' && _localVoiceId.isNotEmpty) {
       _localSelection = _localVoiceId;
     }
@@ -261,6 +323,279 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
 
   void _onTtsServer() {
     if (mounted) setState(() {});
+  }
+
+  LocalTtsEngineGateway? get _hostEngineGateway {
+    final gateway = widget.gateway;
+    return gateway is LocalTtsEngineGateway
+        ? gateway as LocalTtsEngineGateway
+        : null;
+  }
+
+  LocalTtsEngineInfo? _hostEngineInfo() {
+    final engines = _hostEngines;
+    if (engines == null || engines.isEmpty) return null;
+    for (final engine in engines) {
+      if (engine.id == _hostEngineId) return engine;
+    }
+    return engines.first;
+  }
+
+  void _applyHostEngines(List<LocalTtsEngineInfo> engines) {
+    if (!mounted) return;
+    setState(() {
+      _hostEngines = engines;
+      if (engines.isNotEmpty &&
+          !engines.any((engine) => engine.id == _hostEngineId)) {
+        _hostEngineId = engines.first.id;
+      }
+    });
+  }
+
+  Future<void> _loadHostEngines() async {
+    final gateway = _hostEngineGateway;
+    if (gateway == null) return;
+    try {
+      final engines = await gateway.fetchLocalTtsEngines();
+      if (!mounted) return;
+      setState(() {
+        _hostEngines = engines;
+        _hostEngineError = null;
+        if (engines.isNotEmpty &&
+            !engines.any((engine) => engine.id == _hostEngineId)) {
+          _hostEngineId = engines.first.id;
+        }
+      });
+    } on ProjectGatewayException catch (error) {
+      if (mounted) {
+        setState(() => _hostEngineError = projectErrorMessage(error));
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEngineError =
+              'The local speech engines could not be loaded: $error';
+        });
+      }
+    }
+  }
+
+  Future<void> _installHostEngine() async {
+    final gateway = _hostEngineGateway;
+    if (gateway == null || _hostEngineBusy) return;
+    setState(() {
+      _hostEngineBusy = true;
+      _hostEngineError = null;
+    });
+    try {
+      _applyHostEngines(await gateway.installLocalTtsEngine(_hostEngineId));
+      for (var attempt = 0; attempt < 900; attempt++) {
+        final engine = _hostEngineInfo();
+        if (engine == null || !engine.installing) break;
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (!mounted) return;
+        _applyHostEngines(await gateway.fetchLocalTtsEngines());
+      }
+      final engine = _hostEngineInfo();
+      if (engine != null && engine.installing) {
+        if (mounted) {
+          setState(() => _hostEngineError = 'The engine is still installing.');
+        }
+      } else if (engine != null && engine.installError != null) {
+        if (mounted) setState(() => _hostEngineError = engine.installError);
+      }
+    } on ProjectGatewayException catch (error) {
+      if (mounted) {
+        setState(() => _hostEngineError = projectErrorMessage(error));
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEngineError =
+              'The local speech engine could not be installed: $error';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _hostEngineBusy = false);
+    }
+  }
+
+  Future<void> _startHostEngine() async {
+    final gateway = _hostEngineGateway;
+    if (gateway == null || _hostEngineBusy) return;
+    setState(() {
+      _hostEngineBusy = true;
+      _hostEngineError = null;
+    });
+    try {
+      _applyHostEngines(
+        await gateway.startLocalTtsEngine(
+          _hostEngineId,
+          command: _localCommand.text.trim(),
+        ),
+      );
+      for (var attempt = 0; attempt < 180; attempt++) {
+        final engine = _hostEngineInfo();
+        if (engine == null || engine.error != null) break;
+        if (engine.healthy) {
+          await _loadVoices();
+          break;
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (!mounted) return;
+        _applyHostEngines(await gateway.fetchLocalTtsEngines());
+      }
+      final engine = _hostEngineInfo();
+      if (engine != null && engine.error != null) {
+        if (mounted) setState(() => _hostEngineError = engine.error);
+      } else if (engine != null && !engine.healthy) {
+        if (mounted) {
+          setState(() {
+            _hostEngineError =
+                'The local speech server did not become ready in time.';
+          });
+        }
+      }
+    } on ProjectGatewayException catch (error) {
+      if (mounted) {
+        setState(() => _hostEngineError = projectErrorMessage(error));
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEngineError =
+              'The local speech engine could not be started: $error';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _hostEngineBusy = false);
+    }
+  }
+
+  Future<void> _stopHostEngine() async {
+    final gateway = _hostEngineGateway;
+    if (gateway == null || _hostEngineBusy) return;
+    setState(() {
+      _hostEngineBusy = true;
+      _hostEngineError = null;
+    });
+    try {
+      _applyHostEngines(await gateway.stopLocalTtsEngine(_hostEngineId));
+      await _loadVoices();
+    } on ProjectGatewayException catch (error) {
+      if (mounted) {
+        setState(() => _hostEngineError = projectErrorMessage(error));
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEngineError =
+              'The local speech engine could not be stopped: $error';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _hostEngineBusy = false);
+    }
+  }
+
+  Future<void> _chooseHostReference() async {
+    if (!kIsWeb) return;
+    List<BrowserPickedFile> picked;
+    try {
+      picked = await pickBrowserFiles(accept: 'audio/*');
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostCloneError = 'The reference clip could not be selected: $error';
+        });
+      }
+      return;
+    }
+    if (picked.isEmpty || !mounted) return;
+    final file = picked.first;
+    if (file.bytes.isEmpty) {
+      setState(() => _hostCloneError = 'The chosen reference clip is empty.');
+      return;
+    }
+    setState(() {
+      _hostReferenceBytes = file.bytes;
+      _hostReferenceName = file.name;
+      _hostCloneError = null;
+      _hostCloneNotice = null;
+    });
+  }
+
+  Future<void> _enrollHostVoice() async {
+    final gateway = _hostEngineGateway;
+    if (gateway == null || _hostEnrolling) return;
+    final name = _localVoiceName.text.trim();
+    if (name.isEmpty) {
+      setState(() => _hostCloneError = 'Give the cloned voice a name first.');
+      return;
+    }
+    final clip = _hostReferenceBytes;
+    if (clip == null || clip.isEmpty) {
+      setState(() => _hostCloneError = 'Choose a 3–8 s reference clip first.');
+      return;
+    }
+    if (!_localCloneAcknowledged) {
+      setState(
+        () => _hostCloneError =
+            'Confirm you have the right to clone this voice before enrolling.',
+      );
+      return;
+    }
+    final engine = _hostEngineInfo();
+    if (engine == null || !engine.healthy) {
+      setState(
+        () => _hostCloneError =
+            'Start the local speech engine before enrolling a voice.',
+      );
+      return;
+    }
+    setState(() {
+      _hostEnrolling = true;
+      _hostCloneError = null;
+      _hostCloneNotice = null;
+    });
+    try {
+      await gateway.enrollLocalTtsVoice(
+        engineId: engine.id,
+        name: name,
+        filename: _hostReferenceName,
+        clip: clip,
+      );
+      if (!mounted) return;
+      setState(() {
+        _hostEnrolling = false;
+        _hostCloneError = null;
+        _hostCloneNotice =
+            'Enrolled $name. It is ready in the installed-voice list.';
+        _hostReferenceBytes = null;
+        _hostReferenceName = '';
+        _localCloneAcknowledged = false;
+      });
+      await _loadVoices();
+      if (!mounted) return;
+      final label = 'Local · $name';
+      if (_voices.any((voice) => voice.name == label)) {
+        setState(() => _voice = label);
+      }
+    } on ProjectGatewayException catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEnrolling = false;
+          _hostCloneError = projectErrorMessage(error);
+        });
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEnrolling = false;
+          _hostCloneError = 'The voice could not be enrolled: $error';
+        });
+      }
+    }
   }
 
   Future<void> _checkTtsEngine() async {
@@ -791,7 +1126,7 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
     } on LocalTtsException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on ProjectGatewayException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) setState(() => _error = projectErrorMessage(error));
     } catch (error) {
       if (mounted) {
         setState(() => _error = 'Voiceover could not be completed: $error');
@@ -799,6 +1134,253 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Widget _hostLocalEnginePanel() {
+    final engine = _hostEngineInfo();
+    final busy = _hostEngineBusy || _busy;
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Local speech engine',
+            style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+          ),
+          const SizedBox(height: 6),
+          if (engine == null)
+            Text(_hostEngineError ?? 'Loading local engines...')
+          else ...[
+            DropdownButtonFormField<String>(
+              key: const ValueKey('voiceover-host-engine'),
+              initialValue: engine.id,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Local engine',
+                isDense: true,
+              ),
+              items: [
+                for (final item in _hostEngines ?? const <LocalTtsEngineInfo>[])
+                  DropdownMenuItem(value: item.id, child: Text(item.label)),
+              ],
+              onChanged: busy
+                  ? null
+                  : (value) {
+                      if (value == null) return;
+                      setState(() => _hostEngineId = value);
+                    },
+            ),
+            const SizedBox(height: 6),
+            Text(
+              engine.description,
+              style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+            ),
+            if (engine.id == 'custom') ...[
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('voiceover-host-engine-command'),
+                controller: _localCommand,
+                enabled: !busy,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  labelText: 'Start command',
+                  hintText: 'my-tts-server --port 8000',
+                  isDense: true,
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OutlinedButton(
+                  key: const ValueKey('voiceover-host-engine-refresh'),
+                  onPressed: busy ? null : _loadHostEngines,
+                  child: const Text('Refresh'),
+                ),
+                if (engine.installable && !engine.installed)
+                  FilledButton(
+                    key: const ValueKey('voiceover-host-engine-install'),
+                    onPressed: busy ? null : _installHostEngine,
+                    child: Text(
+                      engine.installing
+                          ? 'Installing...'
+                          : 'Download & install',
+                    ),
+                  ),
+                if (engine.owned)
+                  OutlinedButton(
+                    key: const ValueKey('voiceover-host-engine-stop'),
+                    onPressed: busy ? null : _stopHostEngine,
+                    child: const Text('Stop server'),
+                  ),
+                if (!engine.owned && engine.installed && !engine.running)
+                  FilledButton(
+                    key: const ValueKey('voiceover-host-engine-start'),
+                    onPressed: busy ? null : _startHostEngine,
+                    child: const Text('Start server'),
+                  ),
+                if (engine.healthy && !engine.owned)
+                  Text(
+                    'Already running outside this window.',
+                    style: TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                if (engine.installing || engine.starting)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+              ],
+            ),
+            if (_hostEngineError != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _hostEngineError!,
+                key: const ValueKey('voiceover-host-engine-error'),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            if (engine.logTail.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                engine.logTail,
+                key: const ValueKey('voiceover-host-engine-log'),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: OrColors.textSecondary,
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                ),
+              ),
+            ],
+            const Divider(height: 24),
+            Text(
+              'Clone a voice',
+              style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Pick a 3–8 s reference clip. The voice is enrolled in the running engine and then joins the installed voices.',
+              style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              key: const ValueKey('voiceover-host-clone-name'),
+              controller: _localVoiceName,
+              enabled: !busy && !_hostEnrolling,
+              onChanged: (_) {
+                if (_hostCloneError != null) {
+                  setState(() => _hostCloneError = null);
+                }
+              },
+              decoration: const InputDecoration(
+                labelText: 'Voice name',
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                OutlinedButton(
+                  key: const ValueKey('voiceover-host-clone-choose'),
+                  onPressed: busy || _hostEnrolling
+                      ? null
+                      : _chooseHostReference,
+                  child: Text(
+                    _hostReferenceBytes == null
+                        ? 'Choose clip…'
+                        : 'Choose another clip…',
+                  ),
+                ),
+                if (_hostReferenceName.isNotEmpty)
+                  Text(
+                    _hostReferenceName,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+              ],
+            ),
+            CheckboxListTile(
+              key: const ValueKey('voiceover-host-clone-ack'),
+              value: _localCloneAcknowledged,
+              onChanged: busy || _hostEnrolling
+                  ? null
+                  : (value) => setState(
+                      () => _localCloneAcknowledged = value ?? false,
+                    ),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(
+                'I have the right to use this voice and clip.',
+                style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+              ),
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton(
+                  key: const ValueKey('voiceover-host-clone-enroll'),
+                  onPressed: busy || _hostEnrolling || !engine.healthy
+                      ? null
+                      : _enrollHostVoice,
+                  child: Text(_hostEnrolling ? 'Enrolling…' : 'Enrol voice'),
+                ),
+                if (!engine.healthy)
+                  Text(
+                    'Start the local engine before enrolling a voice.',
+                    style: TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                if (_hostEnrolling)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+              ],
+            ),
+            if (_hostCloneError != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _hostCloneError!,
+                key: const ValueKey('voiceover-host-clone-error'),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            if (_hostCloneNotice != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _hostCloneNotice!,
+                key: const ValueKey('voiceover-host-clone-notice'),
+                style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _localServerPanel() {
@@ -967,7 +1549,8 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    for (final source in _voiceSources)
+                    for (final source
+                        in (kIsWeb ? const ['system'] : _voiceSources))
                       ChoiceChip(
                         key: ValueKey('voiceover-provider-$source'),
                         label: Text(_voiceSourceLabel(source)),
@@ -1038,20 +1621,23 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                               : _previewVoice,
                           child: Text(_previewing ? 'Speaking…' : 'Preview'),
                         ),
-                        TextButton(
-                          key: const ValueKey('voiceover-manage-voices'),
-                          onPressed: _busy ? null : _openVoiceSettings,
-                          child: const Text('Voice settings…'),
-                        ),
+                        if (!kIsWeb)
+                          TextButton(
+                            key: const ValueKey('voiceover-manage-voices'),
+                            onPressed: _busy ? null : _openVoiceSettings,
+                            child: const Text('Voice settings…'),
+                          ),
                       ],
                     ),
+                  if (_hostEngineGateway != null) _hostLocalEnginePanel(),
                 ] else if (_provider == 'local') ...[
                   _localServerPanel(),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
+                  OrWordsWithAction(
+                    words: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextField(
                           key: const ValueKey('voiceover-local-url'),
                           controller: _localUrl,
                           enabled: !_busy,
@@ -1082,16 +1668,16 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                             isDense: true,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      TextButton(
-                        key: const ValueKey('voiceover-local-connect'),
-                        onPressed: _busy || _localLoading
-                            ? null
-                            : _loadLocalVoices,
-                        child: Text(_localLoading ? 'Checking…' : 'Connect'),
-                      ),
-                    ],
+                      ],
+                    ),
+                    action: TextButton(
+                      key: const ValueKey('voiceover-local-connect'),
+                      onPressed: _busy || _localLoading
+                          ? null
+                          : _loadLocalVoices,
+                      child: Text(_localLoading ? 'Checking…' : 'Connect'),
+                    ),
+                    gap: 8,
                   ),
                   if (_connectError != null) ...[
                     const SizedBox(height: 6),
@@ -1178,42 +1764,44 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Tooltip(
-                          message: _localReferencePath.isEmpty
-                              ? 'No reference clip yet.'
-                              : _localReferencePath,
-                          child: Text(
-                            _localReferencePath.isEmpty
-                                ? 'No reference clip yet.'
-                                : _localReferencePath,
-                            key: const ValueKey('voiceover-local-reference'),
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: OrColors.textSecondary,
-                              fontSize: 12,
-                            ),
-                          ),
+                  OrWordsWithAction(
+                    words: Tooltip(
+                      message: _localReferencePath.isEmpty
+                          ? 'No reference clip yet.'
+                          : _localReferencePath,
+                      child: Text(
+                        _localReferencePath.isEmpty
+                            ? 'No reference clip yet.'
+                            : _localReferencePath,
+                        key: const ValueKey('voiceover-local-reference'),
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: 12,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        key: const ValueKey('voiceover-local-choose-clip'),
-                        onPressed: _busy || _localEnrolling
-                            ? null
-                            : _chooseReference,
-                        child: const Text('Choose clip…'),
-                      ),
-                      TextButton(
-                        key: const ValueKey('voiceover-local-record-clip'),
-                        onPressed: _busy || _localEnrolling
-                            ? null
-                            : _recordReference,
-                        child: const Text('Record…'),
-                      ),
-                    ],
+                    ),
+                    action: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        OutlinedButton(
+                          key: const ValueKey('voiceover-local-choose-clip'),
+                          onPressed: _busy || _localEnrolling
+                              ? null
+                              : _chooseReference,
+                          child: const Text('Choose clip…'),
+                        ),
+                        TextButton(
+                          key: const ValueKey('voiceover-local-record-clip'),
+                          onPressed: _busy || _localEnrolling
+                              ? null
+                              : _recordReference,
+                          child: const Text('Record…'),
+                        ),
+                      ],
+                    ),
+                    gap: 8,
                   ),
                   const SizedBox(height: 6),
                   CheckboxListTile(
@@ -1235,37 +1823,31 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                       ),
                     ),
                   ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const ValueKey('voiceover-local-clone-name'),
-                          controller: _localVoiceName,
-                          enabled: !_busy && !_localEnrolling,
-                          onChanged: (_) {
-                            if (_cloneNameError != null) {
-                              setState(() => _cloneNameError = null);
-                            }
-                          },
-                          decoration: InputDecoration(
-                            border: const OutlineInputBorder(),
-                            labelText: 'Clone name',
-                            isDense: true,
-                            errorText: _cloneNameError,
-                          ),
-                        ),
+                  OrWordsWithAction(
+                    words: TextField(
+                      key: const ValueKey('voiceover-local-clone-name'),
+                      controller: _localVoiceName,
+                      enabled: !_busy && !_localEnrolling,
+                      onChanged: (_) {
+                        if (_cloneNameError != null) {
+                          setState(() => _cloneNameError = null);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        border: const OutlineInputBorder(),
+                        labelText: 'Clone name',
+                        isDense: true,
+                        errorText: _cloneNameError,
                       ),
-                      const SizedBox(width: 8),
-                      FilledButton.tonal(
-                        key: const ValueKey('voiceover-local-enroll'),
-                        onPressed: _busy || _localEnrolling
-                            ? null
-                            : _enrollLocal,
-                        child: Text(
-                          _localEnrolling ? 'Enrolling…' : 'Enrol voice',
-                        ),
+                    ),
+                    action: FilledButton.tonal(
+                      key: const ValueKey('voiceover-local-enroll'),
+                      onPressed: _busy || _localEnrolling ? null : _enrollLocal,
+                      child: Text(
+                        _localEnrolling ? 'Enrolling…' : 'Enrol voice',
                       ),
-                    ],
+                    ),
+                    gap: 8,
                   ),
                   if (_cloneError != null) ...[
                     const SizedBox(height: 6),
@@ -1289,9 +1871,11 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          'Loading ${_provider == 'elevenlabs' ? 'ElevenLabs' : 'Azure'} voices…',
-                          style: TextStyle(color: OrColors.textSecondary),
+                        Flexible(
+                          child: Text(
+                            'Loading ${_provider == 'elevenlabs' ? 'ElevenLabs' : 'Azure'} voices…',
+                            style: TextStyle(color: OrColors.textSecondary),
+                          ),
                         ),
                       ],
                     ),

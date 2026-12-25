@@ -1,0 +1,18 @@
+{
+  "before": {
+    "api": "Web Dual Showcase A — Main",
+    "browser": "Web Dual Showcase A — Main"
+  },
+  "afterWebClick": {
+    "api": "Web Dual Showcase B — Short",
+    "browser": "Web Dual Showcase B — Short"
+  },
+  "afterDesktopClick": {
+    "api": "Web Dual Showcase A — Main",
+    "browser": "Web Dual Showcase A — Main"
+  },
+  "settled": {
+    "api": "Web Dual Showcase A — Main",
+    "browser": "Web Dual Showcase A — Main"
+  }
+}

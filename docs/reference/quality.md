@@ -56,6 +56,107 @@ thousandth of a frame budget. Two lanes in
 pins the payload size, one prints the per-call cost. Evidence:
 `docs/evidence/2026-11-16/preview-snapshot-cost.md`.
 
+## A lane found three mount defects in one session, so the diff is now a lane (2026-12-06)
+
+Three increments this session fixed the same defect shape: a widget that draws a control
+only when its callback ARRIVED was mounted twice, and the second mount omitted an argument.
+`SequenceContentsPanel` had no `onRemove`/`onAskTitle`/`onAskCaption` on the compact sheet
+(§69), no `onEditOutput` on the desktop rail (§70), and `_EditorToolPanel` had no
+`onEnsureTrack` on the sheet (§71) — each one a control or a sentence that existed on one
+mount and not the other, with the same build, the same file and the same project.
+
+`apps/or_app/test/mount_drift_test.dart` is that diff on every commit: 118 widget classes
+carry `on…` constructor parameters, 8 are mounted with differing sets, and 6 records explain
+why those are deliberate. Each record states the exact set a mount omits, so it cannot hide
+a newly dropped callback on a class it names. The cost is a 2-second source scan in the
+widget lane, no new dependency, and no runtime change.
+
+What it does NOT cover, recorded so the next reader does not over-trust it: a callback that
+reaches a mount and is dropped one level lower, and whether the argument's VALUE is the right
+one. It closes the hole three defects came through, not every hole of that shape.
+
+## The same budget, once on three hosts at one revision (2026-12-08)
+
+`python3 scripts/bench_quality.py` ran to a verdict on Debian 13 and on macOS 27.2.1
+(Apple M5, 10 cores) from the same commit `733d2434`, with every row PASS on both. The
+thresholds were not touched to make that true; the only rows that ever needed a
+per-host ceiling (APFS and NTFS publish costs, `command.create` and `command.import`)
+carry one recorded earlier, and each printed which baseline it used.
+
+**Windows produced no usable comparison and the table says so.** Two attempts on
+`win11` from the same commit failed for two different, unrelated reasons, and neither
+is a product regression:
+
+- The first ran while that host's own gate was still in `flutter-tests`, so
+  `motion-scene-profile` measured rasterise p50 175.172 ms against its 60 ms Windows
+  ceiling. A breach beside a contended host is a measurement to repeat, not a result.
+- The second had no FFmpeg prefix configured, so `cli-cold-start` exited `3221225781`
+  (`STATUS_DLL_NOT_FOUND`) — the built `or.exe` links the pinned FFmpeg's DLLs, and
+  `scripts/bench_quality.py` only appends that prefix's `bin` when `FFMPEG_DIR` names
+  it. The remaining rows then answered "the prebuilt … binary is older than its
+  inputs", which is the honesty check working rather than a measurement.
+
+**Windows now measures, and the paragraph above is what it took.** Both of those failures were
+environmental, and each had exactly one cause: the host's six prebuilt test binaries were older than
+their inputs (the script's own UNVERIFIED text names the `cargo test … --no-run --locked` command
+that settles each), and `FFMPEG_DIR` has to name `C:/orb/tmp/ffmpeg-8.1.3-install` because the
+built `or.exe` links that prefix's DLLs and `scripts/bench_quality.py` only appends a prefix it can
+find. Run solo on 2026-12-08 at `7ecf7241` (Intel Core 5 120U, 12 logical cores), **30 of 31 rows
+measure and pass**; the 31st was a budget defect, fixed below, not a product one.
+
+| Row | Debian 13 (i5-13500T, UHD 770) | macOS (M5, Metal) | Windows 11 (Intel Core 5 120U, Intel Graphics) |
+|---|---|---|---|
+| `cli-cold-start` | 3.4 ms best | 5.3 ms best | 78.0 ms best |
+| `ffmpeg-export` | 53.4 ms best | 20.1 ms best | 63.3 ms best |
+| `export-throughput` | 187 fps | 521 fps | 158 fps |
+| `command.create` p95 | 0.071 ms | 9.055 ms (APFS publish) | 4.497 ms (NTFS publish) |
+| `command.import` p95 | 3.604 ms | 12.259 ms | 55.766 ms |
+| `command.add_clip` p95 | 0.033 ms | 0.031 ms | 0.046 ms |
+| `project-save` p95 | 18.310 ms | 22.249 ms | 93.460 ms |
+| `project-open` p95 | 11.317 ms | 14.589 ms | 45.668 ms |
+| `command.audio_cleanup` p95 | 203.868 ms | 230.605 ms | 257.930 ms |
+| `command.slide` p95 | 0.666 ms | 0.375 ms | 2.185 ms |
+| `motion-rasterize-frame` p95 | 53.739 ms | 53.691 ms | 253.931 ms |
+| `motion-scene-profile` p50 | 83.982 ms | 25.749 ms | 105.700 ms |
+| `render-frame-time` p95 | 1.631 ms (Intel UHD 770/Vulkan) | 1.684 ms (Apple M5/Metal) | 1.157 ms (Intel Graphics/Vulkan) |
+| `queue-priority` ratio | 1.29 | 1.07 | 1.08 |
+
+What the comparison is worth, stated rather than implied:
+
+- **`command.create` is 128× slower on macOS and that is the filesystem, not the code.**
+  0.071 ms against 9.055 ms, because the command publishes the project atomically and
+  APFS charges about 8 ms for that rename-and-flush against 0.07 ms on ext4. The row has
+  carried a `Darwin` ceiling of 12 ms and a recorded 8.20 ms baseline since 2026-11-05;
+  this run reproduced it inside 1 ms.
+- **`motion-scene-profile` shows the opposite shape for the same reason it always has**:
+  it is single-threaded CPU work in a release build, so the M5's clock wins 3.2× over the
+  UHD 770 host, while `motion-rasterize-frame` — the debug-build row — comes out level.
+- **`export-throughput` is 2.8× apart in ffmpeg's favour on macOS** (521 vs 187 fps) while
+  `ffmpeg-export` itself is 2.7× faster there: the same VP9/Opus lane, a different
+  libvpx build and a faster core.
+- **`render-frame-time` is within 3 % across two completely different GPU stacks** (Metal
+  on Apple silicon against Vulkan on Intel UHD 770), which is the one row that makes a
+  claim about OR's own render path rather than the host. Windows measures 1.157 ms, the
+  fastest of the three and the same claim on a third stack (Intel Graphics/Vulkan).
+- **Every Windows row that reads the filesystem pays more, and `command.create` says why
+  in one number**: 4.497 ms there against 0.071 ms on ext4 — NTFS charges for the atomic
+  publish the same way APFS does, less than APFS's 9.055 ms and far more than ext4's
+  0.07 ms. `project-open` 45.668 and `project-save` 93.460 are the same shape at file size.
+- **Windows is the slowest host on `cli-cold-start` (78.0 ms against 3.4 and 5.3)** by
+  more than an order of magnitude, and that is process startup on a host with a stricter
+  loader, not OR: the same binary's in-process rows are the fastest of the three.
+
+Recorded as a comparison, NOT as a platform claim: every number above is a debug build
+except `motion-scene-profile`, an offscreen submission plus readback rather than
+presentation, and the two hosts are different machines rather than different builds.
+The Apple M5 figures repeat within 3 % of the 2026-11-05 run (`project-open` 14.6 vs
+16.2 ms, `command.audio_cleanup` 230.6 vs 225.3 ms, `render-frame-time` 1.68 vs 1.80
+ms), so the harness is stable enough for a before/after comparison on that host. The
+Debian figures moved by more than a third on exactly two rows between two runs of the
+same commit (`command.add_track` 0.017 → 0.030 ms, `command.add_clip` 0.057 → 0.033
+ms), which is what two-hundredths of a millisecond looks like at forty samples: those
+rows are a regression guard, not a comparison.
+
 ## Attributes
 
 | Attribute | Target | Measured by | Gate |
@@ -65,7 +166,7 @@ pins the payload size, one prints the per-call cost. Evidence:
 | Performance | bounded local budget rows (process, command, project file, render frame, queue priority) on the named host class | `python3 scripts/bench_quality.py` | acceptance |
 | Reliability | save/reopen, undo/redo, autosave and recovery in named journeys | widget + UI journeys | acceptance / hosted |
 | Preview/export parity | the viewer's RGBA and the encoder's NV12 decode to the same picture (PSNR ≥ 30 dB, ink centroid within 0.5 px, black stays black) | `cargo test -p or_render --test preview_export_parity` — 62.60 dB on Apple M5 (Metal) and on Debian's Intel UHD 770 (Mesa) | local Rust lane |
-| Accessibility / UX | 4.5:1 contrast, ≥11 px type, 24/44 px hit areas, keyboard alternatives | headless guards in [design/ux-invariants.md](../design/ux-invariants.md) | widget tests |
+| Accessibility / UX | 4.5:1 contrast on every fill a row of text can have, ≥11 px type, 24/44 px hit areas, keyboard alternatives | headless guards in [design/ux-invariants.md](../design/ux-invariants.md); `apps/or_app/test/color_contrast_test.dart` computes the ratios | widget tests |
 | Security | no secrets tracked; dependency boundary enforced | `gitleaks detect`, `check_or_core_deps.py` | acceptance / hosted |
 | Compatibility | macOS/Windows/Linux/Android hosted jobs | CI matrix | hosted |
 | Maintainability | links resolve, current docs dated, claims resolve to a commit | doc and claim gates | verify |
@@ -411,6 +512,16 @@ change:
   moved backwards is the export dialog's p95 (165.3 → 231.1 ms); it is a debug-lane
   wall clock on a machine also running a UI sweep, so it is recorded rather than
   acted on, and the p50 is the number to compare.
+- **A correction, 2026-12-06**: the `project open from recents 1 449.79 ms` in the
+  row above measured the harness, not the app. `measure` times the wall clock of
+  the steps inside it, and `_settle()` is about 340 ms of pumps per action; the
+  block's tap was the only one in the file without `"settle": false`. Split on
+  this host: tap alone settling 1 606–1 691 ms, tap alone without settling
+  7–10 ms, the shipped pair without settling **151.8–162.0 ms**. `export-encode`'s
+  `export-end-to-end` moved from 3 179 ms to **760 ms** for the same reason, and
+  `scripts/test_or_ui.py::test_no_measured_block_times_its_own_settle` now refuses
+  the shape in any shipped scenario
+  (`docs/evidence/2026-12-04/three-controls-that-reached-nothing.md` §59).
 
 ### A cached title costs no key (2026-11-14)
 
@@ -718,6 +829,21 @@ Still open, stated as limits rather than as work in progress:
 - **The packaged-app surface is thinner than the debug lane.** Journeys run
   against the debug harness; the packaged bundle is covered by install, launch,
   `or version`, `or tools list` and an export, not by the full journey set.
+- **A phone-width timeline lane is 48 px and that is a measured limit, not a
+  guess.** At 320 px wide the compact layout's 4:2 split and the fixed 272 px
+  track header leave the lanes 48 px, so a five-second compound clip measures
+  `272,261 48x48`: its length is unreadable and a `secondary_tap` on it opens no
+  context menu, which makes the sequence drill-in reachable only through the
+  Inspector sheet. Two fixes were measured on 2026-12-09 and reverted, each for a
+  better-established reason rather than for effort: giving the timeline two
+  thirds whenever two sixths would be under 140 px broke `preview-next-frame` at
+  320x440 (`short compact viewer does not overflow once frames exist`,
+  `apps/or_app/test/widget_test.dart:12704` — a viewer without its transport
+  cannot step a frame), and narrowing the header overflowed its own `Row` at a
+  200 % text setting at 160 px (54 px over), 216 px (14) and 244 px (18) across
+  three widget lanes. The lane scrolls, which is why the limit is tolerable rather
+  than a defect to fix blind
+  (`docs/evidence/2026-12-04/three-controls-that-reached-nothing.md` §158).
 
 
 0. Harness wall clock is not app latency. A temporary in-app stopwatch around
@@ -786,7 +912,7 @@ Still open, stated as limits rather than as work in progress:
    physical-device performance are unproven.
 5. Clean-machine install/upgrade/uninstall is unverified.
 6. The largest sources are still single files — `apps/or_app/lib/shell/app_shell.dart`
-   (down to 5051 lines after its recovery decisions and dialogs moved to
+   (9 674 lines, up from the 5 051 it had when its recovery decisions and dialogs moved to
    `apps/or_app/lib/shell/project_recovery.dart` and
    `apps/or_app/lib/shell/project_recovery_dialogs.dart`) and
    `apps/or_app/lib/screens/editor_shell_preview_screen.dart`, and
@@ -800,7 +926,14 @@ Still open, stated as limits rather than as work in progress:
    `crates/or_app_bridge/src/api/timeline.rs`, the preview transport and
    preparation calls to `crates/or_app_bridge/src/api/project_preview.rs`, and
    the clip settings commands (visual, audio, speed, reverse, freeze) to
-   `crates/or_app_bridge/src/api/project_clip_settings.rs` — and
+   `crates/or_app_bridge/src/api/project_clip_settings.rs` — and the
+   `or timeline` verb's 48 helpers (4 831 lines, `run_timeline` alone 3 414) moved
+   out of `crates/or_cli/src/commands.rs` into
+   `crates/or_cli/src/commands/timeline.rs`, and then the 37 items reached only
+   from `run_motion` into `crates/or_cli/src/commands/motion.rs` (2 224 lines) —
+   MOVEs resolved from the call graph (every item there is reached from that one
+   verb and from nothing else), which is why the parent still holds the other
+   fourteen nouns at 7 595 lines — and
    `crates/or_core/src/application` is a
    module whose `mod.rs` still carries request dispatch and the command catalog,
    while the suite is split into `crates/or_core/src/application/tests/` with one

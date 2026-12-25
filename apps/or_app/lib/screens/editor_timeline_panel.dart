@@ -10,6 +10,8 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../motion/motion_library_models.dart';
+import '../project/project_diagnostics.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_widgets.dart';
 import 'clip_motion_presets.dart';
@@ -20,10 +22,17 @@ import 'editor_panel_header.dart';
 import 'editor_rational_time.dart';
 import 'editor_timeline_actions.dart';
 import 'editor_timeline_dialogs.dart';
+import 'project_diagnostics_dialog.dart';
 import 'timeline_edit_target.dart';
 import 'timeline_menu_rule.dart';
 import 'timeline_project_identity.dart';
 import 'editor_timeline_painters.dart';
+import '../support/editable_pointer.dart';
+import '../support/or_scroll_behavior.dart';
+import '../support/pan_inertia.dart';
+import '../support/timeline_labels.dart';
+import '../support/timeline_snap.dart';
+import '../support/uuid_v4.dart';
 import 'editor_timeline_shared.dart';
 
 /// Number of `EditorTimelinePanel` builds, for rebuild-cost tests.
@@ -59,6 +68,7 @@ class EditorTimelinePanel extends StatefulWidget {
     required this.onSetTrackState,
     required this.onCreateBus,
     this.onSetBusRoom,
+    this.onSetBusLevel,
     this.onSetBusState,
     required this.onMoveTrack,
     required this.onLoadMore,
@@ -70,6 +80,7 @@ class EditorTimelinePanel extends StatefulWidget {
     required this.onResolveSnap,
     required this.onDeleteClip,
     required this.onTrimClip,
+    this.onResizeClip,
     required this.onSplitClip,
     this.bladeMode = false,
     this.onCopyClip,
@@ -179,6 +190,10 @@ class EditorTimelinePanel extends StatefulWidget {
   /// Changes the room on a group tracks already feed.
   final Future<void> Function(ProjectReadModel, String, int, int)? onSetBusRoom;
 
+  /// Changes a group's own fader/pan while keeping its stages and mute/solo.
+  final Future<void> Function(ProjectReadModel, String, int, int)?
+  onSetBusLevel;
+
   /// Silences a group, or auditions it, keeping everything else it holds.
   final Future<void> Function(ProjectReadModel, String, bool, bool)?
   onSetBusState;
@@ -227,6 +242,13 @@ class EditorTimelinePanel extends StatefulWidget {
     bool ripple,
   )?
   onTrimClip;
+  final Future<void> Function(
+    ProjectReadModel,
+    ProjectTimelineClip,
+    ProjectTimelineTrimEdge,
+    ProjectRationalTime,
+  )?
+  onResizeClip;
   final Future<void> Function(
     ProjectReadModel,
     ProjectTimelineClip,
@@ -367,7 +389,8 @@ class EditorTimelinePanel extends StatefulWidget {
   State<EditorTimelinePanel> createState() => EditorTimelinePanelState();
 }
 
-class EditorTimelinePanelState extends State<EditorTimelinePanel> {
+class EditorTimelinePanelState extends State<EditorTimelinePanel>
+    with WidgetsBindingObserver {
   /// What the add menu offers at the level this panel is drawing.
   ///
   /// Derived rather than stored, for the reason the edit target is: it is a function of what
@@ -381,13 +404,30 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   final ScrollController _verticalController = ScrollController();
   _TimelinePointerGesture? _gesture;
   _TimelineSnapGuide? _snapGuide;
+  final PanVelocitySampler _panVelocitySampler = PanVelocitySampler();
+  Stopwatch? _panStopwatch;
 
-  /// A rubber-band selection in progress: which track it started on and the
-  /// lane-local rectangle it currently covers.
-  String? _marqueeTrackId;
-  Offset? _marqueeAnchor;
-  Offset? _marqueeCurrent;
+  /// Notifies only the clip layers when a move/trim drag advances, so pointer
+  /// moves do not rebuild the whole timeline panel (headers, toolbar, ruler).
+  final ValueNotifier<int> _gestureTick = ValueNotifier(0);
+  final _ClipPreviewImageCache _clipPreviewImages = _ClipPreviewImageCache();
+  Timer? _viewReportTimer;
+
+  /// Mobile portrait hides the full track header column by default and shows
+  /// compact sticky lane pills instead; this toggle restores the full column.
+  bool _compactHeaderExpanded = false;
+
+  /// Session-local track display names chosen from the compact track sheet.
+  final Map<String, String> _trackAliases = {};
+
+  /// True while a drag on empty lane space is panning the timeline viewport.
+  bool _panning = false;
   String? _selectedClipId;
+
+  /// The track the owner last selected. Distinct from the track that holds the
+  /// selected clip: an empty track can be the paste target while no clip is
+  /// selected, so keyboard paste needs a track of its own to land on.
+  String? _activeTrackId;
 
   /// The full selection. `_selectedClipId` stays the primary clip (the one the
   /// inspector edits); this set is what bulk verbs act on.
@@ -397,6 +437,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
 
   /// True while a staggered entrance is being written clip by clip.
   bool _staggering = false;
+  bool _batchBusy = false;
   bool _fitTimelineToView = false;
   int _gestureToken = 0;
 
@@ -407,17 +448,63 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   /// once that position has caught up (see [_onPreviewStateChanged]).
   ProjectRationalTime? _scrubPosition;
   bool _scrubbing = false;
+  final ValueNotifier<ProjectRationalTime?> _playhead = ValueNotifier(null);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _playhead.value = widget.previewState.value?.position;
     widget.previewState.addListener(_onPreviewStateChanged);
-    _horizontalController.addListener(_reportTimelineView);
+    _horizontalController.addListener(_onHorizontalScroll);
+  }
+
+  @override
+  void didChangeMetrics() {
+    _stopPanBallistic();
+  }
+
+  void _stopPanBallistic() {
+    for (final controller in [_horizontalController, _verticalController]) {
+      if (!controller.hasClients) continue;
+      final position = controller.position;
+      if (position is ScrollPositionWithSingleContext) {
+        position.jumpTo(position.pixels);
+      }
+    }
+  }
+
+  void _handleTimelinePointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final scroll = event.scrollDelta;
+    if (scroll == Offset.zero) return;
+    final keyboard = HardwareKeyboard.instance;
+    final zoomModifier = keyboard.isControlPressed || keyboard.isMetaPressed;
+    GestureBinding.instance.pointerSignalResolver.register(event, (
+      PointerSignalEvent resolved,
+    ) {
+      if (resolved is! PointerScrollEvent) return;
+      final delta = resolved.scrollDelta.dy != 0
+          ? resolved.scrollDelta.dy
+          : resolved.scrollDelta.dx;
+      if (delta == 0) return;
+      _stopPanBallistic();
+      if (zoomModifier) {
+        final factor = math.exp(-delta / 360.0);
+        _changeTimelineZoom(_timelineZoom * factor);
+      } else {
+        _panControllerBy(_horizontalController, delta);
+      }
+      resolved.respond(allowPlatformDefault: false);
+    });
   }
 
   void _onPreviewStateChanged() {
     final scrub = _scrubPosition;
-    if (scrub == null || _scrubbing) return;
+    if (scrub == null || _scrubbing) {
+      _syncPlayhead();
+      return;
+    }
     final state = widget.previewState.value;
     final position = state?.position;
     // Playback moving on is a newer intent than the finished scrub, so the
@@ -426,6 +513,19 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         (position != null && compareProjectRational(position, scrub) == 0)) {
       if (mounted) setState(() => _scrubPosition = null);
     }
+    _syncPlayhead();
+  }
+
+  void _syncPlayhead() {
+    final next = _scrubPosition ?? widget.previewState.value?.position;
+    final current = _playhead.value;
+    if (current == null && next == null) return;
+    if (current != null &&
+        next != null &&
+        compareProjectRational(current, next) == 0) {
+      return;
+    }
+    _playhead.value = next;
   }
 
   @override
@@ -434,11 +534,12 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     if (oldWidget.previewState != widget.previewState) {
       oldWidget.previewState.removeListener(_onPreviewStateChanged);
       widget.previewState.addListener(_onPreviewStateChanged);
+      _syncPlayhead();
     }
     if (oldWidget.onViewChanged != widget.onViewChanged) {
       _reportedZoom = null;
       _reportedPixels = null;
-      _reportTimelineView();
+      _reportTimelineView(immediate: true);
     }
     final previousProject = oldWidget.project;
     final nextProject = widget.project;
@@ -451,12 +552,14 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       _cancelGesture();
       _scrubPosition = null;
       _scrubbing = false;
+      _syncPlayhead();
     }
     if (projectIdentityChanged) {
       // Clip ids are project-scoped, so a different project must not inherit
       // the previous one's multi-selection.
       _selectedClipId = null;
       _selectedClipIds.clear();
+      _activeTrackId = null;
       _timelineZoom = 1;
       _fitTimelineToView = false;
       if (_horizontalController.hasClients) _horizontalController.jumpTo(0);
@@ -465,7 +568,12 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _viewReportTimer?.cancel();
+    _viewReportTimer = null;
     widget.previewState.removeListener(_onPreviewStateChanged);
+    _playhead.dispose();
+    _gestureTick.dispose();
     _gestureToken++;
     _timelineFocusNode.dispose();
     _horizontalController.dispose();
@@ -480,9 +588,12 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       return true;
     }());
 
-    final timeline = ValueListenableBuilder<ProjectPreviewState?>(
-      valueListenable: widget.previewState,
-      builder: (context, preview, _) => _buildTimeline(context, preview),
+    final timeline = RepaintBoundary(
+      key: const ValueKey('timeline-repaint-boundary'),
+      child: ScrollConfiguration(
+        behavior: const OrPanScrollBehavior(),
+        child: _buildTimeline(context),
+      ),
     );
     final drop = widget.onMotionAssetDropped;
     if (drop == null) return timeline;
@@ -530,7 +641,8 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     );
   }
 
-  Widget _buildTimeline(BuildContext context, ProjectPreviewState? preview) {
+  Widget _buildTimeline(BuildContext context) {
+    final preview = widget.previewState.value;
     return Container(
       key: const ValueKey('editor-timeline-region'),
       width: double.infinity,
@@ -595,6 +707,14 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   /// The pointer emits far more targets than a frame can be rendered for, so a
   /// move smaller than half a pixel changes nothing the user can see and is
   /// dropped before it reaches the preview.
+  /// The pointer's playhead position, snapping to a timeline marker when
+  /// snapping is on.
+  ///
+  /// Cuts are made at the playhead, so beat-aligned cuts need the playhead to
+  /// catch a detected beat marker the same way a clip edge does. The 250 ms
+  /// tolerance is `timeline.snap`'s own threshold; the marker's exact rational
+  /// time is used rather than a rounded millisecond so the cut lands on the
+  /// marker without drift.
   void _scrubAt(ProjectRationalTime position) {
     final onScrubTo = widget.onScrubTo;
     if (onScrubTo == null) return;
@@ -607,23 +727,61 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       // so every scrub surface stops at the sequence end.
       target = end;
     }
+    var snappedMarker = widget.snapEnabled
+        ? snapPlayheadToMarker(
+            target,
+            widget.markerPage?.items ?? const <ProjectTimelineMarker>[],
+          ).marker
+        : null;
+    if (snappedMarker != null) {
+      target = snappedMarker.timelineTime;
+    }
+    final firstTrackId = widget.tracks?.items.isNotEmpty == true
+        ? widget.tracks!.items.first.trackId
+        : '';
+    final snapGuide = snappedMarker == null
+        ? (_snapGuide?.targetKind == ProjectTimelineSnapTargetKind.marker
+              ? null
+              : _snapGuide)
+        : _TimelineSnapGuide(
+            trackId: firstTrackId,
+            time: snappedMarker.timelineTime,
+            targetKind: ProjectTimelineSnapTargetKind.marker,
+            markerId: snappedMarker.markerId,
+          );
     final previous = _scrubPosition;
+    final snapChanged = !identical(snapGuide, _snapGuide);
     if (_scrubbing &&
         previous != null &&
         (target.secondsForDisplay - previous.secondsForDisplay).abs() <
             0.5 / math.max(1.0, _pixelsPerSecond)) {
+      if (snapChanged) {
+        setState(() => _snapGuide = snapGuide);
+      }
       return;
     }
-    setState(() {
-      _scrubbing = true;
-      _scrubPosition = target;
-    });
+    // The playhead itself is a ValueListenable; only a snap-guide change
+    // needs to rebuild the panel, so scrubbing does not rebuild every lane.
+    _scrubbing = true;
+    _scrubPosition = target;
+    if (snapChanged) {
+      setState(() => _snapGuide = snapGuide);
+    } else {
+      _snapGuide = snapGuide;
+    }
+    _syncPlayhead();
     onScrubTo(target);
   }
 
   void _endScrub() {
     if (!_scrubbing) return;
-    setState(() => _scrubbing = false);
+    setState(() {
+      _scrubbing = false;
+      if (_snapGuide?.targetKind == ProjectTimelineSnapTargetKind.marker) {
+        _snapGuide = null;
+      }
+    });
+    _syncPlayhead();
   }
 
   Widget _buildProjectTimeline(
@@ -657,88 +815,99 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       // This panel gets a small share of a short screen, so the empty state
       // must scroll: it previously overflowed by 154 px at 320x640 and 86 px at
       // 390x844, which is the emulator viewport.
-      // The control row always renders: zoom, snapping and the creation menu
-      // must stay reachable from the first empty timeline, otherwise the empty
-      // state is the only place that can create anything.
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _timelineViewControls(),
-          Expanded(
-            child: SingleChildScrollView(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text(
-                      'No timeline tracks',
-                      style: TextStyle(
-                        color: OrColors.textSecondary,
-                        fontSize: OrType.metadataSize,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: OrSpacing.x2),
-                    if (widget.mediaItems.isEmpty &&
-                        widget.isProjectWorkspace &&
-                        widget.onImportMedia != null) ...[
+      //
+      // The control row is DROPPED when the region cannot hold it, by the same
+      // rule the populated branch below already used. It is a fixed 46 px, and
+      // the region is not: measured 2026-12-07 at 640x360 — a small laptop
+      // window in landscape — the empty timeline was given 37 px and the row
+      // overflowed it by 9 px, `A RenderFlex overflowed by 9.0 pixels on the
+      // bottom.` Every empty project on such a window opened with a warning
+      // stripe instead of a first step. The controls are still reachable
+      // through the `+` menu and the panel's own toolbar once anything exists.
+      return LayoutBuilder(
+        builder: (context, constraints) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (constraints.maxHeight >= 60) _timelineViewControls(),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       const Text(
-                        'Import a video or audio file to start editing.',
+                        'No timeline tracks',
+                        style: TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: OrType.metadataSize,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: OrSpacing.x2),
+                      if (widget.mediaItems.isEmpty &&
+                          widget.isProjectWorkspace &&
+                          widget.onImportMedia != null) ...[
+                        const Text(
+                          'Import a video or audio file to start editing.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.metadataCompactSize,
+                          ),
+                        ),
+                        const SizedBox(height: OrSpacing.x2),
+                        FilledButton.icon(
+                          key: const ValueKey('timeline-empty-import-media'),
+                          onPressed: widget.busy ? null : widget.onImportMedia,
+                          icon: const Icon(Icons.add, size: 16),
+                          label: const Text('Import Media'),
+                        ),
+                        const SizedBox(height: OrSpacing.x2),
+                      ],
+                      // One filled action, then quiet text links. Five bordered
+                      // buttons competed for the same click and the `+` menu
+                      // already lists the rest of the track kinds.
+                      Wrap(
+                        spacing: OrSpacing.x2,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          TextButton.icon(
+                            key: const ValueKey('timeline-empty-add-video'),
+                            onPressed: widget.busy
+                                ? null
+                                : widget.onAddVideoTrack,
+                            icon: const Icon(Icons.movie_outlined, size: 16),
+                            label: const Text('Add video track'),
+                          ),
+                          TextButton.icon(
+                            key: const ValueKey('timeline-empty-add-audio'),
+                            onPressed: widget.busy
+                                ? null
+                                : widget.onAddAudioTrack,
+                            icon: const Icon(
+                              Icons.graphic_eq_outlined,
+                              size: 16,
+                            ),
+                            label: const Text('Add audio track'),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        'More track kinds, titles, captions and markers are in '
+                        'the + menu above.',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: OrColors.textMuted,
                           fontSize: OrType.metadataCompactSize,
                         ),
                       ),
-                      const SizedBox(height: OrSpacing.x2),
-                      FilledButton.icon(
-                        key: const ValueKey('timeline-empty-import-media'),
-                        onPressed: widget.busy ? null : widget.onImportMedia,
-                        icon: const Icon(Icons.add, size: 16),
-                        label: const Text('Import Media'),
-                      ),
-                      const SizedBox(height: OrSpacing.x2),
                     ],
-                    // One filled action, then quiet text links. Five bordered
-                    // buttons competed for the same click and the `+` menu
-                    // already lists the rest of the track kinds.
-                    Wrap(
-                      spacing: OrSpacing.x2,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        TextButton.icon(
-                          key: const ValueKey('timeline-empty-add-video'),
-                          onPressed: widget.busy
-                              ? null
-                              : widget.onAddVideoTrack,
-                          icon: const Icon(Icons.movie_outlined, size: 16),
-                          label: const Text('Add video track'),
-                        ),
-                        TextButton.icon(
-                          key: const ValueKey('timeline-empty-add-audio'),
-                          onPressed: widget.busy
-                              ? null
-                              : widget.onAddAudioTrack,
-                          icon: const Icon(Icons.graphic_eq_outlined, size: 16),
-                          label: const Text('Add audio track'),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      'More track kinds, titles, captions and markers are in '
-                      'the + menu above.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: OrColors.textMuted,
-                        fontSize: OrType.metadataCompactSize,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       );
     }
 
@@ -747,7 +916,10 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       autofocus: true,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final labels = timelineTrackLabels(snapshot.items);
+          final baseLabels = timelineTrackLabels(snapshot.items);
+          final labels = _withTrackAliases(baseLabels);
+          final compactPortrait = constraints.maxWidth < 600;
+          final hideHeaderColumn = compactPortrait && !_compactHeaderExpanded;
           var endSeconds = 0.0;
           for (final page in widget.clipPages.values) {
             for (final clip in page.items) {
@@ -769,9 +941,9 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
           }
           final displayDuration = math.max(20.0, endSeconds);
           const maximumWidth = 100000.0;
-          final trackHeaderWidth = _timelineTrackHeaderWidthFor(
-            constraints.maxWidth,
-          );
+          final trackHeaderWidth = hideHeaderColumn
+              ? 0.0
+              : _timelineTrackHeaderWidthFor(constraints.maxWidth);
           final viewportWidth = math.max(
             1.0,
             constraints.maxWidth - trackHeaderWidth,
@@ -792,10 +964,12 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
             displayDuration,
             canvasWidth,
           );
-          // A scrub owns the playhead until the preview reaches that time; the
-          // committed position is the fallback for every other frame.
-          final playhead = _scrubPosition ?? preview?.position;
           final trackRows = <Widget>[];
+          final compactPills = <Widget>[];
+          final mediaById = <String, ProjectMediaItem>{};
+          for (final media in widget.mediaItems) {
+            mediaById.putIfAbsent(media.mediaId, () => media);
+          }
           // Where each lane starts, measured from the top of the scrolling
           // canvas. The lane column is a plain stack of fixed heights, so a
           // group join can be drawn across lanes without asking for a render
@@ -807,42 +981,91 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
           for (var walk = 0; walk < snapshot.items.length; walk += 1) {
             final track = snapshot.items[walk];
             final page = widget.clipPages[track.trackId];
-            laneTops[track.trackId] = laneTop;
+            final laneStart = laneTop;
+            laneTops[track.trackId] = laneStart;
             laneTop += _timelineLaneHeight;
             if (page?.nextOffset != null) laneTop += _timelineLoadMoreHeight;
             final loadedCount = page?.items.length ?? 0;
             final countLabel = loadedCount < track.clipCount
                 ? '$loadedCount / ${track.clipCount}'
                 : '${track.clipCount}';
-            trackRows.add(
-              _TimelineTrackHeader(
-                track: track,
-                label: labels[track.trackId]!,
-                countLabel: countLabel,
-                trackIndex: walk,
-                trackCount: snapshot.items.length,
-                anySolo: snapshot.items.any((item) => item.state.solo),
-                busy: widget.busy,
-                project: widget.project,
-                onRemove: widget.onRemoveTrack,
-                onSetState: widget.onSetTrackState,
-                onCreateBus: widget.onCreateBus,
-                onSetBusRoom: widget.onSetBusRoom,
-                onSetBusState: widget.onSetBusState,
-                onMove: widget.onMoveTrack,
-                buses: snapshot.buses,
-              ),
-            );
-            if (page?.nextOffset != null) {
-              trackRows.add(
-                _TimelineLoadMoreHeader(
-                  trackId: track.trackId,
-                  width: trackHeaderWidth,
-                  loading: widget.loadingMoreTracks.contains(track.trackId),
-                  busy: widget.busy,
-                  onLoadMore: widget.onLoadMore,
+            final anySolo = track.kind == ProjectTimelineTrackKind.audio
+                ? snapshot.items.any(
+                    (item) =>
+                        item.kind == ProjectTimelineTrackKind.audio &&
+                        item.state.solo,
+                  )
+                : snapshot.items.any(
+                    (item) =>
+                        item.kind != ProjectTimelineTrackKind.audio &&
+                        item.state.solo,
+                  );
+            if (hideHeaderColumn) {
+              final visual = track.kind != ProjectTimelineTrackKind.audio;
+              final active = anySolo
+                  ? track.state.solo
+                  : (visual ? track.state.visible : !track.state.muted);
+              compactPills.add(
+                Positioned(
+                  left: 2,
+                  top: laneStart + 5,
+                  width: _compactTrackPillWidth,
+                  height: _timelineLaneHeight - 10,
+                  child: _CompactTrackPill(
+                    track: track,
+                    label: labels[track.trackId]!,
+                    selected: _activeTrackId == track.trackId,
+                    active: active,
+                    anySolo: anySolo,
+                    onTap: () => unawaited(
+                      _showCompactTrackSheet(
+                        context,
+                        track,
+                        baseLabels[track.trackId]!,
+                        labels[track.trackId]!,
+                        walk,
+                        snapshot.items.length,
+                        snapshot.items,
+                        anySolo,
+                      ),
+                    ),
+                  ),
                 ),
               );
+            } else {
+              trackRows.add(
+                _TimelineTrackHeader(
+                  track: track,
+                  label: labels[track.trackId]!,
+                  countLabel: countLabel,
+                  trackIndex: walk,
+                  trackCount: snapshot.items.length,
+                  selected: _activeTrackId == track.trackId,
+                  onSelect: () => _selectTrack(track.trackId),
+                  anySolo: anySolo,
+                  busy: widget.busy,
+                  project: widget.project,
+                  onRemove: widget.onRemoveTrack,
+                  onSetState: widget.onSetTrackState,
+                  onCreateBus: widget.onCreateBus,
+                  onSetBusRoom: widget.onSetBusRoom,
+                  onSetBusLevel: widget.onSetBusLevel,
+                  onSetBusState: widget.onSetBusState,
+                  onMove: widget.onMoveTrack,
+                  buses: snapshot.buses,
+                ),
+              );
+              if (page?.nextOffset != null) {
+                trackRows.add(
+                  _TimelineLoadMoreHeader(
+                    trackId: track.trackId,
+                    width: trackHeaderWidth,
+                    loading: widget.loadingMoreTracks.contains(track.trackId),
+                    busy: widget.busy,
+                    onLoadMore: widget.onLoadMore,
+                  ),
+                );
+              }
             }
           }
 
@@ -863,239 +1086,352 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   child: SingleChildScrollView(
                     key: const ValueKey('timeline-vertical-scroll'),
                     controller: _verticalController,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: trackHeaderWidth,
-                          child: Column(
-                            children: [
-                              const SizedBox(height: _timelineRulerHeight),
-                              ...trackRows,
-                            ],
-                          ),
-                        ),
-                        Expanded(
-                          child: Scrollbar(
-                            controller: _horizontalController,
-                            child: SingleChildScrollView(
-                              controller: _horizontalController,
-                              scrollDirection: Axis.horizontal,
-                              child: SizedBox(
-                                width: canvasWidth,
-                                // The joins are drawn ABOVE the lane column
-                                // rather than inside a clip's own stack,
-                                // because the ordinary link is a picture and
-                                // its sound on two different tracks: nothing
-                                // drawn inside one lane can reach the other
-                                // one, which is why the only evidence of a
-                                // group used to be a badge per clip and a
-                                // promise in a tooltip.
-                                child: Stack(
-                                  children: [
-                                    Column(
-                                      children: [
-                                        SizedBox(
-                                          height: _timelineRulerHeight,
-                                          child: _TimelineMarkerRuler(
-                                            markers:
-                                                widget.markerPage?.items ??
-                                                const [],
-                                            playhead: playhead,
-                                            contentEnd: preview?.contentEnd,
-                                            pixelsPerSecond: scale,
-                                            tickSeconds: tickSeconds,
-                                            width: canvasWidth,
-                                            onScrubTo: widget.onScrubTo == null
-                                                ? null
-                                                : _scrubAt,
-                                            onScrubEnd: _endScrub,
-                                            loadingMore:
-                                                widget.loadingMoreMarkers,
-                                            onLoadMore:
-                                                widget.markerPage?.nextOffset ==
-                                                    null
-                                                ? null
-                                                : widget.onLoadMoreMarkers,
-                                            busy: widget.busy,
-                                            snapGuide: _snapGuide,
-                                            onOpenMarker: (marker) => unawaited(
-                                              _showTimelineMarkerActions(
-                                                context: context,
-                                                project: widget.project,
-                                                marker: marker,
-                                                onMove: widget.onMoveMarker,
-                                                onRename: widget.onRenameMarker,
-                                                onDelete: widget.onDeleteMarker,
-                                                busy: widget.busy,
-                                              ),
-                                            ),
-                                            onMoveMarker:
-                                                widget.onMoveMarker == null
-                                                ? null
-                                                : (marker, timelineTime) =>
-                                                      widget.onMoveMarker!(
-                                                        widget.project!,
-                                                        marker,
-                                                        timelineTime,
-                                                      ),
-                                          ),
-                                        ),
-                                        for (final track in snapshot.items) ...[
-                                          _TimelineTrackLane(
-                                            laneKey: _laneKeys.putIfAbsent(
-                                              track.trackId,
-                                              GlobalKey.new,
-                                            ),
-                                            track: track,
-                                            clips:
-                                                widget
-                                                    .clipPages[track.trackId]
-                                                    ?.items ??
-                                                const [],
-                                            mediaItems: widget.mediaItems,
-                                            mediaPreviews: widget.mediaPreviews,
-                                            width: canvasWidth,
-                                            pixelsPerSecond: scale,
-                                            tickSeconds: tickSeconds,
-                                            playhead: playhead,
-                                            gesture: _gesture,
-                                            snapGuide: _snapGuide,
-                                            selectedClipId: _selectedClipId,
-                                            selectedClipIds: _selectedClipIds,
-                                            bladeMode: widget.bladeMode,
-                                            marqueeRect:
-                                                _marqueeTrackId ==
-                                                        track.trackId &&
-                                                    _marqueeAnchor != null &&
-                                                    _marqueeCurrent != null
-                                                ? Rect.fromPoints(
-                                                    _marqueeAnchor!,
-                                                    _marqueeCurrent!,
-                                                  )
-                                                : null,
-                                            onMarqueeStart: (local) =>
-                                                _beginMarquee(
-                                                  track.trackId,
-                                                  local,
-                                                ),
-                                            onMarqueeUpdate: (local) =>
-                                                _updateMarquee(
-                                                  track.trackId,
-                                                  local,
-                                                ),
-                                            onMarqueeEnd: () =>
-                                                _endMarquee(track),
-                                            // Pressing empty lane space moves the
-                                            // playhead, and the playhead line is
-                                            // itself a drag surface in every lane.
-                                            onScrubTo: widget.onScrubTo == null
-                                                ? null
-                                                : _scrubAt,
-                                            onScrubEnd: _endScrub,
-                                            onBladeSplit:
-                                                widget.project == null ||
-                                                    widget.onSplitClip == null
-                                                ? null
-                                                : (clip, time) => unawaited(
-                                                    widget.onSplitClip!(
-                                                      widget.project!,
-                                                      clip,
-                                                      time,
+                    child: Listener(
+                      behavior: HitTestBehavior.translucent,
+                      onPointerDown: (_) => _stopPanBallistic(),
+                      onPointerSignal: _handleTimelinePointerSignal,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (!hideHeaderColumn)
+                            SizedBox(
+                              width: trackHeaderWidth,
+                              child: Column(
+                                children: [
+                                  const SizedBox(height: _timelineRulerHeight),
+                                  ...trackRows,
+                                ],
+                              ),
+                            ),
+                          Expanded(
+                            child: SizedBox(
+                              height: laneTop,
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child: Scrollbar(
+                                      controller: _horizontalController,
+                                      child: SingleChildScrollView(
+                                        controller: _horizontalController,
+                                        scrollDirection: Axis.horizontal,
+                                        child: SizedBox(
+                                          width: canvasWidth,
+                                          // The joins are drawn ABOVE the lane column
+                                          // rather than inside a clip's own stack,
+                                          // because the ordinary link is a picture and
+                                          // its sound on two different tracks: nothing
+                                          // drawn inside one lane can reach the other
+                                          // one, which is why the only evidence of a
+                                          // group used to be a badge per clip and a
+                                          // promise in a tooltip.
+                                          child: Stack(
+                                            children: [
+                                              Column(
+                                                children: [
+                                                  SizedBox(
+                                                    height:
+                                                        _timelineRulerHeight,
+                                                    child: _TimelineMarkerRuler(
+                                                      markers:
+                                                          widget
+                                                              .markerPage
+                                                              ?.items ??
+                                                          const [],
+                                                      playhead: _playhead,
+                                                      contentEnd:
+                                                          preview?.contentEnd,
+                                                      pixelsPerSecond: scale,
+                                                      tickSeconds: tickSeconds,
+                                                      width: canvasWidth,
+                                                      onScrubTo:
+                                                          widget.onScrubTo ==
+                                                              null
+                                                          ? null
+                                                          : _scrubAt,
+                                                      onScrubEnd: _endScrub,
+                                                      loadingMore: widget
+                                                          .loadingMoreMarkers,
+                                                      onLoadMore:
+                                                          widget
+                                                                  .markerPage
+                                                                  ?.nextOffset ==
+                                                              null
+                                                          ? null
+                                                          : widget
+                                                                .onLoadMoreMarkers,
+                                                      busy: widget.busy,
+                                                      snapGuide: _snapGuide,
+                                                      onOpenMarker: (marker) =>
+                                                          unawaited(
+                                                            _showTimelineMarkerActions(
+                                                              context: context,
+                                                              project: widget
+                                                                  .project,
+                                                              marker: marker,
+                                                              onMove: widget
+                                                                  .onMoveMarker,
+                                                              onRename: widget
+                                                                  .onRenameMarker,
+                                                              onDelete: widget
+                                                                  .onDeleteMarker,
+                                                              busy: widget.busy,
+                                                            ),
+                                                          ),
+                                                      onMoveMarker:
+                                                          widget.onMoveMarker ==
+                                                              null
+                                                          ? null
+                                                          : (
+                                                              marker,
+                                                              timelineTime,
+                                                            ) =>
+                                                                widget
+                                                                    .onMoveMarker!(
+                                                                  widget
+                                                                      .project!,
+                                                                  marker,
+                                                                  timelineTime,
+                                                                ),
                                                     ),
                                                   ),
-                                            onDropMedia:
-                                                widget.onAddMediaToTimeline ==
-                                                        null ||
-                                                    widget.project == null ||
-                                                    widget.busy
-                                                ? null
-                                                : (media, position) =>
-                                                      _dropMediaOnTrack(
-                                                        track,
-                                                        media,
-                                                        position,
-                                                        scale,
+                                                  for (final track
+                                                      in snapshot.items) ...[
+                                                    _TimelineTrackLane(
+                                                      laneKey: _laneKeys
+                                                          .putIfAbsent(
+                                                            track.trackId,
+                                                            GlobalKey.new,
+                                                          ),
+                                                      track: track,
+                                                      clips:
+                                                          widget
+                                                              .clipPages[track
+                                                                  .trackId]
+                                                              ?.items ??
+                                                          const [],
+                                                      mediaById: mediaById,
+                                                      mediaPreviews:
+                                                          widget.mediaPreviews,
+                                                      width: canvasWidth,
+                                                      pixelsPerSecond: scale,
+                                                      tickSeconds: tickSeconds,
+                                                      playhead: _playhead,
+                                                      previewCache:
+                                                          _clipPreviewImages,
+                                                      gestureTick: _gestureTick,
+                                                      readGesture: () =>
+                                                          _gesture,
+                                                      snapGuide: _snapGuide,
+                                                      selectedClipId:
+                                                          _selectedClipId,
+                                                      selectedClipIds:
+                                                          _selectedClipIds,
+                                                      bladeMode:
+                                                          widget.bladeMode,
+                                                      panning: _panning,
+                                                      onPanStart: _beginPan,
+                                                      onPanUpdate: _panBy,
+                                                      onPanEnd: _endPan,
+                                                      onPanCancel:
+                                                          _endPanCancel,
+                                                      // Pressing empty lane space moves the
+                                                      // playhead, and the playhead line is
+                                                      // itself a drag surface in every lane.
+                                                      onScrubTo:
+                                                          widget.onScrubTo ==
+                                                              null
+                                                          ? null
+                                                          : _scrubAt,
+                                                      onScrubEnd: _endScrub,
+                                                      onBladeSplit:
+                                                          widget.project ==
+                                                                  null ||
+                                                              widget.onSplitClip ==
+                                                                  null
+                                                          ? null
+                                                          : (
+                                                              clip,
+                                                              time,
+                                                            ) => unawaited(
+                                                              widget
+                                                                  .onSplitClip!(
+                                                                widget.project!,
+                                                                clip,
+                                                                time,
+                                                              ),
+                                                            ),
+                                                      onDropMedia:
+                                                          widget.onAddMediaToTimeline ==
+                                                                  null ||
+                                                              widget.project ==
+                                                                  null ||
+                                                              widget.busy
+                                                          ? null
+                                                          : (media, position) =>
+                                                                _dropMediaOnTrack(
+                                                                  track,
+                                                                  media,
+                                                                  position,
+                                                                  scale,
+                                                                ),
+                                                      onOpenClip: (clip) =>
+                                                          _selectClip(
+                                                            track,
+                                                            clip,
+                                                          ),
+                                                      onOpenSequenceContents: widget
+                                                          .onShowSequenceContents,
+                                                      onEditClipText:
+                                                          widget.onUpdateTextClip ==
+                                                              null
+                                                          ? null
+                                                          : (clip) => unawaited(
+                                                              _editClipText(
+                                                                track,
+                                                                clip,
+                                                              ),
+                                                            ),
+                                                      onOpenClipMenu:
+                                                          (clip, position) =>
+                                                              unawaited(
+                                                                _showClipMenu(
+                                                                  track,
+                                                                  clip,
+                                                                  position,
+                                                                ),
+                                                              ),
+                                                      onMoveStart:
+                                                          track.state.locked
+                                                          ? null
+                                                          : (clip, details) =>
+                                                                _beginMoveGesture(
+                                                                  track,
+                                                                  clip,
+                                                                  details,
+                                                                ),
+                                                      onMoveUpdate:
+                                                          (clip, details) =>
+                                                              _updateMoveGesture(
+                                                                clip,
+                                                                details,
+                                                              ),
+                                                      onMoveEnd:
+                                                          (clip, details) =>
+                                                              _endMoveGesture(
+                                                                clip,
+                                                                details,
+                                                              ),
+                                                      onMoveCancel:
+                                                          _cancelPointerGesture,
+                                                      onTrimStart:
+                                                          track.state.locked
+                                                          ? null
+                                                          : (
+                                                              clip,
+                                                              details,
+                                                            ) => _beginTrimGesture(
+                                                              track,
+                                                              clip,
+                                                              ProjectTimelineTrimEdge
+                                                                  .start,
+                                                              details,
+                                                            ),
+                                                      onTrimEnd:
+                                                          track.state.locked
+                                                          ? null
+                                                          : (
+                                                              clip,
+                                                              details,
+                                                            ) => _beginTrimGesture(
+                                                              track,
+                                                              clip,
+                                                              ProjectTimelineTrimEdge
+                                                                  .end,
+                                                              details,
+                                                            ),
+                                                      onTrimUpdate:
+                                                          (clip, details) =>
+                                                              _updateTrimGesture(
+                                                                clip,
+                                                                details,
+                                                              ),
+                                                      onTrimFinish:
+                                                          (clip, details) =>
+                                                              _endTrimGesture(
+                                                                clip,
+                                                                details,
+                                                              ),
+                                                      onTrimCancel:
+                                                          _cancelPointerGesture,
+                                                    ),
+                                                    if (widget
+                                                            .clipPages[track
+                                                                .trackId]
+                                                            ?.nextOffset !=
+                                                        null)
+                                                      _TimelineLoadMoreLane(
+                                                        width: canvasWidth,
                                                       ),
-                                            onOpenClip: (clip) =>
-                                                _selectClip(track, clip),
-                                            onOpenClipMenu: (clip, position) =>
-                                                unawaited(
-                                                  _showClipMenu(
-                                                    track,
-                                                    clip,
-                                                    position,
+                                                  ],
+                                                ],
+                                              ),
+                                              Positioned(
+                                                key: const ValueKey(
+                                                  'timeline-playhead-overlay',
+                                                ),
+                                                left: 0,
+                                                top: _timelineRulerHeight,
+                                                bottom: 0,
+                                                width: 2,
+                                                child: IgnorePointer(
+                                                  child: ValueListenableBuilder<ProjectRationalTime?>(
+                                                    valueListenable: _playhead,
+                                                    builder: (context, playhead, _) {
+                                                      final seconds = playhead
+                                                          ?.secondsForDisplay;
+                                                      if (seconds == null ||
+                                                          !seconds.isFinite ||
+                                                          seconds < 0 ||
+                                                          seconds * scale >
+                                                              canvasWidth) {
+                                                        return const SizedBox.shrink();
+                                                      }
+                                                      return Transform.translate(
+                                                        offset: Offset(
+                                                          seconds * scale,
+                                                          0,
+                                                        ),
+                                                        child:
+                                                            const RepaintBoundary(
+                                                              child: ColoredBox(
+                                                                color: OrColors
+                                                                    .selection,
+                                                              ),
+                                                            ),
+                                                      );
+                                                    },
                                                   ),
                                                 ),
-                                            onMoveStart: track.state.locked
-                                                ? null
-                                                : (clip, details) =>
-                                                      _beginMoveGesture(
-                                                        track,
-                                                        clip,
-                                                        details,
-                                                      ),
-                                            onMoveUpdate: (clip, details) =>
-                                                _updateMoveGesture(
-                                                  clip,
-                                                  details,
-                                                ),
-                                            onMoveEnd: (clip, details) =>
-                                                _endMoveGesture(clip, details),
-                                            onMoveCancel: _cancelPointerGesture,
-                                            onTrimStart: track.state.locked
-                                                ? null
-                                                : (clip, details) =>
-                                                      _beginTrimGesture(
-                                                        track,
-                                                        clip,
-                                                        ProjectTimelineTrimEdge
-                                                            .start,
-                                                        details,
-                                                      ),
-                                            onTrimEnd: track.state.locked
-                                                ? null
-                                                : (
-                                                    clip,
-                                                    details,
-                                                  ) => _beginTrimGesture(
-                                                    track,
-                                                    clip,
-                                                    ProjectTimelineTrimEdge.end,
-                                                    details,
-                                                  ),
-                                            onTrimUpdate: (clip, details) =>
-                                                _updateTrimGesture(
-                                                  clip,
-                                                  details,
-                                                ),
-                                            onTrimFinish: (clip, details) =>
-                                                _endTrimGesture(clip, details),
-                                            onTrimCancel: _cancelPointerGesture,
+                                              ),
+                                              ..._linkedGroupJoins(
+                                                snapshot.items,
+                                                laneTops,
+                                                scale,
+                                                canvasWidth,
+                                              ),
+                                            ],
                                           ),
-                                          if (widget
-                                                  .clipPages[track.trackId]
-                                                  ?.nextOffset !=
-                                              null)
-                                            _TimelineLoadMoreLane(
-                                              width: canvasWidth,
-                                            ),
-                                        ],
-                                      ],
+                                        ),
+                                      ),
                                     ),
-                                    ..._linkedGroupJoins(
-                                      snapshot.items,
-                                      laneTops,
-                                      scale,
-                                      canvasWidth,
-                                    ),
-                                  ],
-                                ),
+                                  ),
+                                  ...compactPills,
+                                ],
                               ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -1191,7 +1527,443 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     return joins;
   }
 
+  Map<String, String> _withTrackAliases(Map<String, String> base) {
+    if (_trackAliases.isEmpty) return base;
+    return {
+      for (final entry in base.entries)
+        entry.key: _trackAliases[entry.key] ?? entry.value,
+    };
+  }
+
+  Future<void> _showCompactTrackSheet(
+    BuildContext hostContext,
+    ProjectTimelineTrack track,
+    String codeLabel,
+    String label,
+    int trackIndex,
+    int trackCount,
+    List<ProjectTimelineTrack> tracks,
+    bool anySolo,
+  ) async {
+    final project = widget.project;
+    final handler = widget.onSetTrackState;
+    final removeHandler = widget.onRemoveTrack;
+    final canWriteState = !widget.busy && project != null && handler != null;
+    final removable =
+        track.clipCount == 0 &&
+        !widget.busy &&
+        project != null &&
+        removeHandler != null;
+    var localState = track.state;
+    var localLabel = label;
+    var localAlias = _trackAliases[track.trackId];
+    await showModalBottomSheet<void>(
+      context: hostContext,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: OrColors.backgroundRaised,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(OrRadii.sheet),
+        ),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final visual = track.kind != ProjectTimelineTrackKind.audio;
+          final active = anySolo
+              ? localState.solo
+              : (visual ? localState.visible : !localState.muted);
+          final kind = trackKindLabel(track.kind);
+          void applyState(ProjectTimelineTrackState next) {
+            setSheetState(() => localState = next);
+            if (canWriteState) {
+              unawaited(handler(project, track, next));
+            }
+          }
+
+          Widget action({
+            required Key key,
+            required IconData icon,
+            required String title,
+            String? subtitle,
+            VoidCallback? onTap,
+            bool danger = false,
+          }) {
+            final enabled = onTap != null;
+            return InkWell(
+              key: key,
+              onTap: onTap,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: OrSpacing.x2,
+                    vertical: OrSpacing.x1,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        icon,
+                        size: 19,
+                        color: !enabled
+                            ? OrColors.textMuted
+                            : danger
+                            ? OrColors.danger
+                            : OrColors.textSecondary,
+                      ),
+                      const SizedBox(width: OrSpacing.x3),
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: TextStyle(
+                                color: enabled
+                                    ? (danger ? OrColors.danger : OrColors.text)
+                                    : OrColors.textMuted,
+                                fontSize: OrType.metadataSize,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            if (subtitle != null && subtitle.isNotEmpty)
+                              Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: OrColors.textMuted,
+                                  fontSize: OrType.tinySize,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return SafeArea(
+            top: false,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+              ),
+              child: SingleChildScrollView(
+                key: ValueKey('track-pill-sheet-${track.trackId}'),
+                padding: const EdgeInsets.fromLTRB(
+                  OrSpacing.x2,
+                  OrSpacing.x2,
+                  OrSpacing.x2,
+                  OrSpacing.x3,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: _compactTrackPillWidth,
+                          height: 32,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: OrColors.surface,
+                            borderRadius: BorderRadius.circular(OrRadii.small),
+                            border: Border.all(color: OrColors.borderStrong),
+                          ),
+                          child: Text(
+                            localLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: OrType.tinySize,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: OrSpacing.x2),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                localLabel,
+                                style: const TextStyle(
+                                  color: OrColors.text,
+                                  fontSize: OrType.metadataSize,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                '$kind track · ${track.clipCount} clips'
+                                '${trackIndex + 1} of $trackCount',
+                                style: const TextStyle(
+                                  color: OrColors.textMuted,
+                                  fontSize: OrType.tinySize,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          key: ValueKey(
+                            'track-pill-sheet-close-${track.trackId}',
+                          ),
+                          tooltip: 'Close track controls',
+                          constraints: const BoxConstraints.tightFor(
+                            width: 44,
+                            height: 44,
+                          ),
+                          onPressed: () => Navigator.of(sheetContext).pop(),
+                          icon: const Icon(Icons.close, size: 18),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 1),
+                    action(
+                      key: ValueKey(
+                        'track-pill-toggle-enabled-${track.trackId}',
+                      ),
+                      icon: visual
+                          ? (localState.visible
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined)
+                          : (localState.muted
+                                ? Icons.volume_off_outlined
+                                : Icons.volume_up_outlined),
+                      title: visual
+                          ? (localState.visible ? 'Hide track' : 'Show track')
+                          : (localState.muted ? 'Unmute track' : 'Mute track'),
+                      subtitle: active
+                          ? 'Visible to the preview'
+                          : (anySolo ? 'Silenced by solo' : 'Disabled'),
+                      onTap: !canWriteState
+                          ? null
+                          : () => applyState(
+                              visual
+                                  ? localState.copyWith(
+                                      visible: !localState.visible,
+                                    )
+                                  : localState.copyWith(
+                                      muted: !localState.muted,
+                                    ),
+                            ),
+                    ),
+                    action(
+                      key: ValueKey('track-pill-toggle-lock-${track.trackId}'),
+                      icon: localState.locked
+                          ? Icons.lock_outline
+                          : Icons.lock_open_outlined,
+                      title: localState.locked ? 'Unlock track' : 'Lock track',
+                      subtitle: localState.locked
+                          ? 'Clips cannot be moved or trimmed'
+                          : 'Prevent accidental edits',
+                      onTap: !canWriteState
+                          ? null
+                          : () => applyState(
+                              localState.copyWith(locked: !localState.locked),
+                            ),
+                    ),
+                    action(
+                      key: ValueKey('track-pill-toggle-solo-${track.trackId}'),
+                      icon: localState.solo ? Icons.headphones : Icons.hearing,
+                      title: localState.solo ? 'Unsolo track' : 'Solo track',
+                      subtitle: localState.solo
+                          ? 'Playing only the soloed tracks'
+                          : 'Audition this track alone',
+                      onTap: !canWriteState
+                          ? null
+                          : () => applyState(
+                              localState.copyWith(solo: !localState.solo),
+                            ),
+                    ),
+                    if (track.kind == ProjectTimelineTrackKind.video)
+                      action(
+                        key: ValueKey(
+                          'track-pill-toggle-mutesound-${track.trackId}',
+                        ),
+                        icon: localState.muted
+                            ? Icons.volume_off_outlined
+                            : Icons.volume_up_outlined,
+                        title: localState.muted ? 'Unmute sound' : 'Mute sound',
+                        subtitle: 'Keep the picture, silence its audio',
+                        onTap: !canWriteState
+                            ? null
+                            : () => applyState(
+                                localState.copyWith(muted: !localState.muted),
+                              ),
+                      ),
+                    action(
+                      key: ValueKey('track-pill-rename-${track.trackId}'),
+                      icon: Icons.drive_file_rename_outline,
+                      title: 'Rename track…',
+                      subtitle: localAlias == null
+                          ? 'Currently $codeLabel'
+                          : 'Currently $localLabel',
+                      onTap: () async {
+                        final result = await showDialog<String>(
+                          context: sheetContext,
+                          builder: (dialogContext) => _TrackRenameDialog(
+                            initial: localAlias ?? codeLabel,
+                            codeLabel: codeLabel,
+                          ),
+                        );
+                        if (result == null || !mounted) return;
+                        final nextAlias =
+                            (result.isEmpty || result == codeLabel)
+                            ? null
+                            : result;
+                        setState(() {
+                          if (nextAlias == null) {
+                            _trackAliases.remove(track.trackId);
+                          } else {
+                            _trackAliases[track.trackId] = nextAlias;
+                          }
+                        });
+                        setSheetState(() {
+                          localAlias = nextAlias;
+                          localLabel = nextAlias ?? codeLabel;
+                        });
+                      },
+                    ),
+                    action(
+                      key: ValueKey('track-pill-move-up-${track.trackId}'),
+                      icon: Icons.arrow_upward,
+                      title: 'Move track up',
+                      onTap:
+                          widget.busy ||
+                              widget.onMoveTrack == null ||
+                              project == null ||
+                              trackIndex <= 0
+                          ? null
+                          : () {
+                              Navigator.of(sheetContext).pop();
+                              unawaited(
+                                widget.onMoveTrack!(
+                                  project,
+                                  track,
+                                  trackIndex - 1,
+                                ),
+                              );
+                            },
+                    ),
+                    action(
+                      key: ValueKey('track-pill-move-down-${track.trackId}'),
+                      icon: Icons.arrow_downward,
+                      title: 'Move track down',
+                      onTap:
+                          widget.busy ||
+                              widget.onMoveTrack == null ||
+                              project == null ||
+                              trackIndex + 1 >= trackCount
+                          ? null
+                          : () {
+                              Navigator.of(sheetContext).pop();
+                              unawaited(
+                                widget.onMoveTrack!(
+                                  project,
+                                  track,
+                                  trackIndex + 1,
+                                ),
+                              );
+                            },
+                    ),
+                    const Divider(height: 1),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: OrSpacing.x2,
+                        vertical: OrSpacing.x1,
+                      ),
+                      child: Text(
+                        'Add track',
+                        style: TextStyle(
+                          color: OrColors.textMuted,
+                          fontSize: OrType.tinySize,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (widget.onAddVideoTrack != null)
+                      action(
+                        key: const ValueKey('track-pill-add-video'),
+                        icon: Icons.movie_outlined,
+                        title: 'Add video track',
+                        onTap: widget.busy
+                            ? null
+                            : () {
+                                Navigator.of(sheetContext).pop();
+                                widget.onAddVideoTrack?.call();
+                              },
+                      ),
+                    if (widget.onAddAudioTrack != null)
+                      action(
+                        key: const ValueKey('track-pill-add-audio'),
+                        icon: Icons.graphic_eq_outlined,
+                        title: 'Add audio track',
+                        onTap: widget.busy
+                            ? null
+                            : () {
+                                Navigator.of(sheetContext).pop();
+                                widget.onAddAudioTrack?.call();
+                              },
+                      ),
+                    if (widget.onAddTextTrack != null)
+                      action(
+                        key: const ValueKey('track-pill-add-text'),
+                        icon: Icons.title,
+                        title: 'Add text track',
+                        onTap: widget.busy
+                            ? null
+                            : () {
+                                Navigator.of(sheetContext).pop();
+                                widget.onAddTextTrack?.call();
+                              },
+                      ),
+                    if (widget.onAddCaptionTrack != null)
+                      action(
+                        key: const ValueKey('track-pill-add-caption'),
+                        icon: Icons.subtitles_outlined,
+                        title: 'Add caption track',
+                        onTap: widget.busy
+                            ? null
+                            : () {
+                                Navigator.of(sheetContext).pop();
+                                widget.onAddCaptionTrack?.call();
+                              },
+                      ),
+                    if (removable) ...[
+                      const Divider(height: 1),
+                      action(
+                        key: ValueKey('track-pill-remove-${track.trackId}'),
+                        icon: Icons.remove_circle_outline,
+                        title: 'Remove track',
+                        subtitle: 'This track has no clips',
+                        danger: true,
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          unawaited(removeHandler(project, track));
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _timelineViewControls() {
+    final toolbarSize = MediaQuery.sizeOf(context);
+    final narrowToolbar = toolbarSize.width < 400;
+    final compactPortrait = toolbarSize.width < 600;
     final selectedClip = _selectedClip;
     final selectedTrack = _selectedTrack;
     final canDuplicate =
@@ -1223,6 +1995,33 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         !widget.busy &&
         widget.project != null &&
         widget.onDeleteClip != null;
+    final selectedEntries = _selectedClipEntries();
+    final hasSelectedMedia = selectedEntries.any(
+      (entry) => entry.$2.contentKind == ProjectTimelineClipContentKind.media,
+    );
+    final hasSelectedAudioMedia = selectedEntries.any(
+      (entry) =>
+          entry.$2.contentKind == ProjectTimelineClipContentKind.media &&
+          (entry.$2.hasAudio ||
+              entry.$1.kind == ProjectTimelineTrackKind.audio),
+    );
+    final hasSelectedVisualMedia = selectedEntries.any(
+      (entry) =>
+          entry.$2.contentKind == ProjectTimelineClipContentKind.media &&
+          entry.$1.kind != ProjectTimelineTrackKind.audio,
+    );
+    final hasLiveGateway =
+        widget.gateway != null &&
+        widget.session != null &&
+        widget.project != null;
+    var speedLabelRate =
+        selectedClip?.playbackRate ?? const ProjectRationalRate(1, 1);
+    for (final entry in selectedEntries) {
+      if (entry.$2.contentKind == ProjectTimelineClipContentKind.media) {
+        speedLabelRate = entry.$2.playbackRate;
+        break;
+      }
+    }
     return Container(
       key: const ValueKey('timeline-toolbar'),
       height: widget.compact ? 46 : 42,
@@ -1284,22 +2083,68 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
               ),
               IconButton(
                 key: const ValueKey('timeline-selection-duplicate'),
-                tooltip: 'Duplicate clip (${shortcutLabel('D')})',
+                tooltip: _selectedClipIds.length > 1
+                    ? 'Duplicate selected clips'
+                    : 'Duplicate clip (${shortcutLabel('D')})',
                 visualDensity: VisualDensity.compact,
-                onPressed: canDuplicate ? _duplicateSelectedClip : null,
+                onPressed: canDuplicate && !_batchBusy
+                    ? () {
+                        if (_selectedClipIds.length > 1) {
+                          unawaited(_duplicateSelectedClips());
+                        } else {
+                          _duplicateSelectedClip();
+                        }
+                      }
+                    : null,
                 icon: const Icon(Icons.content_copy_outlined, size: 15),
               ),
               IconButton(
                 key: const ValueKey('timeline-selection-delete'),
-                tooltip: 'Delete clip (${deleteShortcutLabel()})',
+                tooltip: _selectedClipIds.length > 1
+                    ? 'Delete selected clips (${deleteShortcutLabel()})'
+                    : 'Delete clip (${deleteShortcutLabel()})',
                 visualDensity: VisualDensity.compact,
-                onPressed: canDelete
+                onPressed: canDelete && !_batchBusy
                     ? () => unawaited(
-                        widget.onDeleteClip!(widget.project!, selectedClip),
+                        _selectedClipIds.length > 1
+                            ? _deleteSelectedClips()
+                            : widget.onDeleteClip!(
+                                widget.project!,
+                                selectedClip,
+                              ),
                       )
                     : null,
                 icon: const Icon(Icons.delete_outline, size: 16),
               ),
+              if (_selectedClipIds.length > 1 && hasLiveGateway)
+                TextButton.icon(
+                  key: const ValueKey('timeline-selection-ripple-delete'),
+                  onPressed: _batchBusy
+                      ? null
+                      : () => unawaited(_rippleDeleteSelectedClips()),
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 15),
+                  label: const Text('Ripple delete'),
+                ),
+              if (_selectedClipIds.length > 1 && hasLiveGateway)
+                TextButton.icon(
+                  key: const ValueKey('timeline-selection-trim'),
+                  onPressed: _batchBusy
+                      ? null
+                      : () => unawaited(_trimSelectedClips()),
+                  icon: const Icon(Icons.straighten, size: 15),
+                  label: const Text('Trim'),
+                ),
+              if (_selectedClipIds.length > 1 &&
+                  hasSelectedVisualMedia &&
+                  hasLiveGateway)
+                TextButton.icon(
+                  key: const ValueKey('timeline-selection-background-removal'),
+                  onPressed: _batchBusy
+                      ? null
+                      : () => unawaited(_batchBackgroundRemoval()),
+                  icon: const Icon(Icons.person_remove_outlined, size: 15),
+                  label: const Text('Background'),
+                ),
               if (_selectedClipIds.length > 1 &&
                   widget.gateway != null &&
                   widget.session != null)
@@ -1333,73 +2178,79 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   icon: const Icon(Icons.animation, size: 15),
                   label: const Text('Stagger'),
                 ),
-              if (selectedTrack != null &&
-                  selectedTrack.kind == ProjectTimelineTrackKind.audio &&
-                  selectedClip.contentKind ==
-                      ProjectTimelineClipContentKind.media &&
-                  widget.project != null &&
-                  widget.onAdjustClipVolume != null)
+              if (hasSelectedAudioMedia &&
+                  (hasLiveGateway ||
+                      (selectedTrack?.kind == ProjectTimelineTrackKind.audio &&
+                          widget.project != null &&
+                          widget.onAdjustClipVolume != null)))
                 TextButton.icon(
                   key: const ValueKey('timeline-selection-volume'),
-                  onPressed: widget.busy
+                  onPressed: widget.busy || _batchBusy
                       ? null
-                      : () => unawaited(
-                          widget.onAdjustClipVolume!(
-                            widget.project!,
-                            selectedTrack.trackId,
-                            selectedClip.clipId,
-                          ),
-                        ),
+                      : () => unawaited(_changeSelectedVolume()),
                   icon: const Icon(Icons.volume_up_outlined, size: 15),
                   label: const Text('Volume'),
                 ),
-              if (selectedClip.contentKind ==
-                      ProjectTimelineClipContentKind.media &&
-                  selectedTrack != null &&
-                  widget.project != null &&
-                  widget.onUpdatePlaybackRate != null)
+              if (hasSelectedMedia &&
+                  (hasLiveGateway ||
+                      (selectedTrack != null &&
+                          widget.project != null &&
+                          widget.onUpdatePlaybackRate != null)))
                 TextButton.icon(
                   key: const ValueKey('timeline-selection-speed'),
+                  onPressed: widget.busy || _batchBusy
+                      ? null
+                      : () => unawaited(_changeSelectedSpeed()),
+                  icon: const Icon(Icons.speed, size: 15),
+                  label: Text(playbackSpeedLabel(speedLabelRate)),
+                ),
+              // The clip menu opens a compound clip's contents, and a double-tap
+              // does too. The selection strip keeps a primary-tap route so the
+              // drill-in does not depend on either gesture.
+              if (selectedTrack != null &&
+                  selectedClip.contentKind ==
+                      ProjectTimelineClipContentKind.compound &&
+                  widget.onShowSequenceContents != null)
+                TextButton.icon(
+                  key: const ValueKey('timeline-selection-contents'),
                   onPressed: widget.busy
                       ? null
-                      : () async {
-                          final rate = await showPlaybackSpeedDialog(
-                            context,
-                            selectedClip.playbackRate,
-                          );
-                          if (rate == null || !context.mounted) return;
-                          await widget.onUpdatePlaybackRate!(
-                            widget.project!,
-                            selectedTrack.trackId,
-                            selectedClip.clipId,
-                            rate,
-                          );
-                        },
-                  icon: const Icon(Icons.speed, size: 15),
-                  label: Text(playbackSpeedLabel(selectedClip.playbackRate)),
+                      : () => widget.onShowSequenceContents!(selectedClip),
+                  icon: const Icon(Icons.account_tree_outlined, size: 15),
+                  label: const Text('Sequence contents'),
                 ),
-              Builder(
-                builder: (buttonContext) => IconButton(
-                  key: const ValueKey('timeline-selection-actions'),
-                  tooltip: 'Clip actions',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: selectedTrack == null
-                      ? null
-                      : () {
-                          final box =
-                              buttonContext.findRenderObject() as RenderBox?;
-                          final position = box == null
-                              ? Offset.zero
-                              : box.localToGlobal(box.size.center(Offset.zero));
-                          unawaited(
-                            _showClipMenu(
-                              selectedTrack,
-                              selectedClip,
-                              position,
-                            ),
-                          );
-                        },
-                  icon: const Icon(Icons.more_horiz, size: 16),
+              // A browser exposes a tooltip as a message on an unnamed node, so the
+              // strip's menu button had no name for a screen reader or a probe.
+              // Label the control the way the drill-in's way out is labelled, so one
+              // primary tap reaches the menu on every surface.
+              Semantics(
+                button: true,
+                label: 'Clip actions',
+                child: Builder(
+                  builder: (buttonContext) => IconButton(
+                    key: const ValueKey('timeline-selection-actions'),
+                    tooltip: 'Clip actions',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: selectedTrack == null
+                        ? null
+                        : () {
+                            final box =
+                                buttonContext.findRenderObject() as RenderBox?;
+                            final position = box == null
+                                ? Offset.zero
+                                : box.localToGlobal(
+                                    box.size.center(Offset.zero),
+                                  );
+                            unawaited(
+                              _showClipMenu(
+                                selectedTrack,
+                                selectedClip,
+                                position,
+                              ),
+                            );
+                          },
+                    icon: const Icon(Icons.more_horiz, size: 16),
+                  ),
                 ),
               ),
               IconButton(
@@ -1438,6 +2289,31 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   ),
                 ),
               ),
+            if (compactPortrait) ...[
+              IconButton(
+                key: const ValueKey('timeline-track-header-toggle'),
+                tooltip: _compactHeaderExpanded
+                    ? 'Hide full track controls'
+                    : 'Show full track controls',
+                isSelected: _compactHeaderExpanded,
+                style: IconButton.styleFrom(
+                  minimumSize: Size.square(_compactTarget),
+                  fixedSize: Size.square(_compactTarget),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  backgroundColor: _compactHeaderExpanded
+                      ? OrColors.surfaceSelected
+                      : null,
+                  foregroundColor: _compactHeaderExpanded
+                      ? OrColors.selection
+                      : OrColors.textSecondary,
+                ),
+                onPressed: () => setState(
+                  () => _compactHeaderExpanded = !_compactHeaderExpanded,
+                ),
+                icon: const Icon(Icons.view_sidebar_outlined, size: 16),
+              ),
+            ],
             IconButton(
               key: const ValueKey('timeline-zoom-out'),
               tooltip: 'Zoom out',
@@ -1520,7 +2396,10 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                         ? OrColors.selection
                         : OrColors.textMuted,
                   ),
-                  label: const Text('Snap'),
+                  label: narrowToolbar
+                      ? const SizedBox.shrink()
+                      : const Text('Snap'),
+                  labelPadding: narrowToolbar ? EdgeInsets.zero : null,
                   labelStyle: TextStyle(
                     fontSize: OrType.tinySize,
                     color: widget.snapEnabled
@@ -1541,6 +2420,19 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                     borderRadius: BorderRadius.circular(OrRadii.small),
                   ),
                 ),
+              ),
+            ],
+            if (widget.gateway is ProjectDiagnosticsGateway &&
+                widget.session != null &&
+                widget.project != null) ...[
+              IconButton(
+                key: const ValueKey('timeline-diagnostics'),
+                tooltip: 'Check project (validation and timeline problems)',
+                style: _compactIconStyle,
+                onPressed: widget.busy
+                    ? null
+                    : () => unawaited(_checkProject()),
+                icon: const Icon(Icons.fact_check_outlined, size: 16),
               ),
             ],
             if (widget.isProjectWorkspace && !_menuItems.isEmpty) ...[
@@ -1576,24 +2468,40 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                 },
                 itemBuilder: (context) => [
                   if (_menuItems.addVideoTrack)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'video',
-                      child: Text('Add video track'),
+                      child: Semantics(
+                        label: 'Add video track',
+                        excludeSemantics: true,
+                        child: Text('Add video track'),
+                      ),
                     ),
                   if (_menuItems.addAudioTrack)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'audio',
-                      child: Text('Add audio track'),
+                      child: Semantics(
+                        label: 'Add audio track',
+                        excludeSemantics: true,
+                        child: Text('Add audio track'),
+                      ),
                     ),
                   if (_menuItems.addTextTrack)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'text',
-                      child: Text('Add text track'),
+                      child: Semantics(
+                        label: 'Add text track',
+                        excludeSemantics: true,
+                        child: Text('Add text track'),
+                      ),
                     ),
                   if (_menuItems.addCaptionTrack)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'caption',
-                      child: Text('Add caption track'),
+                      child: Semantics(
+                        label: 'Add caption track',
+                        excludeSemantics: true,
+                        child: Text('Add caption track'),
+                      ),
                     ),
                   if (_menuItems.hasTrack && _menuItems.hasBelowTracks)
                     const PopupMenuDivider(),
@@ -1605,22 +2513,34 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   // direction: a caption track is one a sequence may hold, and the panel hid
                   // the way to put anything on it while the contents panel offered one.
                   if (_menuItems.addTitle)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'title',
-                      child: Text('Add title'),
+                      child: Semantics(
+                        label: 'Add title',
+                        excludeSemantics: true,
+                        child: Text('Add title'),
+                      ),
                     ),
                   if (_menuItems.addCaption)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'caption-clip',
-                      child: Text('Add caption'),
+                      child: Semantics(
+                        label: 'Add caption',
+                        excludeSemantics: true,
+                        child: Text('Add caption'),
+                      ),
                     ),
                   // A sequence cannot hold a compound clip that names another sequence
                   // (nested sequences stop at MAX_COMPOUND_DEPTH and a compound may not sit
                   // on an audio track), so that control is absent at that level.
                   if (_menuItems.addSequenceClip)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'sequence-clip',
-                      child: Text('Add sequence clip…'),
+                      child: Semantics(
+                        label: 'Add sequence clip…',
+                        excludeSemantics: true,
+                        child: Text('Add sequence clip…'),
+                      ),
                     ),
                   // A marker IS allowed inside a sequence — `timeline.marker.add` is one of
                   // the verbs a sequence may run — and this control used to be hidden here on
@@ -1629,9 +2549,13 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   // not be marked from the window while the same operation worked from the
                   // terminal. The scoped verb exists now, so the control does.
                   if (_menuItems.addMarker)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'marker',
-                      child: Text('Add marker at playhead'),
+                      child: Semantics(
+                        label: 'Add marker at playhead',
+                        excludeSemantics: true,
+                        child: Text('Add marker at playhead'),
+                      ),
                     ),
                   // Both read and write the PROJECT's captions, not the timeline on screen:
                   // importing inside a sequence would file a subtitle track against the
@@ -1640,13 +2564,21 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   // per-subtitle-file, so there is nothing at that level to offer.
                   if (_menuItems.importCaptions) ...[
                     const PopupMenuDivider(),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'import-captions',
-                      child: Text('Import captions (SRT)…'),
+                      child: Semantics(
+                        label: 'Import captions (SRT)…',
+                        excludeSemantics: true,
+                        child: Text('Import captions (SRT)…'),
+                      ),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'export-captions',
-                      child: Text('Export captions (SRT)…'),
+                      child: Semantics(
+                        label: 'Export captions (SRT)…',
+                        excludeSemantics: true,
+                        child: Text('Export captions (SRT)…'),
+                      ),
                     ),
                   ],
                 ],
@@ -1787,24 +2719,18 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   /// the owner moved the playhead to the place the clip belongs.
   void pasteClipboardClip() {
     final project = widget.project;
-    final track = _selectedTrack;
+    final track = _activeTrack;
     final onPaste = widget.onPasteClip;
-    var position = widget.previewState.value?.position;
-    // A paste at the very start would sit on top of the first clip. When the
-    // playhead is still at zero and a clip is selected, the clip the owner is
-    // working with is the better anchor: paste lands right after it.
-    final selected = _selectedClip;
-    if (position != null &&
-        position.numerator == BigInt.zero &&
-        selected != null) {
-      position = ProjectRationalTime.tryParse(selected.timelineEnd.canonical);
-    }
+    final position = widget.previewState.value?.position;
     if (project == null ||
         track == null ||
         position == null ||
-        track.state.locked ||
         widget.busy ||
         onPaste == null) {
+      return;
+    }
+    if (track.state.locked) {
+      _showLockedTrackNotice();
       return;
     }
     onPaste(project, track, position);
@@ -1830,6 +2756,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         ..clear()
         ..add(clipId);
       _selectedClipId = clipId;
+      _activeTrackId = track.trackId;
     });
     widget.onClipSelectionChanged?.call(track.trackId, clipId, track.kind);
     // The clip may be off screen on a long timeline, so bring its lane into
@@ -1847,16 +2774,56 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     return true;
   }
 
+  /// The clip the strip names, for tests and for a caller that already asked.
+  String? get selectedClipId => _selectedClipId;
+
+  /// Selects the next or previous clip in the timeline's own order.
+  ///
+  /// A pointer selects a clip by tapping it; a keyboard user and a script had no
+  /// order to walk, so the page could only change the selection by hitting a pixel.
+  /// The order is the clips': start time first, then id, skipping locked tracks and
+  /// tracks whose page has not loaded. Answers whether anything was selected.
+  bool selectAdjacentClip(int direction) {
+    final tracks = widget.tracks?.items ?? const <ProjectTimelineTrack>[];
+    final ordered = <ProjectTimelineClip>[];
+    for (final track in tracks) {
+      if (track.state.locked) continue;
+      final page = widget.clipPages[track.trackId];
+      if (page == null) continue;
+      ordered.addAll(page.items);
+    }
+    if (ordered.isEmpty) return false;
+    ordered.sort((a, b) {
+      final byStart = a.timelineStart.compareTo(b.timelineStart);
+      return byStart != 0 ? byStart : a.clipId.compareTo(b.clipId);
+    });
+    final current = _selectedClipId;
+    final index = current == null
+        ? -1
+        : ordered.indexWhere((clip) => clip.clipId == current);
+    final next = index < 0
+        ? (direction >= 0 ? 0 : ordered.length - 1)
+        : (index + direction).clamp(0, ordered.length - 1);
+    return selectClipById(ordered[next].clipId);
+  }
+
   void duplicateSelectedClip() {
+    if (_selectedClipIds.length > 1) {
+      unawaited(_duplicateSelectedClips());
+      return;
+    }
     final project = widget.project;
     final clip = _selectedClip;
     final track = _selectedTrack;
     if (project == null ||
         clip == null ||
         track == null ||
-        track.state.locked ||
         widget.busy ||
         widget.onDuplicateClip == null) {
+      return;
+    }
+    if (track.state.locked) {
+      _showLockedTrackNotice();
       return;
     }
     unawaited(widget.onDuplicateClip!(project, track, clip));
@@ -1881,24 +2848,622 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     return null;
   }
 
+  List<(ProjectTimelineTrack, ProjectTimelineClip)> _selectedClipEntries() {
+    final result = <(ProjectTimelineTrack, ProjectTimelineClip)>[];
+    for (final track
+        in widget.tracks?.items ?? const <ProjectTimelineTrack>[]) {
+      final page = widget.clipPages[track.trackId];
+      if (page == null) continue;
+      for (final clip in page.items) {
+        if (_selectedClipIds.contains(clip.clipId)) {
+          result.add((track, clip));
+        }
+      }
+    }
+    return result;
+  }
+
+  void _reportBatchFailure(Object error) {
+    if (!mounted) return;
+    final message = error is ProjectGatewayException
+        ? projectErrorMessage(error)
+        : 'The timeline action could not be completed.';
+    widget.onTimelineEditError?.call(message);
+  }
+
+  void _ensureActionResult(ProjectActionResult result) {
+    if (!result.succeeded) {
+      throw ProjectGatewayException(result.errorCode, result.message);
+    }
+  }
+
+  static ProjectRationalTime _timeFromSeconds(double seconds) =>
+      ProjectRationalTime(
+        BigInt.from((seconds * 1_000_000).round()),
+        1_000_000,
+      );
+
+  static ProjectRationalTime? _parseSignedTime(String text) {
+    final trimmed = text.trim();
+    final direct = ProjectRationalTime.tryParse(trimmed);
+    if (direct != null) return direct;
+    final seconds = double.tryParse(trimmed);
+    if (seconds == null || !seconds.isFinite) return null;
+    return _timeFromSeconds(seconds);
+  }
+
   /// Deletes every selected clip, in order, without a dialog per clip: the owner
   /// already said what they meant by selecting the set.
   Future<void> _deleteSelectedClips() async {
     final project = widget.project;
-    final onDelete = widget.onDeleteClip;
-    if (project == null || onDelete == null) return;
-    for (final id in _selectedClipIds.toList(growable: false)) {
-      final clip = _clipById(id);
-      final track = _trackForClipId(id);
-      if (clip == null || track == null || track.state.locked) continue;
-      await onDelete(project, clip);
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (project == null) return;
+    if (gateway == null || session == null) {
+      final onDelete = widget.onDeleteClip;
+      if (onDelete == null) return;
+      var refusedByLock = false;
+      for (final id in _selectedClipIds.toList(growable: false)) {
+        final clip = _clipById(id);
+        final track = _trackForClipId(id);
+        if (clip == null || track == null) continue;
+        if (track.state.locked) {
+          refusedByLock = true;
+          continue;
+        }
+        await onDelete(project, clip);
+      }
+      if (refusedByLock && mounted) _showLockedTrackNotice();
+      if (!mounted) return;
+      setState(() {
+        _selectedClipIds.clear();
+        _selectedClipId = null;
+      });
+      widget.onClipSelectionChanged?.call(null, null, null);
+      return;
     }
-    if (!mounted) return;
-    setState(() {
-      _selectedClipIds.clear();
-      _selectedClipId = null;
-    });
-    widget.onClipSelectionChanged?.call(null, null, null);
+    final entries = _selectedClipEntries();
+    final locked = entries.any((entry) => entry.$1.state.locked);
+    final deletable = [
+      for (final entry in entries)
+        if (!entry.$1.state.locked) entry,
+    ];
+    if (deletable.isEmpty) {
+      _showLockedTrackNotice();
+      return;
+    }
+    setState(() => _batchBusy = true);
+    try {
+      final ordered = [...deletable]
+        ..sort(
+          (a, b) =>
+              compareProjectRational(b.$2.timelineStart, a.$2.timelineStart),
+        );
+      for (final entry in ordered) {
+        final current = await gateway.summary(session);
+        final result = await gateway.deleteTimelineClip(
+          session,
+          current,
+          entry.$2.clipId,
+        );
+        _ensureActionResult(result);
+      }
+      if (locked && mounted) _showLockedTrackNotice();
+      if (!mounted) return;
+      setState(() {
+        _selectedClipIds.clear();
+        _selectedClipId = null;
+      });
+      widget.onClipSelectionChanged?.call(null, null, null);
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _duplicateSelectedClips() async {
+    final entries = _selectedClipEntries();
+    if (entries.length < 2) {
+      _duplicateSelectedClip();
+      return;
+    }
+    final gateway = widget.gateway;
+    final session = widget.session;
+    final project = widget.project;
+    if (gateway == null || session == null || project == null) return;
+    final locked = entries.any((entry) => entry.$1.state.locked);
+    if (locked) {
+      _showLockedTrackNotice();
+      return;
+    }
+    setState(() => _batchBusy = true);
+    try {
+      final snapshots =
+          <
+            (
+              ProjectTimelineTrack,
+              ProjectTimelineClip,
+              ProjectTimelineClipSnapshot,
+            )
+          >[];
+      for (final (track, clip) in entries) {
+        final snapshot = await gateway.getTimelineClipSnapshot(
+          session,
+          project,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+        );
+        snapshots.add((track, clip, snapshot));
+      }
+      var minStart = entries.first.$2.timelineStart;
+      var maxEnd = entries.first.$2.timelineEnd;
+      for (final (_, clip) in entries) {
+        if (clip.timelineStart.compareTo(minStart) < 0) {
+          minStart = clip.timelineStart;
+        }
+        if (clip.timelineEnd.compareTo(maxEnd) > 0) maxEnd = clip.timelineEnd;
+      }
+      final offset = _timeFromSeconds(
+        maxEnd.secondsForDisplay - minStart.secondsForDisplay,
+      );
+      snapshots.sort(
+        (a, b) =>
+            compareProjectRational(a.$2.timelineStart, b.$2.timelineStart),
+      );
+      for (final (track, clip, snapshot) in snapshots) {
+        final current = await gateway.summary(session);
+        final target = clip.timelineStart.add(offset);
+        final result = await gateway.insertTimelineClipSnapshot(
+          session,
+          current,
+          trackId: track.trackId,
+          clipId: uuidV4(),
+          timelineStart: target,
+          timelineDuration: snapshot.timelineDuration,
+          contentJson: snapshot.contentJson,
+          settingsJson: snapshot.settingsJson,
+        );
+        _ensureActionResult(result);
+      }
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _rippleDeleteSelectedClips() async {
+    final entries = _selectedClipEntries();
+    if (entries.isEmpty) return;
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway == null || session == null) return;
+    if (entries.any((entry) => entry.$1.state.locked)) {
+      _showLockedTrackNotice();
+      return;
+    }
+    setState(() => _batchBusy = true);
+    try {
+      final ordered = [...entries]
+        ..sort(
+          (a, b) =>
+              compareProjectRational(b.$2.timelineStart, a.$2.timelineStart),
+        );
+      for (final entry in ordered) {
+        final current = await gateway.summary(session);
+        final result = await gateway.rippleDeleteTimelineClip(
+          session,
+          current,
+          entry.$2.clipId,
+        );
+        _ensureActionResult(result);
+      }
+      if (!mounted) return;
+      setState(() {
+        _selectedClipIds.clear();
+        _selectedClipId = null;
+      });
+      widget.onClipSelectionChanged?.call(null, null, null);
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _changeSelectedSpeed() async {
+    final entries = _selectedClipEntries();
+    final media = [
+      for (final entry in entries)
+        if (entry.$2.contentKind == ProjectTimelineClipContentKind.media) entry,
+    ];
+    if (media.isEmpty) return;
+    if (media.length == 1 &&
+        widget.project != null &&
+        widget.onUpdatePlaybackRate != null) {
+      final (track, clip) = media.single;
+      final rate = await showPlaybackSpeedDialog(context, clip.playbackRate);
+      if (rate == null || !mounted) return;
+      await widget.onUpdatePlaybackRate!(
+        widget.project!,
+        track.trackId,
+        clip.clipId,
+        rate,
+      );
+      return;
+    }
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway == null || session == null) return;
+    if (media.any((entry) => entry.$1.state.locked)) {
+      _showLockedTrackNotice();
+      return;
+    }
+    final rate = await showPlaybackSpeedDialog(
+      context,
+      media.first.$2.playbackRate,
+    );
+    if (rate == null || !mounted) return;
+    setState(() => _batchBusy = true);
+    try {
+      for (final (track, clip) in media) {
+        final current = await gateway.summary(session);
+        final result = await gateway.updateTimelineClipPlaybackRate(
+          session,
+          current,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+          rate: rate,
+        );
+        _ensureActionResult(result);
+      }
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _changeSelectedVolume() async {
+    final entries = _selectedClipEntries();
+    final media = [
+      for (final entry in entries)
+        if (entry.$2.contentKind == ProjectTimelineClipContentKind.media &&
+            (entry.$2.hasAudio ||
+                entry.$1.kind == ProjectTimelineTrackKind.audio))
+          entry,
+    ];
+    if (media.isEmpty) return;
+    if (media.length == 1 &&
+        media.single.$1.kind == ProjectTimelineTrackKind.audio &&
+        widget.project != null &&
+        widget.onAdjustClipVolume != null) {
+      final (track, clip) = media.single;
+      await widget.onAdjustClipVolume!(
+        widget.project!,
+        track.trackId,
+        clip.clipId,
+      );
+      return;
+    }
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway == null || session == null) return;
+    if (media.any((entry) => entry.$1.state.locked)) {
+      _showLockedTrackNotice();
+      return;
+    }
+    setState(() => _batchBusy = true);
+    try {
+      final current = await gateway.summary(session);
+      final (firstTrack, firstClip) = media.first;
+      final firstSettings = await gateway.getTimelineClipAudioSettings(
+        session,
+        current,
+        trackId: firstTrack.trackId,
+        clipId: firstClip.clipId,
+      );
+      if (!mounted) return;
+      final chosen = await showClipVolumeDialog(
+        context,
+        firstSettings.gainMilliDecibels / 1000,
+      );
+      if (chosen == null || !mounted) return;
+      for (final (track, clip) in media) {
+        final latest = await gateway.summary(session);
+        final settings = await gateway.getTimelineClipAudioSettings(
+          session,
+          latest,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+        );
+        final result = await gateway.updateTimelineClipAudioSettings(
+          session,
+          latest,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+          settings: settings.copyWith(
+            gainMilliDecibels: (chosen * 1000).round(),
+          ),
+        );
+        _ensureActionResult(result);
+      }
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _batchBackgroundRemoval() async {
+    final entries = [
+      for (final entry in _selectedClipEntries())
+        if (entry.$2.contentKind == ProjectTimelineClipContentKind.media &&
+            entry.$1.kind != ProjectTimelineTrackKind.audio)
+          entry,
+    ];
+    if (entries.isEmpty) return;
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway == null || session == null) return;
+    if (entries.any((entry) => entry.$1.state.locked)) {
+      _showLockedTrackNotice();
+      return;
+    }
+    var choice = 'u2netp';
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          key: const ValueKey('timeline-batch-background-dialog'),
+          scrollable: true,
+          title: Text('Background on ${entries.length} clips'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Applies the same background-removal model to every selected '
+                  'video or image clip. Edge shift and feather stay at zero; '
+                  'tune a clip in the Inspector afterwards.',
+                  style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+                ),
+                const SizedBox(height: OrSpacing.x2),
+                Wrap(
+                  spacing: OrSpacing.x1,
+                  runSpacing: OrSpacing.x1,
+                  children: [
+                    for (final (value, label) in const [
+                      ('u2netp', 'U2-Netp'),
+                      ('isnet-general', 'IS-Net'),
+                      ('off', 'Off'),
+                    ])
+                      ChoiceChip(
+                        key: ValueKey('batch-background-$value'),
+                        label: Text(label),
+                        selected: choice == value,
+                        onSelected: (_) => setDialogState(() => choice = value),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('timeline-batch-background-apply'),
+              onPressed: () => Navigator.of(dialogContext).pop(choice),
+              child: const Text('Apply'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    setState(() => _batchBusy = true);
+    try {
+      for (final (track, clip) in entries) {
+        final current = await gateway.summary(session);
+        final settings = await gateway.getTimelineClipVisualSettings(
+          session,
+          current,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+        );
+        final updated = settings.copyWith(
+          backgroundRemoval: chosen == 'off'
+              ? null
+              : ProjectTimelineBackgroundRemoval(
+                  modelId: chosen,
+                  edgeShiftBasisPoints: 0,
+                  featherBasisPoints: 0,
+                ),
+          clearBackgroundRemoval: chosen == 'off',
+          updateBackgroundRemoval: true,
+        );
+        final result = await gateway.updateTimelineClipVisualSettings(
+          session,
+          current,
+          trackId: track.trackId,
+          clipId: clip.clipId,
+          settings: updated,
+        );
+        _ensureActionResult(result);
+      }
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _trimSelectedClips() async {
+    final entries = _selectedClipEntries();
+    if (entries.isEmpty) return;
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway == null || session == null) return;
+    if (entries.any((entry) => entry.$1.state.locked)) {
+      _showLockedTrackNotice();
+      return;
+    }
+    var edge = ProjectTimelineTrimEdge.end;
+    var ripple = true;
+    final controller = TextEditingController(text: '1');
+    final request =
+        await showDialog<
+          ({
+            ProjectTimelineTrimEdge edge,
+            ProjectRationalTime delta,
+            bool ripple,
+          })
+        >(
+          context: context,
+          builder: (dialogContext) => StatefulBuilder(
+            builder: (dialogContext, setDialogState) {
+              final delta = _parseSignedTime(controller.text);
+              return AlertDialog(
+                key: const ValueKey('timeline-multi-trim-dialog'),
+                scrollable: true,
+                title: Text('Trim ${entries.length} selected clips'),
+                content: SizedBox(
+                  width: 380,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DropdownButtonFormField<ProjectTimelineTrimEdge>(
+                        key: const ValueKey('timeline-multi-trim-edge'),
+                        initialValue: edge,
+                        decoration: const InputDecoration(
+                          labelText: 'Edge',
+                          isDense: true,
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: ProjectTimelineTrimEdge.start,
+                            child: Text('Start'),
+                          ),
+                          DropdownMenuItem(
+                            value: ProjectTimelineTrimEdge.end,
+                            child: Text('End'),
+                          ),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) setDialogState(() => edge = value);
+                        },
+                      ),
+                      const SizedBox(height: OrSpacing.x1),
+                      TextField(
+                        key: const ValueKey('timeline-multi-trim-delta'),
+                        controller: controller,
+                        autofocus: true,
+                        decoration: const InputDecoration(
+                          labelText:
+                              'Move edge by (seconds, negative trims inward)',
+                          isDense: true,
+                        ),
+                        onChanged: (_) => setDialogState(() {}),
+                      ),
+                      const SizedBox(height: OrSpacing.x1),
+                      CheckboxListTile(
+                        key: const ValueKey('timeline-multi-trim-ripple'),
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text('Close the gap (ripple)'),
+                        value: ripple,
+                        onChanged: (value) =>
+                            setDialogState(() => ripple = value ?? false),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    key: const ValueKey('timeline-multi-trim-apply'),
+                    onPressed: delta == null || delta.numerator == BigInt.zero
+                        ? null
+                        : () => Navigator.of(dialogContext)
+                              .pop((edge: edge, delta: delta, ripple: ripple)),
+                    child: const Text('Trim clips'),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+    controller.dispose();
+    if (request == null || !mounted) return;
+    setState(() => _batchBusy = true);
+    var trimmed = 0;
+    String? failure;
+    try {
+      final ordered = [...entries]
+        ..sort(
+          (a, b) =>
+              compareProjectRational(b.$2.timelineStart, a.$2.timelineStart),
+        );
+      for (final (_, clip) in ordered) {
+        final target = request.edge == ProjectTimelineTrimEdge.start
+            ? clip.timelineStart.add(request.delta)
+            : clip.timelineEnd.add(request.delta);
+        if (request.edge == ProjectTimelineTrimEdge.start) {
+          if (target.numerator < BigInt.zero ||
+              target.compareTo(clip.timelineEnd) >= 0) {
+            failure ??= 'One or more clips are too short for that trim.';
+            continue;
+          }
+        } else if (target.compareTo(clip.timelineStart) <= 0) {
+          failure ??= 'One or more clips are too short for that trim.';
+          continue;
+        }
+        final current = await gateway.summary(session);
+        final result = await gateway.trimTimelineClip(
+          session,
+          current,
+          clipId: clip.clipId,
+          edge: request.edge,
+          timelineTime: target,
+          ripple: request.ripple ? true : null,
+        );
+        if (!result.succeeded) {
+          throw ProjectGatewayException(result.errorCode, result.message);
+        }
+        trimmed += 1;
+      }
+      if (failure != null && trimmed == 0) {
+        _reportBatchFailure(ProjectGatewayException('TRIM_INVALID', failure));
+      }
+      widget.onRefresh?.call();
+    } catch (error) {
+      _reportBatchFailure(error);
+      widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
   }
 
   /// The selected clips on visual tracks, in the order a cascade follows.
@@ -1972,13 +3537,16 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     );
     if (!mounted) return;
     if (!result.succeeded) {
-      OrSnackBar.show(
-        context,
-        result.message.isEmpty
-            ? 'The clips could not be ${unlink ? 'unlinked' : 'linked'}.'
-            : result.message,
+      // The refusal asks the window's sentence table before it is shown. Printing
+      // `result.message` put the engine's fragment on screen -- "the sequence holds
+      // no clip ..." for a stale selection -- even where the table had a sentence
+      // for the code, and forwarded the same fragment a second time through
+      // `onTimelineEditError`, so one refusal read two ways in one gesture.
+      final sentence = projectErrorMessage(
+        ProjectGatewayException(result.errorCode, result.message),
       );
-      widget.onTimelineEditError?.call(result.message);
+      OrSnackBar.show(context, sentence);
+      widget.onTimelineEditError?.call(sentence);
       return;
     }
     OrSnackBar.show(
@@ -2058,10 +3626,15 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     final onDelete = widget.onDeleteClip;
     if (clip == null ||
         track == null ||
-        track.state.locked ||
         project == null ||
         onDelete == null ||
         widget.busy) {
+      return;
+    }
+    if (track.state.locked) {
+      // Delete is bound to a key as well as to a button, and the strip's button is
+      // disabled on a locked track. The key used to land nowhere at all.
+      _showLockedTrackNotice();
       return;
     }
     unawaited(
@@ -2090,9 +3663,12 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         clip == null ||
         track == null ||
         position == null ||
-        track.state.locked ||
         widget.busy ||
         widget.onSplitClip == null) {
+      return;
+    }
+    if (track.state.locked) {
+      _showLockedTrackNotice();
       return;
     }
     if (compareProjectRational(position, clip.timelineStart) <= 0 ||
@@ -2104,15 +3680,22 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
 
   /// Ripple delete: removes the clip and closes the gap in one command.
   void rippleDeleteSelectedClip() {
+    if (_selectedClipIds.length > 1) {
+      unawaited(_rippleDeleteSelectedClips());
+      return;
+    }
     final project = widget.project;
     final clip = _selectedClip;
     final track = _selectedTrack;
     if (project == null ||
         clip == null ||
         track == null ||
-        track.state.locked ||
         widget.busy ||
         widget.onRippleDeleteClip == null) {
+      return;
+    }
+    if (track.state.locked) {
+      _showLockedTrackNotice();
       return;
     }
     unawaited(widget.onRippleDeleteClip!(project, clip));
@@ -2127,7 +3710,28 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   double? _reportedZoom;
   double? _reportedPixels;
 
-  void _reportTimelineView() {
+  void _onHorizontalScroll() => _reportTimelineView();
+
+  /// Scroll notifications arrive every frame — including from our own pan and
+  /// inertia jumps — so coalesce them into one report after scrolling settles
+  /// rather than letting each frame cancel and recreate the shell's save timer.
+  void _reportTimelineView({bool immediate = false}) {
+    if (widget.onViewChanged == null || !mounted) return;
+    if (immediate) {
+      _viewReportTimer?.cancel();
+      _viewReportTimer = null;
+      _emitTimelineViewReport();
+      return;
+    }
+    _viewReportTimer?.cancel();
+    _viewReportTimer = Timer(const Duration(milliseconds: 150), () {
+      _viewReportTimer = null;
+      if (!mounted) return;
+      _emitTimelineViewReport();
+    });
+  }
+
+  void _emitTimelineViewReport() {
     final report = widget.onViewChanged;
     if (report == null || !mounted) return;
     final zoom = _timelineZoom;
@@ -2183,6 +3787,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   }
 
   /// The full clip dialog, kept for the operations that need exact numbers.
+  ///
   /// Reached from the context menu's "Advanced clip actions…" item.
   Future<void> _openClipDialog(
     ProjectTimelineTrack track,
@@ -2266,6 +3871,30 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
           child: _ClipMenuItem('Duplicate', shortcutLabel('D')),
         ),
         PopupMenuItem<_ClipMenuChoice>(
+          value: _ClipMenuChoice.copyClip,
+          enabled: widget.onCopyClip != null && !widget.busy,
+          child: _ClipMenuItem('Copy clip', shortcutLabel('C')),
+        ),
+        PopupMenuItem<_ClipMenuChoice>(
+          value: _ClipMenuChoice.pasteClip,
+          enabled:
+              widget.onPasteClip != null &&
+              !widget.busy &&
+              !track.state.locked &&
+              playhead != null,
+          child: _ClipMenuItem('Paste clip', shortcutLabel('V')),
+        ),
+        PopupMenuItem<_ClipMenuChoice>(
+          value: _ClipMenuChoice.editText,
+          enabled:
+              (clip.contentKind == ProjectTimelineClipContentKind.caption ||
+                  clip.contentKind == ProjectTimelineClipContentKind.text) &&
+              !track.state.locked &&
+              widget.onUpdateTextClip != null &&
+              !widget.busy,
+          child: const _ClipMenuItem('Edit text', ''),
+        ),
+        PopupMenuItem<_ClipMenuChoice>(
           value: _ClipMenuChoice.reverse,
           enabled:
               widget.editTarget.isRoot &&
@@ -2338,6 +3967,13 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         }
       case _ClipMenuChoice.duplicate:
         await widget.onDuplicateClip!(project, track, clip);
+      case _ClipMenuChoice.copyClip:
+        widget.onCopyClip!(project, track, clip);
+      case _ClipMenuChoice.pasteClip:
+        final at = playhead;
+        if (at != null) widget.onPasteClip!(project, track, at);
+      case _ClipMenuChoice.editText:
+        await _editClipText(track, clip);
       case _ClipMenuChoice.reverse:
         final onSet = widget.onSetClipReversed!;
         final reversing = !clip.reversed;
@@ -2377,6 +4013,27 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       context,
       'This track is locked. Unlock it to edit its clips.',
       bottomInset: 0,
+    );
+  }
+
+  /// Opens the text editor for one title or caption clip.
+  Future<void> _editClipText(
+    ProjectTimelineTrack track,
+    ProjectTimelineClip clip,
+  ) async {
+    final project = widget.project;
+    final onUpdate = widget.onUpdateTextClip;
+    if (project == null || onUpdate == null) return;
+    if (track.state.locked) {
+      _showLockedTrackNotice();
+      return;
+    }
+    await editTimelineTextClip(
+      context: context,
+      project: project,
+      track: track,
+      clip: clip,
+      onUpdate: onUpdate,
     );
   }
 
@@ -2422,6 +4079,59 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     unawaited(onDuplicate(project, track, clip));
   }
 
+  Future<void> _checkProject() async {
+    final gateway = widget.gateway;
+    final session = widget.session;
+    if (gateway is! ProjectDiagnosticsGateway || session == null) return;
+    final diagnosticsGateway = gateway as ProjectDiagnosticsGateway;
+    try {
+      final diagnostics = await diagnosticsGateway.loadProjectDiagnostics(
+        session,
+      );
+      if (!mounted) return;
+      await showProjectDiagnosticsDialog(
+        context: context,
+        diagnostics: diagnostics,
+        onRefresh: () => diagnosticsGateway.loadProjectDiagnostics(session),
+      );
+    } on ProjectGatewayException catch (error) {
+      if (mounted) OrSnackBar.show(context, projectErrorMessage(error));
+    } catch (_) {
+      if (mounted) {
+        OrSnackBar.show(context, 'The project check could not run.');
+      }
+    }
+  }
+
+  /// The track the paste command targets: the explicitly selected track, or
+  /// the track holding the selected clip when none was clicked.
+  ProjectTimelineTrack? get _activeTrack {
+    final id = _activeTrackId;
+    if (id != null) {
+      for (final track
+          in widget.tracks?.items ?? const <ProjectTimelineTrack>[]) {
+        if (track.trackId == id) return track;
+      }
+    }
+    return _selectedTrack;
+  }
+
+  /// Selects a track header, clearing a clip selection from another track so
+  /// the two selections cannot point at different lanes.
+  void _selectTrack(String trackId) {
+    final sameTrack = _selectedTrack?.trackId == trackId;
+    setState(() {
+      _activeTrackId = trackId;
+      if (!sameTrack) {
+        _selectedClipIds.clear();
+        _selectedClipId = null;
+      }
+    });
+    if (!sameTrack) {
+      widget.onClipSelectionChanged?.call(null, null, null);
+    }
+  }
+
   void _beginMoveGesture(
     ProjectTimelineTrack track,
     ProjectTimelineClip clip,
@@ -2432,6 +4142,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     final token = ++_gestureToken;
     setState(() {
       _selectedClipId = clip.clipId;
+      _activeTrackId = track.trackId;
       _gesture = _TimelinePointerGesture.move(
         token: token,
         project: project,
@@ -2441,6 +4152,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         pixelsPerSecond: _pixelsPerSecondForGesture(),
       );
     });
+    _gestureTick.value++;
     widget.onClipSelectionChanged?.call(track.trackId, clip.clipId, track.kind);
   }
 
@@ -2464,7 +4176,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       gesture.targetTrackId = gesture.sourceTrack.trackId;
       gesture.invalidLane = true;
     }
-    setState(() {});
+    _gestureTick.value++;
   }
 
   void _endMoveGesture(ProjectTimelineClip clip, DragEndDetails details) {
@@ -2475,6 +4187,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       return;
     }
     _gesture = null;
+    _gestureTick.value++;
     setState(() {});
     if (gesture.invalidLane) return;
     unawaited(_commitPointerGesture(gesture));
@@ -2487,10 +4200,15 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     DragStartDetails details,
   ) {
     final project = widget.project;
-    if (project == null || widget.busy || widget.onTrimClip == null) return;
+    if (project == null ||
+        widget.busy ||
+        (widget.onResizeClip == null && widget.onTrimClip == null)) {
+      return;
+    }
     final token = ++_gestureToken;
     setState(() {
       _selectedClipId = clip.clipId;
+      _activeTrackId = track.trackId;
       _gesture = _TimelinePointerGesture.trim(
         token: token,
         project: project,
@@ -2501,12 +4219,14 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         pixelsPerSecond: _pixelsPerSecondForGesture(),
       );
     });
+    _gestureTick.value++;
     widget.onClipSelectionChanged?.call(track.trackId, clip.clipId, track.kind);
   }
 
   void _selectClip(ProjectTimelineTrack track, ProjectTimelineClip clip) {
     final extend = HardwareKeyboard.instance.isShiftPressed;
     setState(() {
+      _activeTrackId = track.trackId;
       if (extend) {
         if (!_selectedClipIds.remove(clip.clipId)) {
           _selectedClipIds.add(clip.clipId);
@@ -2528,64 +4248,75 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     );
   }
 
-  void _beginMarquee(String trackId, Offset local) {
-    if (trackId != _marqueeTrackId) {
-      setState(() {
-        _marqueeTrackId = trackId;
-        _marqueeAnchor = local;
-        _marqueeCurrent = local;
-      });
-      return;
-    }
-    setState(() {
-      _marqueeAnchor = local;
-      _marqueeCurrent = local;
-    });
+  Duration _panSampleTime(Duration? source) {
+    if (source != null) return source;
+    return (_panStopwatch ??= Stopwatch()..start()).elapsed;
   }
 
-  void _updateMarquee(String trackId, Offset local) {
-    if (_marqueeTrackId != trackId) return;
-    setState(() => _marqueeCurrent = local);
-  }
-
-  /// Selects every clip on the track whose span the band touched. A band that
-  /// never moved is a click on empty space, which clears the selection.
-  void _endMarquee(ProjectTimelineTrack track) {
-    final local = _marqueeCurrent ?? _marqueeAnchor ?? Offset.zero;
-    final anchor = _marqueeAnchor;
-    final marqueeTrackId = _marqueeTrackId;
-    setState(() {
-      _marqueeTrackId = null;
-      _marqueeAnchor = null;
-      _marqueeCurrent = null;
-    });
-    if (anchor == null || marqueeTrackId != track.trackId) return;
-    final left = math.min(anchor.dx, local.dx);
-    final right = math.max(anchor.dx, local.dx);
-    if (right - left < 4) {
-      _clearSelection();
-      return;
-    }
-    final startSeconds = left / _pixelsPerSecond;
-    final endSeconds = right / _pixelsPerSecond;
-    final clips = widget.clipPages[track.trackId]?.items ?? const [];
-    final hit = [
-      for (final clip in clips)
-        if (clip.timelineEnd.secondsForDisplay > startSeconds &&
-            clip.timelineStart.secondsForDisplay < endSeconds)
-          clip.clipId,
-    ];
-    setState(() {
-      _selectedClipIds
-        ..clear()
-        ..addAll(hit);
-      _selectedClipId = hit.isEmpty ? null : hit.last;
-    });
-    widget.onClipSelectionChanged?.call(
-      track.trackId,
-      _selectedClipId,
-      _selectedClipId == null ? null : track.kind,
+  void _beginPan(DragStartDetails details) {
+    if (_panning) return;
+    _stopPanBallistic();
+    _panVelocitySampler.clear();
+    _panStopwatch = Stopwatch()..start();
+    _panVelocitySampler.add(
+      _panSampleTime(details.sourceTimeStamp),
+      details.globalPosition,
     );
+    setState(() => _panning = true);
+  }
+
+  /// Moves the timeline viewport with the pointer, like grabbing a canvas:
+  /// dragging right reveals earlier time and dragging down reveals higher
+  /// tracks. Zoom, snapping and the clip selection are untouched.
+  void _panBy(DragUpdateDetails details) {
+    _panVelocitySampler.add(
+      _panSampleTime(details.sourceTimeStamp),
+      details.globalPosition,
+    );
+    final delta = details.delta;
+    if (delta == Offset.zero) return;
+    _panControllerBy(_horizontalController, -delta.dx);
+    _panControllerBy(_verticalController, -delta.dy);
+  }
+
+  bool _panControllerBy(ScrollController controller, double delta) {
+    if (!controller.hasClients || delta == 0) return false;
+    final position = controller.position;
+    final next = (position.pixels + delta)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if (next == position.pixels) return false;
+    controller.jumpTo(next);
+    return true;
+  }
+
+  void _endPan(DragEndDetails details) {
+    if (!_panning) return;
+    final now = _panSampleTime(null);
+    final pointerVelocity = _panVelocitySampler.velocity(now: now);
+    final horizontalVelocity = -pointerVelocity.dx;
+    final verticalVelocity = -pointerVelocity.dy;
+    if (horizontalVelocity.abs() >= minPanReleaseVelocity &&
+        _horizontalController.hasClients) {
+      final position = _horizontalController.position;
+      if (position is ScrollPositionWithSingleContext) {
+        position.goBallistic(horizontalVelocity);
+      }
+    }
+    if (verticalVelocity.abs() >= minPanReleaseVelocity &&
+        _verticalController.hasClients) {
+      final position = _verticalController.position;
+      if (position is ScrollPositionWithSingleContext) {
+        position.goBallistic(verticalVelocity);
+      }
+    }
+    setState(() => _panning = false);
+  }
+
+  void _endPanCancel() {
+    if (!_panning) return;
+    setState(() => _panning = false);
+    _panVelocitySampler.clear();
   }
 
   void _clearSelection() {
@@ -2605,7 +4336,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     }
     gesture.deltaPixels =
         details.globalPosition.dx - gesture.startGlobalPosition.dx;
-    setState(() {});
+    _gestureTick.value++;
   }
 
   void _endTrimGesture(ProjectTimelineClip clip, DragEndDetails details) {
@@ -2616,6 +4347,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       return;
     }
     _gesture = null;
+    _gestureTick.value++;
     setState(() {});
     unawaited(_commitPointerGesture(gesture));
   }
@@ -2629,11 +4361,17 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     final rawTargetTime = gesture.rawTargetTime;
     var resolvedTargetTime = rawTargetTime;
     try {
-      final operation = gesture.snapOperation;
-      if (widget.snapEnabled && widget.onResolveSnap != null) {
+      // Snapping follows the drag's direction compared with the clip's original
+      // duration: extending may snap, shortening never does. A start-edge drag
+      // left extends and a drag right shortens, whichever side of the clip the
+      // playhead sits on.
+      final allowsSnap =
+          gesture.kind == _TimelinePointerEditKind.move ||
+          gesture.isTrimExtending;
+      if (widget.snapEnabled && allowsSnap && widget.onResolveSnap != null) {
         final snap = await widget.onResolveSnap!(
           gesture.project,
-          operation,
+          gesture.snapOperation,
           gesture.clip.clipId,
           gesture.kind == _TimelinePointerEditKind.move
               ? gesture.targetTrackId
@@ -2687,6 +4425,16 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
           resolvedTargetTime,
         );
       } else {
+        final onResize = widget.onResizeClip;
+        if (onResize != null) {
+          await onResize(
+            gesture.project,
+            gesture.clip,
+            gesture.edge,
+            resolvedTargetTime,
+          );
+          return;
+        }
         final onTrim = widget.onTrimClip;
         if (onTrim == null) return;
         await onTrim(
@@ -2699,9 +4447,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       }
     } on ProjectGatewayException catch (error) {
       if (!mounted) return;
-      widget.onTimelineEditError?.call(
-        error.message.isEmpty ? 'The timeline edit failed.' : error.message,
-      );
+      widget.onTimelineEditError?.call(projectErrorMessage(error));
       widget.onRefresh?.call();
     } catch (_) {
       if (!mounted) return;
@@ -2751,6 +4497,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     _gestureToken++;
     _gesture = null;
     _snapGuide = null;
+    _gestureTick.value++;
   }
 
   void _dropMediaOnTrack(
@@ -2847,6 +4594,177 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   }
 }
 
+const double _compactTrackPillWidth = 30;
+
+/// Caches the [MemoryImage] provider for each media clip's preview artifact so
+/// rebuilding a clip does not allocate a new provider every time and miss the
+/// image cache, re-decoding the waveform/thumbnail on mobile.
+class _ClipPreviewImageCache {
+  final Map<String, ({Uint8List bytes, MemoryImage image})> _entries = {};
+
+  MemoryImage imageFor(String mediaId, Uint8List bytes) {
+    final existing = _entries[mediaId];
+    if (existing != null && identical(existing.bytes, bytes)) {
+      return existing.image;
+    }
+    final image = MemoryImage(bytes);
+    _entries[mediaId] = (bytes: bytes, image: image);
+    return image;
+  }
+}
+
+class _TrackRenameDialog extends StatefulWidget {
+  const _TrackRenameDialog({required this.initial, required this.codeLabel});
+
+  final String initial;
+  final String codeLabel;
+
+  @override
+  State<_TrackRenameDialog> createState() => _TrackRenameDialogState();
+}
+
+class _TrackRenameDialogState extends State<_TrackRenameDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Rename track'),
+      content: TextField(
+        key: const ValueKey('track-rename-field'),
+        controller: _controller,
+        autofocus: true,
+        maxLength: 32,
+        decoration: InputDecoration(
+          labelText: 'Display name',
+          hintText: widget.codeLabel,
+        ),
+        onSubmitted: (value) => Navigator.of(context).pop(value.trim()),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('track-rename-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('track-rename-save'),
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The compact sticky lane pill shown when the full track header is hidden on
+/// a phone in portrait: just the track label and a small state dot.
+class _CompactTrackPill extends StatelessWidget {
+  const _CompactTrackPill({
+    required this.track,
+    required this.label,
+    required this.selected,
+    required this.active,
+    required this.anySolo,
+    required this.onTap,
+  });
+
+  final ProjectTimelineTrack track;
+  final String label;
+  final bool selected;
+  final bool active;
+  final bool anySolo;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = <String>[
+      if (!active) anySolo ? 'silenced by solo' : 'disabled',
+      if (track.state.locked) 'locked',
+      if (track.state.solo) 'solo',
+      if (track.state.muted) 'muted',
+    ];
+    final Color? dot = !active
+        ? OrColors.warning
+        : track.state.locked
+        ? OrColors.textMuted
+        : track.state.solo
+        ? OrColors.selection
+        : track.state.muted
+        ? OrColors.warning
+        : null;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label:
+          'Track $label${status.isEmpty ? '' : ', ${status.join(', ')}, '}'
+          'tap for track controls',
+      hint: 'Opens visibility, mute, lock, rename and track actions',
+      child: Tooltip(
+        message:
+            '${trackKindLabel(track.kind)} $label'
+            '${status.isEmpty ? '' : ' · ${status.join(' · ')}'}',
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: ValueKey('timeline-track-pill-${track.trackId}'),
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(OrRadii.small),
+            child: Container(
+              decoration: BoxDecoration(
+                color: selected
+                    ? OrColors.selection.withValues(alpha: 0.24)
+                    : OrColors.backgroundRaised.withValues(alpha: 0.86),
+                borderRadius: BorderRadius.circular(OrRadii.small),
+                border: Border.all(
+                  color: selected ? OrColors.selection : OrColors.borderStrong,
+                  width: selected ? 1.4 : 1,
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.clip,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: OrColors.text,
+                      fontSize: OrType.tinySize,
+                      fontWeight: FontWeight.w700,
+                      height: 1.1,
+                    ),
+                  ),
+                  if (dot != null)
+                    Container(
+                      width: 5,
+                      height: 5,
+                      margin: const EdgeInsets.only(top: 2),
+                      decoration: BoxDecoration(
+                        color: dot,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Width of the track-header gutter beside each timeline lane.
 ///
 /// The gutter has to hold two 11 px labels plus the track controls inside a
@@ -2859,8 +4777,24 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
 /// move control's footprint, because squeezing the count is worse than giving the
 /// timeline 32 fewer pixels; the compact width fits the same controls at compact
 /// density and is guarded at 320x440 and 320x480.
-double _timelineTrackHeaderWidthFor(double availableWidth) =>
-    OrBreakpoints.isCompact(availableWidth) ? 272 : 368;
+double _timelineTrackHeaderWidthFor(double availableWidth) {
+  if (availableWidth < _timelineNarrowHeaderBreakpoint) return 136;
+  return OrBreakpoints.isCompact(availableWidth) ? 272 : 368;
+}
+
+const double _timelineNarrowHeaderBreakpoint = 480;
+
+// A track header is a FIXED 272 px on a compact width and 368 otherwise, and it
+// is NOT narrowed to give the lane room. Narrowing it was tried on 2026-12-09 to
+// give a 320 px window a lane wider than 48 px, and every step of it overflowed
+// the header's own Row (`:3481`) at a 200 % text setting: 160 px raised
+// `A RenderFlex overflowed by 54 pixels on the right` (`compact-editor-journey`),
+// 216 px raised 14 and 244 px raised 18 (`a phone with large text spends its
+// height on the timeline`, `short compact viewer does not overflow once frames
+// exist`). The five 40 px targets do not shrink and the label that ellipsizes
+// cannot buy back 60 px. The lane is what gives way instead, by SCROLLING, which
+// it already could; a phone-width lane is 48 px and that is recorded as an open
+// limit rather than paid for with a control.
 const double _timelineRulerHeight = 38;
 const double _timelineLaneHeight = 58;
 
@@ -2927,6 +4861,15 @@ class _TimelinePointerGesture {
   double deltaPixels = 0;
   bool invalidLane = false;
 
+  static final ProjectRationalTime _minimumClipSpan = ProjectRationalTime(
+    BigInt.one,
+    1000,
+  );
+  static final ProjectRationalTime _timelineStart = ProjectRationalTime(
+    BigInt.zero,
+    1,
+  );
+
   double get deltaSeconds => deltaPixels / pixelsPerSecond;
 
   ProjectRationalTime get pointerDelta {
@@ -2934,16 +4877,58 @@ class _TimelinePointerGesture {
     return ProjectRationalTime(BigInt.from(milliseconds), 1000);
   }
 
+  /// A trim can never make a clip empty or start before the timeline does.
   ProjectRationalTime get rawTargetTime {
     final delta = pointerDelta;
     return switch (kind) {
       _TimelinePointerEditKind.move => clip.timelineStart.add(delta),
-      _TimelinePointerEditKind.trim =>
-        edge == ProjectTimelineTrimEdge.start
-            ? clip.timelineStart.add(delta)
-            : clip.timelineEnd.add(delta),
+      _TimelinePointerEditKind.trim => switch (edge) {
+        ProjectTimelineTrimEdge.start => () {
+          final proposed = clip.timelineStart.add(delta);
+          if (proposed.compareTo(_timelineStart) <= 0) return _timelineStart;
+          final latest = clip.timelineEnd.add(
+            ProjectRationalTime(
+              -_minimumClipSpan.numerator,
+              _minimumClipSpan.denominator,
+            ),
+          );
+          return proposed.compareTo(latest) >= 0 ? latest : proposed;
+        }(),
+        ProjectTimelineTrimEdge.end => () {
+          final proposed = clip.timelineEnd.add(delta);
+          final earliest = clip.timelineStart.add(_minimumClipSpan);
+          return proposed.compareTo(earliest) <= 0 ? earliest : proposed;
+        }(),
+      },
     };
   }
+
+  /// The duration the clip would have at [rawTargetTime].
+  ProjectRationalTime get targetDuration {
+    final target = rawTargetTime;
+    return switch (kind) {
+      _TimelinePointerEditKind.move => clip.timelineDuration,
+      _TimelinePointerEditKind.trim => switch (edge) {
+        ProjectTimelineTrimEdge.start => clip.timelineEnd.add(
+          ProjectRationalTime(-target.numerator, target.denominator),
+        ),
+        ProjectTimelineTrimEdge.end => target.add(
+          ProjectRationalTime(
+            -clip.timelineStart.numerator,
+            clip.timelineStart.denominator,
+          ),
+        ),
+      },
+    };
+  }
+
+  /// Whether a trim drag extends the clip beyond its original duration.
+  ///
+  /// Direction is decided against the original duration, so dragging the start
+  /// handle left extends while dragging it right shortens.
+  bool get isTrimExtending =>
+      kind == _TimelinePointerEditKind.trim &&
+      targetDuration.compareTo(clip.timelineDuration) > 0;
 
   ProjectTimelineSnapOperation get snapOperation => switch (kind) {
     _TimelinePointerEditKind.move => ProjectTimelineSnapOperation.move,
@@ -2957,17 +4942,18 @@ class _TimelinePointerGesture {
     _TimelinePointerEditKind.move =>
       clip.timelineStart.secondsForDisplay + deltaSeconds,
     _TimelinePointerEditKind.trim =>
-      clip.timelineStart.secondsForDisplay +
-          (edge == ProjectTimelineTrimEdge.start ? deltaSeconds : 0),
+      edge == ProjectTimelineTrimEdge.start
+          ? rawTargetTime.secondsForDisplay
+          : clip.timelineStart.secondsForDisplay,
   };
 
   double get visualDurationSeconds => switch (kind) {
     _TimelinePointerEditKind.move => clip.timelineDuration.secondsForDisplay,
     _TimelinePointerEditKind.trim =>
-      clip.timelineDuration.secondsForDisplay +
-          (edge == ProjectTimelineTrimEdge.start
-              ? -deltaSeconds
-              : deltaSeconds),
+      edge == ProjectTimelineTrimEdge.start
+          ? clip.timelineEnd.secondsForDisplay - rawTargetTime.secondsForDisplay
+          : rawTargetTime.secondsForDisplay -
+                clip.timelineStart.secondsForDisplay,
   };
 }
 
@@ -3004,7 +4990,7 @@ class _TimelineMarkerRuler extends StatefulWidget {
   });
 
   final List<ProjectTimelineMarker> markers;
-  final ProjectRationalTime? playhead;
+  final ValueListenable<ProjectRationalTime?> playhead;
 
   /// The last scrubbable time. The ruler stops there, like the viewer slider.
   final ProjectRationalTime? contentEnd;
@@ -3042,7 +5028,6 @@ class _TimelineMarkerRulerState extends State<_TimelineMarkerRuler> {
           painter: TimelineRulerPainter(
             pixelsPerSecond: widget.pixelsPerSecond,
             tickSeconds: widget.tickSeconds,
-            playheadX: widget.playhead == null ? null : _xFor(widget.playhead!),
           ),
         ),
       ),
@@ -3073,22 +5058,6 @@ class _TimelineMarkerRulerState extends State<_TimelineMarkerRuler> {
             ),
           ),
         ),
-      if (widget.playhead != null)
-        Positioned(
-          key: const ValueKey('timeline-playhead-ruler'),
-          left: _xFor(widget.playhead!),
-          top: 0,
-          bottom: 0,
-          width: 2,
-          child: const IgnorePointer(
-            child: ColoredBox(color: OrColors.selection),
-          ),
-        ),
-      if (widget.playhead != null)
-        // The notch stays inside the canvas at either end and keeps its point
-        // on the playhead line, so time zero reads as a full cap instead of a
-        // half clipped one.
-        _playheadHandle(_xFor(widget.playhead!)),
       for (final marker in widget.markers) ..._markerWidgets(marker),
       if (widget.snapGuide?.targetKind == ProjectTimelineSnapTargetKind.marker)
         Positioned(
@@ -3150,7 +5119,70 @@ class _TimelineMarkerRulerState extends State<_TimelineMarkerRuler> {
         color: OrColors.surface,
         border: Border(bottom: BorderSide(color: OrColors.border)),
       ),
-      child: Stack(clipBehavior: Clip.hardEdge, children: markerWidgets),
+      child: Stack(
+        clipBehavior: Clip.hardEdge,
+        children: [
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: Stack(
+                clipBehavior: Clip.hardEdge,
+                children: markerWidgets,
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: 2,
+            child: IgnorePointer(
+              child: ValueListenableBuilder<ProjectRationalTime?>(
+                valueListenable: widget.playhead,
+                builder: (context, playhead, _) {
+                  if (playhead == null) return const SizedBox.shrink();
+                  return Transform.translate(
+                    offset: Offset(_xFor(playhead), 0),
+                    child: const RepaintBoundary(
+                      key: ValueKey('timeline-playhead-ruler'),
+                      child: ColoredBox(color: OrColors.selection),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            top: 1,
+            width: 12,
+            height: 9,
+            child: IgnorePointer(
+              child: ValueListenableBuilder<ProjectRationalTime?>(
+                valueListenable: widget.playhead,
+                builder: (context, playhead, _) {
+                  if (playhead == null) return const SizedBox.shrink();
+                  final x = _xFor(playhead);
+                  final left = (x - 6)
+                      .clamp(0.0, math.max(0.0, widget.width - 12))
+                      .toDouble();
+                  return Transform.translate(
+                    offset: Offset(left, 0),
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        key: const ValueKey('timeline-playhead-handle'),
+                        painter: TimelinePlayheadHandlePainter(
+                          color: OrColors.selection,
+                          apex: (x - left).clamp(0.0, 12.0).toDouble(),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -3265,33 +5297,6 @@ class _TimelineMarkerRulerState extends State<_TimelineMarkerRuler> {
           .clamp(0.0, math.max(0.0, widget.width - 1))
           .toDouble();
 
-  /// The ruler's playhead cap.
-  ///
-  /// The cap is held inside the canvas and its point follows the playhead
-  /// line, so time zero and the far end show a whole cap instead of a clipped
-  /// half.
-  Widget _playheadHandle(double x) {
-    const capWidth = 12.0;
-    final left = (x - capWidth / 2)
-        .clamp(0.0, math.max(0.0, widget.width - capWidth))
-        .toDouble();
-    return Positioned(
-      key: const ValueKey('timeline-playhead-handle'),
-      left: left,
-      top: 1,
-      width: capWidth,
-      height: 9,
-      child: IgnorePointer(
-        child: CustomPaint(
-          painter: TimelinePlayheadHandlePainter(
-            color: OrColors.selection,
-            apex: (x - left).clamp(0.0, capWidth).toDouble(),
-          ),
-        ),
-      ),
-    );
-  }
-
   /// Turns a ruler-local pointer position into a playhead time.
   ///
   /// Pressing past the end of the sequence lands on the end rather than on a
@@ -3328,6 +5333,17 @@ class _TimelineMarkerRulerState extends State<_TimelineMarkerRuler> {
   }
 }
 
+enum _TrackHeaderAction {
+  lock,
+  solo,
+  mix,
+  moveUp,
+  moveDown,
+  muteSound,
+  effects,
+  remove,
+}
+
 class _TimelineTrackHeader extends StatelessWidget {
   const _TimelineTrackHeader({
     required this.track,
@@ -3335,6 +5351,8 @@ class _TimelineTrackHeader extends StatelessWidget {
     required this.countLabel,
     required this.trackIndex,
     required this.trackCount,
+    required this.selected,
+    required this.onSelect,
     required this.anySolo,
     required this.busy,
     required this.project,
@@ -3344,6 +5362,7 @@ class _TimelineTrackHeader extends StatelessWidget {
     required this.onMove,
     required this.buses,
     this.onSetBusRoom,
+    this.onSetBusLevel,
     this.onSetBusState,
   });
 
@@ -3355,6 +5374,8 @@ class _TimelineTrackHeader extends StatelessWidget {
   final String countLabel;
   final int trackIndex;
   final int trackCount;
+  final bool selected;
+  final VoidCallback onSelect;
   final bool anySolo;
   final bool busy;
   final ProjectReadModel? project;
@@ -3371,6 +5392,10 @@ class _TimelineTrackHeader extends StatelessWidget {
   /// Changes the room on a group tracks already feed.
   final Future<void> Function(ProjectReadModel, String, int, int)? onSetBusRoom;
 
+  /// Changes a group's own fader/pan while keeping its stages and mute/solo.
+  final Future<void> Function(ProjectReadModel, String, int, int)?
+  onSetBusLevel;
+
   /// Silences a group, or auditions it, keeping everything else it holds.
   final Future<void> Function(ProjectReadModel, String, bool, bool)?
   onSetBusState;
@@ -3380,12 +5405,7 @@ class _TimelineTrackHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final visual = track.kind != ProjectTimelineTrackKind.audio;
-    final kind = switch (track.kind) {
-      ProjectTimelineTrackKind.video => 'Video',
-      ProjectTimelineTrackKind.audio => 'Audio',
-      ProjectTimelineTrackKind.text => 'Text',
-      ProjectTimelineTrackKind.caption => 'Caption',
-    };
+    final kind = trackKindLabel(track.kind);
     final icon = switch (track.kind) {
       ProjectTimelineTrackKind.video => Icons.movie_outlined,
       ProjectTimelineTrackKind.audio => Icons.graphic_eq_outlined,
@@ -3408,290 +5428,491 @@ class _TimelineTrackHeader extends StatelessWidget {
       unawaited(handler(currentProject, track, state));
     }
 
+    final narrow =
+        MediaQuery.sizeOf(context).width < _timelineNarrowHeaderBreakpoint;
+
     return Semantics(
       container: true,
+      selected: selected,
       label:
           '$kind track $label, ${track.clipCount} clips, $activeLabel, ${track.state.locked ? 'locked' : 'unlocked'}, ${track.state.solo ? 'solo' : 'not solo'}, position ${trackIndex + 1} of $trackCount',
-      child: Container(
-        height: _timelineLaneHeight,
-        padding: const EdgeInsets.only(left: OrSpacing.x2),
-        decoration: const BoxDecoration(
-          color: OrColors.backgroundRaised,
-          border: Border(
-            right: BorderSide(color: OrColors.border),
-            bottom: BorderSide(color: OrColors.border),
+      child: GestureDetector(
+        key: ValueKey('timeline-track-select-${track.trackId}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onSelect,
+        child: Container(
+          height: _timelineLaneHeight,
+          padding: const EdgeInsets.only(left: OrSpacing.x2),
+          decoration: BoxDecoration(
+            color: selected
+                ? OrColors.selection.withValues(alpha: 0.14)
+                : OrColors.backgroundRaised,
+            border: Border(
+              right: BorderSide(
+                color: selected ? OrColors.selection : OrColors.border,
+                width: selected ? 2 : 1,
+              ),
+              bottom: const BorderSide(color: OrColors.border),
+            ),
           ),
-        ),
-        child: Row(
-          children: [
-            // The kind icon is the first thing that can go: the label beside it
-            // already says "Audio track A1", and the 272 px compact header has to
-            // hold five controls. Dropping it there is what buys the room, instead
-            // of hiding a control.
-            if (!OrBreakpoints.isCompact(MediaQuery.sizeOf(context).width)) ...[
-              Icon(icon, size: 15, color: OrColors.textSecondary),
-              const SizedBox(width: OrSpacing.x1),
-            ],
-            Expanded(
-              child: MediaQuery.withClampedTextScaling(
-                maxScaleFactor: _trackHeaderMaxTextScale,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: OrType.tinySize,
-                        fontWeight: FontWeight.w600,
+          child: Row(
+            children: [
+              // The kind icon is the first thing that can go: the label beside it
+              // already says "Audio track A1", and the 272 px compact header has to
+              // hold five controls. Dropping it there is what buys the room, instead
+              // of hiding a control.
+              if (!OrBreakpoints.isCompact(
+                MediaQuery.sizeOf(context).width,
+              )) ...[
+                Icon(icon, size: 15, color: OrColors.textSecondary),
+                const SizedBox(width: OrSpacing.x1),
+              ],
+              Expanded(
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: _trackHeaderMaxTextScale,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: OrType.tinySize,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
-                    Text(
-                      countLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: OrType.tinySize,
-                        color: OrColors.textMuted,
+                      Text(
+                        countLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: OrType.tinySize,
+                          color: OrColors.textMuted,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            IconButton(
-              key: ValueKey('timeline-track-enabled-${track.trackId}'),
-              tooltip: visual
-                  ? (track.state.visible ? 'Hide track' : 'Show track')
-                  : (track.state.muted ? 'Unmute track' : 'Mute track'),
-              onPressed: busy || project == null || onSetState == null
-                  ? null
-                  : () => submit(
-                      visual
-                          ? track.state.copyWith(visible: !track.state.visible)
-                          : track.state.copyWith(muted: !track.state.muted),
+              if (narrow) ...[
+                IconButton(
+                  key: ValueKey('timeline-track-enabled-${track.trackId}'),
+                  tooltip: visual
+                      ? (track.state.visible ? 'Hide track' : 'Show track')
+                      : (track.state.muted ? 'Unmute track' : 'Mute track'),
+                  onPressed: busy || project == null || onSetState == null
+                      ? null
+                      : () => submit(
+                          visual
+                              ? track.state.copyWith(
+                                  visible: !track.state.visible,
+                                )
+                              : track.state.copyWith(muted: !track.state.muted),
+                        ),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 40,
+                    height: 40,
+                  ),
+                  visualDensity: VisualDensity.standard,
+                  icon: Icon(
+                    visual
+                        ? (track.state.visible
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined)
+                        : (track.state.muted
+                              ? Icons.volume_off_outlined
+                              : Icons.volume_up_outlined),
+                    size: 15,
+                  ),
+                ),
+                PopupMenuButton<_TrackHeaderAction>(
+                  key: ValueKey('timeline-track-more-${track.trackId}'),
+                  tooltip: 'Track actions $label',
+                  padding: EdgeInsets.zero,
+                  enabled: project != null,
+                  onSelected: (action) {
+                    switch (action) {
+                      case _TrackHeaderAction.lock:
+                        submit(
+                          track.state.copyWith(locked: !track.state.locked),
+                        );
+                        break;
+                      case _TrackHeaderAction.solo:
+                        submit(track.state.copyWith(solo: !track.state.solo));
+                        break;
+                      case _TrackHeaderAction.mix:
+                        if (onSetState != null &&
+                            onCreateBus != null &&
+                            onSetBusRoom != null &&
+                            onSetBusState != null) {
+                          unawaited(
+                            showTrackMixDialog(
+                              context: context,
+                              project: project!,
+                              track: track,
+                              label: label,
+                              buses: buses,
+                              onCreateBus: onCreateBus,
+                              onSetBusRoom: onSetBusRoom,
+                              onSetBusLevel: onSetBusLevel,
+                              onSetBusState: onSetBusState,
+                              onSetState: onSetState,
+                            ),
+                          );
+                        }
+                        break;
+                      case _TrackHeaderAction.moveUp:
+                        if (onMove != null && trackIndex > 0) {
+                          unawaited(onMove!(project!, track, trackIndex - 1));
+                        }
+                        break;
+                      case _TrackHeaderAction.moveDown:
+                        if (onMove != null && trackIndex + 1 < trackCount) {
+                          unawaited(onMove!(project!, track, trackIndex + 1));
+                        }
+                        break;
+                      case _TrackHeaderAction.muteSound:
+                        submit(track.state.copyWith(muted: !track.state.muted));
+                        break;
+                      case _TrackHeaderAction.effects:
+                        if (onSetState != null) {
+                          unawaited(
+                            showTrackEffectsDialog(
+                              context: context,
+                              project: project!,
+                              track: track,
+                              label: label,
+                              onSetState: onSetState,
+                            ),
+                          );
+                        }
+                        break;
+                      case _TrackHeaderAction.remove:
+                        if (removable && onRemove != null) {
+                          unawaited(onRemove!(project!, track));
+                        }
+                        break;
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      value: _TrackHeaderAction.lock,
+                      enabled: !busy && project != null && onSetState != null,
+                      child: Text(
+                        track.state.locked ? 'Unlock track' : 'Lock track',
+                      ),
                     ),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-              visualDensity: VisualDensity.standard,
-              icon: Icon(
-                visual
-                    ? (track.state.visible
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined)
-                    : (track.state.muted
-                          ? Icons.volume_off_outlined
-                          : Icons.volume_up_outlined),
-                size: 15,
-              ),
-            ),
-            // One control carrying both moves: two more icon buttons overflowed
-            // the 272 px compact header, which the compact guards caught.
-            // A tooltip on a custom child does not reach the semantics tree, so the
-            // control announces which track it moves.
-            Semantics(
-              // Its own node: the header is a semantics container, so without this
-              // the control's label merges into the track's and nothing can address
-              // the menu (a screen reader reads one long track node).
-              container: true,
-              label: 'Move track $label',
-              button: true,
-              child: PopupMenuButton<int>(
-                key: ValueKey('timeline-track-move-${track.trackId}'),
-                // The tooltip names the track, so the control is unambiguous to a
-                // screen reader and to scripts/or_ui.py without a generated id.
-                tooltip: 'Move track $label',
-                // The menu carries the mute as well as the moves, so it must be
-                // reachable on a one-track project: gating the whole menu on
-                // `trackCount > 1` made the mute a control no one could press.
-                enabled:
-                    !busy &&
-                    project != null &&
-                    ((onMove != null && trackCount > 1) ||
-                        track.kind == ProjectTimelineTrackKind.video ||
-                        track.state.effects.isNotEmpty),
-                itemBuilder: (context) => [
-                  PopupMenuItem(
-                    value: trackIndex - 1,
-                    enabled: trackIndex > 0,
-                    child: const Text('Move up'),
-                  ),
-                  PopupMenuItem(
-                    value: trackIndex + 1,
-                    enabled: trackIndex + 1 < trackCount,
-                    child: const Text('Move down'),
-                  ),
-                  // A video track's own soundtrack is sound like any other, and
-                  // it needs a mute that is not its visibility. The header has no
-                  // room for a sixth control (a 101-clip count already ellipsized
-                  // at 272 px), so the mute lives here, where it costs no width.
-                  if (track.kind == ProjectTimelineTrackKind.video) ...[
+                    PopupMenuItem(
+                      value: _TrackHeaderAction.solo,
+                      enabled: !busy && project != null && onSetState != null,
+                      child: Text(
+                        track.state.solo ? 'Unsolo track' : 'Solo track',
+                      ),
+                    ),
+                    if (!visual)
+                      PopupMenuItem(
+                        value: _TrackHeaderAction.mix,
+                        enabled: !busy && project != null && onSetState != null,
+                        child: const Text('Mix track…'),
+                      ),
                     const PopupMenuDivider(),
                     PopupMenuItem(
-                      value: -2,
-                      child: Text(
-                        track.state.muted ? 'Unmute sound' : 'Mute sound',
-                      ),
+                      value: _TrackHeaderAction.moveUp,
+                      enabled: trackIndex > 0 && !busy && onMove != null,
+                      child: const Text('Move up'),
                     ),
-                  ],
-                  // A track's grade, for the same reason the mute is here: the
-                  // header has five controls at 272 px and a sixth ellipsized a
-                  // 101-clip count, which an existing lane caught. A menu item
-                  // costs no width, and the entry says how many effects are on
-                  // so the grade is discoverable without opening it.
-                  ...(() {
-                    if (track.kind != ProjectTimelineTrackKind.video &&
-                        track.kind != ProjectTimelineTrackKind.text &&
-                        track.kind != ProjectTimelineTrackKind.caption) {
-                      return const <PopupMenuEntry<int>>[];
-                    }
-                    final count = track.state.effects.length;
-                    return <PopupMenuEntry<int>>[
+                    PopupMenuItem(
+                      value: _TrackHeaderAction.moveDown,
+                      enabled:
+                          trackIndex + 1 < trackCount &&
+                          !busy &&
+                          onMove != null,
+                      child: const Text('Move down'),
+                    ),
+                    if (track.kind == ProjectTimelineTrackKind.video) ...[
                       const PopupMenuDivider(),
                       PopupMenuItem(
-                        value: -3,
+                        value: _TrackHeaderAction.muteSound,
+                        enabled: !busy && project != null && onSetState != null,
                         child: Text(
-                          count == 0
+                          track.state.muted ? 'Unmute sound' : 'Mute sound',
+                        ),
+                      ),
+                    ],
+                    if (visual) ...[
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: _TrackHeaderAction.effects,
+                        enabled: !busy && project != null && onSetState != null,
+                        child: Text(
+                          track.state.effects.isEmpty
                               ? 'Track effects…'
-                              : 'Track effects ($count)…',
+                              : 'Track effects (${track.state.effects.length})…',
                         ),
                       ),
-                    ];
-                  })(),
-                ],
-                onSelected: (target) {
-                  if (target == -2) {
-                    submit(track.state.copyWith(muted: !track.state.muted));
-                    return;
-                  }
-                  if (target == -3) {
-                    unawaited(
-                      showTrackEffectsDialog(
-                        context: context,
-                        project: project,
-                        track: track,
-                        label: label,
-                        onSetState: onSetState,
+                    ],
+                    if (removable) ...[
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: _TrackHeaderAction.remove,
+                        child: const Text('Remove track'),
                       ),
-                    );
-                    return;
-                  }
-                  unawaited(onMove!(project!, track, target));
-                },
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                  child: Icon(Icons.swap_vert, size: 17),
+                    ],
+                  ],
+                  child: const SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: Icon(Icons.more_horiz, size: 18),
+                  ),
                 ),
-              ),
-            ),
-            IconButton(
-              key: ValueKey('timeline-track-lock-${track.trackId}'),
-              tooltip: track.state.locked ? 'Unlock track' : 'Lock track',
-              onPressed: busy || project == null || onSetState == null
-                  ? null
-                  : () => submit(
-                      track.state.copyWith(locked: !track.state.locked),
+              ],
+              if (!narrow) ...[
+                IconButton(
+                  key: ValueKey('timeline-track-enabled-${track.trackId}'),
+                  tooltip: visual
+                      ? (track.state.visible ? 'Hide track' : 'Show track')
+                      : (track.state.muted ? 'Unmute track' : 'Mute track'),
+                  onPressed: busy || project == null || onSetState == null
+                      ? null
+                      : () => submit(
+                          visual
+                              ? track.state.copyWith(
+                                  visible: !track.state.visible,
+                                )
+                              : track.state.copyWith(muted: !track.state.muted),
+                        ),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 40,
+                    height: 40,
+                  ),
+                  visualDensity: VisualDensity.standard,
+                  icon: Icon(
+                    visual
+                        ? (track.state.visible
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined)
+                        : (track.state.muted
+                              ? Icons.volume_off_outlined
+                              : Icons.volume_up_outlined),
+                    size: 15,
+                  ),
+                ),
+                // One control carrying both moves: two more icon buttons overflowed
+                // the 272 px compact header, which the compact guards caught.
+                // A tooltip on a custom child does not reach the semantics tree, so the
+                // control announces which track it moves.
+                Semantics(
+                  // Its own node: the header is a semantics container, so without this
+                  // the control's label merges into the track's and nothing can address
+                  // the menu (a screen reader reads one long track node).
+                  container: true,
+                  label: 'Move track $label',
+                  button: true,
+                  child: PopupMenuButton<int>(
+                    key: ValueKey('timeline-track-move-${track.trackId}'),
+                    // The tooltip names the track, so the control is unambiguous to a
+                    // screen reader and to scripts/or_ui.py without a generated id.
+                    tooltip: 'Move track $label',
+                    // The menu carries the mute as well as the moves, so it must be
+                    // reachable on a one-track project: gating the whole menu on
+                    // `trackCount > 1` made the mute a control no one could press.
+                    enabled:
+                        !busy &&
+                        project != null &&
+                        ((onMove != null && trackCount > 1) ||
+                            track.kind == ProjectTimelineTrackKind.video ||
+                            track.state.effects.isNotEmpty),
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: trackIndex - 1,
+                        enabled: trackIndex > 0,
+                        child: const Text('Move up'),
+                      ),
+                      PopupMenuItem(
+                        value: trackIndex + 1,
+                        enabled: trackIndex + 1 < trackCount,
+                        child: const Text('Move down'),
+                      ),
+                      // A video track's own soundtrack is sound like any other, and
+                      // it needs a mute that is not its visibility. The header has no
+                      // room for a sixth control (a 101-clip count already ellipsized
+                      // at 272 px), so the mute lives here, where it costs no width.
+                      if (track.kind == ProjectTimelineTrackKind.video) ...[
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: -2,
+                          child: Text(
+                            track.state.muted ? 'Unmute sound' : 'Mute sound',
+                          ),
+                        ),
+                      ],
+                      // A track's grade, for the same reason the mute is here: the
+                      // header has five controls at 272 px and a sixth ellipsized a
+                      // 101-clip count, which an existing lane caught. A menu item
+                      // costs no width, and the entry says how many effects are on
+                      // so the grade is discoverable without opening it.
+                      ...(() {
+                        if (track.kind != ProjectTimelineTrackKind.video &&
+                            track.kind != ProjectTimelineTrackKind.text &&
+                            track.kind != ProjectTimelineTrackKind.caption) {
+                          return const <PopupMenuEntry<int>>[];
+                        }
+                        final count = track.state.effects.length;
+                        return <PopupMenuEntry<int>>[
+                          const PopupMenuDivider(),
+                          PopupMenuItem(
+                            value: -3,
+                            child: Text(
+                              count == 0
+                                  ? 'Track effects…'
+                                  : 'Track effects ($count)…',
+                            ),
+                          ),
+                        ];
+                      })(),
+                    ],
+                    onSelected: (target) {
+                      if (target == -2) {
+                        submit(track.state.copyWith(muted: !track.state.muted));
+                        return;
+                      }
+                      if (target == -3) {
+                        unawaited(
+                          showTrackEffectsDialog(
+                            context: context,
+                            project: project,
+                            track: track,
+                            label: label,
+                            onSetState: onSetState,
+                          ),
+                        );
+                        return;
+                      }
+                      unawaited(onMove!(project!, track, target));
+                    },
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                      child: Icon(Icons.swap_vert, size: 17),
                     ),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-              visualDensity: VisualDensity.standard,
-              icon: Icon(
-                track.state.locked
-                    ? Icons.lock_outline
-                    : Icons.lock_open_outlined,
-                size: 15,
-              ),
-            ),
-            if (!visual)
-              IconButton(
-                key: ValueKey('timeline-track-mix-${track.trackId}'),
-                tooltip: 'Mix $label',
-                onPressed: busy || project == null || onSetState == null
-                    ? null
-                    : () => unawaited(
-                        showTrackMixDialog(
-                          context: context,
-                          project: project,
-                          track: track,
-                          label: label,
-                          buses: buses,
-                          onCreateBus: onCreateBus,
-                          onSetBusRoom: onSetBusRoom,
-                          onSetBusState: onSetBusState,
-                          onSetState: onSetState,
+                  ),
+                ),
+                IconButton(
+                  key: ValueKey('timeline-track-lock-${track.trackId}'),
+                  tooltip: track.state.locked ? 'Unlock track' : 'Lock track',
+                  onPressed: busy || project == null || onSetState == null
+                      ? null
+                      : () => submit(
+                          track.state.copyWith(locked: !track.state.locked),
                         ),
-                      ),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 32,
-                  height: 40,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 40,
+                    height: 40,
+                  ),
+                  visualDensity: VisualDensity.standard,
+                  icon: Icon(
+                    track.state.locked
+                        ? Icons.lock_outline
+                        : Icons.lock_open_outlined,
+                    size: 15,
+                  ),
                 ),
-                // An IconButton reserves a wider tap target than its box unless
-                // the density says otherwise, and five 48 px targets do not fit
-                // the 272 px compact header: the row reported "a RenderFlex
-                // overflowed by 25 pixels on the right", measured 2026-11-15
-                // after the mixer button was added. -4 horizontal on its own took
-                // that to 9 px, so this control also loses its vertical padding.
-                visualDensity: const VisualDensity(
-                  horizontal: -4,
-                  vertical: -4,
+                if (!visual)
+                  IconButton(
+                    key: ValueKey('timeline-track-mix-${track.trackId}'),
+                    tooltip: 'Mix $label',
+                    onPressed: busy || project == null || onSetState == null
+                        ? null
+                        : () => unawaited(
+                            showTrackMixDialog(
+                              context: context,
+                              project: project,
+                              track: track,
+                              label: label,
+                              buses: buses,
+                              onCreateBus: onCreateBus,
+                              onSetBusRoom: onSetBusRoom,
+                              onSetBusLevel: onSetBusLevel,
+                              onSetBusState: onSetBusState,
+                              onSetState: onSetState,
+                            ),
+                          ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 40,
+                    ),
+                    // An IconButton reserves a wider tap target than its box unless
+                    // the density says otherwise, and five 48 px targets do not fit
+                    // the 272 px compact header: the row reported "a RenderFlex
+                    // overflowed by 25 pixels on the right", measured 2026-11-15
+                    // after the mixer button was added. -4 horizontal on its own took
+                    // that to 9 px, so this control also loses its vertical padding.
+                    visualDensity: const VisualDensity(
+                      horizontal: -4,
+                      vertical: -4,
+                    ),
+                    icon: Icon(
+                      Icons.tune,
+                      size: 15,
+                      color:
+                          track.state.gainMillidecibels == 0 &&
+                              track.state.panBasisPoints == 0
+                          ? OrColors.textSecondary
+                          : OrColors.selection,
+                    ),
+                  ),
+                Semantics(
+                  button: true,
+                  label: 'Solo track ${trackIndex + 1}',
+                  child: IconButton(
+                    key: ValueKey('timeline-track-solo-${track.trackId}'),
+                    tooltip: track.state.solo ? 'Unsolo track' : 'Solo track',
+                    onPressed: busy || project == null || onSetState == null
+                        ? null
+                        : () => submit(
+                            track.state.copyWith(solo: !track.state.solo),
+                          ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 40,
+                      height: 40,
+                    ),
+                    visualDensity: VisualDensity.standard,
+                    icon: Icon(
+                      track.state.solo ? Icons.headphones : Icons.hearing,
+                      size: 15,
+                    ),
+                  ),
                 ),
-                icon: Icon(
-                  Icons.tune,
-                  size: 15,
-                  color:
-                      track.state.gainMillidecibels == 0 &&
-                          track.state.panBasisPoints == 0
-                      ? OrColors.textSecondary
-                      : OrColors.selection,
+                Tooltip(
+                  message: track.clipCount == 0
+                      ? 'Remove Track'
+                      : 'Delete clips before removing this track.',
+                  child: IconButton(
+                    key: ValueKey('timeline-remove-track-${track.trackId}'),
+                    tooltip: track.clipCount == 0
+                        ? 'Remove Track'
+                        : 'Delete clips before removing this track.',
+                    onPressed: removable && onRemove != null
+                        ? () => unawaited(onRemove!(project!, track))
+                        : null,
+                    visualDensity: VisualDensity.standard,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 40,
+                      height: 40,
+                    ),
+                    icon: const Icon(Icons.remove_circle_outline, size: 16),
+                  ),
                 ),
-              ),
-            Semantics(
-              button: true,
-              label: 'Solo track ${trackIndex + 1}',
-              child: IconButton(
-                key: ValueKey('timeline-track-solo-${track.trackId}'),
-                tooltip: track.state.solo ? 'Unsolo track' : 'Solo track',
-                onPressed: busy || project == null || onSetState == null
-                    ? null
-                    : () =>
-                          submit(track.state.copyWith(solo: !track.state.solo)),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 40,
-                  height: 40,
-                ),
-                visualDensity: VisualDensity.standard,
-                icon: Icon(
-                  track.state.solo ? Icons.headphones : Icons.hearing,
-                  size: 15,
-                ),
-              ),
-            ),
-            Tooltip(
-              message: track.clipCount == 0
-                  ? 'Remove Track'
-                  : 'Delete clips before removing this track.',
-              child: IconButton(
-                key: ValueKey('timeline-remove-track-${track.trackId}'),
-                tooltip: track.clipCount == 0
-                    ? 'Remove Track'
-                    : 'Delete clips before removing this track.',
-                onPressed: removable && onRemove != null
-                    ? () => unawaited(onRemove!(project!, track))
-                    : null,
-                visualDensity: VisualDensity.standard,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 40,
-                  height: 40,
-                ),
-                icon: const Icon(Icons.remove_circle_outline, size: 16),
-              ),
-            ),
-          ],
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -3796,6 +6017,9 @@ class _LinkJoinPainter extends CustomPainter {
 enum _ClipMenuChoice {
   split,
   duplicate,
+  copyClip,
+  pasteClip,
+  editText,
   reverse,
   freeze,
   delete,
@@ -3846,6 +6070,7 @@ class _TimelinePointerSurface extends StatefulWidget {
     required this.behavior,
     this.onTap,
     this.onTapPosition,
+    this.onDoubleTap,
     this.onPanStart,
     this.onPanUpdate,
     this.onPanEnd,
@@ -3859,6 +6084,12 @@ class _TimelinePointerSurface extends StatefulWidget {
   /// Blade mode splits where the pointer landed, so the tap has to carry its
   /// position instead of only "something was tapped".
   final ValueChanged<Offset>? onTapPosition;
+
+  /// A second primary click on the same surface within the double-click window.
+  ///
+  /// A compound clip stays reachable even where a secondary click is awkward to
+  /// produce (touch, or automation); the lane's secondary click also opens the menu.
+  final VoidCallback? onDoubleTap;
   final ValueChanged<DragStartDetails>? onPanStart;
   final ValueChanged<DragUpdateDetails>? onPanUpdate;
   final ValueChanged<DragEndDetails>? onPanEnd;
@@ -3873,9 +6104,13 @@ class _TimelinePointerSurfaceState extends State<_TimelinePointerSurface> {
   int? _pointer;
   Offset? _start;
   bool _dragging = false;
+  DateTime? _lastTapAt;
+  Offset? _lastTapPosition;
 
   void _handleDown(PointerDownEvent event) {
     if (_pointer != null) return;
+    // A clip surface must never steal a gesture that started on an input.
+    if (pointerHitsEditable(event)) return;
     // The secondary button belongs to the context menu, which the lane opens
     // from its own listener. Tracking the press here as well made the release
     // fire a tap: a right-click cut the clip with the razor armed and seeked
@@ -3903,8 +6138,25 @@ class _TimelinePointerSurfaceState extends State<_TimelinePointerSurface> {
     if (_dragging) {
       widget.onPanEnd?.call(DragEndDetails(primaryVelocity: 0));
     } else {
-      widget.onTapPosition?.call(event.localPosition);
-      widget.onTap?.call();
+      final now = DateTime.now();
+      final lastAt = _lastTapAt;
+      final lastPosition = _lastTapPosition;
+      final doubleTap =
+          widget.onDoubleTap != null &&
+          lastAt != null &&
+          lastPosition != null &&
+          now.difference(lastAt) <= const Duration(milliseconds: 350) &&
+          (lastPosition - event.position).distance <= kTouchSlop * 2;
+      if (doubleTap) {
+        _lastTapAt = null;
+        _lastTapPosition = null;
+        widget.onDoubleTap!();
+      } else {
+        _lastTapAt = now;
+        _lastTapPosition = event.position;
+        widget.onTapPosition?.call(event.localPosition);
+        widget.onTap?.call();
+      }
     }
     _reset();
   }
@@ -3932,31 +6184,47 @@ class _TimelinePointerSurfaceState extends State<_TimelinePointerSurface> {
   );
 }
 
+class _TrackDim extends StatelessWidget {
+  const _TrackDim({required this.dimmed, required this.child});
+
+  final bool dimmed;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      dimmed ? Opacity(opacity: 0.45, child: child) : child;
+}
+
 class _TimelineTrackLane extends StatelessWidget {
   const _TimelineTrackLane({
     required this.laneKey,
     required this.track,
     required this.clips,
-    required this.mediaItems,
+    required this.mediaById,
     required this.mediaPreviews,
+    required this.previewCache,
+    required this.gestureTick,
+    required this.readGesture,
     required this.width,
     required this.pixelsPerSecond,
     required this.tickSeconds,
     required this.playhead,
-    required this.gesture,
     required this.snapGuide,
     required this.selectedClipId,
     required this.selectedClipIds,
     required this.bladeMode,
     required this.onBladeSplit,
-    required this.marqueeRect,
-    required this.onMarqueeStart,
-    required this.onMarqueeUpdate,
-    required this.onMarqueeEnd,
+    required this.panning,
+    required this.onPanStart,
+    required this.onPanUpdate,
+    required this.onPanEnd,
+    required this.onPanCancel,
     this.onScrubTo,
     this.onScrubEnd,
     required this.onDropMedia,
     required this.onOpenClip,
+    this.onOpenSequenceContents,
+    this.onEditClipText,
     required this.onOpenClipMenu,
     required this.onMoveStart,
     required this.onMoveUpdate,
@@ -3972,13 +6240,15 @@ class _TimelineTrackLane extends StatelessWidget {
   final GlobalKey laneKey;
   final ProjectTimelineTrack track;
   final List<ProjectTimelineClip> clips;
-  final List<ProjectMediaItem> mediaItems;
+  final Map<String, ProjectMediaItem> mediaById;
   final Map<String, ProjectMediaPreview> mediaPreviews;
   final double width;
   final double pixelsPerSecond;
   final double tickSeconds;
-  final ProjectRationalTime? playhead;
-  final _TimelinePointerGesture? gesture;
+  final ValueListenable<ProjectRationalTime?> playhead;
+  final _ClipPreviewImageCache previewCache;
+  final ValueListenable<int> gestureTick;
+  final _TimelinePointerGesture? Function() readGesture;
   final _TimelineSnapGuide? snapGuide;
   final String? selectedClipId;
 
@@ -3989,11 +6259,12 @@ class _TimelineTrackLane extends StatelessWidget {
   final void Function(ProjectTimelineClip clip, ProjectRationalTime time)?
   onBladeSplit;
 
-  /// The rubber band being drawn on this lane, in lane-local coordinates.
-  final Rect? marqueeRect;
-  final void Function(Offset local)? onMarqueeStart;
-  final void Function(Offset local)? onMarqueeUpdate;
-  final VoidCallback? onMarqueeEnd;
+  /// Whether the empty lane is currently panning the timeline viewport.
+  final bool panning;
+  final ValueChanged<DragStartDetails> onPanStart;
+  final ValueChanged<DragUpdateDetails> onPanUpdate;
+  final ValueChanged<DragEndDetails> onPanEnd;
+  final VoidCallback onPanCancel;
 
   /// Moves the playhead from a lane press, or from dragging its line, which is
   /// the gesture CapCut binds to the whole timeline. Null when nothing can
@@ -4002,6 +6273,12 @@ class _TimelineTrackLane extends StatelessWidget {
   final VoidCallback? onScrubEnd;
   final void Function(ProjectMediaItem, Offset)? onDropMedia;
   final ValueChanged<ProjectTimelineClip> onOpenClip;
+
+  /// Opens what a compound clip draws without going through the menu.
+  final ValueChanged<ProjectTimelineClip>? onOpenSequenceContents;
+
+  /// Opens the text editor for a title or caption clip.
+  final ValueChanged<ProjectTimelineClip>? onEditClipText;
   final void Function(ProjectTimelineClip, Offset) onOpenClipMenu;
   final void Function(ProjectTimelineClip, DragStartDetails)? onMoveStart;
   final void Function(ProjectTimelineClip, DragUpdateDetails)? onMoveUpdate;
@@ -4015,18 +6292,6 @@ class _TimelineTrackLane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final playheadSeconds = playhead?.secondsForDisplay;
-    final playheadVisible =
-        playheadSeconds != null &&
-        playheadSeconds.isFinite &&
-        playheadSeconds >= 0 &&
-        playheadSeconds * pixelsPerSecond <= width;
-    final playheadX = playheadVisible ? playheadSeconds * pixelsPerSecond : 0.0;
-    // The grab band is held inside the canvas, so the line stays grabbable at
-    // either end of the sequence.
-    final grabLeft = (playheadX - _playheadGrabWidth / 2)
-        .clamp(0.0, math.max(0.0, width - _playheadGrabWidth))
-        .toDouble();
     final canScrub = onScrubTo != null && !bladeMode && !track.state.locked;
     final lane = Container(
       key: laneKey,
@@ -4043,6 +6308,7 @@ class _TimelineTrackLane extends StatelessWidget {
         behavior: HitTestBehavior.translucent,
         onPointerDown: (event) {
           if (event.buttons & kSecondaryMouseButton == 0) return;
+          if (pointerHitsEditable(event)) return;
           if (track.state.locked) {
             onOpenClip(clips.first);
             onOpenClipMenu(clips.first, event.position);
@@ -4068,120 +6334,148 @@ class _TimelineTrackLane extends StatelessWidget {
           clipBehavior: Clip.hardEdge,
           children: [
             Positioned.fill(
-              child: CustomPaint(
-                painter: TimelineGridPainter(
-                  pixelsPerSecond: pixelsPerSecond,
-                  tickSeconds: tickSeconds,
+              child: RepaintBoundary(
+                child: Stack(
+                  clipBehavior: Clip.hardEdge,
+                  children: [
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: TimelineGridPainter(
+                          pixelsPerSecond: pixelsPerSecond,
+                          tickSeconds: tickSeconds,
+                        ),
+                      ),
+                    ),
+                    if (snapGuide?.trackId == track.trackId)
+                      Positioned(
+                        key: ValueKey('timeline-snap-guide-${track.trackId}'),
+                        left:
+                            snapGuide!.time.secondsForDisplay * pixelsPerSecond,
+                        top: 0,
+                        bottom: 0,
+                        width: 2,
+                        child: Container(color: OrColors.selection),
+                      ),
+                    Positioned.fill(
+                      // A gesture detector, not a raw listener: the pan has to
+                      // win the drag arena, otherwise the timeline scrollers
+                      // take the pointer and leave their content
+                      // un-hit-testable for the rest of the gesture.
+                      child: MediaQuery(
+                        // The lane sits inside both timeline scrollers. Give the
+                        // pan recognizer a shorter slop than their scroll
+                        // recognizers so a diagonal or touch drag starts as a
+                        // pan instead of being stolen by one scroll axis.
+                        data: MediaQuery.of(context).copyWith(
+                          gestureSettings: const DeviceGestureSettings(
+                            touchSlop: 4,
+                          ),
+                        ),
+                        child: MouseRegion(
+                          key: ValueKey('timeline-pan-${track.trackId}'),
+                          cursor: panning
+                              ? SystemMouseCursors.grabbing
+                              : SystemMouseCursors.grab,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onPanStart: onPanStart,
+                            onPanUpdate: onPanUpdate,
+                            onPanEnd: onPanEnd,
+                            onPanCancel: onPanCancel,
+                            // A plain click on empty lane space moves the
+                            // playhead. Clip presses still land on the clip
+                            // above this layer, so selecting a clip never
+                            // moves the playhead.
+                            onTapUp:
+                                onScrubTo == null ||
+                                    bladeMode ||
+                                    track.state.locked
+                                ? null
+                                : (details) {
+                                    onScrubTo!(
+                                      rationalTimeFromSeconds(
+                                        details.localPosition.dx /
+                                            pixelsPerSecond,
+                                      ),
+                                    );
+                                    onScrubEnd?.call();
+                                  },
+                            onTapCancel: onScrubTo == null ? null : onScrubEnd,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            if (snapGuide?.trackId == track.trackId)
-              Positioned(
-                key: ValueKey('timeline-snap-guide-${track.trackId}'),
-                left: snapGuide!.time.secondsForDisplay * pixelsPerSecond,
-                top: 0,
-                bottom: 0,
-                width: 2,
-                child: Container(color: OrColors.selection),
-              ),
-            if (onMarqueeStart != null)
-              Positioned.fill(
-                // A gesture detector, not a raw listener: the band has to win
-                // the horizontal-drag arena, otherwise the timeline scroller
-                // takes the pointer and leaves its content un-hit-testable
-                // (IgnorePointer) for the rest of the gesture.
-                child: GestureDetector(
-                  key: ValueKey('timeline-marquee-${track.trackId}'),
-                  behavior: HitTestBehavior.translucent,
-                  onHorizontalDragStart: (details) {
-                    if (bladeMode || track.state.locked) return;
-                    final local = details.localPosition;
-                    final seconds = local.dx / pixelsPerSecond;
-                    final overClip = clips.any(
-                      (clip) =>
-                          seconds >= clip.timelineStart.secondsForDisplay &&
-                          seconds < clip.timelineEnd.secondsForDisplay,
-                    );
-                    if (overClip) return;
-                    onMarqueeStart!(local);
-                  },
-                  onHorizontalDragUpdate: (details) =>
-                      onMarqueeUpdate?.call(details.localPosition),
-                  onHorizontalDragEnd: (_) => onMarqueeEnd?.call(),
-                  onHorizontalDragCancel: () => onMarqueeEnd?.call(),
-                  // A plain click on empty lane space moves the playhead. Clip
-                  // presses still land on the clip above this layer, so
-                  // selecting a clip never moves the playhead.
-                  onTapUp: onScrubTo == null || bladeMode || track.state.locked
-                      ? null
-                      : (details) {
-                          onScrubTo!(
-                            rationalTimeFromSeconds(
-                              details.localPosition.dx / pixelsPerSecond,
-                            ),
-                          );
-                          onScrubEnd?.call();
-                        },
-                  onTapCancel: onScrubTo == null ? null : onScrubEnd,
-                ),
-              ),
-            if (marqueeRect != null)
-              Positioned.fromRect(
-                rect: marqueeRect!,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    key: const ValueKey('timeline-marquee-band'),
-                    decoration: BoxDecoration(
-                      color: OrColors.selection.withValues(alpha: 0.12),
-                      border: Border.all(color: OrColors.selection, width: 1),
-                    ),
-                  ),
-                ),
-              ),
             // The playhead line is grabbable in the lane, the CapCut gesture.
-            // The band sits under the clips, so a press on a clip — however
-            // narrow — still selects, moves or trims it, and the line is
-            // grabbable everywhere else on the track.
-            if (canScrub && playheadVisible)
-              Positioned(
-                key: ValueKey('timeline-playhead-grab-${track.trackId}'),
-                left: grabLeft,
-                top: 0,
-                bottom: 0,
-                width: _playheadGrabWidth,
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.resizeLeftRight,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTapDown: (details) =>
-                        _scrubFromGrab(grabLeft, details.localPosition.dx),
-                    onTapUp: (_) => onScrubEnd?.call(),
-                    onTapCancel: onScrubEnd,
-                    onHorizontalDragStart: (details) =>
-                        _scrubFromGrab(grabLeft, details.localPosition.dx),
-                    onHorizontalDragUpdate: (details) =>
-                        _scrubFromGrab(grabLeft, details.localPosition.dx),
-                    onHorizontalDragEnd: (_) => onScrubEnd?.call(),
-                    onHorizontalDragCancel: () => onScrubEnd?.call(),
-                  ),
-                ),
+            // The pan surface sits under the clips, so a press on a clip —
+            // however narrow — still selects, moves or trims it, and the line
+            // is grabbable everywhere else on the track.
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: _playheadGrabWidth,
+              child: ValueListenableBuilder<ProjectRationalTime?>(
+                valueListenable: playhead,
+                builder: (context, playhead, _) {
+                  final seconds = playhead?.secondsForDisplay;
+                  final visible =
+                      seconds != null &&
+                      seconds.isFinite &&
+                      seconds >= 0 &&
+                      seconds * pixelsPerSecond <= width;
+                  if (!canScrub || !visible) return const SizedBox.shrink();
+                  final playheadX = seconds * pixelsPerSecond;
+                  final grabLeft = (playheadX - _playheadGrabWidth / 2)
+                      .clamp(0.0, math.max(0.0, width - _playheadGrabWidth))
+                      .toDouble();
+                  return Transform.translate(
+                    offset: Offset(grabLeft, 0),
+                    child: MouseRegion(
+                      key: ValueKey('timeline-playhead-grab-${track.trackId}'),
+                      cursor: SystemMouseCursors.resizeLeftRight,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTapDown: (details) =>
+                            _scrubFromGrab(grabLeft, details.localPosition.dx),
+                        onTapUp: (_) => onScrubEnd?.call(),
+                        onTapCancel: onScrubEnd,
+                        onHorizontalDragStart: (details) =>
+                            _scrubFromGrab(grabLeft, details.localPosition.dx),
+                        onHorizontalDragUpdate: (details) =>
+                            _scrubFromGrab(grabLeft, details.localPosition.dx),
+                        onHorizontalDragEnd: (_) => onScrubEnd?.call(),
+                        onHorizontalDragCancel: () => onScrubEnd?.call(),
+                      ),
+                    ),
+                  );
+                },
               ),
-            for (final clip in clips)
-              if (gesture?.clip.clipId != clip.clipId)
-                _positionedClip(context, clip),
-            if (gesture != null && gesture!.targetTrackId == track.trackId)
-              _positionedGhost(gesture!),
-            if (playheadVisible)
-              Positioned(
-                key: ValueKey('timeline-playhead-${track.trackId}'),
-                left: playheadX,
-                top: 0,
-                bottom: 0,
-                width: 2,
-                child: const IgnorePointer(
-                  child: ColoredBox(color: OrColors.selection),
-                ),
+            ),
+            Positioned.fill(
+              child: ValueListenableBuilder<int>(
+                valueListenable: gestureTick,
+                builder: (context, _, _) {
+                  final gesture = readGesture();
+                  return RepaintBoundary(
+                    child: Stack(
+                      clipBehavior: Clip.hardEdge,
+                      children: [
+                        for (final clip in clips)
+                          if (gesture?.clip.clipId != clip.clipId)
+                            _positionedClip(context, clip),
+                        if (gesture != null &&
+                            gesture.targetTrackId == track.trackId)
+                          _positionedGhost(gesture),
+                      ],
+                    ),
+                  );
+                },
               ),
+            ),
           ],
         ),
       ),
@@ -4239,7 +6533,7 @@ class _TimelineTrackLane extends StatelessWidget {
     final mediaId = clip.mediaId;
     // The preview artifact still comes from the loaded library page; only the
     // name comes with the clip.
-    final media = mediaId == null ? null : _findMedia(mediaItems, mediaId);
+    final media = mediaId == null ? null : mediaById[mediaId];
     final textLabel = (clip.text ?? '').replaceAll('\n', ' ');
     final title = switch (clip.contentKind) {
       // The bridge names the media with the clip, so a clip whose file sits on
@@ -4263,9 +6557,24 @@ class _TimelineTrackLane extends StatelessWidget {
         ? OrColors.surface
         : OrColors.backgroundRaised;
     final bladeSplit = onBladeSplit;
+    final drilleable =
+        onOpenSequenceContents != null &&
+        clip.contentKind == ProjectTimelineClipContentKind.compound;
+    final editableText =
+        (clip.contentKind == ProjectTimelineClipContentKind.text ||
+            clip.contentKind == ProjectTimelineClipContentKind.caption) &&
+        !track.state.locked &&
+        onEditClipText != null;
     final body = _TimelinePointerSurface(
       behavior: HitTestBehavior.opaque,
       onTap: bladeMode ? null : () => onOpenClip(clip),
+      onDoubleTap: bladeMode
+          ? null
+          : drilleable
+          ? () => onOpenSequenceContents!(clip)
+          : editableText
+          ? () => onEditClipText!(clip)
+          : null,
       onTapPosition: bladeMode && bladeSplit != null
           ? (local) {
               final seconds =
@@ -4291,9 +6600,9 @@ class _TimelineTrackLane extends StatelessWidget {
     // already requested, tiled along the clip instead of decoded again.
     final previewKind = media == null
         ? null
-        : media.videoDetails != null
+        : media.hasVideo
         ? ProjectMediaArtifactKind.thumbnail
-        : media.audioDetails != null
+        : media.hasAudio
         ? ProjectMediaArtifactKind.waveform
         : null;
     final previewBytes =
@@ -4314,7 +6623,7 @@ class _TimelineTrackLane extends StatelessWidget {
         image: previewBytes == null
             ? null
             : DecorationImage(
-                image: MemoryImage(previewBytes),
+                image: previewCache.imageFor(media!.mediaId, previewBytes),
                 fit: BoxFit.fitHeight,
                 repeat: ImageRepeat.repeatX,
                 alignment: Alignment.centerLeft,
@@ -4368,8 +6677,8 @@ class _TimelineTrackLane extends StatelessWidget {
       top: 5,
       width: clipWidth,
       height: _timelineLaneHeight - 10,
-      child: Opacity(
-        opacity: trackEnabled ? 1 : 0.45,
+      child: _TrackDim(
+        dimmed: !trackEnabled,
         child: Semantics(
           button: true,
           onTap: () => onOpenClip(clip),
@@ -4383,11 +6692,16 @@ class _TimelineTrackLane extends StatelessWidget {
               '${clip.sourceStart == null ? '' : ', source ${clip.sourceStart!.canonical}'}'
               '${clip.animated ? ', animated' : ''}'
               '${clip.isLinked ? ', moves with its group' : ''}',
-          hint: 'Drag to move. Right-click or use Clip actions for more.',
+          hint: clip.contentKind == ProjectTimelineClipContentKind.compound
+              ? 'Drag to move. Double-tap to open what it draws, or use Clip actions.'
+              : 'Drag to move. Right-click or use Clip actions for more.',
           child: Tooltip(
             key: ValueKey('timeline-clip-tooltip-${clip.clipId}'),
+            // What the clip says and where it sits, without its id: the same
+            // rule the Advanced clip actions dialog follows since 2026-10-29, and
+            // `docs/design/ux-invariants.md` before it.
             message:
-                'Clip ID: ${clip.clipId}\n$contentDetails\nTimeline start: ${clip.timelineStart.canonical}\nTimeline duration: ${clip.timelineDuration.canonical}',
+                '$contentDetails\nTimeline start: ${clip.timelineStart.canonical}\nTimeline duration: ${clip.timelineDuration.canonical}',
             child: Material(
               color: background,
               borderRadius: BorderRadius.circular(OrRadii.small),
@@ -4617,8 +6931,8 @@ bool _mediaSupportsTrack(
   ProjectMediaItem media,
   ProjectTimelineTrackKind kind,
 ) => switch (kind) {
-  ProjectTimelineTrackKind.video => media.videoDetails != null,
-  ProjectTimelineTrackKind.audio => media.audioDetails != null,
+  ProjectTimelineTrackKind.video => media.hasVideo,
+  ProjectTimelineTrackKind.audio => media.hasAudio,
   ProjectTimelineTrackKind.text || ProjectTimelineTrackKind.caption => false,
 };
 
@@ -4649,8 +6963,8 @@ Future<void> showInsertTimelineDialog({
     return;
   }
   final compatibleKinds = <ProjectTimelineTrackKind>{
-    if (media.videoDetails != null) ProjectTimelineTrackKind.video,
-    if (media.audioDetails != null) ProjectTimelineTrackKind.audio,
+    if (media.hasVideo) ProjectTimelineTrackKind.video,
+    if (media.hasAudio) ProjectTimelineTrackKind.audio,
   };
   final compatible = tracks.items
       .where(
@@ -4666,7 +6980,7 @@ Future<void> showInsertTimelineDialog({
     // dead end like "Add a compatible Video or Audio track first."
     if (!hasLockedCompatibleTrack && onEnsureTrack != null) {
       final created = await onEnsureTrack(
-        media.videoDetails != null
+        media.hasVideo
             ? ProjectTimelineTrackKind.video
             : ProjectTimelineTrackKind.audio,
       );
@@ -4929,10 +7243,26 @@ Future<void> showAddTimelineMarkerDialog({
   void updateValidity() => canAdd.value = fieldsAreValid();
   timeController.addListener(updateValidity);
   labelController.addListener(updateValidity);
+  // One place decides what "Add" means, so Enter in the label field and a click
+  // on the button cannot drift apart.
+  void add(BuildContext dialogContext) {
+    final time = ProjectRationalTime.tryParse(timeController.text);
+    final label = labelController.text.trim();
+    if (time == null ||
+        time.numerator < BigInt.zero ||
+        label.isEmpty ||
+        label.length > 256) {
+      return;
+    }
+    Navigator.of(dialogContext).pop();
+    unawaited(onAdd(project, time, label));
+  }
+
   try {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Add Marker'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -4950,6 +7280,7 @@ Future<void> showAddTimelineMarkerDialog({
                 key: const ValueKey('timeline-marker-label'),
                 controller: labelController,
                 autofocus: true,
+                onSubmitted: (_) => add(dialogContext),
                 decoration: const InputDecoration(
                   labelText: 'Label',
                   hintText: 'Marker label',
@@ -4968,22 +7299,7 @@ Future<void> showAddTimelineMarkerDialog({
             valueListenable: canAdd,
             builder: (context, valid, child) => FilledButton(
               key: const ValueKey('timeline-confirm-add-marker'),
-              onPressed: valid
-                  ? () {
-                      final time = ProjectRationalTime.tryParse(
-                        timeController.text,
-                      );
-                      final label = labelController.text.trim();
-                      if (time == null ||
-                          time.numerator < BigInt.zero ||
-                          label.isEmpty ||
-                          label.length > 256) {
-                        return;
-                      }
-                      Navigator.of(dialogContext).pop();
-                      unawaited(onAdd(project, time, label));
-                    }
-                  : null,
+              onPressed: valid ? () => add(dialogContext) : null,
               child: const Text('Add'),
             ),
           ),

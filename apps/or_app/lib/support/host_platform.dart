@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 /// The one platform seam.
 ///
 /// Every operating-system rule the product needs — where a user's home is, how
@@ -20,6 +22,7 @@ class HostPlatform {
     required this.isLinux,
     required this.environment,
     required this.executablePath,
+    this.isWeb = false,
   });
 
   /// The host the app is actually running on.
@@ -27,10 +30,24 @@ class HostPlatform {
     Map<String, String>? environment,
     String? executablePath,
   }) {
+    // A browser is not one of the three hosts, and `Platform` itself throws
+    // there. It describes no environment, runs no program and owns no folder, so
+    // answering a host-shaped "nobody" is honest rather than inventing a Linux.
+    if (kIsWeb) {
+      return HostPlatform(
+        isWindows: false,
+        isMacOS: false,
+        isLinux: false,
+        isWeb: true,
+        environment: environment ?? const {},
+        executablePath: executablePath ?? '',
+      );
+    }
     return HostPlatform(
       isWindows: Platform.isWindows,
       isMacOS: Platform.isMacOS,
       isLinux: Platform.isLinux,
+      isWeb: false,
       environment: environment ?? Platform.environment,
       executablePath: executablePath ?? Platform.resolvedExecutable,
     );
@@ -39,12 +56,16 @@ class HostPlatform {
   final bool isWindows;
   final bool isMacOS;
   final bool isLinux;
+
+  /// Whether this is a browser driving a host elsewhere.
+  final bool isWeb;
   final Map<String, String> environment;
 
   /// The running application binary, used to find the runtime staged beside it.
   final String executablePath;
 
   String get name {
+    if (isWeb) return 'Browser';
     if (isWindows) return 'Windows';
     if (isMacOS) return 'macOS';
     if (isLinux) return 'Linux';
@@ -238,6 +259,18 @@ class HostPlatform {
       );
     }
   }
+
+  /// Why a build with no file picker draws its project buttons disabled.
+  ///
+  /// `apps/or_app/lib/screens/home_screen.dart` and
+  /// `apps/or_app/lib/screens/projects_screen.dart` each declared their own
+  /// `const androidMessage` inside `build`, and the Home welcome panel passed the
+  /// same sentence again as a literal — three spellings of one refusal, on the two
+  /// screens a person sees first. A reason is not a rule the compiler checks, so a
+  /// wording change would have reached one screen and left the other saying
+  /// something else about the same build.
+  static const String projectFileAccessUnavailableReason =
+      'Project file access is unavailable in this build.';
 
   /// How this host names the action that reveals a file in its file manager.
   String get revealLabel {

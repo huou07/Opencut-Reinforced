@@ -126,6 +126,77 @@ void main() {
     expect(find.byKey(const ValueKey('tools-speech-install')), findsNothing);
   });
 
+  testWidgets('a phone at 200 % text keeps every runtime action on screen', (
+    tester,
+  ) async {
+    // Half of Settings' rows put a button beside a paragraph, and neither side
+    // shrinks. Measured 2026-12-07 at 320 wide with a 200 % text setting: the
+    // setup rows drew `A RenderFlex overflowed by 540 pixels on the right.` (and
+    // 768 px on the next one) and the engine picker `… by 891 pixels`, because a
+    // `DropdownButtonFormField` without `isExpanded` is as wide as its widest
+    // item and "Custom OpenAI-compatible server" is enormous at that scale.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final service = _FakeService();
+    final manager = LocalTtsServerManager(
+      supportDirectory: () async => Directory.systemTemp,
+    );
+    addTearDown(manager.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: RuntimeSetupPanel(service: service, manager: manager),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    // The two controls that carry the longest labels are both still there.
+    expect(find.byKey(const ValueKey('tools-speech-install')), findsOneWidget);
+    expect(find.byKey(const ValueKey('tools-tts-engine')), findsOneWidget);
+    expect(find.textContaining('Not installed'), findsOneWidget);
+  });
+
+  testWidgets('a short wide window keeps the runtime numbers inside the row', (
+    tester,
+  ) async {
+    // `OrWordsWithAction` put the action in the row's leftover space with no
+    // ceiling, and a `Row` lays non-flex children out with infinite maxWidth, so
+    // the action never wrapped to the width it actually had. Measured 2026-12-07
+    // at 1024x360 with a 200 % text setting: the speech row drew
+    // `A RenderFlex overflowed by 60 pixels on the right.` from
+    // `or_widgets.dart`'s row, i.e. the progress numbers sat past the panel —
+    // past the very bar they describe.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1024, 360);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final service = _FakeService();
+    final manager = LocalTtsServerManager(
+      supportDirectory: () async => Directory.systemTemp,
+    );
+    addTearDown(manager.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: RuntimeSetupPanel(service: service, manager: manager),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('tools-speech-install')), findsOneWidget);
+    expect(find.byKey(const ValueKey('tools-tts-engine')), findsOneWidget);
+  });
+
   testWidgets('an installed runtime hides the repair action', (tester) async {
     final service = _FakeService(
       runtime: const RuntimeSnapshot(

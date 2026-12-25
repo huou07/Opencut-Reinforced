@@ -47,6 +47,28 @@ pub(super) fn media_item(id: &str, uri: &str) -> MediaItem {
     .unwrap()
 }
 
+pub(super) fn still_media_item(id: &str, uri: &str) -> MediaItem {
+    MediaItem::new(
+        MediaId::from_str(id).unwrap(),
+        MediaSourceRef::local_file(uri).unwrap(),
+        MediaMetadata::from_probe(
+            vec!["image2".to_owned()],
+            None,
+            42,
+            vec![MediaStreamMetadata::Video(VideoStreamMetadata::from_probe(
+                0,
+                None,
+                NonZeroU32::new(1920).unwrap(),
+                NonZeroU32::new(1080).unwrap(),
+                None,
+                Some(RationalRate::new(24, 1).unwrap()),
+                None,
+            ))],
+        ),
+    )
+    .unwrap()
+}
+
 pub(super) fn audio_media_item(id: &str, uri: &str) -> MediaItem {
     MediaItem::new(
         MediaId::from_str(id).unwrap(),

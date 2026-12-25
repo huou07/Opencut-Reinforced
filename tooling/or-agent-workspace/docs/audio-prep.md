@@ -59,7 +59,7 @@ Medium 1.43 GiB, Large v3 Turbo q5 547 MiB, Large v3 Turbo 1.51 GiB), downloads
 it once after explicit consent, verifies it by size and SHA-256, and keeps it in
 the app's private folder. The picker shows the installed total and can remove a
 model; removing the active one falls back to the catalog default. `or captions
-transcribe` and the MCP tool reuse that choice.
+transcribe` reuses that choice.
 
 ```sh
 tools/or captions transcribe --attach project.json --media MEDIA_ID \
@@ -76,8 +76,7 @@ creates one caption track with one editable clip per cue.
 
 `TRANSCRIPTION_MODEL_UNAVAILABLE` means no model is installed or the runtime is
 not in this build. Do not download a model from the workspace: ask the user to
-open **Speech model…** once (or install the local helper binaries with
-`scripts/install_local_transcription_helpers.sh`).
+open **Audio → Speech model…** once and choose or install a model there.
 
 ## Bounds
 

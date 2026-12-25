@@ -21,6 +21,22 @@ use std::{
 };
 use wgpu::util::DeviceExt;
 
+mod fast_jpeg;
+mod scene3d;
+mod scene3d_csg;
+mod scene3d_geometry;
+mod scene3d_import;
+mod scene3d_review;
+mod scene3d_types;
+mod scene3d_usd;
+
+pub use scene3d::{
+    Scene3dFrameStats, Scene3dOptions, inspect_scene3d_model, render_scene_json_with_options,
+    scene3d_bounds, scene3d_last_frame_stats, scene3d_object_facts, scene3d_stats,
+    validate_scene3d_manifest,
+};
+pub use scene3d_review::{FrameStats, compose_contact_sheet_png, frame_png_stats};
+
 /// The exact upstream wgpu version used by this render foundation.
 pub const WGPU_VERSION: &str = "25.0.2";
 
@@ -13746,10 +13762,11 @@ mod text;
 pub mod trace;
 pub use motion::{
     DecodedPng, InkExtent, MAX_MOTION_CANVAS_PIXELS, MAX_MOTION_FRAMES, MotionRasterError,
-    MotionSequenceError, RasterizedMotionFrame, decode_png, encode_png, for_each_motion_frame,
-    for_each_motion_frame_cancellable, for_each_motion_frame_with_images, motion_frame_count,
-    rasterize_motion_frame, rasterize_motion_frame_with_images, rasterize_motion_frame_with_ink,
-    rasterize_motion_frame_with_text,
+    MotionSequenceError, RasterizedMotionFrame, decode_png, encode_jpeg, encode_png,
+    for_each_motion_frame, for_each_motion_frame_cancellable,
+    for_each_motion_frame_on_canvas_cancellable, for_each_motion_frame_with_images,
+    motion_frame_count, rasterize_motion_frame, rasterize_motion_frame_with_images,
+    rasterize_motion_frame_with_ink, rasterize_motion_frame_with_text,
 };
 pub use motion_image::{
     MAX_MOTION_IMAGE_BYTES, MAX_MOTION_IMAGE_PIXELS, MAX_MOTION_SEQUENCE_PIXELS, MotionImage,

@@ -1,0 +1,38 @@
+{
+  "index.html": {
+    "raw_bytes": 1218,
+    "gzip_bytes": 552
+  },
+  "app.css": {
+    "raw_bytes": 50046,
+    "gzip_bytes": 9597
+  },
+  "app.js": {
+    "raw_bytes": 197303,
+    "gzip_bytes": 44090
+  },
+  "js/files.js": {
+    "raw_bytes": 32677,
+    "gzip_bytes": 9045
+  },
+  "js/assistant.js": {
+    "raw_bytes": 31571,
+    "gzip_bytes": 7084
+  },
+  "js/export.js": {
+    "raw_bytes": 13449,
+    "gzip_bytes": 3858
+  },
+  "js/scene3d.js": {
+    "raw_bytes": 27072,
+    "gzip_bytes": 6387
+  },
+  "js/motion.js": {
+    "raw_bytes": 11620,
+    "gzip_bytes": 3217
+  },
+  "icons/favicon-32.png": {
+    "raw_bytes": 1932,
+    "gzip_bytes": null
+  }
+}

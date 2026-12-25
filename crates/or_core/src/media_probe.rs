@@ -12,7 +12,7 @@ use std::{
     num::NonZeroU32,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{Arc, OnceLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -133,6 +133,67 @@ impl fmt::Display for MediaProbeError {
 
 impl Error for MediaProbeError {}
 
+/// Reads one local file's metadata without starting a helper process.
+///
+/// `or_core` deliberately links no FFmpeg: the same crate is compiled for targets
+/// that carry no libav. The in-process reader therefore lives in `or_media`,
+/// which already links the runtime for decode and export, and the application
+/// installs it once at start-up. A process that installs nothing keeps the
+/// `ffprobe`-executable path, which is what the standalone `or_core` tests use.
+pub trait InProcessProbe: Send + Sync {
+    /// Returns the same JSON document `ffprobe -show_entries ... -of json` would
+    /// write for `path`, or a bounded diagnostic explaining the refusal.
+    fn probe(&self, path: &Path) -> Result<Vec<u8>, String>;
+}
+
+static IN_PROCESS_PROBE: OnceLock<Arc<dyn InProcessProbe>> = OnceLock::new();
+
+/// Installs the process-wide in-process reader.
+///
+/// Installing twice is a no-op rather than a panic: several entry points call
+/// this defensively before the first media read, and the first one wins.
+pub fn install_in_process_probe(probe: Arc<dyn InProcessProbe>) {
+    let _ = IN_PROCESS_PROBE.set(probe);
+}
+
+/// Whether this process reads metadata in-process instead of by helper process.
+pub fn in_process_probe_installed() -> bool {
+    IN_PROCESS_PROBE.get().is_some()
+}
+
+fn in_process_probe_output(path: &Path) -> Option<Result<Vec<u8>, MediaProbeError>> {
+    // A named program wins over the linked runtime: `OR_FFPROBE_PATH` is a
+    // deliberate configuration, and it is how a test lane answers with canned
+    // metadata on a machine that has no real media.
+    if crate::media_helpers::ffprobe_program_named_by_environment() {
+        return None;
+    }
+    IN_PROCESS_PROBE.get().map(|probe| {
+        probe.probe(path).map_err(|diagnostic| {
+            MediaProbeError::with_diagnostic(
+                MediaProbeErrorCode::ProbeFailed,
+                clamp_diagnostic(&diagnostic, path),
+            )
+        })
+    })
+}
+
+/// Bounds a reader's own message to the same shape a helper's stderr gets.
+fn clamp_diagnostic(text: &str, path: &Path) -> Option<String> {
+    let path_string = path.to_string_lossy();
+    let mut text = text.to_owned();
+    if !path_string.is_empty() {
+        text = text.replace(path_string.as_ref(), "<media file>");
+    }
+    let text: String = text
+        .chars()
+        .filter(|character| !character.is_control() || character.is_whitespace())
+        .take(MAX_DIAGNOSTIC_CHARS)
+        .collect();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
 /// Inspects one local filesystem file through the packaged-first `ffprobe`.
 ///
 /// The call is synchronous and read-only. It does not create a `MediaId`, open
@@ -200,7 +261,14 @@ impl FfprobeBackend {
             }
         })?;
         reject_unsupported_container(&resolved_path)?;
-        let stdout = self.run(&resolved_path)?;
+        // The installed reader is the only backend when there is one. A reader
+        // failure is reported as such instead of being retried through a
+        // helper process: the two read the same libraries, and a fallback would
+        // turn one clear refusal into two attempts and a worse diagnostic.
+        let stdout = match in_process_probe_output(&resolved_path) {
+            Some(output) => output?,
+            None => self.run(&resolved_path)?,
+        };
         parse_probe_json(&stdout, metadata.len())
     }
 
@@ -567,6 +635,11 @@ const WEBP_HEADER: &[u8; 4] = b"WEBP";
 const ID3_HEADER: &[u8; 3] = b"ID3";
 const JPEG_HEADER: &[u8; 3] = b"\xff\xd8\xff";
 const PNG_HEADER: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+/// TIFF's little-endian and big-endian magics, which every TIFF starts with.
+const TIFF_HEADER_LE: &[u8; 4] = b"II*\0";
+const TIFF_HEADER_BE: &[u8; 4] = b"MM\0*";
+/// OpenEXR's magic, which the image2 demuxer's EXR probe answers to.
+const EXR_HEADER: &[u8; 4] = b"\x76\x2f\x31\x01";
 
 /// Video codecs the import profile carries. The linked FFmpeg build decides
 /// whether a stream can actually be decoded; this list bounds what the project
@@ -626,7 +699,7 @@ const AIFF_HEADER: &[u8; 4] = b"AIFF";
 const AIFC_HEADER: &[u8; 4] = b"AIFC";
 const AVI_HEADER: &[u8; 4] = b"AVI ";
 
-fn is_still_image_format(format_names: &[String]) -> bool {
+pub(crate) fn is_still_image_format(format_names: &[String]) -> bool {
     format_names
         .iter()
         .any(|name| STILL_IMAGE_FORMAT_NAMES.contains(&name.as_str()))
@@ -647,6 +720,9 @@ fn reject_unsupported_container(path: &Path) -> Result<(), MediaProbeError> {
         || &header[..3] == ID3_HEADER
         || (header[0] == 0xff && header[1] & 0xe0 == 0xe0)
         || &header[..3] == JPEG_HEADER
+        || &header[..4] == TIFF_HEADER_LE
+        || &header[..4] == TIFF_HEADER_BE
+        || &header[..4] == EXR_HEADER
     {
         return Ok(());
     }
@@ -767,6 +843,9 @@ fn still_image_codec_supported(format_names: &[String], codec: Option<&str>) -> 
         Some("webp") => {
             generic_image_demuxer || format_names.iter().any(|name| name == "webp_pipe")
         }
+        // TIFF and OpenEXR arrive through the generic image2 demuxer rather
+        // than a pipe of their own, so the demuxer is the whole question.
+        Some("tiff" | "exr") => generic_image_demuxer,
         _ => false,
     }
 }
@@ -1082,10 +1161,25 @@ mod tests {
             ("tiny.png", b"\x89PNG\r\n\x1a\n\0\0\0\0".as_slice()),
             ("tiny.jpg", b"\xff\xd8\xff\xd9".as_slice()),
             ("tiny.webp", b"RIFF\x04\0\0\0WEBP".as_slice()),
+            ("tiny.tiff", b"II*\0\x08\0\0\0".as_slice()),
+            ("tiny-big.tif", b"MM\0*\0\0\0\x08".as_slice()),
+            ("tiny.exr", b"\x76\x2f\x31\x01\x02\0\0\0".as_slice()),
         ] {
             let path = directory.0.join(name);
             fs::write(&path, signature).unwrap();
             assert!(reject_unsupported_container(&path).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn import_matrix_accepts_tiff_and_openexr_stills() {
+        for (name, codec) in [("tiff", "tiff"), ("exr", "exr")] {
+            let json = format!(
+                r#"{{"format": {{"format_name":"image2"}},
+                    "streams": [{{"index":0,"codec_type":"video","codec_name":"{codec}","width":64,"height":48}}]}}"#
+            );
+            let metadata = parse_probe_json(json.as_bytes(), 2048).unwrap();
+            enforce_import_matrix(&metadata).unwrap_or_else(|error| panic!("{name}: {error:?}"));
         }
     }
 
@@ -1330,6 +1424,32 @@ mod tests {
         assert_eq!(error.code(), MediaProbeErrorCode::MediaNotRegularFile);
     }
 
+    /// The stub sleeps for two seconds, so a probe that waited for it to finish
+    /// would answer in two seconds and this test would fail — that is the
+    /// property, and it is what the bound has to measure.
+    ///
+    /// The bound is three quarters of the stub's own sleep, not a guess about
+    /// scheduling: the stub sleeps two seconds, so a probe that waited the process
+    /// out cannot answer inside {@link PROMPT}, and one that killed it at its
+    /// hundred-millisecond timeout has three quarters of a second of slack for a
+    /// busy host.
+    ///
+    /// It was one second, and the Windows
+    /// gate at `2508600a` failed here with
+    /// `assertion failed: started.elapsed() < Duration::from_secs(1)` while the
+    /// same lane passed alone (measured 2026-12-08: five isolated runs on that
+    /// host, 0.36–0.40 s of test time and 760–820 ms of wall time each). The gate
+    /// runs 838 tests in parallel, and a machine doing that can take longer than a
+    /// second to spawn and reap a process. The failure now says HOW LONG it took,
+    /// so the next reader can tell a busy host from a timeout path that waited the
+    /// stub's two-second sleep out — which is the only failure this bound exists
+    /// to catch. The constant lives beside the test so the number and its reason
+    /// cannot drift apart.
+    /// Three quarters of the stub's two-second sleep: long enough for a host
+    /// running eight hundred tests at once, short enough that a probe which waited
+    /// the process out cannot pass.
+    const PROMPT: Duration = Duration::from_millis(1500);
+
     #[test]
     fn timeout_kills_the_probe_process_and_returns_promptly() {
         let directory = TestDirectory::new();
@@ -1340,7 +1460,12 @@ mod tests {
         let started = Instant::now();
         let error = backend.probe(&media).unwrap_err();
         assert_eq!(error.code(), MediaProbeErrorCode::ProbeTimeout);
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(
+            started.elapsed() < PROMPT,
+            "the probe waited {:?}, which is long enough that it may have waited \
+             for the stub's own two-second sleep instead of its timeout",
+            started.elapsed()
+        );
     }
 
     #[test]

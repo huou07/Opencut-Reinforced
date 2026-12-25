@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../library/asset_kinds.dart';
 import '../project/project_gateway.dart';
+import '../support/byte_size.dart';
 import '../widgets/or_widgets.dart';
 
 /// What ships in the bundled asset catalogue, drawn from the catalogue itself.
@@ -57,22 +59,8 @@ class _AssetCatalogPanelState extends State<AssetCatalogPanel> {
   /// press cannot start a second write of the same file.
   String? _adding;
 
-  /// The kinds the catalogue holds, in the order the sections are offered.
-  ///
-  /// A `const` here rather than read from the engine: the panel needs the LABEL
-  /// for a chip before it has a result to read a kind from, and eight static
-  /// strings are not a second source of truth about behaviour.
-  static const _kinds = <(String, String)>[
-    ('', 'Everything'),
-    ('template', 'Templates'),
-    ('sound_effect', 'Sound effects'),
-    ('music', 'Music'),
-    ('animation', 'Animations'),
-    ('image', 'Images'),
-    ('font', 'Fonts'),
-    ('lut', 'Looks'),
-    ('model', '3D models'),
-  ];
+  /// Which read is allowed to write the list. See [_load].
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -82,21 +70,29 @@ class _AssetCatalogPanelState extends State<AssetCatalogPanel> {
 
   @override
   void dispose() {
+    // A read that lands after the panel is gone belongs to no query on screen.
+    _loadGeneration++;
     _query.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
+    // The search box reads on every keystroke with no debounce, and the reads are
+    // not ordered: a slower earlier query landing after a later one would draw
+    // the wrong entries under the text the box is showing. The same guard the
+    // Effects panel learned the hard way (`effect_browser_panel.dart`,
+    // `_loadGeneration`): only the newest read may write.
+    final generation = ++_loadGeneration;
     setState(() {
       _entries = null;
       _failure = null;
     });
     try {
       final entries = await widget.search(_query.text, _kind);
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() => _entries = entries);
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       // A failed read says so rather than drawing an empty catalogue, which would
       // claim the app ships nothing.
       setState(() => _failure = 'The catalogue could not be read: $error');
@@ -172,7 +168,7 @@ class _AssetCatalogPanelState extends State<AssetCatalogPanel> {
             spacing: OrSpacing.x1,
             runSpacing: OrSpacing.x1,
             children: [
-              for (final (wire, label) in _kinds)
+              for (final (wire, label) in assetKindSections)
                 ChoiceChip(
                   key: ValueKey<String>('asset-catalog-kind-$wire'),
                   label: Text(label),
@@ -259,68 +255,55 @@ class _AssetRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final facts = Wrap(
+      spacing: OrSpacing.x2,
+      runSpacing: OrSpacing.x1,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        // The licence question in the words a shipping decision uses, not the
+        // label: "CC BY-NC 4.0" cannot be acted on.
+        OrBadge(entry.commercialUse ? 'Paid videos OK' : 'Not for paid videos'),
+        if (onAdd != null)
+          TextButton(
+            key: ValueKey<String>('asset-catalog-add-${entry.id}'),
+            onPressed: adding ? null : onAdd,
+            child: Text(adding ? 'Adding…' : 'Add to project'),
+          ),
+      ],
+    );
     return InkWell(
       key: ValueKey<String>('asset-catalog-row-${entry.id}'),
       onTap: () => onTap(entry),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: OrSpacing.x2),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(entry.label, style: OrType.body),
-                  const SizedBox(height: 2),
-                  Text(
-                    entry.summary,
-                    style: OrType.metadata.copyWith(
-                      color: OrColors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  // The size and the first of the digest, so the row shows the
-                  // file the catalogue vouches for rather than only its name.
-                  Text(
-                    entry.hasFile
-                        ? '${_sizeLabel(entry.bytes)} · sha256 '
-                              '${entry.sha256.substring(0, 12)}…'
-                        : 'No file: a recipe the editor applies',
-                    key: ValueKey<String>('asset-catalog-file-${entry.id}'),
-                    style: OrType.metadata.copyWith(
-                      color: OrColors.textSecondary,
-                    ),
-                  ),
-                ],
+        child: OrWordsWithAction(
+          words: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(entry.label, style: OrType.body),
+              const SizedBox(height: 2),
+              Text(
+                entry.summary,
+                style: OrType.metadata.copyWith(color: OrColors.textSecondary),
               ),
-            ),
-            const SizedBox(width: OrSpacing.x2),
-            // The licence question in the words a shipping decision uses, not
-            // the label: "CC BY-NC 4.0" cannot be acted on.
-            OrBadge(
-              entry.commercialUse ? 'Paid videos OK' : 'Not for paid videos',
-            ),
-            if (onAdd != null) ...[
-              const SizedBox(width: OrSpacing.x2),
-              TextButton(
-                key: ValueKey<String>('asset-catalog-add-${entry.id}'),
-                onPressed: adding ? null : onAdd,
-                child: Text(adding ? 'Adding…' : 'Add to project'),
+              const SizedBox(height: 2),
+              // The size and the first of the digest, so the row shows the
+              // file the catalogue vouches for rather than only its name.
+              Text(
+                entry.hasFile
+                    ? '${byteSizeLabel(entry.bytes)} · sha256 '
+                          '${entry.sha256.substring(0, 12)}…'
+                    : 'No file: a recipe the editor applies',
+                key: ValueKey<String>('asset-catalog-file-${entry.id}'),
+                style: OrType.metadata.copyWith(color: OrColors.textSecondary),
               ),
             ],
-          ],
+          ),
+          action: facts,
+          gap: OrSpacing.x2,
+          stackBelow: 520,
         ),
       ),
     );
   }
-}
-
-/// A file size in the unit a person reads it in.
-String _sizeLabel(int bytes) {
-  if (bytes >= 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} kB';
-  return '$bytes bytes';
 }

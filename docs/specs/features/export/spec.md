@@ -422,6 +422,14 @@ rendering.
   every clip difference and no exposure told a person to look for an edit that was
   not there.
 
+- **R-ONE-ANSWER** A refused export destination MUST be refused with one
+  sentence, wherever the refusal is raised. Measured 2026-12-08: the WAV writer
+  (`crates/or_media/src/audio_export.rs:72`), the container writer
+  (`crates/or_media/src/encoder.rs:964`) and the preflight the app calls before
+  queueing (`crates/or_media/src/encoder.rs:2451`, from
+  `crates/or_app_bridge/src/api/project.rs:2175`) each typed the sentence out. They
+  now share `EXPORT_DESTINATION_IS_A_FOLDER`.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -468,6 +476,7 @@ rendering.
 | AC9 | `crates/or_render/tests/preview_export_parity.rs::preview_rgba_and_export_nv12_agree_on_one_composition` | integration |
 | AC10 | `crates/or_media/src/encoder.rs` prep-pipeline tests; decoded-hash tables in [2026-11-11-webm-writer.md](../../../reference/performance/2026-11-11-webm-writer.md) | unit + measurement |
 | AC1, AC4 end to end | `scripts/ui_scenarios/export-encode.json`, `export-text.json`, `export-formats.json` | journey |
+| R-ONE-ANSWER | `crates/or_media/src/encoder.rs::destination_tests::a_destination_that_is_a_folder_answers_with_one_sentence` — the preflight, the container writer and the WAV writer must all answer with the same sentence. **Proven red** by rewording the audio writer only: `left: "… Choose a file name." / right: "… Choose a file name and try again."` | Rust unit |
 
 - **R27** The renderer MUST be able to say, before drawing anything, which
   clips a frame draws and which clips draw NOTHING, and it MUST give a reason

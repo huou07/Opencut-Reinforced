@@ -688,3 +688,138 @@ fn a_track_fader_and_pan_travel_with_the_track_state() {
         OperationErrorCode::InvalidArguments
     );
 }
+
+#[test]
+fn timeline_problems_separate_defects_from_layering_and_validate_is_read_only() {
+    let mut session = fixed_session();
+    session
+        .execute_command(media_add(
+            media_item(MEDIA_A, "file:///missing/offline.mov"),
+            0,
+        ))
+        .unwrap();
+    add_track(&mut session, TRACK_A, "video").unwrap();
+    add_track(&mut session, TRACK_B, "video").unwrap();
+    // Two video tracks with clips at the same time: layering, never a defect.
+    insert_clip(
+        &mut session,
+        CLIP_A,
+        TRACK_A,
+        MEDIA_A,
+        (0, 1),
+        (0, 1),
+        (2, 1),
+    )
+    .unwrap();
+    insert_clip(
+        &mut session,
+        CLIP_B,
+        TRACK_B,
+        MEDIA_A,
+        (0, 1),
+        (0, 1),
+        (2, 1),
+    )
+    .unwrap();
+
+    let before = session.project().clone();
+    let request = QueryEnvelope {
+        query_id: "timeline.problems".to_owned(),
+        schema_version: 1,
+        project_id: session.project_id(),
+        project_instance_id: session.project_instance_id(),
+        arguments: json!({}),
+    };
+    let result = session.execute_query(request).unwrap();
+    let problems = result.timeline_problems.unwrap();
+    assert!(
+        problems.errors.is_empty(),
+        "cross-track overlap is not an error"
+    );
+    assert!(problems.warnings.is_empty());
+    assert!(
+        problems
+            .info
+            .iter()
+            .any(|problem| problem.code == "CROSS_TRACK_OVERLAP")
+    );
+
+    let validate = session
+        .execute_query(QueryEnvelope {
+            query_id: "project.validate".to_owned(),
+            schema_version: 1,
+            project_id: session.project_id(),
+            project_instance_id: session.project_instance_id(),
+            arguments: json!({}),
+        })
+        .unwrap()
+        .project_validate
+        .unwrap();
+    assert!(validate.ok);
+    // Validation is read-only: nothing about the project or its revision changed.
+    assert_eq!(session.project(), &before);
+
+    // The single-clip query returns one clip without a track page.
+    let clip = session
+        .execute_query(QueryEnvelope {
+            query_id: "timeline.clip".to_owned(),
+            schema_version: 1,
+            project_id: session.project_id(),
+            project_instance_id: session.project_instance_id(),
+            arguments: json!({"clip_id": ClipId::from_str(CLIP_A).unwrap()}),
+        })
+        .unwrap()
+        .timeline_clip
+        .unwrap();
+    assert_eq!(clip.clip.clip_id.to_string(), CLIP_A);
+}
+
+#[test]
+fn timeline_overview_reads_every_track_clip_and_marker_in_one_call() {
+    let mut session = fixed_session();
+    session
+        .execute_command(media_add(
+            media_item(MEDIA_A, "file:///missing/offline.mov"),
+            0,
+        ))
+        .unwrap();
+    add_track(&mut session, TRACK_A, "video").unwrap();
+    insert_clip(
+        &mut session,
+        CLIP_A,
+        TRACK_A,
+        MEDIA_A,
+        (0, 1),
+        (0, 1),
+        (2, 1),
+    )
+    .unwrap();
+    insert_clip(
+        &mut session,
+        CLIP_B,
+        TRACK_A,
+        MEDIA_A,
+        (2, 1),
+        (2, 1),
+        (1, 1),
+    )
+    .unwrap();
+    let before = session.project().clone();
+    let request = QueryEnvelope {
+        query_id: "timeline.overview".to_owned(),
+        schema_version: 1,
+        project_id: session.project_id(),
+        project_instance_id: session.project_instance_id(),
+        arguments: json!({}),
+    };
+    let overview = session
+        .execute_query(request)
+        .unwrap()
+        .timeline_overview
+        .unwrap();
+    assert_eq!(overview.tracks.len(), 1);
+    assert_eq!(overview.tracks[0].clips.len(), 2);
+    assert_eq!(overview.tracks[0].track_id.to_string(), TRACK_A);
+    assert!(overview.duration.is_some());
+    assert_eq!(session.project(), &before, "the overview is read-only");
+}

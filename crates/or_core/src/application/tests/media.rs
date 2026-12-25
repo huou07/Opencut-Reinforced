@@ -241,6 +241,97 @@ fn media_relink_preserves_identity_and_timeline_references_through_history() {
 }
 
 #[test]
+fn relinking_scene_media_updates_linked_clips_and_undo_restores_the_previous_scene() {
+    let mut session = fixed_session();
+    let media_text = "00000000-0000-4000-8000-000000000009";
+    let media_id = MediaId::from_str(media_text).unwrap();
+    let track_id = TrackId::from_str("22222222-2222-4222-8222-222222222222").unwrap();
+    let clip_one = ClipId::from_str("33333333-3333-4333-8333-333333333331").unwrap();
+    let clip_two = ClipId::from_str("33333333-3333-4333-8333-333333333332").unwrap();
+    let scene_one = crate::sunset_drive_preset().to_json();
+    let original = MediaItem::scene3d(media_id, scene_one.clone()).unwrap();
+    session
+        .execute_command(media_add(original.clone(), 0))
+        .unwrap();
+    session
+        .project
+        .set_timeline_for_test(ProjectTimeline::from_tracks_for_codec(vec![
+            TimelineTrack::from_parts_for_codec(
+                track_id,
+                TrackKind::Video,
+                vec![
+                    TimelineClip::from_parts_for_codec(
+                        clip_one,
+                        media_id,
+                        RationalTime::ZERO,
+                        TimeRange::new(RationalTime::ZERO, RationalTime::new(8, 1).unwrap())
+                            .unwrap(),
+                    ),
+                    TimelineClip::from_parts_for_codec(
+                        clip_two,
+                        media_id,
+                        RationalTime::new(8, 1).unwrap(),
+                        TimeRange::new(RationalTime::ZERO, RationalTime::new(3, 1).unwrap())
+                            .unwrap(),
+                    ),
+                ],
+            ),
+        ]));
+
+    let mut updated_document = crate::Scene3dDocument::parse(&scene_one).unwrap();
+    updated_document.name = "Updated scene".to_owned();
+    let updated_json = updated_document.to_json();
+    let replacement = MediaItem::scene3d(media_id, updated_json.clone()).unwrap();
+    let relinked = session
+        .execute_command(media_relink(replacement.clone(), 1))
+        .unwrap();
+    assert_eq!(relinked.after_revision, ProjectRevision::new(2));
+    assert_eq!(
+        session.project().media_items(),
+        std::slice::from_ref(&replacement)
+    );
+    assert_eq!(
+        session.project().media_items()[0].source().scene_document(),
+        Some(updated_json.as_str())
+    );
+    assert!(session.project().timeline().references_media(media_id));
+    let clips = session.project().timeline().tracks()[0].clips();
+    assert_eq!(clips.len(), 2);
+    for clip in clips {
+        match clip.content() {
+            ClipContent::Media {
+                media_id: referenced,
+                ..
+            } => assert_eq!(*referenced, media_id),
+            other => panic!("a scene clip must stay a media clip: {other:?}"),
+        }
+    }
+
+    let saved = crate::encode_project(session.project()).expect("encodes");
+    let decoded = crate::decode_project(&saved).expect("saved scene project opens");
+    assert_eq!(
+        decoded.media_items()[0].source().scene_document(),
+        Some(updated_json.as_str())
+    );
+    assert!(decoded.timeline().references_media(media_id));
+
+    let undone = session.execute_command(undo(2)).unwrap();
+    assert_eq!(undone.after_revision, ProjectRevision::new(3));
+    assert_eq!(
+        session.project().media_items(),
+        std::slice::from_ref(&original)
+    );
+    assert!(session.project().timeline().references_media(media_id));
+    let redone = session.execute_command(redo(3)).unwrap();
+    assert_eq!(redone.after_revision, ProjectRevision::new(4));
+    assert_eq!(
+        session.project().media_items(),
+        std::slice::from_ref(&replacement)
+    );
+    assert!(session.project().timeline().references_media(media_id));
+}
+
+#[test]
 fn media_relink_keeps_the_catalogue_credit_a_new_path_does_not_mention() {
     let mut session = fixed_session();
     let catalogued = media_item(

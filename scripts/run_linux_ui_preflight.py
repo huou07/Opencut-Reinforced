@@ -91,6 +91,17 @@ def recover_interrupted_manifest(manifest: Path, backup: Path) -> str | None:
     stays edited. The next run repairs the tree from the backup before it does
     anything else, so an interrupted run cannot leave an unattributed dirty file
     that blocks every later run.
+
+    Repairing on the NEXT run was not enough, and `8a1e0921` is the proof: the
+    narrowed manifest was committed in between. Every Linux lane stayed green --
+    Linux is the target the rewrite keeps -- and the first macOS worktree to run
+    the Flutter lanes failed with
+    `RustValidationException(- The rust-toolchain.toml does not include the target
+    'aarch64-apple-darwin')` behind `Building native assets failed`, which names
+    neither the file nor the run that edited it. The tracked file now also has a
+    hermetic guard, `test_the_repository_manifest_declares_every_platform_we_build`
+    in `scripts/test_linux_ui_preflight.py`, because recovery that depends on
+    somebody running the preflight again cannot protect a commit.
     """
     if not backup.is_file():
         return None

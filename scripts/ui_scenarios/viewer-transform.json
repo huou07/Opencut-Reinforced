@@ -102,8 +102,10 @@
       }
     },
     {
-      "op": "wait",
-      "text": "TRANSFORM",
+      "op": "scroll_until",
+      "selector": { "key": "inspector-visual-x" },
+      "scroll": "inspector-scroll",
+      "dy": -400,
       "budget_ms": 20000
     },
     {

@@ -96,6 +96,42 @@ void main() {
     });
   });
 
+  test('a request made while a checkpoint runs reruns after it', () {
+    fakeAsync((async) {
+      var calls = 0;
+      final completers = <Completer<AutosaveOutcome>>[];
+      final controller = AutosaveController(
+        interval: const Duration(seconds: 30),
+        attempt: () {
+          calls++;
+          final completer = Completer<AutosaveOutcome>();
+          completers.add(completer);
+          return completer.future;
+        },
+        onChanged: (_) {},
+      );
+      controller.start();
+      unawaited(controller.request());
+      expect(calls, 1);
+
+      // An edit lands while the first checkpoint is still writing.
+      unawaited(controller.request());
+      expect(calls, 1, reason: 'the in-flight attempt was not interrupted');
+
+      completers[0].complete(AutosaveOutcome.saved);
+      async.flushMicrotasks();
+      expect(
+        calls,
+        2,
+        reason: 'the pending request must write the newer state',
+      );
+
+      completers[1].complete(AutosaveOutcome.saved);
+      async.flushMicrotasks();
+      controller.stop();
+    });
+  });
+
   test('clear forgets the last status', () async {
     final controller = AutosaveController(
       attempt: () async => AutosaveOutcome.failed,

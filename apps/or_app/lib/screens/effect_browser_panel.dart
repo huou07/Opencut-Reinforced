@@ -5,10 +5,12 @@ import 'package:flutter/services.dart';
 
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
+import '../widgets/or_widgets.dart';
 import '../design/or_typography.dart';
 
 /// The effect and transition library: what can be applied, grouped and searchable,
@@ -120,6 +122,9 @@ class EffectBrowserPanel extends StatefulWidget {
 class EffectBrowserPanelState extends State<EffectBrowserPanel> {
   final TextEditingController _query = TextEditingController();
   List<rust.EffectCatalogEntryView> _entries = const [];
+
+  /// Which read is allowed to write the list. See [_load].
+  int _loadGeneration = 0;
   String? _category;
   bool _loading = true;
   String? _error;
@@ -208,7 +213,11 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
       final result = await save(draft.name, draft.licence);
       if (!mounted) return;
       if (!result.ok) {
-        setState(() => _presetError = result.message);
+        setState(
+          () => _presetError = projectErrorMessage(
+            ProjectGatewayException(result.code, result.message),
+          ),
+        );
         return;
       }
       await _loadPresets();
@@ -224,8 +233,22 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
     final remove = widget.deletePreset;
     if (remove == null) return;
     try {
-      await remove(name);
+      final gone = await remove(name);
       await _loadPresets();
+      if (!mounted) return;
+      // A store answers `false` both for a look that was already gone and for one
+      // it refused to remove, so the answer alone cannot be reported: the reload
+      // is what tells them apart. A look still in the list was not removed, and
+      // the row has to say so rather than keeping the chip as if the click had
+      // landed. Measured before this: a refused removal answered `false` and the
+      // panel said nothing at all, which reads exactly like a dead button.
+      if (!gone &&
+          _presetError == null &&
+          _presets.any((preset) => preset.name == name)) {
+        setState(
+          () => _presetError = 'That look could not be removed from the store.',
+        );
+      }
     } catch (error) {
       if (mounted) {
         setState(() => _presetError = 'That look could not be removed: $error');
@@ -235,12 +258,23 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
 
   @override
   void dispose() {
+    // A read in flight must not setState after the panel is gone, and a read
+    // that lands now belongs to no query this panel is showing.
+    _loadGeneration++;
     _debounce?.cancel();
     _query.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
+    // Every keystroke starts a read after a short debounce, and the reads are
+    // not ordered: a slower earlier query that lands after a later one puts the
+    // WRONG library on screen with the query box naming something else.
+    // Reproduced 2026-12-08 by answering `glow` first and `blur` second while the
+    // box read `glow` — the list drew Blur. The same guard the inspector
+    // (`editor_inspector_panel.dart` `_loadGeneration`) and the animation panel
+    // (`clip_animation_panel.dart` `_generation`) already use.
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
       _error = null;
@@ -250,14 +284,14 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
       final entries = load == null
           ? await rust.listEffects(query: _query.text, category: _category)
           : await load(query: _query.text, category: _category);
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _entries = entries;
         _loading = false;
       });
       unawaited(_loadSwatches(entries));
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _error = 'The library could not be read: $error';
         _loading = false;
@@ -432,6 +466,15 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
               ? null
               : IconButton(
                   key: const ValueKey('effect-browser-clear'),
+                  // The only icon-only control in the app without a name: a
+                  // bare glyph announces nothing, and a tooltip is what turns
+                  // one into "Clear the search" for a screen reader and for a
+                  // pointer. Measured: a Tooltip puts its message on the
+                  // button's semantics node as the tooltip, and an IconButton
+                  // with neither a tooltip nor a Semantics wrapper has an empty
+                  // label — `tester.getSemantics(...).tooltip` was `[]` before
+                  // this line and `Clear the search` after.
+                  tooltip: 'Clear the search',
                   icon: const Icon(Icons.close, size: 16),
                   onPressed: () {
                     _query.clear();
@@ -466,30 +509,32 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
       ],
       if (_presets.isNotEmpty || widget.canSavePreset) ...[
         const SizedBox(height: OrSpacing.x2),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'SAVED LOOKS',
-                style: TextStyle(
-                  color: OrColors.textMuted,
-                  fontSize: OrType.tinySize,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+        // The heading and its button in the shared words-with-action shape: an
+        // `Expanded` heading beside a fixed button still overflows, because the
+        // button keeps its natural width and the row has nothing left to give.
+        // Measured 2026-12-07 in the inspector at 304 px wide with a 200 % text
+        // setting: `A RenderFlex overflowed by 47 pixels on the right.`
+        OrWordsWithAction(
+          words: Text(
+            'SAVED LOOKS',
+            style: TextStyle(
+              color: OrColors.textMuted,
+              fontSize: OrType.tinySize,
+              fontWeight: FontWeight.w600,
             ),
-            TextButton.icon(
-              key: const ValueKey('effect-preset-save'),
-              onPressed: widget.canSavePreset && !_savingPreset
-                  ? () => unawaited(_saveCurrentLook())
-                  : null,
-              icon: const Icon(Icons.bookmark_add_outlined, size: 14),
-              label: Text(
-                _savingPreset ? 'Saving…' : 'Save this look',
-                style: TextStyle(fontSize: OrType.tinySize),
-              ),
+          ),
+          gap: OrSpacing.x2,
+          action: TextButton.icon(
+            key: const ValueKey('effect-preset-save'),
+            onPressed: widget.canSavePreset && !_savingPreset
+                ? () => unawaited(_saveCurrentLook())
+                : null,
+            icon: const Icon(Icons.bookmark_add_outlined, size: 14),
+            label: Text(
+              _savingPreset ? 'Saving…' : 'Save this look',
+              style: TextStyle(fontSize: OrType.tinySize),
             ),
-          ],
+          ),
         ),
         if (_presets.isEmpty)
           Padding(

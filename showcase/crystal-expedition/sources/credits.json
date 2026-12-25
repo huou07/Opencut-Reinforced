@@ -1,0 +1,37 @@
+{
+  "project": "Crystal Expedition — Dusk on the Red Canyon",
+  "created": "2026-12-23",
+  "imported_assets": [
+    {
+      "id": "rock_moon_01",
+      "name": "Moon Rock 01",
+      "source": "Poly Haven",
+      "source_url": "https://polyhaven.com/a/moon_rock_01",
+      "download_format": "glTF 1k with embedded textures (diffuse, normal GL, ARM)",
+      "authors": ["Greg Zaal (photography)", "Rico Cilliers (photography)", "Jenelle van Heerden (processing)", "Dario Barresi (processing)"],
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Moon Rock 01 — Poly Haven (CC0 1.0)",
+      "modifications": "Scaled/placed and role-tagged in the scene; geometry/materials/textures unchanged."
+    },
+    {
+      "id": "rock_moon_04",
+      "name": "Moon Rock 04",
+      "source": "Poly Haven",
+      "source_url": "https://polyhaven.com/a/moon_rock_04",
+      "download_format": "glTF 1k with embedded textures (diffuse, normal GL, ARM)",
+      "authors": ["Greg Zaal (photography)", "Rico Cilliers (photography)", "Jenelle van Heerden (processing)"],
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Moon Rock 04 — Poly Haven (CC0 1.0)",
+      "modifications": "Scaled/placed and role-tagged in the scene; geometry/materials/textures unchanged."
+    }
+  ],
+  "authored_assets": [
+    "rover (hull, wheels, fenders, mast/head, articulated arm, hand, lights, antenna)",
+    "crystal formation (core, spikes, rising shards, glow shells, light pool, pedestal)",
+    "canyon environment (ground, path, mesas, rock scatter, dunes, mountains, sky stars, planet)",
+    "per-shot camera direction, environment keyframes, object/clip animations, manifest"
+  ],
+  "audio": "Not added: the brief is delivered silent. OR's built-in SFX library (MIT) is available; adding timeline audio would mark it external media in the current Authoring Bundle (see README limits)."
+}

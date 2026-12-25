@@ -6,6 +6,7 @@ import '../design/or_typography.dart';
 import '../project/export_capability.dart';
 import '../project/export_profile.dart';
 import '../widgets/or_widgets.dart';
+import 'or_panel_rows.dart';
 
 /// What this build can actually export, measured by the linked encoder.
 ///
@@ -36,16 +37,7 @@ class _ExportCapabilityPanelState extends State<ExportCapabilityPanel> {
         builder: (context, snapshot) {
           final capability = snapshot.data;
           if (capability == null) {
-            return const SizedBox(
-              height: 20,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            );
+            return const OrLoadingLine();
           }
           final caveat = capability.caveat;
           return Column(
@@ -99,6 +91,7 @@ class _FormatRow extends StatelessWidget {
       ExportProfile.mp4H264Aac => 'MP4 · H.264 and AAC',
       ExportProfile.webmVp9Opus => 'WebM · VP9 and Opus',
       ExportProfile.matroskaFfv1PcmS16le => 'Lossless · FFV1 and PCM',
+      ExportProfile.proresMovPcmS16le => 'ProRes · intra-only, PCM audio',
       ExportProfile.wavPcmS16le => 'WAV · 48 kHz stereo PCM',
       ExportProfile.pngSequence => 'PNG sequence · one file per frame',
     };

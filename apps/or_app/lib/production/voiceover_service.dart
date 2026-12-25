@@ -3,7 +3,10 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
+import '../support/wav_duration.dart';
+import '../support/imported_media.dart';
 import '../support/host_platform.dart';
 
 /// One installed macOS voice as `say -v ?` reports it.
@@ -21,7 +24,8 @@ class VoiceOption {
     return short == null || short.isEmpty ? name : short;
   }
 
-  String get label => '$displayName ($locale)';
+  String get label =>
+      displayName == locale ? displayName : '$displayName ($locale)';
 }
 
 /// One synthesised narration line and its exact timeline span.
@@ -439,9 +443,12 @@ class VoiceoverService {
       final columns = line.trim().split(RegExp(r'\s+'));
       if (columns.length < 4 || columns.first == 'Pty') continue;
       final language = columns[1];
-      final name = columns[3];
-      if (!seen.add('$name\u0000$language')) continue;
-      voices.add(VoiceOption(name: name, locale: language));
+      // `espeak-ng -v` accepts the language/voice identifier in column 2
+      // (`en-us`, `vi`), not the human name in column 4. Passing the name
+      // produced "The specified espeak-ng voice does not exist" for every
+      // installed voice even though the list itself was read successfully.
+      if (!seen.add(language)) continue;
+      voices.add(VoiceOption(name: language, locale: language));
     }
     if (voices.isEmpty) {
       throw const VoiceoverException(
@@ -464,53 +471,21 @@ class VoiceoverService {
   }
 }
 
-/// Parses a canonical 16-bit PCM WAV's data length. Kept pure so a widget test
-/// can check the timing without invoking the system voice.
+/// The duration of the WAV the system voice wrote, in milliseconds.
+///
+/// The parser is shared with the cloud provider path
+/// (`apps/or_app/lib/support/wav_duration.dart`); this only names the failure the
+/// way a person reading THIS workflow's error needs it named.
 int wavDurationMsFromBytes(List<int> bytes) {
-  if (bytes.length < 44 ||
-      String.fromCharCodes(bytes.sublist(0, 4)) != 'RIFF' ||
-      String.fromCharCodes(bytes.sublist(8, 12)) != 'WAVE') {
-    throw const VoiceoverException('say did not write a RIFF/WAVE file.');
+  try {
+    return wavDurationMsOfPcm(bytes);
+  } on WavFormatException catch (problem) {
+    throw VoiceoverException(switch (problem.problem) {
+      WavFormatProblem.notRiffWave => 'say did not write a RIFF/WAVE file.',
+      WavFormatProblem.noPcmFormat => 'The generated WAV has no PCM format.',
+      WavFormatProblem.not16BitPcm => 'The generated WAV is not 16-bit PCM.',
+    });
   }
-  var offset = 12;
-  int? channels;
-  int? sampleRate;
-  int? bits;
-  int? dataBytes;
-  while (offset + 8 <= bytes.length) {
-    final id = String.fromCharCodes(bytes.sublist(offset, offset + 4));
-    final size =
-        bytes[offset + 4] |
-        (bytes[offset + 5] << 8) |
-        (bytes[offset + 6] << 16) |
-        (bytes[offset + 7] << 24);
-    final body = offset + 8;
-    if (id == 'fmt ' && size >= 16) {
-      channels = bytes[body + 2] | (bytes[body + 3] << 8);
-      sampleRate =
-          bytes[body + 4] |
-          (bytes[body + 5] << 8) |
-          (bytes[body + 6] << 16) |
-          (bytes[body + 7] << 24);
-      bits = bytes[body + 14] | (bytes[body + 15] << 8);
-    } else if (id == 'data') {
-      dataBytes = size < bytes.length - body ? size : bytes.length - body;
-      break;
-    }
-    offset = body + size + (size & 1);
-  }
-  if (channels == null ||
-      sampleRate == null ||
-      bits == null ||
-      dataBytes == null) {
-    throw const VoiceoverException('The generated WAV has no PCM format.');
-  }
-  if (bits != 16 || channels < 1 || sampleRate < 1) {
-    throw const VoiceoverException('The generated WAV is not 16-bit PCM.');
-  }
-  final frameBytes = channels * 2;
-  final frames = dataBytes ~/ frameBytes;
-  return (frames * 1000) ~/ sampleRate;
 }
 
 /// Applies synthesised narration to the open project.
@@ -560,13 +535,13 @@ class VoiceoverApplier {
         imported,
         'import narration line ${line.index}',
       );
-      final media = await _findImportedMedia(session, line.path);
+      final media = await findImportedMedia(gateway, session, line.path);
       if (media == null) {
         throw VoiceoverException(
           'Narration line ${line.index} was imported but not found in the library.',
         );
       }
-      final duration = _mediaDurationMs(media, line.durationMs);
+      final duration = mediaPlacementMs(media, line.durationMs);
       final inserted = await gateway.insertTimelineClip(
         session,
         current,
@@ -620,44 +595,12 @@ class VoiceoverApplier {
   ) async {
     if (!result.succeeded) {
       throw VoiceoverException(
-        result.message.isEmpty ? 'Could not $action.' : result.message,
+        projectErrorMessage(
+          ProjectGatewayException(result.errorCode, result.message),
+        ),
       );
     }
     return result.view ?? await gateway.summary(session);
-  }
-
-  Future<ProjectMediaItem?> _findImportedMedia(
-    ProjectSessionHandle session,
-    String path,
-  ) async {
-    var page = await gateway.listMediaPage(session, offset: 0, limit: 100);
-    if (page.totalCount > 100) {
-      page = await gateway.listMediaPage(
-        session,
-        offset: page.totalCount - 100,
-        limit: 100,
-      );
-    }
-    final expected = Uri.file(path).toString();
-    final name = path.split('/').last;
-    for (final item in page.items.reversed) {
-      if (item.sourceUri == expected ||
-          item.sourceUri.endsWith(name) ||
-          (Uri.tryParse(item.sourceUri)?.toFilePath() == path)) {
-        return item;
-      }
-    }
-    return null;
-  }
-
-  int _mediaDurationMs(ProjectMediaItem media, int measuredMs) {
-    final duration = media.firstAudioDuration ?? media.containerDuration;
-    if (duration == null || duration.denominator == 0) return measuredMs;
-    final mediaMs =
-        (duration.numerator * BigInt.from(1000)) ~/
-        BigInt.from(duration.denominator);
-    if (mediaMs <= BigInt.zero) return measuredMs;
-    return mediaMs.toInt() < measuredMs ? mediaMs.toInt() : measuredMs;
   }
 }
 

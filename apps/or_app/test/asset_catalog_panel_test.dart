@@ -91,6 +91,39 @@ void main() {
     expect(find.text('2'), findsOneWidget);
   });
 
+  testWidgets('a phone at 200 % text keeps the licence and the add button', (
+    tester,
+  ) async {
+    // Each row put the licence badge and "Add to project" beside the name, the
+    // summary and the digest. Measured 2026-12-07 at 320 wide with a 200 % text
+    // setting: `A RenderFlex overflowed by 496 pixels on the right.` from
+    // `asset_catalog_panel.dart:251` — the two controls that let a person act on
+    // an entry were drawn five hundred pixels off their own panel. They now move
+    // UNDER the words below 520 px of row.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _mount(
+      tester,
+      entries: [_entry()],
+      licence: (_) async => 'MIT',
+      add: (_) async => 'added',
+    );
+    expect(tester.takeException(), isNull);
+    // Both controls are still drawn, with their whole words.
+    expect(find.text('Paid videos OK'), findsOneWidget);
+    expect(
+      find.byKey(
+        const ValueKey('asset-catalog-add-or-sfx-tick'),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Add to project'), findsOneWidget);
+  });
+
   testWidgets('a search narrows the list, and clearing it restores every row', (
     tester,
   ) async {
@@ -282,7 +315,10 @@ void main() {
       add: (_) async => throw StateError('the file could not be written'),
     );
     await tester.tap(
-      find.byKey(const ValueKey('asset-catalog-add-or-sfx-tick')),
+      find.byKey(
+        const ValueKey('asset-catalog-add-or-sfx-tick'),
+        skipOffstage: false,
+      ),
     );
     await tester.pumpAndSettle();
     expect(
@@ -298,7 +334,10 @@ void main() {
     // no bridge), and a button that cannot work is worse than no button.
     await _mount(tester, entries: [_entry()]);
     expect(
-      find.byKey(const ValueKey('asset-catalog-add-or-sfx-tick')),
+      find.byKey(
+        const ValueKey('asset-catalog-add-or-sfx-tick'),
+        skipOffstage: false,
+      ),
       findsNothing,
     );
   });

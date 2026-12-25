@@ -17,6 +17,7 @@ or_core = { path = "../or_core" }
 # `or_render` uses for MotionScene stills, pinned to the same version so the
 # tree carries one PNG implementation.
 png = "=0.17.16"
+ort = "=2.0.0-rc.13"
 or_runtime = { path = "../or_runtime" }
 serde_json = "1.0.151"
 # SVG stays in-process: an imported vector file is rasterised by the app itself

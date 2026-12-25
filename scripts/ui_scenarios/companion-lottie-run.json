@@ -1,6 +1,11 @@
 {
   "name": "companion-lottie-run",
   "harness": "or_ui",
+  "requires": {
+    "companion": {
+      "lottie": "ready"
+    }
+  },
   "viewport": {
     "width": 1440,
     "height": 900

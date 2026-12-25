@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../core_gateway.dart';
@@ -8,19 +9,25 @@ import '../design/or_typography.dart';
 import '../design/or_spacing.dart';
 import '../production/cloud_voice_settings_panel.dart';
 import '../production/editor_settings.dart';
+import '../production/editor_settings_factory.dart';
 import '../production/narration_settings.dart';
 import '../production/narration_settings_dialog.dart';
 import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_settings_dialog.dart';
 import '../assistant/assistant_settings.dart';
+import '../project/ai_models.dart';
 import '../project/project_gateway.dart';
+import '../support/web_low_data.dart';
+import '../support/web_preview_quality.dart';
 import '../updates/export_capability_panel.dart';
 import '../updates/performance_panel.dart';
 import '../updates/system_check_panel.dart';
 import '../updates/resource_center_panel.dart';
+import '../updates/ai_models_panel.dart';
 import '../updates/external_tools_panel.dart';
 import '../updates/runtime_setup_panel.dart';
 import '../widgets/or_widgets.dart';
+import 'web_surface_panel.dart';
 
 enum SettingsSection {
   resources,
@@ -50,10 +57,24 @@ class SettingsScreen extends StatefulWidget {
     this.onManageSpeechModels,
     this.assistant,
     this.pickCompanionInput,
+    this.onImportCompanionOutput,
+    this.pickModelFile,
+    this.projectGateway,
+    this.session,
   });
 
   final CoreGateway gateway;
   final ProjectReadModel? project;
+
+  /// The gateway that owns the embedded web surface, or null when this screen is
+  /// built in a test that has no project plumbing.
+  final ProjectGateway? projectGateway;
+
+  /// The session a browser would be served, or null when no project is open.
+  ///
+  /// The Settings row starts and stops a server over this session; it never names
+  /// a project of its own.
+  final ProjectSessionHandle? session;
 
   /// The window's one store for editor preferences.
   ///
@@ -84,6 +105,15 @@ class SettingsScreen extends StatefulWidget {
   final Future<String?> Function(String label, List<String> extensions)?
   pickCompanionInput;
 
+  /// Picks the ONNX file for an optional local AI model on this host.
+  final Future<String?> Function()? pickModelFile;
+
+  /// Imports a companion job's finished output and places it on the timeline.
+  ///
+  /// Null when no project is open: a render still runs and its path is shown, but
+  /// there is nothing to add it to.
+  final Future<void> Function(String path)? onImportCompanionOutput;
+
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
@@ -94,7 +124,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final NarrationSettingsStore _narrationStore =
       widget.narrationSettingsStore ?? NarrationSettingsStore();
   late final EditorSettingsStore _editorStore =
-      widget.editorSettingsStore ?? EditorSettingsStore();
+      widget.editorSettingsStore ?? defaultEditorSettingsStore();
   NarrationSettings? _narration;
   EditorSettings _editorSettings = const EditorSettings();
 
@@ -264,6 +294,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _generalSection(),
+        if (widget.projectGateway != null) ...[
+          const SizedBox(height: OrSpacing.x3),
+          WebSurfacePanel(
+            gateway: widget.projectGateway!,
+            session: widget.session,
+            preferredPort: _editorSettings.remoteWebPort,
+            onPreferenceChanged: ({required start, required port}) {
+              // Written through the store's own update so a concurrent write
+              // from another surface is not overwritten by a stale copy.
+              unawaited(
+                _editorStore.update(
+                  (current) => current.copyWith(
+                    remoteWebAutoStart: start,
+                    remoteWebPort: port,
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
         const SizedBox(height: OrSpacing.x3),
         _editorPanel(),
       ],
@@ -292,7 +342,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
                 SizedBox(width: OrSpacing.x3),
-                Text('Reading this installation…'),
+                // The sentence takes the rest of the row rather than its own
+                // natural width: a `Row` lays a non-flex child out with
+                // `maxWidth: infinity`, so at a 200 % text setting this line was
+                // drawn 2 270 px past a 254 px panel (measured 2026-12-07) —
+                // visible as a warning stripe while the installation was read.
+                Flexible(child: Text('Reading this installation…')),
               ],
             ),
           );
@@ -305,6 +360,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               currentVersion: version,
               onManageSpeechModels: widget.onManageSpeechModels,
             ),
+            if (widget.projectGateway
+                case final ProjectAiModelGateway models) ...[
+              const SizedBox(height: OrSpacing.x3),
+              AiModelsPanel(gateway: models, pickFile: widget.pickModelFile),
+            ],
             const SizedBox(height: OrSpacing.x3),
             const SystemCheckPanel(),
             const SizedBox(height: OrSpacing.x3),
@@ -317,6 +377,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       tool.jobInputLabel ?? 'input',
                       tool.jobInputExtensions,
                     ),
+              onJobOutput: widget.onImportCompanionOutput,
             ),
             const SizedBox(height: OrSpacing.x3),
             const RuntimeSetupPanel(),
@@ -336,9 +397,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           const Text(
             'The AI panel starts an ACP harness installed on this computer: '
-            'DeepSeek Harness, Claude Code, Codex, OpenCode or a custom '
-            'command. Harness choice, detection and the workspace live in the '
-            'panel settings.',
+            'DeepSeek Harness, Claude Code, Codex, OpenCode, Antigravity, Pi '
+            'or a custom command. Harness choice, detection and the workspace '
+            'live in the panel settings.',
             style: TextStyle(
               color: OrColors.textSecondary,
               fontSize: OrType.metadataSize,
@@ -590,23 +651,124 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: _setShowInspector,
             ),
           ),
+          if (kIsWeb) ...[
+            ListenableBuilder(
+              listenable: webPreviewQuality(),
+              builder: (context, _) {
+                final selected = webPreviewQuality().preset;
+                return Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    key: const ValueKey('settings-remote-preview-quality'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Remote preview resolution'),
+                    subtitle: Text(
+                      '${selected.summary}. Encoded on the host for this '
+                      'browser only; desktop previews and exports are unchanged.',
+                    ),
+                    trailing: DropdownButton<RemotePreviewPreset>(
+                      key: const ValueKey(
+                        'settings-remote-preview-quality-menu',
+                      ),
+                      value: selected,
+                      onChanged: (value) {
+                        if (value != null) {
+                          unawaited(webPreviewQuality().setPreset(value));
+                        }
+                      },
+                      items: [
+                        for (final preset in RemotePreviewPreset.values)
+                          DropdownMenuItem(
+                            value: preset,
+                            child: Text(preset.label),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+            ListenableBuilder(
+              listenable: webPreviewQuality(),
+              builder: (context, _) {
+                final quality = webPreviewQuality();
+                final selected = quality.preset;
+                final override = quality.fpsOverride;
+                return Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    key: const ValueKey('settings-remote-preview-fps'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Remote preview frame rate'),
+                    subtitle: Text(
+                      override == null
+                          ? 'Auto uses ${selected.maxFps} fps for ${selected.label}. '
+                                'Higher rates feel smoother and send more data; '
+                                'heavy effects may still render slower on the host.'
+                          : '${quality.effectiveFps(selected.maxFps)} fps target. '
+                                'Higher rates feel smoother and send more data; '
+                                'heavy effects may still render slower on the host.',
+                    ),
+                    trailing: DropdownButton<int>(
+                      key: const ValueKey('settings-remote-preview-fps-menu'),
+                      value: override ?? 0,
+                      onChanged: (value) {
+                        if (value == null) return;
+                        unawaited(
+                          quality.setFpsOverride(value == 0 ? null : value),
+                        );
+                      },
+                      items: [
+                        const DropdownMenuItem(value: 0, child: Text('Auto')),
+                        for (final fps in kRemotePreviewFpsChoices)
+                          DropdownMenuItem(value: fps, child: Text('$fps fps')),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+            ListenableBuilder(
+              listenable: webLowDataMode(),
+              builder: (context, _) => Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile(
+                  key: const ValueKey('settings-low-data'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Low-data mode'),
+                  subtitle: const Text(
+                    'Smaller thumbnails and file transfers, and no eager audio '
+                    'fetches, when this page runs on a phone over VPN.',
+                  ),
+                  value: webLowDataMode().enabled,
+                  onChanged: (value) =>
+                      unawaited(webLowDataMode().setEnabled(value)),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
   Widget _advancedSection() {
+    final hasOpenProject = widget.project != null && widget.session != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         OrPanel(
-          title: 'Developer Preview',
+          title: hasOpenProject ? 'Editor' : 'Developer Preview',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'The editor layout is available for visual evaluation only.',
-                style: TextStyle(
+              Text(
+                hasOpenProject
+                    ? 'Return to the open project without closing it. Its '
+                          'timeline, editor state and Assistant session stay '
+                          'as you left them.'
+                    : 'The editor layout is available for visual evaluation only.',
+                style: const TextStyle(
                   color: OrColors.textSecondary,
                   fontSize: OrType.metadataSize,
                 ),
@@ -616,7 +778,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 key: const ValueKey('settings-open-editor-preview'),
                 onPressed: widget.onOpenEditorPreview,
                 icon: const Icon(Icons.view_quilt_outlined),
-                label: const Text('Open Editor Shell Preview'),
+                label: Text(
+                  hasOpenProject
+                      ? 'Back to Editor'
+                      : 'Open Editor Shell Preview',
+                ),
               ),
             ],
           ),
@@ -696,7 +862,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     SizedBox(width: OrSpacing.x3),
-                    Text('Loading Rust core diagnostics…'),
+                    // Same reason as the resources placeholder above: measured
+                    // 2026-12-07 at 320 wide with a 200 % text setting, this line
+                    // overflowed its panel by 2 654 px because the sentence was
+                    // given its natural width instead of the row's remainder.
+                    Flexible(child: Text('Loading Rust core diagnostics…')),
                   ],
                 );
               }

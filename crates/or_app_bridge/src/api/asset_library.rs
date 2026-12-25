@@ -89,19 +89,80 @@ pub fn asset_library_entry(id: String) -> Option<AssetEntryView> {
 /// hold is skipped rather than reported — the caller is naming assets it got from
 /// this same catalogue, and a stale id should not empty the whole list.
 pub fn asset_library_credits(ids: Vec<String>) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for id in ids {
-        let Some(entry) = or_core::asset_entry(&id) else {
-            continue;
-        };
-        if entry.attribution.is_empty() {
-            continue;
-        }
-        if !lines.iter().any(|line| line == entry.attribution) {
-            lines.push(entry.attribution.to_owned());
-        }
+    // The rule lives in `or_core` because the web surface answers the same question for
+    // the page, and a licence read differently in a window and in the page it serves is
+    // one legal fact stated twice.
+    or_core::credit_lines(ids.iter().map(String::as_str))
+}
+
+/// The catalogue entry whose bytes a file is, given its digest and its length.
+///
+/// The licence question a relink asks is which entry the replacement bytes are,
+/// and this is the only thing that can answer it: a file's name is whatever a
+/// person typed and its folder is wherever they kept a copy. Both recorded facts
+/// must agree — a digest alone would match a file whose length the catalogue
+/// recorded wrong, and a length alone matches every file of that size.
+///
+/// `None` when no entry describes the bytes. A template records no digest because
+/// it is a recipe rather than a file, so it matches nothing here — which is a
+/// different answer from "the wrong bytes", and the reason this is not a bool.
+pub fn catalogue_entry_for_digest(sha256: String, bytes: u64) -> Option<String> {
+    let digest = sha256.trim().to_ascii_lowercase();
+    if digest.is_empty() || bytes == 0 {
+        return None;
     }
-    lines
+    or_core::ASSETS
+        .iter()
+        .find(|entry| {
+            !entry.source.sha256.is_empty()
+                && entry.source.bytes == bytes
+                && entry.source.sha256 == digest
+        })
+        .map(|entry| entry.id.to_owned())
+}
+
+/// A catalogue entry whose recorded bytes a file on this machine actually is.
+///
+/// This mirrors the desktop's `catalogueEntryForFile`: only a file whose length
+/// matches an entry with a recorded digest is read, and the digest then names
+/// the entry. A Web relink can therefore state the same credit the desktop
+/// would, without the browser needing a core or filesystem of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatalogueMatchView {
+    pub id: String,
+    pub label: String,
+}
+
+/// Answers which catalogue entry a file's bytes are, using the host's own file
+/// access and the catalogue's recorded length and digest. `None` when the file
+/// cannot be read, no entry records its length, or its bytes are no catalogue
+/// asset.
+pub fn catalogue_match_for_file(path: String) -> Option<CatalogueMatchView> {
+    let length = std::fs::metadata(&path).ok()?.len();
+    if length == 0 {
+        return None;
+    }
+    let candidates: Vec<AssetEntryView> = search_asset_library(AssetQuery {
+        text: String::new(),
+        kind: String::new(),
+        commercial_only: false,
+    })
+    .into_iter()
+    .filter(|entry| !entry.sha256.is_empty() && entry.bytes == length)
+    .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let digest = or_core::sha256_hex(&bytes);
+    let id = catalogue_entry_for_digest(digest, length)?;
+    let label = candidates
+        .iter()
+        .find(|entry| entry.id == id)
+        .map(|entry| entry.label.clone())
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| id.clone());
+    Some(CatalogueMatchView { id, label })
 }
 
 /// The licence question a shipping decision asks, in one sentence.
@@ -325,6 +386,31 @@ mod tests {
             }
         }
         assert!(render_asset_bytes("no-such-asset".to_owned()).is_none());
+    }
+
+    #[test]
+    fn a_digest_names_the_entry_it_is_and_nothing_else() {
+        let tick = or_core::asset_entry("or-sfx-tick").expect("the tick is bundled");
+        let named = catalogue_entry_for_digest(tick.source.sha256.to_owned(), tick.source.bytes);
+        assert_eq!(named.as_deref(), Some("or-sfx-tick"));
+        // The same digest with the wrong length is not that entry: the catalogue
+        // records both facts, so a caller that checks both is asking its question.
+        assert_eq!(
+            catalogue_entry_for_digest(tick.source.sha256.to_owned(), tick.source.bytes + 1),
+            None
+        );
+        // An uppercase spelling is the same bytes, and a person pasting a digest
+        // out of `sha256sum` should not have to know which case the catalogue uses.
+        assert_eq!(
+            catalogue_entry_for_digest(tick.source.sha256.to_uppercase(), tick.source.bytes)
+                .as_deref(),
+            Some("or-sfx-tick")
+        );
+        // A template records no digest, so no file is its bytes.
+        let template = or_core::asset_entry("or-template-lower-third").expect("bundled");
+        assert_eq!(template.source.sha256, "");
+        assert_eq!(catalogue_entry_for_digest(String::new(), 0), None);
+        assert_eq!(catalogue_entry_for_digest("00".repeat(32), 5804), None);
     }
 
     #[test]

@@ -123,21 +123,4 @@ impl Translation {
         dy_pixels: 0.0,
         confidence: 1.0,
     };
-
-    /// Whether the estimate is sure enough to be worth recording.
-    ///
-    /// A threshold rather than a filter: the caller decides what to do with an
-    /// unsure estimate, because dropping it here would leave the next frame's
-    /// accumulated path starting from the wrong place.
-    pub fn is_confident(self, threshold: f32) -> bool {
-        self.confidence >= threshold
-    }
-}
-
-/// Whether a whole-frame estimate takes a grid of patches rather than one.
-///
-/// Reported rather than hard-coded at the call sites that describe the feature,
-/// so the claim in the docs and the behaviour of the estimator cannot drift.
-pub const fn uses_grid() -> bool {
-    GRID_ACROSS > 1 && GRID_DOWN > 1
 }

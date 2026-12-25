@@ -112,8 +112,14 @@ class SpectrumPanel extends StatelessWidget {
           if (!compact && centres.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              // A Wrap rather than a Row with spaceBetween: the two ends are
+              // facts, so neither may be elided, and at 200 % text a narrow
+              // panel cannot hold both on one line — it measured 49 pixels past
+              // its own edge at 240 px before this.
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: OrSpacing.x1,
+                runSpacing: 0,
                 children: [
                   Text(
                     frequencyWords(centres.first),

@@ -1,6 +1,6 @@
 # Security, Dependencies and Licensing
 
-Last reviewed: 2026-11-16
+Last reviewed: 2026-12-19
 
 Scope: adoption rules for dependencies, media, fonts and models; the FFmpeg
 posture; and how secrets and licences are kept out of trouble. Architecture trust
@@ -55,8 +55,9 @@ every dependency, media file, font, template and companion engine that is
 DISTRIBUTED with a GPLv3 build must be compatible with GPLv3, because GPLv3
 propagates to the whole distributed work. In practice:
 
-- Permissive licences (MIT, BSD, Apache-2.0, ISC, Zlib, Unlicense) are
-  compatible and stay allowed. The audit's `ALLOWED` list is unchanged.
+- Permissive licences (MIT, BSD, Apache-2.0, ISC, Zlib, Unlicense,
+  CDLA-Permissive-2.0) are compatible and stay allowed. The audit's `ALLOWED`
+  list carries them.
 - GPL-2.0-**only** and any GPL-2.0-only-linked component is NOT compatible with
   GPLv3. `x264` is GPL-2.0-or-later, so the Linux delivery encoder is fine — see
   [ADR 0011](../adr/0011-linux-delivery-encoder.md) — and the ADR now records the
@@ -124,7 +125,7 @@ Two distinctions the audit makes on purpose, because both were live findings on
   dependency the product depends on; the audit reads the text and identifies it,
   and refuses a file it cannot identify.
 
-What it settles at this revision: **372 third-party crates, every one covered by
+What it settles at this revision: **425 third-party crates, every one covered by
 the allowlist, nothing requiring GPL, AGPL, SSPL, non-commercial or
 source-available-only terms.** Proven able to fail by removing `MIT` from the
 allowlist — the run exits 1 and names every MIT crate — and restoring it, which

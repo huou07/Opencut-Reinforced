@@ -518,7 +518,7 @@ fn source_file_identity(path: &Path, context: &JobContext) -> Result<SourceFileI
     Ok(SourceFileIdentity {
         size: metadata.len(),
         modified: metadata.modified().ok(),
-        sha256: to_hex(&hasher.finalize()),
+        sha256: or_core::hex_lower(&hasher.finalize()),
     })
 }
 
@@ -549,7 +549,7 @@ fn file_reference(id: Uuid, path: &Path, max_bytes: usize) -> io::Result<Managed
     Ok(ManagedFileRef {
         id,
         size_bytes: metadata.len(),
-        sha256: to_hex(&hasher.finalize()),
+        sha256: or_core::hex_lower(&hasher.finalize()),
     })
 }
 
@@ -961,7 +961,7 @@ fn app_data_root() -> Option<PathBuf> {
     None
 }
 
-fn model_store_root() -> Option<PathBuf> {
+pub(crate) fn model_store_root() -> Option<PathBuf> {
     app_data_root().map(|root| root.join("Models"))
 }
 
@@ -1032,15 +1032,6 @@ fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
         ));
     }
     Ok(bytes)
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        write!(&mut encoded, "{byte:02x}").expect("writing to a String cannot fail");
-    }
-    encoded
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

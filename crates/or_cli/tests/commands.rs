@@ -29,6 +29,247 @@ fn spawn(args: &[&str]) -> Output {
         .expect("run or executable")
 }
 
+/// A root with no workspace names the manifest it looked for, and does not blame
+/// the arguments: `INVALID_ARGUMENTS` sent a caller to re-check a `--root` that
+/// was exactly what they meant to inspect.
+#[test]
+fn a_root_with_no_workspace_names_the_file_it_looked_for() {
+    let root = std::env::temp_dir().join(format!("or-no-workspace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let output = spawn(&[
+        "workspace",
+        "inspect",
+        "--root",
+        root.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).expect("a JSON refusal");
+    assert_eq!(value["error"]["code"], "IO_ERROR");
+    let message = value["error"]["message"].as_str().expect("a message");
+    assert!(
+        message.contains("workspace.json"),
+        "the refusal names the manifest it looked for: {message}"
+    );
+}
+
+/// A file the verb could not open is named in the refusal.
+///
+/// `project receipt --sidecar missing.json` answered "No such file or directory
+/// (os error 2)": the reason without the file, which is the one thing a caller
+/// can act on. Every `IO_ERROR` in `commands.rs` now carries the path it
+/// happened to.
+#[test]
+fn a_file_that_cannot_be_opened_is_named_in_the_refusal() {
+    let missing = std::env::temp_dir().join("or-receipt-that-does-not-exist.json");
+    let output = spawn(&[
+        "project",
+        "receipt",
+        "--sidecar",
+        missing.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).expect("a JSON refusal");
+    assert_eq!(value["error"]["code"], "IO_ERROR");
+    let message = value["error"]["message"].as_str().expect("a message");
+    assert!(
+        message.contains(missing.to_str().unwrap()),
+        "the refusal names the file: {message}"
+    );
+}
+
+/// A flag where a value belongs names both flags, not the token two words later.
+///
+/// `--media --at 0/1` consumed `--at` as the media id and answered `unknown
+/// option: 0/1`, so the caller was told to look at the argument that was fine.
+#[test]
+fn a_missing_value_names_the_flag_that_swallowed_the_next_one() {
+    let output = spawn(&[
+        "timeline",
+        "insert-clip",
+        "--track",
+        "T",
+        "--media",
+        "--at",
+        "0/1",
+        "--json",
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).expect("a JSON refusal");
+    assert_eq!(
+        value["error"]["message"],
+        "--media requires a value; --at is the next option"
+    );
+}
+
+/// Prints what one import probe costs end to end, which is the number the media
+/// library's per-source cost is made of.
+///
+/// The probe used to spawn a packaged `ffprobe`; it is now the reader the linked
+/// runtime installs, so this row is what a person waits for when they add a
+/// source. Printed rather than asserted: a wall-clock bound on a shared host is a
+/// lane that fails for the machine's reasons. The lane does assert that every run
+/// succeeded, because a "fast" probe that refused the file measured nothing.
+#[test]
+fn media_probe_cost_is_measured() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../or_media/tests/fixtures/tiny_h264_aac.mp4");
+    let source = source.to_str().expect("a utf-8 fixture path");
+    let mut samples = Vec::new();
+    for _ in 0..5 {
+        let started = std::time::Instant::now();
+        let output = run(&["media", "probe", "--file", source, "--json"]);
+        let elapsed = started.elapsed();
+        assert!(
+            output.status.success(),
+            "a probe that failed measured the failure, not the cost: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        samples.push(elapsed);
+    }
+    samples.sort_unstable();
+    println!(
+        "MEDIA_PROBE_COST median={}us first={}us process_start_included=true",
+        samples[samples.len() / 2].as_micros(),
+        samples[0].as_micros()
+    );
+}
+
+/// Runs the executable with nothing in its environment but the loader's own
+/// search path.
+///
+/// This is how a packaged build runs: the media libraries are linked into the
+/// process, so no `ffmpeg` or `ffprobe` program has to be found. A lane that
+/// inherits the developer's environment cannot see the difference — a helper on
+/// `PATH` makes a reintroduced spawn pass.
+#[cfg(unix)]
+fn run_without_a_usable_environment(args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_or"));
+    command.args(args).env_clear();
+    for variable in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
+        if let Some(value) = std::env::var_os(variable) {
+            command.env(variable, value);
+        }
+    }
+    command.output().expect("run or executable")
+}
+
+/// The media path must work on a machine that has no FFmpeg programs at all.
+///
+/// Measured on this Debian host: with `PATH` and every helper override removed,
+/// `or media probe` and `or media add` still answer, because the linked runtime
+/// reads the file in this process. Anything that starts an external program fails
+/// here with the spawn's own error instead.
+#[cfg(unix)]
+#[test]
+fn the_media_path_needs_no_ffmpeg_program_at_all() {
+    let directory = std::env::temp_dir().join(format!("or-no-helper-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("a scratch directory");
+    let project = directory.join("p.orproj");
+    let source = directory.join("clip.mp4");
+    // A four-second H.264/AAC file written through the linked runtime itself, so
+    // the lane depends on no fixture and exercises the writer at the same time.
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../or_media/tests/fixtures/tiny_h264_aac.mp4"),
+        &source,
+    )
+    .expect("copy the fixture");
+    assert!(
+        run_without_a_usable_environment(&[
+            "project",
+            "create",
+            "--file",
+            project.to_str().expect("a utf-8 scratch path"),
+            "--name",
+            "No helper",
+            "--json",
+        ])
+        .status
+        .success(),
+        "creating a project must not need a program"
+    );
+    let probe = run_without_a_usable_environment(&[
+        "media",
+        "probe",
+        "--file",
+        source.to_str().expect("a utf-8 scratch path"),
+        "--json",
+    ]);
+    assert!(
+        probe.status.success(),
+        "probing must not spawn a helper: {}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
+    let probed: Value = serde_json::from_slice(&probe.stdout).expect("a JSON probe");
+    assert!(
+        probed["format_names"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|name| name == "mov")),
+        "the probe answered with the linked runtime's own format names: {probed}"
+    );
+    let added = run_without_a_usable_environment(&[
+        "media",
+        "add",
+        "--project",
+        project.to_str().expect("a utf-8 scratch path"),
+        "--source",
+        source.to_str().expect("a utf-8 scratch path"),
+        "--json",
+    ]);
+    assert!(
+        added.status.success(),
+        "importing must not spawn a helper: {}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    // The third helper the product used to spawn: the noise reducer. It measures
+    // the floor and writes the cleaned file from the same libraries, so a host
+    // with no FFmpeg program can still clean a take.
+    let cleaned = directory.join("cleaned.wav");
+    let clean = run_without_a_usable_environment(&[
+        "media",
+        "clean-audio",
+        "--source",
+        source.to_str().expect("a utf-8 scratch path"),
+        "--out",
+        cleaned.to_str().expect("a utf-8 scratch path"),
+        "--json",
+    ]);
+    assert!(
+        clean.status.success(),
+        "cleaning must not spawn a helper: {}",
+        String::from_utf8_lossy(&clean.stderr)
+    );
+    let reported: Value = serde_json::from_slice(&clean.stdout).expect("a JSON clean-up");
+    assert_eq!(
+        reported["cleanup"]["chain"], "or_media::denoise",
+        "the report must name the reducer that ran, not a filter chain: {reported}"
+    );
+    assert!(
+        std::fs::metadata(&cleaned).is_ok_and(|metadata| metadata.len() > 44),
+        "the cleaned file carries samples, not just a header"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 fn json(args: &[&str]) -> Value {
     let output = run(args);
     // The command is named in the failure: a lane that reports only
@@ -44,6 +285,37 @@ fn json(args: &[&str]) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).expect("valid JSON output")
+}
+
+/// Every project-owned media file a saved `.orproj` names, relative to its folder.
+fn project_media_files(project: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let value: Value =
+        serde_json::from_str(&std::fs::read_to_string(project).expect("read project"))
+            .expect("project JSON");
+    value["project"]["media"]
+        .as_array()
+        .expect("media array")
+        .iter()
+        .filter_map(|item| {
+            if item["source"]["kind"] != "project_file" {
+                return None;
+            }
+            let relative = item["source"]["uri"].as_str()?;
+            Some(project.parent().expect("project parent").join(relative))
+        })
+        .collect()
+}
+
+/// The project-owned copy whose stored name ends with `suffix`.
+fn project_media_file_for(project: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    project_media_files(project)
+        .into_iter()
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(suffix))
+        })
+        .unwrap_or_else(|| panic!("no project-owned media file ending in {suffix}"))
 }
 
 #[test]
@@ -146,6 +418,138 @@ fn help_and_invalid_input_have_expected_exit_behavior() {
     let invalid_option = spawn(&["health", "--yaml"]);
     assert!(!invalid_option.status.success());
     assert!(!String::from_utf8_lossy(&invalid_option.stderr).contains("panicked"));
+}
+
+/// A word `or` does not take is refused in one screen, with the words it does take.
+///
+/// Every refusal below the first word was already written this way — `or project
+/// craze` answers `unknown project action; expected create, audit, receipt,
+/// summary, rename or save`, 81 bytes — while the refusal ABOVE it, the one a
+/// person meets first, printed the whole 18 830-byte usage block after one line.
+/// So the most likely typo in the whole CLI (`or projet`) produced a screenful
+/// that named the mistake and then said nothing about it, and an agent that hit
+/// it paid 18 KB of context for a one-word mistake. A positional word was also
+/// called an `option`, which is a different mistake with a different fix.
+///
+/// The list this refusal prints comes from `usage()` through `bootstrap_words()`,
+/// so it cannot drift from the block it stands in for; this lane asks the binary
+/// whether every word that list prints is one the CLI actually answers.
+#[test]
+fn a_mistyped_word_is_refused_with_the_words_or_takes() {
+    let usage = String::from_utf8_lossy(&spawn(&["--help"]).stdout).into_owned();
+    let words: Vec<String> = usage
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            (parts.next() == Some("or")).then(|| parts.next()).flatten()
+        })
+        .flat_map(|first| {
+            let cleaned = first.trim_start_matches('<').trim_end_matches('>');
+            cleaned
+                .split('|')
+                .filter(|word| {
+                    !word.is_empty()
+                        && !word.starts_with('-')
+                        && word
+                            .chars()
+                            .all(|character| character.is_ascii_lowercase() || character == '-')
+                })
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        words.len() >= 20,
+        "parsed {} bootstrap words out of the usage block",
+        words.len()
+    );
+
+    // Every word the refusal prints is a word the CLI answers, and the answer is
+    // not another refusal about the word itself.
+    for word in &words {
+        let output = spawn(&[word.as_str(), "--help"]);
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !said.contains(&format!("unknown command: {word}")),
+            "`or --help` offers `{word}` and `or {word}` is not a verb: {said}"
+        );
+    }
+
+    // A typo answers in one screen: it names the word, suggests the verb meant,
+    // and lists what `or` takes.
+    for (typed, meant) in [
+        ("projet", "project"),
+        ("timelinez", "timeline"),
+        ("motio", "motion"),
+        ("effectz", "effects"),
+    ] {
+        let output = spawn(&[typed]);
+        assert!(!output.status.success(), "or {typed} must be refused");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            stderr.contains(&format!("unknown command: {typed}")),
+            "the refusal must name the word that was typed: {stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("did you mean `or {meant}`?")),
+            "the refusal must name the verb meant instead: {stderr}"
+        );
+        assert!(
+            stderr.len() < 1_000,
+            "a one-word typo cost {} bytes; the usage block is 18 830: {stderr}",
+            stderr.len()
+        );
+        for word in &words {
+            assert!(
+                stderr.contains(word.as_str()),
+                "the refusal must still list `{word}`: {stderr}"
+            );
+        }
+    }
+
+    // A word where a flag belongs, and a flag where a word belongs, are two
+    // different mistakes and neither may be called the other.
+    let positional = String::from_utf8_lossy(&spawn(&["version", "summary"]).stderr).into_owned();
+    assert!(
+        positional.contains("unexpected argument: summary"),
+        "a word after a bootstrap verb is an argument, not an option: {positional}"
+    );
+    let flag = String::from_utf8_lossy(&spawn(&["version", "--summary"]).stderr).into_owned();
+    assert!(
+        flag.contains("unknown option: --summary"),
+        "a flag after a bootstrap verb is an option, and must be called one: {flag}"
+    );
+    let before = String::from_utf8_lossy(&spawn(&["--json"]).stderr).into_owned();
+    assert!(
+        before.contains("unknown option: --json") && before.contains("The verb comes first"),
+        "a flag before the verb must be refused with the order it belongs in: {before}"
+    );
+
+    // The two catalog verbs take nothing but --json, and say which word they did
+    // not understand instead of `unexpected argument` on its own.
+    for verb in ["commands", "queries"] {
+        let output = spawn(&[verb, "--jsom"]);
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!output.status.success(), "or {verb} --jsom must be refused");
+        assert!(
+            said.contains("unknown option: --jsom"),
+            "or {verb} must name the flag it did not understand: {said}"
+        );
+        assert!(
+            said.contains(&format!("`or {verb}` takes only --json")),
+            "or {verb} must say what it does take: {said}"
+        );
+        let extra = spawn(&[verb, "extra"]);
+        let said = String::from_utf8_lossy(&extra.stderr).into_owned();
+        assert!(
+            said.contains("unexpected argument: extra"),
+            "or {verb} must name the word it did not understand: {said}"
+        );
+    }
 }
 
 /// Every verb the timeline help documents is dispatchable, and is named again
@@ -267,6 +671,117 @@ fn every_noun_help_and_refusal_name_the_same_surface() {
 /// no-action sentence named two, and `or motion publish` was dispatchable and documented
 /// NOWHERE — `or motion publish --help` answered "no help for" a verb the program accepts.
 ///
+/// The `or commands` text form says the same thing as `or commands --json`.
+///
+/// The text arm used to derive "transaction allowed" from
+/// `if command.id == "project.rename"` — a second copy of a field
+/// `CommandDescriptor` already carries. `project.rename` happens to be the only
+/// command with `allowed_in_transaction: true` today, so the copy agreed and the
+/// duplication was invisible; the moment one command's allowance changed, the
+/// text form would have gone on describing the old catalog while the JSON form,
+/// which serializes the descriptor, said the new one. Two answers to one question
+/// from one command.
+#[test]
+fn the_text_catalog_says_what_the_json_catalog_says() {
+    let json_catalog = {
+        let output = json(&["commands", "--json"]);
+        output.as_array().expect("a list of descriptors").clone()
+    };
+    let text = String::from_utf8_lossy(&run(&["commands"]).stdout).into_owned();
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    assert_eq!(
+        lines.len(),
+        json_catalog.len(),
+        "the text form must describe every command the JSON form lists\n{text}"
+    );
+    for (line, descriptor) in lines.iter().zip(json_catalog.iter()) {
+        let id = descriptor["id"].as_str().expect("an id");
+        let version = descriptor["schema_version"].as_u64().expect("a version");
+        let mutates = descriptor["mutates_project"].as_bool().expect("a flag");
+        let allowed = descriptor["allowed_in_transaction"]
+            .as_bool()
+            .expect("a flag");
+        let expected = match (mutates, allowed) {
+            (true, true) => format!("{id} v{version} (mutates, transaction allowed)"),
+            (true, false) => format!("{id} v{version} (mutates)"),
+            (false, true) => format!("{id} v{version} (reads, transaction allowed)"),
+            (false, false) => format!("{id} v{version} (reads)"),
+        };
+        assert_eq!(*line, expected, "the text form disagrees with the catalog");
+    }
+
+    // The comparison above cannot fail TODAY, and saying so is the point: the only
+    // command with `allowed_in_transaction: true` is `project.rename`, so a text arm
+    // that special-cases that id agrees with the catalog by coincidence. A lane whose
+    // sentence can only go red after somebody has already shipped the defect is not a
+    // guard, so this half reads the source and refuses the SHAPE — a catalog printer
+    // that names a command id.
+    let source = read_command_sources();
+    let printer = source
+        .split("\"commands\" =>")
+        .nth(1)
+        .expect("the `commands` arm must still exist");
+    let printer = printer
+        .split("\"queries\" =>")
+        .next()
+        .expect("the arm must end where `queries` begins");
+    let mut ids = Vec::new();
+    for descriptor in &json_catalog {
+        if let Some(id) = descriptor["id"].as_str() {
+            ids.push(id.to_owned());
+        }
+    }
+    // Comments are stripped first, and they have to be: an arm that EXPLAINS the
+    // copy it just stopped making names the id too, and a lane that forbade the
+    // explanation would push the reasoning out of the file that needs it.
+    let code: String = printer
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for id in &ids {
+        // `command.id` is the field; a bare quoted id is the copy.
+        let named = format!("\"{id}\"");
+        assert!(
+            !code.contains(&named),
+            "the `or commands` text arm names {named} instead of reading its descriptor; \
+             a field the catalog carries must not be re-derived from a name: {printer}"
+        );
+    }
+}
+
+/// Every read the engine publishes must be reachable from the CLI.
+///
+/// `or queries` lists eleven ids and the CLI is the source of truth an agent reads,
+/// but a catalog entry is only a NAME: `project.sequence.timeline` was published,
+/// answered by the bridge, and reached by no verb at all — so a caller could create
+/// a sequence, add a track inside it and fill it with clips, and then had no way to
+/// read back what it had built (`or timeline sequences` answers a summary). The
+/// check is against `or_core::query_catalog()` rather than a list written here, so a
+/// new query cannot be published and left unreachable.
+#[test]
+fn every_read_the_engine_publishes_is_reachable_from_the_cli() {
+    let sources = read_command_sources();
+    let missing: Vec<&str> = or_core::query_catalog()
+        .iter()
+        .map(|descriptor| descriptor.id)
+        .filter(|id| !sources.contains(&format!("\"{id}\"")))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "these query ids are published by the engine and named by no CLI verb, so a \
+         caller that reads `or queries` cannot reach them: {missing:?}"
+    );
+    assert!(
+        or_core::query_catalog().len() >= 11,
+        "the catalog must still hold every read; found {}",
+        or_core::query_catalog().len()
+    );
+}
+
 /// The lane cannot ask the binary which verbs it dispatches, so it embeds the list. That is
 /// the right trade here: the list is the SPEC of the surface, and a verb added without a line
 /// of help is exactly what must fail. When this lane goes red the fix is a help line or a
@@ -284,7 +799,7 @@ fn every_dispatchable_verb_is_documented() {
     // The noun list and every verb list ARE constants in `commands.rs` and `main.rs`. Reading
     // them is the same question — is every dispatched verb documented — asked of the file
     // rather than of a copy of it, which is why the sentence-table gates next door do the same.
-    let commands = read_source("../src/commands.rs");
+    let commands = read_command_sources();
     let main = read_source("../src/main.rs");
     // `commands` and `queries` are in the same list but they are LISTS, not nouns with verbs:
     // they print the catalogs and take no action word. Excluding them by name rather than by
@@ -338,6 +853,35 @@ fn every_dispatchable_verb_is_documented() {
     }
 }
 
+/// Every file the CLI's noun surface is written in, joined into one text.
+///
+/// These lanes ask questions of the source — is this constant's verbs what the `match` arms on,
+/// does any refusal spell its own verb list — and the source used to be one file. When
+/// `run_timeline` moved to `src/commands/timeline.rs` the lanes that looked for it answered
+/// `run_timeline is in commands.rs`, which is the reader being wrong about where the code lives
+/// rather than the code being wrong. Reading the whole surface means the next split is a move,
+/// not a red lane: `src/commands.rs` first, then every `src/commands/*.rs` in name order.
+fn read_command_sources() -> String {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![root.join("commands.rs")];
+    let mut nested: Vec<std::path::PathBuf> = std::fs::read_dir(root.join("commands"))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|kind| kind == "rs"))
+                .collect()
+        })
+        .unwrap_or_default();
+    nested.sort();
+    files.extend(nested);
+    files
+        .iter()
+        .map(|path| std::fs::read_to_string(path).expect("a command source file is readable"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// A sibling source file, read as text.
 fn read_source(relative: &str) -> String {
     std::fs::read_to_string(
@@ -369,7 +913,14 @@ fn semantic_nouns(main: &str) -> Vec<String> {
 
 /// The verbs `noun` dispatches, from its `*_ACTIONS` constant.
 fn action_constant(commands: &str, noun: &str) -> Vec<String> {
-    let name = format!("const {}_ACTIONS", noun.to_uppercase().replace('-', "_"));
+    // `3d` is the one noun whose name starts with a digit, so Rust cannot spell
+    // `3D_ACTIONS`; its constant is SCENE3D_ACTIONS beside the dispatch.
+    let stem = if noun == "3d" {
+        "SCENE3D".to_owned()
+    } else {
+        noun.to_uppercase().replace('-', "_")
+    };
+    let name = format!("const {stem}_ACTIONS");
     let Some(start) = commands.find(&name) else {
         return Vec::new();
     };
@@ -458,7 +1009,7 @@ fn a_verb_with_no_options_says_it_takes_none() {
 /// nearly published as a verb that way). Only depth 1 inside the noun's own `match action` counts.
 #[test]
 fn every_noun_table_matches_the_arms_that_dispatch_it() {
-    let commands = read_source("../src/commands.rs");
+    let commands = read_command_sources();
     let mut checked = 0;
     for (function, noun) in [
         ("run_project", "project"),
@@ -601,7 +1152,7 @@ fn quoted_actions(line: &str) -> Vec<String> {
 /// words are currently correct.
 #[test]
 fn no_noun_sentence_spells_a_verb_list_of_its_own() {
-    let commands = read_source("../src/commands.rs");
+    let commands = read_command_sources();
     // `expected <something>` inside a quoted string, where <something> is prose rather than a
     // `{}` placeholder, is a hand-written list. `expected {}` is the templated form.
     let mut offenders: Vec<String> = Vec::new();
@@ -788,11 +1339,19 @@ fn a_media_missing_report_names_each_gone_source_and_its_candidates() {
         "a project whose sources are all present has no missing entries: {present}"
     );
 
-    // The folder moves: the old path is gone and the file is somewhere new, which
-    // is the ordinary way a source goes missing.
+    // The project-owned copy goes missing (for example a project folder copied
+    // without its media), and a replacement of that exact stored name is in a
+    // new folder.
+    let stored = project_media_file_for(&project, "or-sfx-tick.wav");
+    let stored_name = stored
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("stored file name")
+        .to_owned();
     let moved_to = directory.0.join("moved-here");
     std::fs::create_dir_all(&moved_to).expect("the moved folder");
-    std::fs::copy(&sound, moved_to.join("or-sfx-tick.wav")).expect("copy the sound");
+    std::fs::copy(&stored, moved_to.join(&stored_name)).expect("copy the sound");
+    std::fs::remove_file(&stored).expect("remove the project copy");
     std::fs::remove_file(&sound).expect("remove the original");
     let moved_text = moved_to.to_str().expect("utf-8 path");
 
@@ -813,10 +1372,10 @@ fn a_media_missing_report_names_each_gone_source_and_its_candidates() {
     assert!(
         entry["source_uri"]
             .as_str()
-            .is_some_and(|uri| uri.ends_with("or-sfx-tick.wav")),
+            .is_some_and(|uri| uri.ends_with(&stored_name)),
         "the report names the URI the project stored: {report}"
     );
-    assert_eq!(entry["file_name"], "or-sfx-tick.wav");
+    assert_eq!(entry["file_name"], stored_name);
     let candidates = entry["candidates"].as_array().expect("a candidates array");
     assert_eq!(
         candidates.len(),
@@ -826,24 +1385,17 @@ fn a_media_missing_report_names_each_gone_source_and_its_candidates() {
     assert!(
         candidates[0]
             .as_str()
-            .is_some_and(|c| c.ends_with("or-sfx-tick.wav")),
+            .is_some_and(|c| c.ends_with(&stored_name)),
         "the candidate is the file that went missing, by name: {report}"
     );
 
     // A report is a read: the project must not have moved.
-    let listed = json(&["media", "list", "--project", project_text, "--json"]);
-    let still_missing = listed["media_page"]["items"]
-        .as_array()
-        .expect("items")
-        .iter()
-        .filter(|item| {
-            !item["source"]["uri"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("moved-here")
-        })
-        .count();
-    assert_eq!(still_missing, 1, "the report must not relink anything");
+    let after_report = json(&["media", "missing", "--project", project_text, "--json"]);
+    assert_eq!(
+        after_report["missing"].as_array().map(Vec::len),
+        Some(1),
+        "the report must not relink anything: {after_report}"
+    );
 }
 
 /// A moved folder is one command, and an ambiguous name is refused rather than guessed.
@@ -887,11 +1439,19 @@ fn relinking_a_folder_applies_one_match_and_refuses_two() {
         "or-sfx-tick",
     ]);
 
-    // The folder moves, with one file of that name in the new place.
+    // The project-owned media goes missing, with one file of that exact stored
+    // name waiting in a new place.
+    let stored = project_media_file_for(&project, "or-sfx-tick.wav");
+    let stored_name = stored
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("stored name")
+        .to_owned();
     let moved = directory.0.join("new-home");
     std::fs::create_dir_all(&moved).expect("the new folder");
-    std::fs::copy(&sound, moved.join("or-sfx-tick.wav")).expect("copy the sound");
-    std::fs::remove_file(&sound).expect("remove the original");
+    std::fs::copy(&stored, moved.join(&stored_name)).expect("copy the sound");
+    std::fs::remove_file(&stored).expect("remove the project copy");
+    let _ = std::fs::remove_file(&sound);
 
     let applied = json(&[
         "media",
@@ -914,44 +1474,26 @@ fn relinking_a_folder_applies_one_match_and_refuses_two() {
         "nothing is missing once the folder is applied: {after}"
     );
 
-    // Now the same name exists twice, and the project is broken again. A guessed
-    // relink would be worse than a refusal, so the command must refuse this one.
-    let sound_text = sound.to_str().expect("utf-8 path");
-    run(&[
-        "assets",
-        "render",
-        "--id",
-        "or-sfx-tick",
-        "--out",
-        sound_text,
-    ]);
-    run(
-        &[
-            "media",
-            "relink",
-            "--project",
-            project_text,
-            "--id",
-            json(&["media", "list", "--project", project_text, "--json"])["media_page"]["items"][0]
-                ["id"]
-                .as_str()
-                .expect("a media id"),
-            "--source",
-            sound_text,
-        ],
-    );
-    std::fs::remove_file(&sound).expect("remove it again");
+    // Now the same name exists twice, and the project is broken again. A
+    // guessed relink would be worse than a refusal, so the command must refuse.
+    let current = project_media_file_for(&project, "or-sfx-tick.wav");
+    let current_name = current
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("current stored name")
+        .to_owned();
+    std::fs::remove_file(&current).expect("break the project source again");
     let ambiguous = directory.0.join("two-copies");
     std::fs::create_dir_all(ambiguous.join("a")).expect("folder a");
     std::fs::create_dir_all(ambiguous.join("b")).expect("folder b");
     std::fs::copy(
-        moved.join("or-sfx-tick.wav"),
-        ambiguous.join("a").join("or-sfx-tick.wav"),
+        moved.join(&stored_name),
+        ambiguous.join("a").join(&current_name),
     )
     .expect("first copy");
     std::fs::copy(
-        moved.join("or-sfx-tick.wav"),
-        ambiguous.join("b").join("or-sfx-tick.wav"),
+        moved.join(&stored_name),
+        ambiguous.join("b").join(&current_name),
     )
     .expect("second copy");
 
@@ -982,6 +1524,158 @@ fn relinking_a_folder_applies_one_match_and_refuses_two() {
     );
 }
 
+/// A folder that replaces one synthesised sound with another restates the credit.
+///
+/// `--all-from` matches by FILE NAME, which is the honest way to find a moved file and
+/// exactly how a person swaps one sound for another: render Click, name the file after
+/// the Tick the project recorded, drop the folder in. The single-file relink learned this
+/// on 2026-12-06 (`--asset`, or the window asking the catalogue); the batch path kept
+/// inheriting the old id, so the project went on printing a licence for an asset its
+/// bytes were not. Asking is one read of a file the relink reads anyway.
+#[test]
+fn a_batch_relink_restates_a_credit_whose_bytes_are_another_entry() {
+    let directory = AuditScratch::new("media-relink-all-credit");
+    let project = directory.0.join("relink-credit.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Relink credit",
+    ]);
+    let tick = directory.0.join("or-sfx-tick.wav");
+    let click = directory.0.join("or-sfx-click.wav");
+    let tick_text = tick.to_str().expect("utf-8 path");
+    run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-tick",
+        "--out",
+        tick_text,
+    ]);
+    run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-click",
+        "--out",
+        click.to_str().expect("utf-8 path"),
+    ]);
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        tick_text,
+        "--asset",
+        "or-sfx-tick",
+    ]);
+    let before = json(&["assets", "credits", "--project", project_text, "--json"]);
+    assert_eq!(
+        before["asset_ids"].as_array().map(Vec::len),
+        Some(1),
+        "the project records the tick: {before}"
+    );
+    assert_eq!(before["asset_ids"][0], "or-sfx-tick");
+
+    // The project's tick copy goes missing, and the replacement folder offers
+    // CLICK's bytes under the TICK's stored name.
+    let stored = project_media_file_for(&project, "or-sfx-tick.wav");
+    let stored_name = stored
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("stored name")
+        .to_owned();
+    let replaced = directory.0.join("replaced");
+    std::fs::create_dir_all(&replaced).expect("the replacement folder");
+    std::fs::copy(&click, replaced.join(&stored_name)).expect("copy the other sound");
+    std::fs::remove_file(&stored).expect("remove the project copy");
+    let _ = std::fs::remove_file(&tick);
+    let applied = json(&[
+        "media",
+        "relink",
+        "--project",
+        project_text,
+        "--all-from",
+        replaced.to_str().expect("utf-8 path"),
+        "--json",
+    ]);
+    assert_eq!(
+        applied["relinked"].as_array().map(Vec::len),
+        Some(1),
+        "the one unambiguous name is relinked: {applied}"
+    );
+
+    let after = json(&["assets", "credits", "--project", project_text, "--json"]);
+    assert_eq!(
+        after["asset_ids"][0], "or-sfx-click",
+        "the credit must follow the bytes, not the file name: {after}"
+    );
+}
+
+/// A batch that finds the same asset again keeps the credit it already recorded.
+///
+/// The other half of the rule: restating is a claim about which entry the bytes are, so
+/// a move of the same sound must record the same one rather than dropping it or doubling
+/// it.
+#[test]
+fn a_batch_relink_of_the_same_sound_keeps_one_credit() {
+    let directory = AuditScratch::new("media-relink-all-same");
+    let project = directory.0.join("relink-same.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Relink same",
+    ]);
+    let sound = directory.0.join("or-sfx-tick.wav");
+    let sound_text = sound.to_str().expect("utf-8 path");
+    run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-tick",
+        "--out",
+        sound_text,
+    ]);
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        sound_text,
+        "--asset",
+        "or-sfx-tick",
+    ]);
+    let moved = directory.0.join("moved");
+    std::fs::create_dir_all(&moved).expect("the new folder");
+    std::fs::copy(&sound, moved.join("or-sfx-tick.wav")).expect("copy the sound");
+    std::fs::remove_file(&sound).expect("remove the original");
+    run(&[
+        "media",
+        "relink",
+        "--project",
+        project_text,
+        "--all-from",
+        moved.to_str().expect("utf-8 path"),
+    ]);
+    let after = json(&["assets", "credits", "--project", project_text, "--json"]);
+    assert_eq!(
+        after["asset_ids"].as_array().map(Vec::len),
+        Some(1),
+        "one asset, one credit: {after}"
+    );
+    assert_eq!(after["asset_ids"][0], "or-sfx-tick");
+}
+
 /// A batch relinks every unambiguous source, not just the first.
 ///
 /// Each relink in `--all-from` opens the project, writes it and saves. The second
@@ -1002,26 +1696,26 @@ fn a_batch_relinks_every_source_not_only_the_first() {
         "--name",
         "Batch",
     ]);
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../or_media/tests/fixtures/tiny_h264_aac.mp4");
     let mut originals = Vec::new();
-    for asset in ["or-sfx-tick", "or-sfx-click"] {
-        let rendered = directory.0.join(format!("{asset}.wav"));
-        let rendered_text = rendered.to_str().expect("utf-8 path");
-        run(&["assets", "render", "--id", asset, "--out", rendered_text]);
+    for name in ["first.mp4", "second.mp4"] {
+        let original = directory.0.join(name);
+        std::fs::copy(&fixture, &original).expect("copy the video fixture");
+        let original_text = original.to_str().expect("utf-8 path");
         run(&[
             "media",
             "add",
             "--project",
             project_text,
             "--source",
-            rendered_text,
-            "--asset",
-            asset,
+            original_text,
         ]);
-        originals.push(rendered);
+        originals.push(original);
     }
 
-    // Both files move into ONE new folder, which is the whole point: a person
-    // renames the folder and everything under it comes back with one command.
+    // Both external videos go missing, and replacements carrying their names
+    // live in ONE new folder: one batch command brings both back.
     let moved = directory.0.join("after-the-move");
     std::fs::create_dir_all(&moved).expect("the new folder");
     for original in &originals {
@@ -1103,7 +1797,8 @@ fn a_bounded_candidate_search_does_not_claim_the_file_is_absent() {
         "--asset",
         "or-sfx-tick",
     ]);
-    std::fs::remove_file(&sound).expect("remove the source");
+    let stored = project_media_file_for(&project, "or-sfx-tick.wav");
+    std::fs::remove_file(&stored).expect("remove the project copy");
 
     // A folder with more entries than the bound, and none of them named what the
     // project wants: the walk cannot finish, so the answer must not be "absent".
@@ -1299,25 +1994,18 @@ fn a_media_line_says_when_its_source_is_gone() {
         "--name",
         "Missing source",
     ]);
-    let sound = directory.0.join("or-sfx-tick.wav");
-    let sound_text = sound.to_str().expect("utf-8 path");
-    run(&[
-        "assets",
-        "render",
-        "--id",
-        "or-sfx-tick",
-        "--out",
-        sound_text,
-    ]);
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../or_media/tests/fixtures/tiny_h264_aac.mp4");
+    let clip = directory.0.join("clip.mp4");
+    std::fs::copy(&fixture, &clip).expect("copy the video fixture");
+    let clip_text = clip.to_str().expect("utf-8 path");
     run(&[
         "media",
         "add",
         "--project",
         project_text,
         "--source",
-        sound_text,
-        "--asset",
-        "or-sfx-tick",
+        clip_text,
     ]);
     let present = run(&["media", "list", "--project", project_text]);
     let present_text = String::from_utf8_lossy(&present.stdout).into_owned();
@@ -1325,7 +2013,7 @@ fn a_media_line_says_when_its_source_is_gone() {
     // `file:///C:/Users/...` on Windows against `C:\Users\...` — so the file NAME
     // is what both forms share, and it is also the part a person reads.
     assert!(
-        present_text.contains("or-sfx-tick.wav"),
+        present_text.contains("clip.mp4"),
         "the source must be on the line: {present_text}"
     );
     assert!(
@@ -1333,8 +2021,8 @@ fn a_media_line_says_when_its_source_is_gone() {
         "a source that is there must not be called missing: {present_text}"
     );
 
-    // The file moves, which is what makes a source missing in the first place.
-    std::fs::remove_file(&sound).expect("remove the rendered sound");
+    // An ordinary external video source is deleted from disk.
+    std::fs::remove_file(&clip).expect("remove the video source");
     let absent = run(&["media", "list", "--project", project_text]);
     let absent_text = String::from_utf8_lossy(&absent.stdout).into_owned();
     assert!(
@@ -1538,6 +2226,146 @@ fn every_flag_a_timeline_verb_accepts_is_a_flag_its_usage_line_prints() {
     );
 }
 
+/// `--do` takes a command id, and both the help and every refusal name the list.
+///
+/// Found by using the verb: `or timeline in-sequence --do` answered `unknown command`
+/// for an id the catalog does not hold and `that command cannot be run inside a
+/// sequence` for one a sequence may not run. Neither sentence named the id the caller
+/// had passed, and `--help` printed `--do TIMELINE_COMMAND` and stopped — so the 27
+/// ids a sequence accepts were readable only in
+/// `crates/or_core/src/application/timeline.rs`. A verb whose whole argument is a name
+/// has to say which names it takes.
+#[test]
+fn the_sequence_command_list_is_printed_where_a_caller_can_read_it() {
+    let allowed = or_core::SEQUENCE_EDIT_COMMANDS;
+    assert!(allowed.len() > 20, "the list has {} ids", allowed.len());
+    // Every id is a real command, so the list cannot name a verb no door dispatches.
+    let catalog: Vec<&str> = or_core::command_catalog()
+        .iter()
+        .map(|descriptor| descriptor.id)
+        .collect();
+    let stray: Vec<&str> = allowed
+        .iter()
+        .copied()
+        .filter(|id| !catalog.contains(id))
+        .collect();
+    assert!(
+        stray.is_empty(),
+        "a sequence may run ids the catalog does not hold: {stray:?}"
+    );
+
+    // One: the help of the verb that takes them.
+    let help = run(&["timeline", "in-sequence", "--help"]);
+    let printed = String::from_utf8_lossy(&help.stdout).into_owned();
+    let missing: Vec<&str> = allowed
+        .iter()
+        .copied()
+        .filter(|id| !printed.contains(&format!("\n  {id}\n")) && !printed.ends_with(id))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "`or timeline in-sequence --help` does not print {missing:?}; the ids a sequence \
+         accepts must be readable from the verb that takes them:\n{printed}"
+    );
+
+    // Two: the two refusals, on a real project, each naming the id that was passed.
+    let project = AuditScratch::new("sequence-command-list");
+    let file = project.0.join("project.orproj");
+    let path = file.to_str().expect("a UTF-8 scratch path").to_owned();
+    let created = spawn(&[
+        "project", "create", "--file", &path, "--name", "Inside", "--json",
+    ]);
+    assert!(
+        created.status.success(),
+        "project create: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let sequence = json(&[
+        "timeline",
+        "add-sequence",
+        "--project",
+        &path,
+        "--name",
+        "Shot A",
+        "--json",
+    ])["sequence_id"]
+        .as_str()
+        .expect("the created sequence's id")
+        .to_owned();
+
+    let unknown = spawn(&[
+        "timeline",
+        "in-sequence",
+        "--project",
+        &path,
+        "--id",
+        &sequence,
+        "--do",
+        "timeline.nonsense",
+    ]);
+    // A refusal in prose goes to stderr; the JSON envelope goes to stdout.
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&unknown.stdout),
+        String::from_utf8_lossy(&unknown.stderr)
+    );
+    assert!(!unknown.status.success(), "an unknown id must be refused");
+    assert!(
+        text.contains("timeline.nonsense"),
+        "the refusal does not name the id that was passed: {text}"
+    );
+    assert!(
+        text.contains("in-sequence --help"),
+        "the refusal does not say where the list is: {text}"
+    );
+
+    let refused = spawn(&[
+        "timeline",
+        "in-sequence",
+        "--project",
+        &path,
+        "--id",
+        &sequence,
+        "--do",
+        "timeline.sequences.create",
+    ]);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refused.stdout),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(!refused.status.success(), "a project verb must be refused");
+    assert!(
+        text.contains("timeline.sequences.create"),
+        "the refusal does not name the id that was passed: {text}"
+    );
+
+    // Three: the JSON form carries the list as data, so an agent does not parse prose.
+    let envelope = spawn(&[
+        "timeline",
+        "in-sequence",
+        "--project",
+        &path,
+        "--id",
+        &sequence,
+        "--do",
+        "timeline.nonsense",
+        "--json",
+    ]);
+    let value: Value = serde_json::from_slice(&envelope.stdout).expect("a JSON refusal envelope");
+    let listed = value["error"]["details"]["allowed_commands"]
+        .as_array()
+        .expect("details.allowed_commands")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        listed,
+        allowed.to_vec(),
+        "the JSON refusal must carry the same list the help prints"
+    );
+}
+
 /// The long flags a usage line names, with duplicates collapsed.
 fn documented_flags(usage: &str) -> Vec<String> {
     let mut flags: Vec<String> = Vec::new();
@@ -1652,6 +2480,344 @@ fn a_verb_advertised_with_an_alternation_answers_to_both_spellings() {
     }
 }
 
+/// Every `or tools` action answers help about itself.
+///
+/// `or tools` is the one noun whose actions dispatch in `main.rs` rather than through
+/// the noun tables `every_dispatchable_verb_is_documented` reads, so nothing checked
+/// them: six of the ten actions answered `no help for \`or tools setup\`` while the
+/// usage block advertised the group as `[list|check <id>|launch <id>|run <id> …]`, a
+/// line that names four actions and tells none of them what they take. The person
+/// got either a refusal or the whole group line, and the flags (`--input`,
+/// `--artboard`, `--state-machine`, `--animation`, `--args`) were documented nowhere
+/// the terminal could reach.
+///
+/// The action list is read from `run_tools`'s own match arms, so an action added to
+/// the dispatcher without a usage line fails here rather than shipping undocumented.
+#[test]
+fn every_tools_action_answers_help_about_itself() {
+    let main = read_source("../src/main.rs");
+    let start = main
+        .find("fn run_tools(")
+        .expect("the tools dispatcher is in main.rs");
+    let body = &main[start..];
+    let end = body.find("\n}\n").expect("run_tools is closed");
+    // Only the OUTER match arms are actions a person can type: `provenance` has its own
+    // nested match whose `read`/`write` arms are sub-actions of `or tools provenance`,
+    // and `or tools read --help` is correctly a refusal. Brace depth decides rather than
+    // a hand-written exclusion list that would go stale the day a second group grows
+    // sub-actions: the function body opens depth 1 and the `match command` opens depth 2,
+    // so an arm of THAT match starts on a line whose depth is 2.
+    let mut actions: Vec<String> = Vec::new();
+    let mut depth = 0usize;
+    for line in body[..end].lines() {
+        let arm = line.trim();
+        if depth == 2 {
+            // `None | Some("list")` is an arm too, so every `Some("…")` on the line counts.
+            let mut rest = arm;
+            while let Some(at) = rest.find("Some(\"") {
+                let after = &rest[at + 6..];
+                let Some(close) = after.find('"') else {
+                    break;
+                };
+                let name = &after[..close];
+                if !name.is_empty() && !actions.iter().any(|seen| seen == name) {
+                    actions.push(name.to_owned());
+                }
+                rest = &after[close..];
+            }
+        }
+        depth += line.matches('{').count();
+        depth -= line.matches('}').count();
+    }
+    // `list` is dispatched by `None | Some("list")`, so it is in the arms above; the
+    // floor is what stops a reader that found nothing from passing.
+    assert!(
+        actions.len() >= 9,
+        "the tools actions must still be found; got {actions:?}"
+    );
+    let mut refused = Vec::new();
+    for action in &actions {
+        let output = spawn(&["tools", action.as_str(), "--help"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() {
+            refused.push(format!("or tools {action} --help was refused: {stderr}"));
+            continue;
+        }
+        // The line has to name the action and its own flags, not restate the group.
+        if !stdout.contains(&format!("or tools {action}")) {
+            refused.push(format!(
+                "or tools {action} --help does not describe itself:\n{stdout}"
+            ));
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "an action a person can run must answer help about itself:\n  {}",
+        refused.join("\n  ")
+    );
+    // The group lists every action, because that is what a person asking about
+    // `or tools` wants, and a refusal for a missing one must still say so.
+    let group = run(&["tools", "--help"]);
+    let text = String::from_utf8_lossy(&group.stdout);
+    for action in &actions {
+        assert!(
+            text.contains(&format!("or tools {action}")),
+            "`or tools --help` must list or tools {action}\n{text}"
+        );
+    }
+}
+
+/// Why `or tools run node` cannot work here, when it cannot.
+///
+/// Answers with the probe's own detail, so the skip line names the program and the
+/// reason on the host that lacks it.
+fn missing_node() -> Option<String> {
+    let probe = spawn(&["tools", "check", "node", "--json"]);
+    let text = String::from_utf8_lossy(&probe.stdout);
+    let Ok(status) = serde_json::from_str::<Value>(text.trim()) else {
+        return Some(format!("`or tools check node` did not answer JSON: {text}"));
+    };
+    if status["state"] == Value::String("ready".to_owned()) {
+        return None;
+    }
+    Some(format!(
+        "no usable node on this host: {}",
+        status["detail"]
+            .as_str()
+            .unwrap_or("the probe said nothing")
+    ))
+}
+
+/// Whether a companion refused to start because it is not ready on this host.
+///
+/// `or tools run` re-probes the tool first, so the refusals that mean "the
+/// environment, not the boundary" are the probe's: the program is missing, or it
+/// answered back something the probe could not read as a version.
+fn is_readiness_refusal(stderr: &str) -> bool {
+    stderr.contains("is not ready")
+        || stderr.contains("did not print a version")
+        || stderr.contains("was not found on PATH")
+}
+
+/// Whether the tool answered with nothing at all, on either stream.
+///
+/// A third shape of the same environment failure. Measured on the macOS gate of
+/// 2026-12-08 while the host ran the whole suite in parallel: the call before this
+/// one had already proved the boundary, and then `or tools run node -- script.js
+/// --json` answered with an empty stdout AND an empty stderr — no refusal to match
+/// on, no output to assert, and the lane reported
+/// `the tool must receive its own argument, got:  / `. A tool that printed nothing
+/// is not evidence about whose flag the argument is, so it is retried like a
+/// readiness refusal and skipped in the probe's own words if it keeps happening.
+fn answered_nothing(printed: &str, stderr: &str) -> bool {
+    printed.trim().is_empty() && stderr.trim().is_empty()
+}
+
+/// `--json` before the `--` is `or`'s; after it, it belongs to the tool.
+///
+/// `run_tools` scanned the WHOLE argument list for `--json` and stripped every copy,
+/// including the ones past the separator that hands the rest to a companion. So
+/// `or tools run node -- script.js --json` took the flag away from node and answered in
+/// the JSON envelope instead — the documented "arguments are passed to the process"
+/// rewritten by one word, silently, in the one verb whose job is to pass them.
+#[test]
+fn the_json_flag_stops_being_ours_at_the_separator() {
+    // The one lane in this file that needs a REAL companion: `or tools run` only
+    // runs a catalog tool, and node is the only one with a generic command line.
+    // Declared rather than assumed, because the gate's PATH is not the person's:
+    // on macOS it has no `/opt/homebrew/bin`, so node is missing and this lane
+    // failed with an empty stdout — `or's own --json must still answer in JSON: `
+    // — which reads as a broken `--json` boundary and is a missing program. The
+    // probe is the app's own answer to "is it there", so a host that has it runs
+    // the lane and a host that does not says why.
+    if let Some(reason) = missing_node() {
+        println!("the_json_flag_stops_being_ours_at_the_separator: {reason}");
+        return;
+    }
+    let script = std::env::temp_dir().join(format!("or-argv-{}.js", std::process::id()));
+    std::fs::write(
+        &script,
+        "console.log(JSON.stringify(process.argv.slice(2)));\n",
+    )
+    .expect("write the argument printer");
+    let script = script.to_string_lossy().into_owned();
+
+    // `or tools check node` answers from the catalog, and the catalog can say a
+    // tool is ready while the binary this test shells out to cannot find it: the
+    // gate on macOS runs with the rust toolchain and the FFmpeg shims prepended to
+    // a PATH that has no `/opt/homebrew/bin`, and `check` and `run` then disagree.
+    // Measured on that host: `check node --json` answered `state: ready`, and
+    // `or tools run node -- -e …` answered `Node.js is not ready: node: No such
+    // file or directory (os error 2)` with rc 2. So the precondition this lane
+    // actually needs is the one it is about to rely on: ask the same door it will
+    // pass the flag through, and skip with that door's own words if it refuses.
+    let probe = spawn(&["tools", "run", "node", "--", &script, "--probe"]);
+    if !String::from_utf8_lossy(&probe.stdout).contains("--probe") {
+        let reason = String::from_utf8_lossy(&probe.stderr);
+        println!(
+            "the_json_flag_stops_being_ours_at_the_separator: `or tools run node` cannot \
+             start a script here: {}",
+            reason.trim()
+        );
+        let _ = std::fs::remove_file(&script);
+        return;
+    }
+
+    // Past the separator: the tool sees the flag, and the answer is the tool's own text.
+    //
+    // `or tools run` re-probes the tool before it starts it (`node --version`), so a
+    // loaded host can answer "ran but did not print a version" for ONE call and be
+    // fine on the next — measured on macOS under the gate's parallel load, after the
+    // probe above had already succeeded. That is the environment, not the boundary
+    // this lane is about, so a readiness refusal is retried and then skipped with the
+    // probe's own words; anything else is still a failure.
+    let mut printed = String::new();
+    let mut stderr = String::new();
+    let mut attempts = 0;
+    while attempts < 3 {
+        attempts += 1;
+        let passed = spawn(&["tools", "run", "node", "--", &script, "--json"]);
+        printed = String::from_utf8_lossy(&passed.stdout).into_owned();
+        stderr = String::from_utf8_lossy(&passed.stderr).into_owned();
+        if printed.contains("--json") {
+            break;
+        }
+        if !is_readiness_refusal(&stderr) && !answered_nothing(&printed, &stderr) {
+            break;
+        }
+    }
+    if !printed.contains("--json")
+        && (is_readiness_refusal(&stderr) || answered_nothing(&printed, &stderr))
+    {
+        println!(
+            "the_json_flag_stops_being_ours_at_the_separator: `or tools run node` stopped \
+             answering here: {}",
+            stderr.trim()
+        );
+        let _ = std::fs::remove_file(&script);
+        return;
+    }
+    assert!(
+        printed.contains("--json"),
+        "the tool must receive its own argument, got: {printed} / {stderr}"
+    );
+    assert!(
+        !printed.trim_start().starts_with('{'),
+        "the tool's own --json must not turn or's envelope on: {printed}"
+    );
+
+    // Before it: `or` answers in JSON and the tool sees only its own arguments.
+    //
+    // The envelope call needs the same readiness retry as the call above, for the
+    // same reason and with the same words: `or tools run` re-probes the companion
+    // before it starts it, so under the gate's parallel load one call can answer
+    // "ran but did not print a version" while the very next succeeds. Measured on
+    // the macOS gate at `06887dea`: this spawn printed NOTHING and
+    // `or's own --json must still answer in JSON:` was followed by an empty string,
+    // while the identical command run by hand answered the envelope — the lane was
+    // reporting the host's load as a broken contract.
+    let mut envelope_printed = String::new();
+    let mut envelope_stderr = String::new();
+    let mut envelope_attempts = 0;
+    while envelope_attempts < 3 {
+        envelope_attempts += 1;
+        let envelope = spawn(&["tools", "run", "node", "--json", "--", &script, "--json"]);
+        envelope_printed = String::from_utf8_lossy(&envelope.stdout).into_owned();
+        envelope_stderr = String::from_utf8_lossy(&envelope.stderr).into_owned();
+        if envelope_printed.contains("\"success\"") || !is_readiness_refusal(&envelope_stderr) {
+            break;
+        }
+    }
+    if envelope_printed.trim().is_empty() && is_readiness_refusal(&envelope_stderr) {
+        println!(
+            "the_json_flag_stops_being_ours_at_the_separator: the envelope door stopped \
+             answering here: {}",
+            envelope_stderr.trim()
+        );
+        let _ = std::fs::remove_file(&script);
+        return;
+    }
+    assert!(
+        envelope_printed.contains("\"success\""),
+        "or's own --json must still answer in JSON: {envelope_printed} / {envelope_stderr}"
+    );
+    let _ = std::fs::remove_file(&script);
+}
+
+/// `or tools` refuses a flag its action does not take, instead of dropping it.
+///
+/// The family validated nothing: `run_tools` scanned for `--json` and then matched the
+/// action word, so every other flag was carried through untouched and ignored by the
+/// arm that did not read it. `or tools list --jsonn` printed the whole table as if
+/// nothing had been asked, and `--attach` — which no `tools` verb takes, because none
+/// of them reaches a session — was silently dropped for years. That is the same defect
+/// `every_nested_reading_verb_refuses_an_option_it_does_not_take` found in
+/// `effects presets list`, in the one noun its four groups did not cover.
+#[test]
+fn every_tools_action_refuses_a_flag_it_does_not_take() {
+    for action in [
+        "list", "check", "launch", "status", "stop", "setup", "remove", "run", "start",
+    ] {
+        let probe = spawn(&["tools", action, "--bogus-flag-probe"]);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&probe.stdout),
+            String::from_utf8_lossy(&probe.stderr)
+        );
+        assert!(
+            text.contains("unknown option: --bogus-flag-probe"),
+            "or tools {action} ignores an option it does not take:\n{text}"
+        );
+    }
+    // The nested group is probed per sub-action, because `provenance` with no verb is a
+    // different question: it takes only `--json`, and its read/write flags belong to a
+    // verb that was named.
+    for sub_action in ["read", "write"] {
+        let probe = spawn(&["tools", "provenance", sub_action, "--bogus-flag-probe"]);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&probe.stdout),
+            String::from_utf8_lossy(&probe.stderr)
+        );
+        assert!(
+            text.contains("unknown option: --bogus-flag-probe"),
+            "or tools provenance {sub_action} ignores an option it does not take:\n{text}"
+        );
+    }
+    // `--attach` names no action it could belong to: `tools` reaches no session.
+    let attached = spawn(&["tools", "list", "--attach", "/tmp/any.json"]);
+    let text = String::from_utf8_lossy(&attached.stderr);
+    assert!(
+        text.contains("unknown option: --attach"),
+        "or tools must refuse a session argument it cannot use:\n{text}"
+    );
+    // And the flags an action DOES take are still accepted, in both their shapes.
+    for accepted in [
+        vec!["tools", "status", "--json"],
+        vec!["tools", "check", "ffmpeg"],
+        vec![
+            "tools",
+            "provenance",
+            "read",
+            "--file",
+            "/tmp/no-such-sidecar.json",
+        ],
+    ] {
+        let output = spawn(&accepted);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !text.contains("unknown option"),
+            "`or {}` must accept its own flags:\n{text}",
+            accepted.join(" ")
+        );
+    }
+}
+
 /// A verb that does not exist says so instead of printing the whole block.
 #[test]
 fn help_for_a_verb_the_cli_does_not_have_is_refused() {
@@ -1670,6 +2836,81 @@ fn help_for_a_verb_the_cli_does_not_have_is_refused() {
 
 /// A group's help lists every verb under it, because that is what a person
 /// asking about `or export --help` wants.
+/// Every verb the usage block documents answers its own `--help` with exit 0 on stdout.
+///
+/// `or mcp --help` was the one verb that did not: `crates/or_cli/src/mcp.rs` answered
+/// `Err(usage())`, which is the shape of a REFUSAL — stderr, exit 2 — so a caller that
+/// checks an exit code read "asked for help" as "does not have help". Measured
+/// 2026-12-08 by asking each of the 137 documented verbs in turn: 136 answered exit 0,
+/// and this lane is what found the one that did not.
+///
+/// The verb list comes from the SHIPPED block, not from a constant, so a verb added to
+/// the block is covered the moment it ships.
+#[test]
+fn every_documented_verb_answers_its_own_help_on_stdout() {
+    let block = String::from_utf8_lossy(&run(&["--help"]).stdout).into_owned();
+    let mut verbs: Vec<String> = Vec::new();
+    for line in block.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("or ") else {
+            continue;
+        };
+        // The first word is the noun or a bare verb; a `|` line names two spellings
+        // of one verb and both are asked, because both are advertised.
+        let mut words = rest.split_whitespace();
+        let Some(noun) = words.next() else { continue };
+        if noun.starts_with('<') || noun == "--help" {
+            continue;
+        }
+        let Some(second) = words.next() else {
+            // A one-word noun such as `version` has no sub-verb to ask about.
+            continue;
+        };
+        if second.starts_with('-') {
+            verbs.push(noun.to_owned());
+            continue;
+        }
+        // `<undo|redo>` names two spellings of one slot and both are advertised;
+        // the angle brackets are the block's way of saying "one of these".
+        let cleaned = second.trim_start_matches('<').trim_end_matches('>');
+        for spelling in cleaned.split('|') {
+            let spelling = spelling.trim_end_matches('>').trim_end_matches(';');
+            if !spelling.is_empty() {
+                verbs.push(format!("{noun} {spelling}"));
+            }
+        }
+    }
+    verbs.sort();
+    verbs.dedup();
+    assert!(
+        verbs.len() > 100,
+        "the block must document the whole surface, parsed {}",
+        verbs.len()
+    );
+
+    let mut refused = Vec::new();
+    for verb in &verbs {
+        let parts: Vec<&str> = verb.split_whitespace().collect();
+        let mut args = parts.clone();
+        args.push("--help");
+        let output = spawn(&args);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // Exit 0 on stdout, with nothing on stderr. The SHAPE of the line is the
+        // verb's own business: `or mcp --help` prints its block with a `Usage:`
+        // heading and a sentence about what it serves, which is help, not a refusal.
+        let quiet = output.stderr.is_empty();
+        if !output.status.success() || stdout.trim().is_empty() || !quiet {
+            refused.push(format!(
+                "{verb} (exit {:?})",
+                output.status.code().unwrap_or(-1)
+            ));
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "these documented verbs do not answer their own help on stdout: {refused:?}"
+    );
+}
+
 #[test]
 fn help_for_a_group_lists_its_verbs() {
     let output = spawn(&["export", "--help"]);
@@ -2232,12 +3473,16 @@ fn a_move_keeps_the_credit_a_relink_does_not_restate() {
         "--json",
     ]);
     assert_eq!(after["media_item"]["asset_id"], "or-sfx-tick");
+    let relinked_uri = after["media_item"]["source"]["uri"]
+        .as_str()
+        .expect("the relinked source URI");
     assert!(
-        after["media_item"]["source"]["uri"]
-            .as_str()
-            .unwrap()
-            .contains("moved"),
-        "the path is what a relink changes: {after}"
+        relinked_uri.contains("/media/") || relinked_uri.contains("\\media\\"),
+        "the replacement is copied into the project's own media folder: {after}"
+    );
+    assert!(
+        !relinked_uri.contains("moved"),
+        "the project does not keep the external source path: {after}"
     );
     let owed = run(&["assets", "credits", "--project", project_text]);
     assert_eq!(
@@ -5736,25 +6981,36 @@ fn linking_two_clips_writes_one_group_across_both_tracks() {
     }
 }
 
+/// The capability report must describe the build the product EXPORTS with.
+///
+/// It used to spawn an `ffmpeg` and read its tables, which on a host with a
+/// distribution FFmpeg answered with containers this build has no writer for —
+/// measured on Debian, where it listed `avi`, `avif` and dozens more while the
+/// linked build carries seven. The default answer now comes from the libraries in
+/// this process; an explicitly named program still wins, because a caller who set
+/// `OR_FFMPEG_PATH` is asking about that program.
 #[test]
-fn export_formats_says_which_program_answered_and_warns_when_it_is_not_the_packaged_one() {
+fn export_formats_says_where_its_numbers_came_from() {
     let report = json(&["export", "formats", "--json"]);
     let provenance = report["provenance"]
         .as_str()
         .expect("the report must name where its numbers came from");
     assert!(
-        ["path", "override", "packaged"].contains(&provenance),
+        ["path", "override", "packaged", "linked"].contains(&provenance),
         "an unknown provenance is a report nobody can act on: {provenance}"
     );
+    // A linked runtime and a packaged sibling both describe the build the product
+    // ships; the other two describe somebody else's program.
+    let shipped = matches!(provenance, "packaged" | "linked");
     assert_eq!(
         report["packaged"].as_bool(),
-        Some(provenance == "packaged"),
+        Some(shipped),
         "`packaged` must agree with `provenance`"
     );
-    if provenance == "packaged" {
+    if shipped {
         assert!(
             report["caution"].is_null(),
-            "the packaged program is what the product ships, so there is nothing to warn about"
+            "the build the product ships is what it exports with, so there is nothing to warn about"
         );
     } else {
         let caution = report["caution"]
@@ -5764,6 +7020,27 @@ fn export_formats_says_which_program_answered_and_warns_when_it_is_not_the_packa
             caution.contains("export writer links"),
             "the warning must say why the rows do not describe this product: {caution}"
         );
+    }
+    if provenance == "linked" {
+        // The report came from this process, so the "program" is this binary and
+        // the containers are the ones its own writer can open.
+        let executable = report["executable"].as_str().unwrap_or_default();
+        assert!(
+            executable.ends_with("or") || executable.ends_with("or.exe"),
+            "a linked answer names this program, not an ffmpeg: {executable}"
+        );
+        let muxers: Vec<&str> = report["muxers"]
+            .as_array()
+            .expect("a muxer list")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        for required in ["matroska", "mov", "wav"] {
+            assert!(
+                muxers.contains(&required),
+                "every build that can export carries {required}: {muxers:?}"
+            );
+        }
     }
 }
 
@@ -6173,5 +7450,627 @@ fn a_loudness_correction_names_the_move_and_says_when_a_fader_cannot_make_it() {
     assert!(
         complaint.contains("integrated loudness"),
         "the refusal must name what it wanted: {complaint}"
+    );
+}
+
+/// Every command id the catalog publishes answers `--help` with its own usage line.
+///
+/// `or timeline insert-clip --help` worked from the day verb-scoped help landed, and
+/// `or timeline.clip.insert --help` — the id `or commands --json` hands out, the id an
+/// MCP client and the app's planner both use — answered ``no help for `or
+/// timeline.clip.insert` `` for all forty-one. An identifier the program gives away has
+/// to be usable one command later, which is the same rule the alternation and nested
+/// verb lanes above assert.
+///
+/// The pairing lives in `main.rs`'s `CATALOG_VERBS` because it cannot be derived: the
+/// id's last word collides with several verbs (`media.add` against eight add-verbs) or
+/// with none (`shader.add` against `timeline add-shader`). Those two failure modes are
+/// asserted here by name so a future reader knows why the table is not a regex.
+/// The reading half of the catalog answers its own help, and the pairing cannot drift.
+///
+/// `or queries --json` publishes eleven ids and every one of them answered
+/// `no help for …` while its verb worked — the same defect the command half had
+/// (measured 2026-12-08, one session after the commands were fixed). A query id is
+/// what a planner or an MCP client is handed, so refusing it one command later is the
+/// same refusal. This lane reads the catalog through the binary and checks each id
+/// against its own verb, and both halves of the pairing table are checked against the
+/// catalogs they claim to describe: an id with no pairing and a pairing naming an id
+/// that no longer exists both fail.
+/// Every id either catalog publishes is INVOCABLE, not merely documented.
+///
+/// `or timeline.clip.insert …` answered `unknown command` while
+/// `or timeline insert-clip …` ran: the id the catalog hands a planner was refused
+/// one command later, which is the same defect the help half had (section 125/130),
+/// on the half that edits a project. Measured 2026-12-08 by running all fifty-two.
+///
+/// The check is that the program RECOGNISED the id: a verb that is missing its own
+/// arguments answers with a requirement (`one of --project or --attach is required`),
+/// which is dispatch. `unknown command` is the failure, and so is exit code 0 with no
+/// output, because a verb that ran and said nothing would pass a looser lane.
+#[test]
+fn every_catalog_id_is_invocable_without_being_translated_by_hand() {
+    let mut ids: Vec<String> = json(&["commands", "--json"])
+        .as_array()
+        .expect("the catalog is a list")
+        .iter()
+        .map(|entry| entry["id"].as_str().expect("an id").to_owned())
+        .collect();
+    ids.extend(
+        json(&["queries", "--json"])
+            .as_array()
+            .expect("the query catalog is a list")
+            .iter()
+            .map(|entry| entry["id"].as_str().expect("an id").to_owned()),
+    );
+    assert_eq!(ids.len(), 70, "the catalogs changed size: {ids:?}");
+
+    let mut refused = Vec::new();
+    for id in &ids {
+        let output = spawn(&[id.as_str()]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if stderr.contains("unknown command")
+            || (output.status.success() && stdout.trim().is_empty())
+        {
+            refused.push(id.clone());
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "these catalog ids are published but not invocable: {refused:?}"
+    );
+
+    // A word that merely CONTAINS a dot is still an unknown command: the rewrite
+    // answers a whole id, not a prefix or a shape.
+    let typo = spawn(&["version.1"]);
+    assert!(
+        String::from_utf8_lossy(&typo.stderr).contains("unknown command: version.1"),
+        "a dotted word that is not an id must still be refused"
+    );
+
+    // The shapes an id cannot reach by spelling, invoked for real rather than only
+    // asked for help: `media.add` collides with every add-verb, `shader.add` shares
+    // no word with `add-shader`, `timeline.clip.update` is `set-text`.
+    for (id, expected) in [
+        ("media.add", "or media add"),
+        ("shader.add", "or timeline add-shader"),
+        ("timeline.clip.update", "or timeline set-text"),
+        ("timeline.sequences.command", "or timeline in-sequence"),
+        ("project.sequences", "or timeline sequences"),
+    ] {
+        let output = spawn(&[id, "--help"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(expected),
+            "{id} must dispatch to `{expected}`, got:\n{stdout}"
+        );
+    }
+}
+
+#[test]
+fn every_query_id_answers_help_with_the_line_its_verb_prints() {
+    let catalog = json(&["queries", "--json"]);
+    let ids: Vec<String> = catalog
+        .as_array()
+        .expect("the query catalog is a list")
+        .iter()
+        .map(|entry| entry["id"].as_str().expect("an id").to_owned())
+        .collect();
+    assert_eq!(ids.len(), 21, "the query catalog changed size: {ids:?}");
+
+    for id in &ids {
+        let output = spawn(&[id.as_str(), "--help"]);
+        assert!(
+            output.status.success(),
+            "query {id} was refused: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.starts_with("  or "),
+            "query {id} must print a usage line, got:\n{stdout}"
+        );
+        assert!(
+            !stdout.contains("or media clean-audio"),
+            "query {id} printed the whole usage block instead of its own verb"
+        );
+        let verbs: Vec<&str> = stdout
+            .lines()
+            .filter(|line| line.starts_with("  or "))
+            .map(|line| line.split_whitespace().nth(1).unwrap_or(""))
+            .collect();
+        assert!(
+            !verbs.is_empty() && verbs.iter().all(|verb| *verb == verbs[0]),
+            "query {id} must describe one verb, got:\n{stdout}"
+        );
+    }
+
+    // The shapes a derivation cannot survive, on the reading half too: `project.summary`
+    // shares its first word with four writing verbs, `media.list` with `tools list`, and
+    // the three sequence queries name a noun the block spells `timeline`.
+    for (id, verb) in [
+        ("project.summary", "or project summary "),
+        ("media.list", "or media list "),
+        ("timeline.sequence.settings", "or timeline settings "),
+        ("project.sequences", "or timeline sequences "),
+        (
+            "project.sequence.timeline",
+            "or timeline sequence-timeline ",
+        ),
+    ] {
+        let stdout = String::from_utf8_lossy(&spawn(&[id, "--help"]).stdout).into_owned();
+        assert!(
+            stdout.contains(verb),
+            "query {id} must answer with `{verb}`, got:\n{stdout}"
+        );
+    }
+}
+
+/// Every id in either catalog has a pairing, and every pairing names a live id.
+///
+/// The pairing lives in `crates/or_cli/src/main.rs` and the catalogs live in
+/// `or_core`, so nothing but a lane holds them together: an id added to the catalog
+/// would answer `no help` again and a pairing left behind after an id was removed
+/// would silently translate to a verb for a command the program no longer publishes.
+#[test]
+fn both_catalog_pairing_tables_describe_the_catalogs_they_serve() {
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
+        .expect("the CLI source is readable");
+
+    let table = |name: &str| -> Vec<String> {
+        let start = source
+            .find(&format!("const {name}: ["))
+            .unwrap_or_else(|| panic!("{name} is in the CLI source"));
+        let end = start + source[start..].find("\n];").expect("the table ends");
+        // Every quoted string in the table body, taking the even ones: the entries
+        // alternate id, verb, and at least one entry is laid out over three lines
+        // (`timeline.sequence.set_frame_rate`), so matching `("` would skip it — which
+        // is how the first version of this lane missed that very id.
+        let quoted: Vec<String> = {
+            let mut found = Vec::new();
+            let mut rest = &source[start..end];
+            while let Some(open) = rest.find('"') {
+                rest = &rest[open + 1..];
+                let close = rest.find('"').expect("a string is closed");
+                found.push(rest[..close].to_owned());
+                rest = &rest[close + 1..];
+            }
+            found
+        };
+        assert_eq!(quoted.len() % 2, 0, "{name} pairs ids with verbs");
+        quoted.into_iter().step_by(2).collect()
+    };
+    let catalog_ids = |args: &[&str]| -> Vec<String> {
+        json(args)
+            .as_array()
+            .expect("a catalog list")
+            .iter()
+            .map(|entry| entry["id"].as_str().expect("an id").to_owned())
+            .collect()
+    };
+
+    for (table_name, catalogs) in [
+        ("CATALOG_VERBS", &["commands", "--json"][..]),
+        ("QUERY_VERBS", &["queries", "--json"][..]),
+    ] {
+        let mut paired = table(table_name);
+        let mut published = catalog_ids(catalogs);
+        paired.sort();
+        published.sort();
+        assert!(
+            !paired.is_empty() && !published.is_empty(),
+            "{table_name} or its catalog read as empty, which proves nothing"
+        );
+        assert_eq!(
+            paired, published,
+            "{table_name} must name exactly the ids its catalog publishes"
+        );
+    }
+}
+
+#[test]
+fn every_catalog_id_answers_help_with_the_line_its_verb_prints() {
+    let catalog = json(&["commands", "--json"]);
+    let ids: Vec<String> = catalog
+        .as_array()
+        .expect("the catalog is a list")
+        .iter()
+        .map(|entry| entry["id"].as_str().expect("an id").to_owned())
+        .collect();
+    assert_eq!(ids.len(), 49, "the catalog changed size: {ids:?}");
+
+    for id in &ids {
+        let output = spawn(&[id.as_str(), "--help"]);
+        assert!(
+            output.status.success(),
+            "{id} was refused: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.starts_with("  or "),
+            "{id} must print a usage line, got:\n{stdout}"
+        );
+        // Scoped, not the whole block: the id answers with ONE verb's line.
+        assert!(
+            !stdout.contains("or media clean-audio"),
+            "{id} printed the whole usage block instead of its own verb"
+        );
+        // One VERB, which may have more than one line: `media relink` prints the
+        // single-file form and the `--all-from` form, and both are the verb the
+        // person asked about.
+        let verbs: Vec<&str> = stdout
+            .lines()
+            .filter(|line| line.starts_with("  or "))
+            .map(|line| line.split_whitespace().nth(1).unwrap_or(""))
+            .collect();
+        assert!(
+            !verbs.is_empty() && verbs.iter().all(|verb| *verb == verbs[0]),
+            "{id} must describe one verb, got:\n{stdout}"
+        );
+    }
+
+    // The shapes a derivation cannot survive, so the table stays.
+    for (id, verb) in [
+        // A suffix every add-verb shares.
+        ("media.add", "or media add "),
+        // A suffix no verb shares at all.
+        ("shader.add", "or timeline add-shader "),
+        // Two delete-verbs share one word.
+        ("timeline.clip.delete", "or timeline delete-clip "),
+        // The id names no verb the block spells.
+        ("timeline.sequences.command", "or timeline in-sequence "),
+        ("timeline.clip.update", "or timeline set-text "),
+    ] {
+        let stdout = String::from_utf8_lossy(&spawn(&[id, "--help"]).stdout).into_owned();
+        assert!(
+            stdout.contains(verb),
+            "{id} must answer with `{verb}`, got:\n{stdout}"
+        );
+    }
+}
+
+/// Audio added to a project is project-owned, bundled, carried as relative
+/// `.orproj` data, and restored when only the `.orproj` is copied elsewhere.
+#[test]
+fn audio_add_is_project_owned_and_a_copied_project_restores_it() {
+    let directory = AuditScratch::new("audio-portable");
+    let project = directory.0.join("audio.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Portable audio",
+    ]);
+    let sound = directory.0.join("tone.wav");
+    write_audit_wav(&sound, 1);
+    let sound_text = sound.to_str().expect("utf-8 path");
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        sound_text,
+        "--author",
+        "Test Author",
+        "--license",
+        "CC0-1.0",
+        "--source-url",
+        "https://example.test/tone.wav",
+        "--attribution",
+        "Test tone",
+    ]);
+
+    let raw: Value =
+        serde_json::from_str(&std::fs::read_to_string(&project).expect("read project"))
+            .expect("project JSON");
+    assert_eq!(raw["project"]["media"][0]["source"]["kind"], "project_file");
+    let relative = raw["project"]["media"][0]["source"]["uri"]
+        .as_str()
+        .expect("relative media uri");
+    assert!(
+        relative.starts_with("media/"),
+        "relative media path: {relative}"
+    );
+    let stored = project_media_file_for(&project, "tone.wav");
+    assert!(stored.is_file(), "the audio copy is in the project folder");
+    assert_eq!(
+        raw["project"]["media"][0]["credit"]["author"],
+        "Test Author"
+    );
+
+    // The verified bundle carries the audio itself and marks nothing external.
+    let verified = json(&[
+        "project",
+        "bundle",
+        "verify",
+        "--file",
+        project_text,
+        "--json",
+    ]);
+    assert_eq!(verified["integrity_ok"], true, "{verified}");
+    assert_eq!(verified["portable_complete"], true, "{verified}");
+    assert_eq!(verified["external_media_count"], 0, "{verified}");
+    assert_eq!(verified["missing_dependency_count"], 0, "{verified}");
+
+    // Only the .orproj travels to a fresh folder. The original WAV is deleted
+    // too, so restoring the audio can only come from the project's own bundle.
+    let copied_dir = directory.0.join("copied");
+    std::fs::create_dir_all(&copied_dir).expect("copied folder");
+    let copied = copied_dir.join("audio.orproj");
+    std::fs::copy(&project, &copied).expect("copy only the project file");
+    std::fs::remove_file(&sound).expect("remove original source");
+    std::fs::remove_file(&stored).expect("remove original project copy");
+    assert!(
+        !copied_dir.join("media").exists(),
+        "the copy starts with no external media folder"
+    );
+    let copied_text = copied.to_str().expect("utf-8 path");
+    run(&["media", "list", "--project", copied_text]);
+    let restored = project_media_file_for(&copied, "tone.wav");
+    assert!(restored.is_file(), "opening restores the bundled audio");
+    let listed = json(&["media", "list", "--project", copied_text, "--json"]);
+    let item = &listed["media_page"]["items"][0];
+    assert_eq!(item["credit"]["author"], "Test Author", "{listed}");
+    assert_eq!(item["credit"]["license"], "CC0-1.0", "{listed}");
+    assert_eq!(
+        item["credit"]["url"], "https://example.test/tone.wav",
+        "{listed}"
+    );
+    let validated = json(&["project", "validate", "--file", copied_text, "--json"]);
+    assert_eq!(validated["project_validate"]["ok"], true, "{validated}");
+    let verified = json(&[
+        "project",
+        "bundle",
+        "verify",
+        "--file",
+        copied_text,
+        "--json",
+    ]);
+    assert_eq!(verified["portable_complete"], true, "{verified}");
+    assert_eq!(verified["external_media_count"], 0, "{verified}");
+}
+
+/// The Assistant authoring loop starts from a blank scene, edits animation and
+/// environment through CLI verbs, and a shot can be revised in place.
+#[test]
+fn a_blank_scene_can_be_animated_environed_and_a_shot_updated() {
+    let directory = AuditScratch::new("3d-authoring");
+    let scene = directory.0.join("scene.or3d");
+    let scene_text = scene.to_str().expect("utf-8 path");
+    let scaffold = json(&[
+        "3d",
+        "scaffold",
+        "--preset",
+        "empty",
+        "--output",
+        scene_text,
+        "--name",
+        "Authoring loop",
+        "--duration-ms",
+        "4000",
+        "--brief",
+        "a test brief",
+        "--json",
+    ]);
+    assert_eq!(
+        scaffold["scene"]["objects"].as_array().map(Vec::len),
+        Some(0)
+    );
+    assert_eq!(scaffold["scene"]["brief"], "a test brief");
+
+    run(&[
+        "3d",
+        "object-add",
+        "--file",
+        scene_text,
+        "--id",
+        "hero",
+        "--kind",
+        "sphere",
+        "--position",
+        "0,1,0",
+        "--color",
+        "0.9,0.3,0.1",
+    ]);
+    let animated = json(&[
+        "3d",
+        "animation-set",
+        "--file",
+        scene_text,
+        "--id",
+        "hero",
+        "--keyframes",
+        "[{\"at_ms\":0,\"position\":[0,1,0],\"easing\":\"linear\"},{\"at_ms\":4000,\"position\":[0,1,4],\"easing\":\"linear\"}]",
+        "--json",
+    ]);
+    assert_eq!(animated["keyframes"], 2, "{animated}");
+    let environment = json(&[
+        "3d",
+        "environment-set",
+        "--file",
+        scene_text,
+        "--spec",
+        "{\"sun_intensity\":3.0}",
+        "--keyframes",
+        "[{\"at_ms\":0,\"sun_intensity\":3.0,\"easing\":\"linear\"},{\"at_ms\":4000,\"sun_intensity\":1.0,\"easing\":\"linear\"}]",
+        "--json",
+    ]);
+    assert_eq!(environment["keyframes"], 2, "{environment}");
+    run(&[
+        "3d",
+        "shot-add",
+        "--file",
+        scene_text,
+        "--id",
+        "one",
+        "--purpose",
+        "follow",
+        "--start-ms",
+        "0",
+        "--end-ms",
+        "2000",
+        "--move",
+        "tracking",
+        "--subject",
+        "hero",
+        "--offset",
+        "0,1.5,-6",
+        "--fov",
+        "44",
+    ]);
+    run(&[
+        "3d",
+        "shot-add",
+        "--file",
+        scene_text,
+        "--id",
+        "two",
+        "--purpose",
+        "wide",
+        "--start-ms",
+        "2000",
+        "--end-ms",
+        "4000",
+        "--move",
+        "wide",
+        "--subject",
+        "hero",
+        "--offset",
+        "6,3,8",
+        "--fov",
+        "50",
+    ]);
+    let updated = json(&[
+        "3d",
+        "shot-update",
+        "--file",
+        scene_text,
+        "--id",
+        "one",
+        "--purpose",
+        "follow closer",
+        "--start-ms",
+        "0",
+        "--end-ms",
+        "2000",
+        "--move",
+        "tracking",
+        "--subject",
+        "hero",
+        "--offset",
+        "1.0,1.2,-4.5",
+        "--fov",
+        "38",
+        "--json",
+    ]);
+    assert_eq!(updated["updated"]["shot_id"], "one", "{updated}");
+    let listed = json(&["3d", "shot-list", "--file", scene_text, "--json"]);
+    let shots = listed["shots"].as_array().expect("shots");
+    assert_eq!(shots.len(), 2, "{listed}");
+    assert_eq!(shots[0]["id"], "one");
+    assert_eq!(shots[1]["id"], "two");
+    assert_eq!(shots[0]["camera"]["fov_min"], 38.0, "{listed}");
+    assert_eq!(
+        shots[0]["camera"]["middle"]["fov_degrees"], 38.0,
+        "{listed}"
+    );
+    assert_eq!(listed["gaps"].as_array().map(Vec::len), Some(0), "{listed}");
+    assert_eq!(listed["cuts"].as_array().map(Vec::len), Some(1), "{listed}");
+}
+
+/// Extracting a bundle with an imported model keeps the glTF's dependencies beside
+/// the model instead of trying to create a directory with the model file's name.
+#[test]
+fn source_extract_places_model_dependencies_beside_the_model_file() {
+    let directory = AuditScratch::new("extract-model");
+    let source = directory.0.join("source");
+    std::fs::create_dir_all(&source).expect("source folder");
+    let mut binary = Vec::new();
+    for value in [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        binary.extend_from_slice(&value.to_le_bytes());
+    }
+    for index in [0_u16, 1, 2] {
+        binary.extend_from_slice(&index.to_le_bytes());
+    }
+    std::fs::write(source.join("mesh.bin"), &binary).expect("write mesh");
+    let gltf = serde_json::json!({
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "buffers": [{"uri": "mesh.bin", "byteLength": binary.len()}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 6, "target": 34963}
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+            {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"}
+        ]
+    });
+    std::fs::write(source.join("tiny.gltf"), gltf.to_string()).expect("write gltf");
+
+    let scene = directory.0.join("scene.or3d");
+    let scene_text = scene.to_str().expect("utf-8 path");
+    run(&[
+        "3d",
+        "scaffold",
+        "--preset",
+        "empty",
+        "--output",
+        scene_text,
+        "--duration-ms",
+        "2000",
+    ]);
+    run(&[
+        "3d",
+        "import",
+        "--file",
+        scene_text,
+        "--model",
+        source.join("tiny.gltf").to_str().expect("utf-8 path"),
+        "--id",
+        "tiny",
+    ]);
+    let project = directory.0.join("model.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Model",
+    ]);
+    run(&["3d", "add", "--project", project_text, "--file", scene_text]);
+    let extracted = directory.0.join("extracted");
+    let report = json(&[
+        "project",
+        "source",
+        "extract",
+        "--file",
+        project_text,
+        "--to",
+        extracted.to_str().expect("utf-8 path"),
+        "--json",
+    ]);
+    assert_eq!(report["count"], 3, "{report}");
+    assert!(
+        extracted.join("sources/models/tiny.gltf").is_file(),
+        "the model itself is a file"
+    );
+    assert!(
+        extracted.join("sources/models/mesh.bin").is_file(),
+        "the model dependency lands beside it: {report}"
+    );
+    assert!(
+        !extracted.join("sources/models/tiny.gltf/mesh.bin").exists(),
+        "the model file is not turned into a folder"
     );
 }

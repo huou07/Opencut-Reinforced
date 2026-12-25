@@ -16,6 +16,12 @@ import 'dart:async';
 /// refusals below, and neither is reachable from a build: a poll that runs when nothing
 /// moved would re-read the folder every two seconds forever, and a poll that treats an
 /// unreadable ledger as "unchanged" would freeze the panel on its last answer.
+///
+/// The interval is slow on purpose. Nothing here is a preview: the read it guards
+/// re-renders a panel, so a person needs to be told "an image moved" within a breath,
+/// not within a frame — and a folder polled at 60 Hz would stat every image of every
+/// render fifteen times a second to learn nothing. A host starts one when the Levels
+/// panel opens and stops it when that panel closes or the screen does.
 class CompositionWatch {
   CompositionWatch({
     required this.readFingerprint,

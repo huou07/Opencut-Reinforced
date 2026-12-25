@@ -1,7 +1,7 @@
 # Specification — Editing
 
 Status: READY
-Last reviewed: 2026-11-13
+Last reviewed: 2026-12-06
 
 Scope: the timeline editing contract — data model, command set, exact time
 semantics, interaction dispatch and undo. Playback is in
@@ -388,16 +388,65 @@ requirement is satisfied by a per-platform implementation.
   where it would be written and where a hand-patched file would be read. A project
   holding no sequences writes no `sequences` key at all.
 
+- **AC13** Every refusal of `timeline.track.add` reaches a person as a sentence
+  that names the limit, and none of them collapses into one generic line. The
+  command answers `TIMELINE_LIMIT_EXCEEDED` at the 257th track
+  (`crates/or_core/src/timeline.rs` `MAX_TIMELINE_TRACKS = 256`),
+  `TIMELINE_TRACK_ID_ALREADY_EXISTS`, `HISTORY_STORAGE_FAILURE` and
+  `REVISION_CONFLICT`, and all four have a sentence in
+  `projectErrorMessage`. The path that adds a track on the way to placing a clip
+  (`_ensureTimelineTrack`, which exists so a media insert never answers "Add a
+  compatible Video or Audio track first.") answered "The track could not be added."
+  for every one of them, so the one case a person can act on — a timeline with no
+  room left — read like a button that did nothing. Proven by
+  `apps/or_app/test/widget_test.dart::a track a full timeline refused says why`.
+
+- **AC34** An edit key pressed on a LOCKED track says why nothing happened. Delete
+  (`⌫`/`Backspace`), split (`S`/`⌘B`), duplicate (`⌘D`), ripple delete
+  (`⇧⌫`) and paste each reach a panel method whose first act was a guard that
+  returned in silence on `track.state.locked`, while the same verbs' strip buttons
+  are drawn DISABLED on a locked track and the right-click menu already explained
+  itself (`_showLockedTrackNotice`, "This track is locked. Unlock it to edit its
+  clips."). A key has no disabled state, so the guard was the only thing between the
+  press and the owner, and it said nothing. Every one of those guards now raises the
+  same notice, and a multi-clip delete that spans a locked track says so instead of
+  dropping the locked clips from the selection and clearing the strip as if they had
+  gone. Proven by
+  `apps/or_app/test/widget_test.dart::an edit key on a locked track says why nothing happened`.
+
+- **AC36** A held sequence's own canvas, frame rate and shutter are reachable from
+  EVERY surface that can open it, and the shutter those surfaces draw is the one the
+  renderer integrates. R16w made the three settable "wherever the sequence can be
+  opened" and only the compact Inspector sheet was wired: `_EditorToolPanel` carried
+  no `onEditSequenceOutput` field, so the rail's `SequenceContentsPanel` mount passed
+  no `onEditOutput` and `sequence-contents-output` — the button, drawn only when its
+  callback arrived — did not exist on a wide window. A person on the rail could
+  rename a sequence and remove it but not say what shape it is. And the two places
+  that turned the engine's ten-thousandths of a frame into words disagreed: the
+  output dialog multiplied by `360 / 10_000` while the contents panel divided by a
+  hundred, so a 180 degree shutter (5 000) was drawn as `50.0° shutter` on the panel
+  a person opens to find out what shape their shot is. One conversion
+  (`shutterDegreesOf`, `shutterAngleLabel` in
+  `apps/or_app/lib/screens/sequence_output_dialog.dart`) now serves both, and the
+  panel's `onEditOutput` is derived from the same fact as every other door there.
+  Proven by `apps/or_app/test/widget_test.dart::the rail drill-in can restate the
+  shot it is showing` and `apps/or_app/test/sequence_contents_panel_test.dart::the
+  counts line states the shutter a camera would`, and by
+  `scripts/ui_scenarios/sequence-output-rail.json` at 1440x900.
+
 ### R16e — a sequence is edited from inside itself
 
 A held sequence's timeline is edited by the SAME commands that edit the root timeline, reached through one scoped verb (`timeline.sequences.command`) that names the sequence and carries one ordinary command call.
 
 - The set of commands allowed inside a sequence is the timeline's own verbs: no media, no registries, no project rename, no undo or redo. A verb that is not in that set is refused with `TIMELINE_SEQUENCE_COMMAND_NOT_ALLOWED` before it runs.
+- The set is readable where a caller has to guess it (`or_core::SEQUENCE_EDIT_COMMANDS`): `or timeline in-sequence --help` prints every id, and the refusal for an id outside it, and the refusal for an id the catalog does not hold at all, both name the id that was passed and point at that help. The JSON refusal carries the same list under `details.allowed_commands`. Every id in the set is a command `or_core::command_catalog()` holds (`timeline.sequence.settings` was in the list for six days and is a QUERY, so it answered `unknown command`).
 - The inner command's schema version is OPTIONAL, and an absent one means this build's current version for that command. Stating one is still checked against the descriptor, so a wrong number is reported rather than silently corrected.
 - The change is ONE history entry: undoing it restores the sequence as it was, not the sequence's individual clip operations. The inner handler's history is discarded because it names indices in a timeline that is not the root one.
 - The root timeline is untouched by an edit inside a sequence, and the document's revision moves once per scoped command.
 - The edited registry is validated BEFORE it is installed. Every held sequence is walked for nesting depth and cycles from ITSELF, not only from the root, because a sequence can now be filled before anything draws it.
 - A sequence that does not exist is refused with `TIMELINE_SEQUENCE_NOT_FOUND`.
+- A scoped edit the engine REFUSES MUST say why, in the engine's own words. Every door into a held sequence answers `null` when the edit landed and a SENTENCE when it did not, so the panel prints what the engine said rather than one fixed line per button: before this, `_addSequenceTrack` and its seventeen siblings answered a bare `bool` and the panel printed "That track could not be added to the sequence." for a duplicate track id, a full timeline, a stale revision and a track that no longer existed alike.
+- What was written inside a sequence MUST be READABLE from the same surface that wrote it. `or timeline sequence-timeline --id SEQUENCE_ID` answers `project.sequence.timeline` — rate, canvas, shutter, every track and every clip — because before it existed the CLI could create a sequence, add a track inside it and fill it, and only the window could see the result (`or timeline sequences` answers a summary). Every id `or_core::query_catalog()` publishes is reachable from a CLI verb, checked against the catalog rather than against a list written in the test.
 
 ### R16f — a sequence can be made where it is needed
 
@@ -629,6 +678,9 @@ governs a name at creation.
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1 | `crates/or_core/src/application/tests/{clips,tracks,trim,markers}.rs`; `crates/or_cli/tests/commands.rs` | unit + integration |
+| AC36 | `apps/or_app/test/widget_test.dart::the rail drill-in can restate the shot it is showing` — 1440x900, the drill-in reached through the compound clip's own menu, `sequence-contents-output` must be drawn, and a shutter alone must reach `setSequenceOutput` as `('sequence-shot', null, null, null, null, 2500)`. **Proven red** by deleting the rail's `onEditSequenceOutput` wiring: `Found 0 widgets with key [<'sequence-contents-output'>]`. `apps/or_app/test/sequence_contents_panel_test.dart::the counts line states the shutter a camera would` — 5 000 basis points must read `180.0° shutter` and zero must read `closed shutter`; **proven red** by restoring `/ 100`: `Actual: '0 track(s) · 0 clip(s) · no canvas · no rate · 50.0° shutter'`. `scripts/ui_scenarios/sequence-output-rail.json` drives both through the real window at 1440x900 — before the wiring it failed `step 16 (expect) not_found: {'key': 'sequence-contents-output'}`, and after it the counts line reads `0 track(s) · 0 clip(s) · 1920x1080 · 24/1 fps · 180.0° shutter` in the semantics tree | widget + journey |
+| AC34 | `apps/or_app/test/widget_test.dart::an edit key on a locked track says why nothing happened` (delete, split, duplicate, ripple delete and a shift-selected set on a locked track). **Proven red** by restoring the silent guard: `Expected: at least one matching candidate / Actual: _TextWidgetFinder:<Found 0 widgets with text "This track is locked. Unlock it to edit its clips.">` | widget |
+| AC13 | `apps/or_app/test/widget_test.dart::a track a full timeline refused says why` (a media insert on a timeline whose next track the engine refuses with `TIMELINE_LIMIT_EXCEEDED`). **Proven red** by restoring the generic line: `Expected: no matching candidates / Actual: _TextWidgetFinder:<Found 1 widget with text "The track could not be added.">` | widget |
 | AC2 | `crates/or_core/src/application/tests/trim.rs` (split at an interior point) | unit |
 | AC3 | `crates/or_core/src/application/tests/clips.rs` (ripple delete scope) | unit |
 | AC4 | `crates/or_core/src/application/tests/clips.rs` (group move = one history entry) | unit |
@@ -668,11 +720,12 @@ governs a name at creation.
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |
 | R16g | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests` (two lanes: a track added inside a sequence lands in the SEQUENCE and leaves the root empty; a clip removed from a sequence leaves only that clip — the removal lane proven red by driving it with `timeline.clip.remove`, which is not a verb, and which the door refused); `crates/or_app_bridge/src/api/timeline.rs::sequence_timeline_read_tests` (two lanes: a sequence's own timeline is readable with the tracks inside it — proven red by driving the lane with a verb the sequence may not run, which the engine refuses with "that command cannot be run inside a sequence"; a sequence the project lacks is refused rather than answered empty); `apps/or_app/test/sequence_contents_panel_test.dart` (seven widget lanes: a media clip is named by its file and never by its id, a title shows the words written, an empty sequence says so, the counts state what it holds, a failed read names the reason instead of looking empty, a locked track says it is locked, a nested compound names the sequence it draws, an empty sequence offers the way past it, a clip can be taken out of the sequence, and with no session the edits are absent rather than inert) | unit + widget |
 | R16f | `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests` (three lanes: a made sequence is one the project lists with the canvas it was made with, a name/rate/canvas the engine cannot show is refused and nothing is stored, a sequence nothing draws is removed — the canvas lane proven red by making the verb use a fixed 1920x1080); `apps/or_app/test/sequence_name_dialog_test.dart` (three widget lanes: a padded name is trimmed, Create is disabled until there is a name, Cancel answers nothing) | unit + widget |
-| R16e | `crates/or_core/src/application/tests/sequences.rs` (five lanes: a sequence filled from inside itself and the root left empty, one undo step per inner edit, a registry verb refused before it runs, a missing sequence, a self-containing sequence refused from inside and nothing landed — all proven red by disabling the verb allow-list, the root restore, and the per-sequence walk in turn); `crates/or_cli/tests/semantic_cli.rs::a_sequence_can_be_filled_without_leaving_the_sequence` | unit + CLI |
+| R16e | `crates/or_core/src/application/tests/sequences.rs` (five lanes: a sequence filled from inside itself and the root left empty, one undo step per inner edit, a registry verb refused before it runs, a missing sequence, a self-containing sequence refused from inside and nothing landed — all proven red by disabling the verb allow-list, the root restore, and the per-sequence walk in turn); `crates/or_cli/tests/semantic_cli.rs::a_sequence_can_be_filled_without_leaving_the_sequence`; `crates/or_cli/tests/commands.rs::the_sequence_command_list_is_printed_where_a_caller_can_read_it` (the allow-list against `command_catalog()`, the ids printed by `or timeline in-sequence --help`, the two refusals naming the id that was passed, and `details.allowed_commands` — **proven red** by removing the help block: `does not print ["timeline.track.add", …]`, and by removing the refusal wrapper: `the refusal does not name the id that was passed: unknown command`); `crates/or_cli/tests/commands.rs::every_read_the_engine_publishes_is_reachable_from_the_cli` (**proven red** by renaming the query id in the dispatch: `these query ids are published by the engine and named by no CLI verb … ["project.sequence.timeline"]`); `crates/or_cli/tests/semantic_cli.rs::a_sequence_can_be_filled_without_leaving_the_sequence` reads the filled sequence back through `or timeline sequence-timeline` in both JSON and text — **proven red** by dropping the clip lines from the text renderer: `the clip: Sequence …` | unit + CLI |
 | R16, AC10 | `crates/or_core/src/project_document.rs::a_compound_clip_keeps_its_sequence_across_a_save_and_a_load` (a compound clip resolves to the same inner clip id after a round trip, and an empty registry writes no key), `::a_compound_clip_naming_a_missing_sequence_is_refused`, `::a_sequence_that_contains_itself_cannot_be_written` (the encoder refuses it, and a hand-patched file is refused by the reader through the same walk) | unit |
 | R16m | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_scoped_edit_from_a_stale_window_is_refused_rather_than_applied` and `crates/or_core/src/application/tests/sequences.rs` (the five scoped lanes) — the first proves the scope's revision rule, and the core lanes prove the same body serves both doors. **Proven red** by restoring the defect (reading the revision from the session): `a stale window must not be allowed to write`. Routing `TimelineScope::Sequence` into the root table fails 10 lanes | unit |
 | R16n | same lane — the refusal is `REVISION_CONFLICT`, which the window turns into "refresh before trying again", and the lane also asserts the refused edit changed nothing | unit |
 | R16t | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
+| R16e (a refused scoped edit says why) | `apps/or_app/test/widget_test.dart::a track the sequence refused says what the engine said` — a `timeline.track.add` inside a held sequence refused with `TIMELINE_TRACK_ID_ALREADY_EXISTS` must reach the person as the table's sentence ("The project already has a track with that ID…") and must NOT read as the old generic line; **proven red** by restoring the shell's `'That track could not be added to the sequence.'` for every failure: `Expected: exactly one matching candidate / Actual: Found 0 widgets with text containing already has a track with` | widget |
 | R16u | `the_marker_control_follows_what_the_level_can_do`; `a_sequence_carries_its_own_markers_and_no_buses`; `a_marker_added_from_a_drill_in_lands_in_the_sequence` |
 | R16u (caption door) | `a_caption_inserted_inside_a_sequence_lands_on_its_caption_track`; `a caption track offers a caption and not only a title`; `a sequence with no caption track offers no caption button` |
 | R16aa | `crates/or_render/src/motion.rs::cancellation_tests` (a cancelled sweep stops before its first frame and answers `Cancelled`; the same call with the flag down draws every frame and the published count matches) and `crates/or_app_bridge/src/preview.rs::a_composition_render_reports_progress_and_can_be_stopped` (start → cancel → poll through the production submit path; **proven red 4/4** by disconnecting the cancel → `a render still in progress when its cancel was accepted must end cancelled, not Succeeded`) | unit + integration |

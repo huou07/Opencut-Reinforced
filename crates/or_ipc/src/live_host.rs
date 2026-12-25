@@ -131,9 +131,16 @@ impl From<ProjectFileSessionError> for LiveProjectHostError {
 }
 
 /// One Rust-owned project session shared by in-process access and local IPC.
+///
+/// Clones are two surfaces of the SAME host: they share the project state, the
+/// event stream and the one IPC listener. The listener is boxed so that closing
+/// the project from either surface stops IPC for both, while dropping an
+/// ordinary handle clone does not silently take the endpoint away from the
+/// surface that is still editing.
+#[derive(Clone)]
 pub struct LiveProjectHost {
     shared: Arc<Mutex<LiveProjectHostState>>,
-    server: Option<LocalIpcServer>,
+    server: Arc<Mutex<Option<LocalIpcServer>>>,
 }
 
 impl LiveProjectHost {
@@ -178,13 +185,16 @@ impl LiveProjectHost {
         motion_handler: Option<Arc<dyn MotionMaterializeHandler>>,
         transcription_handler: Option<Arc<dyn TranscriptionRequestHandler>>,
     ) -> Result<Self, LiveProjectHostError> {
-        let mut host = Self::in_process_with_runtimes(
+        let host = Self::in_process_with_runtimes(
             session,
             export_handler,
             motion_handler,
             transcription_handler,
         );
-        host.server = Some(LocalIpcServer::start_shared(
+        *host
+            .server
+            .lock()
+            .map_err(|_| LiveProjectHostError::LockPoisoned)? = Some(LocalIpcServer::start_shared(
             Arc::clone(&host.shared),
             descriptor_path,
         )?);
@@ -213,7 +223,7 @@ impl LiveProjectHost {
                 motion_handler,
                 transcription_handler,
             ),
-            server: None,
+            server: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -276,6 +286,21 @@ impl LiveProjectHost {
         Ok(revision)
     }
 
+    /// Explicitly resolves a `PROJECT_FILE_CHANGED` conflict (never automatic).
+    pub fn resolve_save(
+        &self,
+        take_live: bool,
+    ) -> Result<or_core::ResolvedSave, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        let resolved = if take_live {
+            state.session.resolve_save_take_live()?
+        } else {
+            state.session.resolve_save_take_disk()?
+        };
+        state.publish(ProjectHostEventKind::ProjectSaved);
+        Ok(resolved)
+    }
+
     /// Periodically checkpoints dirty state to the recovery sidecar.
     pub fn autosave_checkpoint(&self) -> Result<bool, LiveProjectHostError> {
         self.lock_open()?
@@ -313,9 +338,11 @@ impl LiveProjectHost {
     }
 
     pub fn descriptor_path(&self) -> Option<PathBuf> {
-        self.server
-            .as_ref()
-            .map(|server| server.descriptor_path().to_path_buf())
+        self.server.lock().ok().and_then(|server| {
+            server
+                .as_ref()
+                .map(|server| server.descriptor_path().to_path_buf())
+        })
     }
 
     pub fn subscribe_events(
@@ -328,13 +355,13 @@ impl LiveProjectHost {
     }
 
     /// Stops IPC and releases this host only after the caller permits any dirty discard.
-    pub fn shutdown(&mut self, discard_unsaved: bool) -> Result<(), LiveProjectHostError> {
+    pub fn shutdown(&self, discard_unsaved: bool) -> Result<(), LiveProjectHostError> {
         self.shutdown_with_recovery_policy(discard_unsaved, false)
     }
 
     /// Stops IPC, optionally removing only this session's matching recovery snapshot.
     pub fn shutdown_with_recovery_policy(
-        &mut self,
+        &self,
         discard_unsaved: bool,
         discard_recovery_checkpoint: bool,
     ) -> Result<(), LiveProjectHostError> {
@@ -354,7 +381,9 @@ impl LiveProjectHost {
                 state.publish(ProjectHostEventKind::SessionClosing);
             }
         }
-        self.server.take();
+        if let Ok(mut server) = self.server.lock() {
+            server.take();
+        }
         Ok(())
     }
 
@@ -477,4 +506,203 @@ pub(crate) fn shared_host_state(
         sequence: 0,
         subscribers: Vec::new(),
     }))
+}
+
+/// A live project session that more than one surface can hold.
+///
+/// `LiveProjectHost` is owned: it takes a session, serves it to one caller and
+/// shuts the session down on `Drop`. A second surface that needs the same
+/// session — the desktop window and an embedded web server, for one — cannot
+/// clone that type, and must not open a second `ProjectFileSession`: two sessions
+/// over one file are two revisions, and the second edit would be judged against a
+/// base that stopped being true. This type is the shared form of the same state:
+/// one `Arc`, every caller a client of it.
+///
+/// The handle deliberately exposes the two shapes the owners already speak:
+/// the application contract (`ApplicationRequest`/`ApplicationResponse`) for
+/// edits and queries, and the session verbs (`save`, `checkpoint`, `is_dirty`)
+/// that are not application operations.
+#[derive(Clone)]
+pub struct SharedProjectHost {
+    shared: Arc<Mutex<LiveProjectHostState>>,
+}
+
+impl LiveProjectHost {
+    /// Hands the same session to a second surface without starting local IPC.
+    ///
+    /// `self` keeps its own reference, so dropping either side leaves the other
+    /// serving. Shutdown stays with the owner of the `LiveProjectHost`.
+    pub fn shared_handle(&self) -> SharedProjectHost {
+        SharedProjectHost {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+}
+
+impl SharedProjectHost {
+    /// Serves one application request through the same validated path as IPC.
+    pub fn application(
+        &self,
+        request: ApplicationRequest,
+    ) -> Result<ApplicationResponse, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        let before = state.session.session().project_revision();
+        let response = state.handle_application_request(request);
+        let after = state.session.session().project_revision();
+        if after != before {
+            state.publish(ProjectHostEventKind::ProjectChanged);
+        }
+        Ok(response)
+    }
+
+    /// The live document as OpenTimelineIO, from a surface that holds only the
+    /// shared handle.
+    ///
+    /// Same walk and same answer as [`LiveProjectHost::export_otio`]; the two
+    /// exist because a browser surface owns no IPC server.
+    pub fn export_otio(&self) -> Result<or_core::OtioExport, LiveProjectHostError> {
+        let state = self.lock_open()?;
+        Ok(or_core::export_otio(state.session.session().project()))
+    }
+
+    /// A host-shaped borrow of the same session, for an API that takes an owning
+    /// host.
+    ///
+    /// `PreviewRuntime` takes `&LiveProjectHost` because it borrows the session for
+    /// the length of one render. A second surface — the embedded web server's frame
+    /// relay — runs on its own thread and needs that same borrow without opening a
+    /// second session. This is that borrow: same `Arc`, no IPC server, and dropping
+    /// it closes nothing.
+    pub fn borrowed_host(&self) -> LiveProjectHost {
+        LiveProjectHost {
+            shared: Arc::clone(&self.shared),
+            server: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Ends the session for every surface sharing it.
+    ///
+    /// The same two checks as `LiveProjectHost::shutdown_with_recovery_policy`
+    /// (`crates/or_ipc/src/live_host.rs:338`) minus the IPC server, which a shared handle does
+    /// not own: a dirty project is refused rather than silently dropped, a permitted discard also
+    /// removes this session's recovery snapshot, and every surface is told once
+    /// (`ProjectHostEventKind::SessionClosing`) so none of them reports the end back as something
+    /// that happened TO the project.
+    ///
+    /// A second close answers `SessionClosing`, because `lock_open` refuses a state that is
+    /// already closing — so a page and a window cannot both close the same session twice.
+    pub fn close_shared(
+        &self,
+        discard_unsaved: bool,
+        discard_recovery_checkpoint: bool,
+    ) -> Result<(), LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        if state.session.is_dirty() && !discard_unsaved {
+            return Err(LiveProjectHostError::UnsavedChanges);
+        }
+        if state.session.is_dirty() && discard_recovery_checkpoint {
+            state.session.discard_unsaved_recovery_checkpoint()?;
+        }
+        state.closing = true;
+        state.publish(ProjectHostEventKind::SessionClosing);
+        Ok(())
+    }
+
+    /// Where the open project lives on this host, when the session has a file.
+    ///
+    /// The embedded browser surface carries it in `/api/session`: the page is a view
+    /// of a project the window opened, and a tab strip with no path would have to
+    /// invent a label for a file it can name exactly.
+    pub fn project_path(&self) -> Option<std::path::PathBuf> {
+        let state = self.shared.lock().ok()?;
+        Some(state.session.project_path().to_path_buf())
+    }
+
+    /// The project summary every surface opens with.
+    pub fn describe(&self) -> Result<QueryResult, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        let session = &mut state.session;
+        let request = ApplicationRequest::Query(QueryEnvelope {
+            query_id: "project.summary".to_owned(),
+            schema_version: 1,
+            project_id: session.session().project_id(),
+            project_instance_id: session.session().project_instance_id(),
+            arguments: serde_json::json!({}),
+        });
+        match session.handle_application_request(request) {
+            ApplicationResponse::Query(result) => Ok(result),
+            ApplicationResponse::Error(error) => Err(LiveProjectHostError::Operation(error)),
+            _ => Err(LiveProjectHostError::UnexpectedResponse),
+        }
+    }
+
+    /// Writes the live document to its project file.
+    pub fn save(&self) -> Result<ProjectRevision, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        state.session.save()?;
+        let revision = state.session.session().project_revision();
+        state.publish(ProjectHostEventKind::ProjectSaved);
+        Ok(revision)
+    }
+
+    /// Explicitly resolves a `PROJECT_FILE_CHANGED` conflict (never automatic).
+    pub fn resolve_save(
+        &self,
+        take_live: bool,
+    ) -> Result<or_core::ResolvedSave, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        let resolved = if take_live {
+            state.session.resolve_save_take_live()?
+        } else {
+            state.session.resolve_save_take_disk()?
+        };
+        state.publish(ProjectHostEventKind::ProjectSaved);
+        Ok(resolved)
+    }
+
+    /// Writes a recovery checkpoint when the document is dirty.
+    pub fn autosave_checkpoint(&self) -> Result<bool, LiveProjectHostError> {
+        self.lock_open()?
+            .session
+            .autosave_checkpoint()
+            .map_err(Into::into)
+    }
+
+    /// Whether the live document differs from the file on disk.
+    pub fn is_dirty(&self) -> Result<bool, LiveProjectHostError> {
+        Ok(self.lock_open()?.session.is_dirty())
+    }
+
+    /// The evidence stream: one ordered event per revision or save.
+    pub fn subscribe_events(
+        &self,
+    ) -> Result<mpsc::Receiver<ProjectHostEvent>, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        let (sender, receiver) = mpsc::channel();
+        state.subscribers.push(sender);
+        Ok(receiver)
+    }
+
+    /// A host-shaped borrow of this session, for an API that takes an owning host.
+    ///
+    /// `PreviewRuntime` takes `&LiveProjectHost` because it borrows the session for
+    /// the length of one render. A second surface — the embedded web server's frame
+    /// relay — runs on its own thread and needs that same borrow without owning a
+    /// second session. This is that borrow: same `Arc`, no IPC server, and dropping
+    /// it closes nothing.
+    /// The session identity a frame request is validated against.
+    pub fn identity(&self) -> Result<ProjectSessionIdentity, LiveProjectHostError> {
+        Ok(self.lock_open()?.project_identity())
+    }
+
+    fn lock_open(&self) -> Result<MutexGuard<'_, LiveProjectHostState>, LiveProjectHostError> {
+        let state = self
+            .shared
+            .lock()
+            .map_err(|_| LiveProjectHostError::LockPoisoned)?;
+        if state.closing {
+            return Err(LiveProjectHostError::SessionClosing);
+        }
+        Ok(state)
+    }
 }

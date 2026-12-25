@@ -141,8 +141,16 @@ only if the field is missing.
   claim that it stopped being the same asset, and `--asset` / `relinkMediaRecording`
   is how a caller that DOES know restates it. A relink to an unrelated recording
   through a surface that does not pass `--asset` therefore keeps a credit that is
-  now wrong; the dialog that would ask is not written. The decision rule is
-  deliberate: silence preserves, a stated id wins, a refused id changes nothing.
+  now wrong. That was the state until 2026-12-06: the window now asks the catalogue
+  which entry the replacement's bytes are and restates it when it differs
+  (`catalogue_entry_for_digest`, evidence §73 in
+  `../2026-12-04/three-controls-that-reached-nothing.md`), and says so when the bytes
+  are no entry at all. The BATCH door, which matches by file name, applies the same
+  rule since 2026-12-06 as well (§76 in the same page): `or media relink --all-from`
+  and the window's `Relink N Missing…` read the replacement and restate the id the core
+  names for those bytes (`catalogue_entry_for_bytes`). The decision rule is unchanged
+  and still deliberate: silence preserves, a stated id wins, a refused id changes
+  nothing.
 - **Not verification of the bytes at open time.** The digest is checked when the
   file is generated and imported, not on every project open; re-hashing every media
   item on open would cost a read of the whole library.

@@ -1,7 +1,7 @@
 use crate::{
-    ClipContent, ClipId, MAX_TIMELINE_MARKER_LABEL_BYTES, MarkerId, MediaId, MediaItem,
-    ProjectDocument, ProjectId, ProjectInstanceId, ProjectRevision, RationalTime, TimeRange,
-    TimelineClip, TimelineTrack, TrackId,
+    ClipId, MAX_TIMELINE_MARKER_LABEL_BYTES, MarkerId, MediaId, MediaItem, ProjectDocument,
+    ProjectId, ProjectInstanceId, ProjectRevision, RationalTime, TimelineClip, TimelineTrack,
+    TrackId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,6 +14,19 @@ const HISTORY_REDO_ID: &str = "history.redo";
 const MEDIA_ADD_ID: &str = "media.add";
 const MEDIA_REMOVE_ID: &str = "media.remove";
 const MEDIA_RELINK_ID: &str = "media.relink";
+const MEDIA_SET_GENERATION_ID: &str = "media.set_generation";
+const PROJECT_AI_GENERATION_SET_ID: &str = "project.ai_generation.set";
+const PROJECT_AI_GENERATION_ID: &str = "project.ai_generation";
+const PROJECT_AGENT_CONTEXT_ID: &str = "project.agent_context";
+const PROJECT_AGENT_CONTEXT_NOTES_ID: &str = "project.agent_context.notes";
+const PROJECT_AGENT_CONTEXT_REFRESH_ID: &str = "project.agent_context.refresh";
+const PROJECT_AUTHORING_BUNDLE_ID: &str = "project.authoring_bundle";
+const PROJECT_AUTHORING_SOURCE_ID: &str = "project.authoring_source";
+const PROJECT_AUTHORING_SOURCE_WRITE_ID: &str = "project.authoring_source.write";
+const PROJECT_ASSISTANT_SESSIONS_ID: &str = "project.assistant_sessions";
+const PROJECT_ASSISTANT_SESSION_UPSERT_ID: &str = "project.assistant_session.upsert";
+const PROJECT_ASSISTANT_SESSION_REMOVE_ID: &str = "project.assistant_session.remove";
+const PROJECT_BUNDLE_VERIFY_ID: &str = "project.bundle_verify";
 const MEDIA_LIST_ID: &str = "media.list";
 const MEDIA_GET_ID: &str = "media.get";
 const TIMELINE_TRACK_ADD_ID: &str = "timeline.track.add";
@@ -29,6 +42,7 @@ const TIMELINE_CLIPS_MOVE_ID: &str = "timeline.clips.move";
 const TIMELINE_CLIP_UPDATE_ID: &str = "timeline.clip.update";
 const TIMELINE_CLIP_DELETE_ID: &str = "timeline.clip.delete";
 const TIMELINE_CLIP_TRIM_ID: &str = "timeline.clip.trim";
+const TIMELINE_CLIP_RESIZE_ID: &str = "timeline.clip.resize";
 const TIMELINE_CLIP_SPLIT_ID: &str = "timeline.clip.split";
 const TIMELINE_CLIP_DUCK_ID: &str = "timeline.clip.duck";
 const TIMELINE_CLIP_SLIP_ID: &str = "timeline.clip.slip";
@@ -59,17 +73,24 @@ const TIMELINE_SEQUENCE_SETTINGS_ID: &str = "timeline.sequence.settings";
 const PROJECT_SEQUENCES_ID: &str = "project.sequences";
 const PROJECT_SEQUENCE_TIMELINE_ID: &str = "project.sequence.timeline";
 const PROJECT_SHADERS_ID: &str = "project.shaders";
+const TIMELINE_PROBLEMS_ID: &str = "timeline.problems";
+const TIMELINE_CLIP_ID: &str = "timeline.clip";
+const PROJECT_VALIDATE_ID: &str = "project.validate";
+const TIMELINE_OVERVIEW_ID: &str = "timeline.overview";
 const OPERATION_SCHEMA_VERSION: u64 = 1;
 pub const MAX_MEDIA_PAGE_SIZE: usize = 100;
 pub const MAX_TIMELINE_CLIP_PAGE_SIZE: usize = 100;
 pub const MAX_TIMELINE_MARKER_PAGE_SIZE: usize = 100;
 pub const CURRENT_TRANSACTION_SCHEMA_VERSION: u64 = 1;
 
+mod context;
 mod history;
 mod media;
+mod problems;
 mod queries;
 mod timeline;
 mod types;
+pub use timeline::SEQUENCE_EDIT_COMMANDS;
 use types::*;
 pub use types::*;
 
@@ -512,6 +533,21 @@ impl ProjectSession {
         &self.project
     }
 
+    /// Rebuilds the portable context and authoring bundle for storage without
+    /// touching history or the project revision. Called by the file boundary on
+    /// open and save; the revision tracks user edits, not automatic metadata.
+    pub(crate) fn sync_portable_for_storage(
+        &mut self,
+        project_path: &std::path::Path,
+    ) -> Result<crate::PortableSyncReport, crate::PortableError> {
+        crate::portable::sync_portable_data(&mut self.project, project_path)
+    }
+
+    /// Rebuilds only the generated Agent Context in memory (no filesystem scan).
+    pub(crate) fn refresh_portable_context(&mut self) -> Result<bool, crate::PortableError> {
+        crate::portable::refresh_context_data(&mut self.project)
+    }
+
     /// Dispatches a supported application operation through the existing semantic paths.
     pub fn handle_application_request(
         &mut self,
@@ -583,6 +619,11 @@ impl ProjectSession {
         let before_revision = self.project_revision();
         let change_set =
             self.dispatch_command(command_id.as_str(), schema_version, envelope.arguments)?;
+        if !change_set.is_empty()
+            && let Err(error) = self.refresh_portable_context()
+        {
+            return Err(OperationError::new(portable_error_code(&error)));
+        }
 
         let after_revision = self.project_revision();
         Ok(CommandResult {
@@ -628,6 +669,17 @@ impl ProjectSession {
             MEDIA_ADD_ID => self.apply_media_add(arguments)?,
             MEDIA_REMOVE_ID => self.apply_media_remove(arguments)?,
             MEDIA_RELINK_ID => self.apply_media_relink(arguments)?,
+            MEDIA_SET_GENERATION_ID => self.apply_media_set_generation(arguments)?,
+            PROJECT_AI_GENERATION_SET_ID => self.apply_project_ai_generation_set(arguments)?,
+            PROJECT_AGENT_CONTEXT_NOTES_ID => self.apply_agent_context_notes(arguments)?,
+            PROJECT_AGENT_CONTEXT_REFRESH_ID => self.apply_agent_context_refresh(arguments)?,
+            PROJECT_ASSISTANT_SESSION_UPSERT_ID => {
+                self.apply_assistant_session_upsert(arguments)?
+            }
+            PROJECT_ASSISTANT_SESSION_REMOVE_ID => {
+                self.apply_assistant_session_remove(arguments)?
+            }
+            PROJECT_AUTHORING_SOURCE_WRITE_ID => self.apply_authoring_source_write(arguments)?,
             TIMELINE_TRACK_ADD_ID => self.apply_timeline_track_add(arguments, schema_version)?,
             TIMELINE_TRACK_REMOVE_ID => self.apply_timeline_track_remove(arguments)?,
             TIMELINE_TRACK_SET_STATE_ID => self.apply_timeline_track_set_state(arguments)?,
@@ -642,6 +694,7 @@ impl ProjectSession {
             TIMELINE_CLIP_UPDATE_ID => self.apply_timeline_clip_update(arguments)?,
             TIMELINE_CLIP_DELETE_ID => self.apply_timeline_clip_delete(arguments)?,
             TIMELINE_CLIP_TRIM_ID => self.apply_timeline_clip_trim(arguments)?,
+            TIMELINE_CLIP_RESIZE_ID => self.apply_timeline_clip_resize(arguments)?,
             TIMELINE_CLIPS_LINK_ID => self.apply_timeline_clips_link(arguments)?,
             TIMELINE_CLIP_SPLIT_ID => self.apply_timeline_clip_split(arguments)?,
             TIMELINE_CLIP_DUCK_ID => self.apply_timeline_clip_duck(arguments)?,
@@ -698,6 +751,11 @@ impl ProjectSession {
         let before_revision = self.project_revision();
         let command_count = envelope.commands.len();
         let (after_revision, change_set) = self.apply_forward_commands(&envelope.commands)?;
+        if !change_set.is_empty()
+            && let Err(error) = self.refresh_portable_context()
+        {
+            return Err(OperationError::new(portable_error_code(&error)));
+        }
         Ok(TransactionResult {
             schema_version: CURRENT_TRANSACTION_SCHEMA_VERSION,
             project_id: self.project_id(),
@@ -755,9 +813,19 @@ impl ProjectSession {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_ai_generation: None,
+            portable: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
+            saved_revision: None,
+            disk_revision: None,
+            recovery_status: None,
+            salvage_available: None,
+            timeline_problems: None,
+            timeline_clip: None,
+            project_validate: None,
+            timeline_overview: None,
         };
 
         if result.query_id == PROJECT_SUMMARY_ID {
@@ -765,7 +833,7 @@ impl ProjectSession {
                 return Err(OperationError::new(OperationErrorCode::InvalidArguments));
             }
         } else if result.query_id == MEDIA_LIST_ID {
-            result.media_page = Some(self.media_list(envelope.arguments)?);
+            result.media_page = Some(Box::new(self.media_list(envelope.arguments)?));
         } else if result.query_id == MEDIA_GET_ID {
             result.media_item = Some(Box::new(self.media_get(envelope.arguments)?));
         } else if result.query_id == TIMELINE_TRACKS_ID {
@@ -800,6 +868,30 @@ impl ProjectSession {
                 master: self.project.timeline().master().clone(),
                 buses: self.project.timeline().buses().to_vec(),
             }));
+        } else if result.query_id == PROJECT_AI_GENERATION_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.project_ai_generation = Some(Box::new(self.project.ai_generation_state()));
+        } else if result.query_id == PROJECT_AGENT_CONTEXT_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.portable = Some(Box::new(self.query_agent_context()?));
+        } else if result.query_id == PROJECT_AUTHORING_BUNDLE_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.portable = Some(Box::new(self.query_authoring_bundle()));
+        } else if result.query_id == PROJECT_AUTHORING_SOURCE_ID {
+            result.portable = Some(Box::new(self.query_authoring_source(envelope.arguments)?));
+        } else if result.query_id == PROJECT_ASSISTANT_SESSIONS_ID {
+            result.portable = Some(Box::new(self.query_assistant_sessions(envelope.arguments)?));
+        } else if result.query_id == PROJECT_BUNDLE_VERIFY_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.portable = Some(Box::new(self.query_bundle_verify()));
         } else if result.query_id == PROJECT_SEQUENCES_ID {
             if !is_empty_object(&envelope.arguments) {
                 return Err(OperationError::new(OperationErrorCode::InvalidArguments));
@@ -865,6 +957,63 @@ impl ProjectSession {
                     .collect(),
                 markers: sequence
                     .timeline()
+                    .markers()
+                    .iter()
+                    .map(TimelineMarkerState::from)
+                    .collect(),
+            }));
+        } else if result.query_id == TIMELINE_PROBLEMS_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.timeline_problems = Some(Box::new(problems::timeline_problems(&self.project)));
+        } else if result.query_id == TIMELINE_CLIP_ID {
+            let arguments: TimelineClipQueryArguments = serde_json::from_value(envelope.arguments)
+                .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+            let found = problems::timeline_clip(&self.project, arguments.clip_id)
+                .ok_or_else(|| OperationError::new(OperationErrorCode::TimelineClipNotFound))?;
+            result.timeline_clip = Some(Box::new(TimelineClipView {
+                track_id: found.0,
+                clip: found.1,
+            }));
+        } else if result.query_id == PROJECT_VALIDATE_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.project_validate = Some(Box::new(problems::project_validate(&self.project)));
+        } else if result.query_id == TIMELINE_OVERVIEW_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            let timeline = self.project.timeline();
+            let canvas = timeline.sequence_canvas();
+            let duration = timeline
+                .tracks()
+                .iter()
+                .flat_map(|track| track.clips().iter())
+                .filter_map(|clip| {
+                    clip.timeline_start()
+                        .checked_add(clip.timeline_duration())
+                        .ok()
+                })
+                .max();
+            result.timeline_overview = Some(Box::new(TimelineOverview {
+                frame_rate: timeline.sequence_frame_rate(),
+                canvas_width: canvas.map(|canvas| canvas.width()),
+                canvas_height: canvas.map(|canvas| canvas.height()),
+                shutter: Some(timeline.shutter()),
+                duration,
+                tracks: timeline
+                    .tracks()
+                    .iter()
+                    .map(|track| TimelineTrackOverview {
+                        track_id: track.id(),
+                        kind: track.kind(),
+                        state: track.state().clone(),
+                        clips: track.clips().iter().map(TimelineClipState::from).collect(),
+                    })
+                    .collect(),
+                markers: timeline
                     .markers()
                     .iter()
                     .map(TimelineMarkerState::from)
@@ -1056,6 +1205,17 @@ pub(super) fn parse_empty_arguments(arguments: Value) -> Result<(), OperationErr
     serde_json::from_value::<EmptyArguments>(arguments)
         .map(|_| ())
         .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))
+}
+
+pub(super) fn portable_error_code(error: &crate::PortableError) -> OperationErrorCode {
+    match error {
+        crate::PortableError::InvalidSession
+        | crate::PortableError::SessionTooLarge
+        | crate::PortableError::TooManySessions
+        | crate::PortableError::ArchiveUnreadable => OperationErrorCode::PortableDataInvalid,
+        crate::PortableError::MissingBlob(_) => OperationErrorCode::AuthoringSourceNotFound,
+        _ => OperationErrorCode::PortableDataInvalid,
+    }
 }
 
 #[cfg(test)]

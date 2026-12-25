@@ -47,7 +47,9 @@ value`, the third still passes.
 
 ## The journey, and the two assertions it needed
 
-`scripts/ui_scenarios/effect-stack-order.json` (41 steps): add brightness 10 and
+`scripts/ui_scenarios/effect-stack-order.json` (41 steps; **renamed to
+`scripts/ui_scenarios/effect-reorder-remove.json` in the same commit that made reset
+remove every effect, `43b8f7f4`, where the step count is 44**): add brightness 10 and
 contrast 20, apply; move contrast in front of brightness, apply, **save**; then
 remove brightness, apply, save. It reads the saved project after each save:
 `effects.0.kind == contrast`, `effects.1.kind == brightness`,

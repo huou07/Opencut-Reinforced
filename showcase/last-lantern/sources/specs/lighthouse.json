@@ -1,0 +1,178 @@
+{
+  "id": "lighthouse",
+  "kind": "group",
+  "transform": { "position": [12, 0, -7.5] },
+  "children": [
+    {
+      "id": "lighthouse_rock",
+      "kind": "sphere",
+      "geometry": { "type": "sphere", "radius": 1, "rings": 14, "sectors": 22 },
+      "transform": { "position": [0, 0.55, 0], "scale": [5.2, 2.1, 4.4] },
+      "material": { "base_color": [0.055, 0.06, 0.075], "roughness": 0.95 },
+      "role": "environment_rock"
+    },
+    {
+      "id": "lighthouse_rock_b",
+      "kind": "sphere",
+      "geometry": { "type": "sphere", "radius": 1, "rings": 12, "sectors": 18 },
+      "transform": { "position": [1.9, -0.2, 1.2], "scale": [2.7, 1.3, 2.1] },
+      "material": { "base_color": [0.065, 0.068, 0.08], "roughness": 0.95 },
+      "role": "environment_rock"
+    },
+    {
+      "id": "lighthouse_rock_c",
+      "kind": "sphere",
+      "geometry": { "type": "sphere", "radius": 1, "rings": 12, "sectors": 18 },
+      "transform": { "position": [-2.1, -0.3, -0.9], "scale": [2.4, 1.1, 1.8] },
+      "material": { "base_color": [0.05, 0.055, 0.068], "roughness": 0.95 },
+      "role": "environment_rock"
+    },
+    {
+      "id": "lighthouse_base",
+      "kind": "cylinder",
+      "geometry": { "type": "cylinder", "radius": 1.95, "height": 0.55, "segments": 24 },
+      "transform": { "position": [0, 2.65, 0] },
+      "material": { "base_color": [0.22, 0.23, 0.25], "roughness": 0.85 }
+    },
+    {
+      "id": "lighthouse_tower",
+      "kind": "cylinder",
+      "geometry": {
+        "type": "lathe",
+        "segments": 28,
+        "profile": [[1.55, 0.0], [1.5, 1.2], [1.32, 2.8], [1.12, 4.5], [0.96, 6.1], [0.9, 6.85]]
+      },
+      "transform": { "position": [0, 2.85, 0] },
+      "material": { "base_color": [0.78, 0.74, 0.68], "roughness": 0.85 },
+      "role": "lighthouse_tower"
+    },
+    {
+      "id": "lighthouse_band_1",
+      "kind": "cylinder",
+      "geometry": { "type": "cylinder", "radius": 1.44, "height": 0.65, "segments": 28 },
+      "transform": { "position": [0, 4.6, 0] },
+      "material": { "base_color": [0.52, 0.11, 0.08], "roughness": 0.7 }
+    },
+    {
+      "id": "lighthouse_band_2",
+      "kind": "cylinder",
+      "geometry": { "type": "cylinder", "radius": 1.19, "height": 0.6, "segments": 28 },
+      "transform": { "position": [0, 7.15, 0] },
+      "material": { "base_color": [0.52, 0.11, 0.08], "roughness": 0.7 }
+    },
+    {
+      "id": "lighthouse_gallery",
+      "kind": "cylinder",
+      "geometry": { "type": "cylinder", "radius": 1.25, "height": 0.18, "segments": 24 },
+      "transform": { "position": [0, 9.78, 0] },
+      "material": { "base_color": [0.08, 0.09, 0.10], "metallic": 0.6, "roughness": 0.35 }
+    },
+    {
+      "id": "lighthouse_lamp_room",
+      "kind": "cylinder",
+      "geometry": { "type": "cylinder", "radius": 0.68, "height": 1.15, "segments": 20 },
+      "transform": { "position": [0, 10.45, 0] },
+      "material": {
+        "base_color": [0.55, 0.68, 0.78],
+        "alpha": 0.38,
+        "alpha_mode": "blend",
+        "double_sided": true,
+        "metallic": 0.15,
+        "roughness": 0.15
+      }
+    },
+    {
+      "id": "lighthouse_roof",
+      "kind": "cone",
+      "geometry": { "type": "cone", "radius": 1.05, "height": 1.15, "segments": 16 },
+      "transform": { "position": [0, 11.6, 0] },
+      "material": { "base_color": [0.25, 0.10, 0.06], "metallic": 0.55, "roughness": 0.4 }
+    },
+    {
+      "id": "lighthouse_finial",
+      "kind": "sphere",
+      "geometry": { "type": "sphere", "radius": 0.11, "rings": 10, "sectors": 12 },
+      "transform": { "position": [0, 12.22, 0] },
+      "material": { "base_color": [0.24, 0.10, 0.06], "metallic": 0.55, "roughness": 0.4 }
+    },
+    {
+      "id": "lighthouse_light",
+      "kind": "group",
+      "transform": { "position": [0, 10.45, 0], "scale": [0.001, 0.001, 0.001] },
+      "animation": { "keyframes": [
+        { "at_ms": 0, "scale": [0.001, 0.001, 0.001], "easing": "linear" },
+        { "at_ms": 12200, "scale": [0.001, 0.001, 0.001], "easing": "linear" },
+        { "at_ms": 13200, "scale": [1, 1, 1], "easing": "ease_out" },
+        { "at_ms": 24000, "scale": [1, 1, 1], "easing": "linear" }
+      ] },
+      "children": [
+        {
+          "id": "lighthouse_lamp_core",
+          "kind": "sphere",
+          "geometry": { "type": "sphere", "radius": 0.26, "rings": 14, "sectors": 18 },
+          "transform": { "position": [0, 0, 0] },
+          "material": {
+            "base_color": [1.0, 0.85, 0.55],
+            "emissive": [1.0, 0.62, 0.22],
+            "emissive_strength": 10.0,
+            "roughness": 0.3
+          }
+        },
+        {
+          "id": "lighthouse_lamp_halo",
+          "kind": "sphere",
+          "geometry": { "type": "sphere", "radius": 1.0, "rings": 14, "sectors": 18 },
+          "transform": { "position": [0, 0, 0] },
+          "material": {
+            "base_color": [1.0, 0.75, 0.4],
+            "alpha": 0.13,
+            "alpha_mode": "blend",
+            "unlit": true,
+            "double_sided": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lighthouse_beam",
+      "kind": "group",
+      "transform": { "position": [0, 10.45, 0], "scale": [0.001, 0.001, 0.001] },
+      "animation": { "keyframes": [
+        { "at_ms": 0, "rotation": [0, 0, 0], "scale": [0.001, 0.001, 0.001], "easing": "linear" },
+        { "at_ms": 12500, "rotation": [0, 187.5, 0], "scale": [0.001, 0.001, 0.001], "easing": "linear" },
+        { "at_ms": 14000, "rotation": [0, 210, 0], "scale": [1, 1, 1], "easing": "ease_out" },
+        { "at_ms": 24000, "rotation": [0, 360, 0], "scale": [1, 1, 1], "easing": "linear" }
+      ] },
+      "children": [
+        {
+          "id": "lighthouse_beam_a",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [24, 0.22, 2.4] },
+          "transform": { "position": [12, -0.05, 0], "rotation": [0, 0, -2] },
+          "material": { "base_color": [1.0, 0.78, 0.4], "alpha": 0.16, "alpha_mode": "blend", "unlit": true, "double_sided": true }
+        },
+        {
+          "id": "lighthouse_beam_core_a",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [19, 0.08, 0.8] },
+          "transform": { "position": [9.5, -0.08, 0], "rotation": [0, 0, -2] },
+          "material": { "base_color": [1.0, 0.88, 0.6], "alpha": 0.28, "alpha_mode": "blend", "unlit": true, "double_sided": true }
+        },
+        {
+          "id": "lighthouse_beam_b",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [24, 0.22, 2.4] },
+          "transform": { "position": [-12, -0.05, 0], "rotation": [0, 180, 0] },
+          "material": { "base_color": [1.0, 0.78, 0.4], "alpha": 0.16, "alpha_mode": "blend", "unlit": true, "double_sided": true }
+        },
+        {
+          "id": "lighthouse_beam_core_b",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [19, 0.08, 0.8] },
+          "transform": { "position": [-9.5, -0.08, 0], "rotation": [0, 180, 0] },
+          "material": { "base_color": [1.0, 0.88, 0.6], "alpha": 0.28, "alpha_mode": "blend", "unlit": true, "double_sided": true }
+        }
+      ]
+    }
+  ]
+}

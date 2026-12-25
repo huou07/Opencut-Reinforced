@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
+  <meta name="description" content="OR — local-first video editor.">
+  <meta name="theme-color" content="#090909">
+
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="OR">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+
+  <title>OR</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+    html, body {
+      background: #090909;
+      color: #f5f5f5;
+      -webkit-tap-highlight-color: transparent;
+    }
+    /* Flutter's full-page embedding sets user-select/touch-action none inline
+       on body and semantics containers. Inputs must never inherit that: on
+       Android Chrome it breaks caret/selection and IME text updates. */
+    input, textarea, select,
+    [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"],
+    .flt-text-editing {
+      -webkit-user-select: text !important;
+      user-select: text !important;
+      -webkit-touch-callout: default !important;
+      touch-action: manipulation !important;
+    }
+    flutter-view input,
+    flutter-view textarea,
+    flutter-view [contenteditable="true"],
+    flt-text-editing-host input,
+    flt-text-editing-host textarea {
+      pointer-events: auto !important;
+    }
+  </style>
+</head>
+<body>
+  <script>
+    (function () {
+      var vv = window.visualViewport;
+      var lastInset = 0;
+      var closeTimer = 0;
+      var synthetic = false;
+      var lastLayoutHeight = window.innerHeight;
+      var lastVvHeight = vv ? vv.height : window.innerHeight;
+
+      // Flutter's full-page embedding replaces the head viewport meta with its
+      // own. Put interactive-widget=resizes-content back on whatever node it
+      // installs so Android Chrome resizes the layout viewport for the keyboard.
+      function ensureInteractiveWidget() {
+        var metas = document.querySelectorAll('meta[name="viewport"]');
+        for (var i = 0; i < metas.length; i++) {
+          var meta = metas[i];
+          var content = meta.getAttribute('content') || '';
+          if (content.indexOf('interactive-widget=') === -1) {
+            meta.setAttribute(
+              'content',
+              content + ', interactive-widget=resizes-content',
+            );
+          }
+        }
+      }
+      ensureInteractiveWidget();
+      try {
+        new MutationObserver(ensureInteractiveWidget).observe(
+          document.head || document.documentElement,
+          { childList: true, subtree: true },
+        );
+      } catch (_) {}
+
+      function publishInset(inset) {
+        var rounded = Math.max(0, Math.round((inset || 0) * 100) / 100);
+        window.__orKeyboardInset = rounded;
+        if (Math.abs(rounded - lastInset) < 0.5) return;
+        lastInset = rounded;
+        try {
+          window.dispatchEvent(new CustomEvent('or-keyboard-inset', {
+            detail: rounded,
+          }));
+        } catch (_) {}
+      }
+
+      function currentInset() {
+        if (!vv || vv.scale > 1.05) return 0;
+        var delta = window.innerHeight - vv.height - vv.offsetTop;
+        return delta > 80 ? delta : 0;
+      }
+
+      function resetPageOffset() {
+        var moved = false;
+        if (window.scrollX !== 0 || window.scrollY !== 0) {
+          try { window.scrollTo(0, 0); } catch (_) {}
+          moved = true;
+        }
+        var root = document.scrollingElement || document.documentElement;
+        if (root && root.scrollTop !== 0) {
+          root.scrollTop = 0;
+          moved = true;
+        }
+        if (document.documentElement.scrollTop !== 0) {
+          document.documentElement.scrollTop = 0;
+          moved = true;
+        }
+        if (document.body && document.body.scrollTop !== 0) {
+          document.body.scrollTop = 0;
+          moved = true;
+        }
+        return moved;
+      }
+
+      function notifyViewportOnce() {
+        if (synthetic) return;
+        synthetic = true;
+        try {
+          window.dispatchEvent(new Event('resize'));
+          if (vv) vv.dispatchEvent(new Event('resize'));
+        } catch (_) {
+        } finally {
+          synthetic = false;
+        }
+      }
+
+      // One source of truth: when resizes-content works the layout viewport
+      // shrinks and delta is ~0; when Android Chrome ignores it, delta is the
+      // height the keyboard covers and Flutter gets that as an overlay inset.
+      function update() {
+        if (synthetic) return;
+        ensureInteractiveWidget();
+        var inset = currentInset();
+        var layoutHeight = window.innerHeight;
+        var vvHeight = vv ? vv.height : layoutHeight;
+        var dimsChanged = layoutHeight !== lastLayoutHeight ||
+          Math.abs(vvHeight - lastVvHeight) > 0.5;
+        lastLayoutHeight = layoutHeight;
+        lastVvHeight = vvHeight;
+        var wasOpen = lastInset > 0;
+        publishInset(inset);
+        if (inset <= 0) resetPageOffset();
+
+        if (closeTimer) clearTimeout(closeTimer);
+        closeTimer = setTimeout(function () {
+          closeTimer = 0;
+          var next = currentInset();
+          var layoutNow = window.innerHeight;
+          var vvNow = vv ? vv.height : layoutNow;
+          var dimsNow = layoutNow !== lastLayoutHeight ||
+            Math.abs(vvNow - lastVvHeight) > 0.5;
+          lastLayoutHeight = layoutNow;
+          lastVvHeight = vvNow;
+          var hadOverlay = wasOpen || lastInset > 0;
+          publishInset(next);
+          if (next <= 0) {
+            var moved = resetPageOffset();
+            if (moved || dimsChanged || dimsNow || hadOverlay) {
+              notifyViewportOnce();
+            }
+          }
+        }, 120);
+      }
+
+      function editableSelector() {
+        return 'input, textarea, select, [contenteditable="true"], ' +
+          '[contenteditable=""], [contenteditable="plaintext-only"]';
+      }
+
+      function isEditableTarget(target) {
+        try {
+          return !!(target && target.closest &&
+            target.closest(editableSelector()));
+        } catch (_) {
+          return false;
+        }
+      }
+
+      function isInteractiveTarget(target) {
+        try {
+          return !!(target && target.closest &&
+            target.closest('input, textarea, select, button, a, ' +
+              '[contenteditable="true"], [contenteditable=""], ' +
+              '[contenteditable="plaintext-only"]'));
+        } catch (_) {
+          return false;
+        }
+      }
+
+      function isImeEvent(event) {
+        return !!(event && (event.isComposing ||
+          event.keyCode === 229 || event.key === 'Process'));
+      }
+
+      function activeElementIsEditable() {
+        return isEditableTarget(document.activeElement);
+      }
+
+      function onPointerInteraction(event) {
+        if (isInteractiveTarget(event.target) ||
+            activeElementIsEditable()) {
+          return;
+        }
+        update();
+      }
+
+      function onGlobalKey(event) {
+        if (isEditableTarget(event.target) ||
+            activeElementIsEditable() || isImeEvent(event)) {
+          return;
+        }
+        update();
+      }
+
+      function onViewportEvent() {
+        update();
+      }
+
+      if (vv) {
+        vv.addEventListener('resize', onViewportEvent, { passive: true });
+        vv.addEventListener('scroll', onViewportEvent, { passive: true });
+      }
+      window.addEventListener('resize', onViewportEvent, { passive: true });
+      window.addEventListener('focusout', onViewportEvent, true);
+      window.addEventListener('orientationchange', onViewportEvent, {
+        passive: true,
+      });
+      window.addEventListener('pageshow', onViewportEvent);
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') update();
+      });
+      window.addEventListener('pointerdown', onPointerInteraction, {
+        passive: true,
+      });
+      window.addEventListener('touchstart', onPointerInteraction, {
+        passive: true,
+      });
+      window.addEventListener('keydown', onGlobalKey, { passive: true });
+
+      window.__orKeyboardInset = 0;
+    })();
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('sw.js').catch(function () {});
+      });
+    }
+  </script>
+</body>
+</html>

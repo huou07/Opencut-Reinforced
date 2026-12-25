@@ -1,0 +1,99 @@
+{
+  "name": "library-compact",
+  "harness": "or_ui",
+  "description": "The Library on a phone-sized window. Its Text tab draws one card per text preset, and every card's panel header put the preset's name on the same row as the sentence that states what the preset is for. At 320 wide that row has 258 px for both: measured `A RenderFlex overflowed by 22 pixels on the right` and, on the next card, `20 pixels`, which a person sees as the yellow-and-black striped bar of an unhandled render exception. The badge now takes its own line below the shell breakpoint and keeps every word. Run with `--viewport 320x440`; the scenario fails on any render exception, so the overflow alone is the red.",
+  "viewport": {
+    "width": 320,
+    "height": 440
+  },
+  "steps": [
+    {
+      "op": "key",
+      "chord": "cmd+k"
+    },
+    {
+      "op": "pump",
+      "ms": 700
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "command-palette-query"
+      },
+      "value": "Show the Introduction"
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "command-show-the-introduction"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 700
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Start here",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-welcome-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "expect",
+      "key": "library-tabs"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "library-tab-text"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "expect",
+      "key_regex": "^library-text-add-.*$"
+    },
+    {
+      "op": "shot",
+      "name": "library-compact-text"
+    },
+    {
+      "op": "tree",
+      "name": "library-compact-text"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "library-tab-sound"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "expect",
+      "key": "library-sound-licence"
+    },
+    {
+      "op": "shot",
+      "name": "library-compact-sound"
+    }
+  ]
+}

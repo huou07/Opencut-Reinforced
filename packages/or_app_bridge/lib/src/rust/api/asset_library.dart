@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `entry_view`, `parse_kind`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// Every entry matching [query], in catalogue order.
 ///
@@ -30,6 +30,32 @@ Future<AssetEntryView?> assetLibraryEntry({required String id}) =>
 /// this same catalogue, and a stale id should not empty the whole list.
 Future<List<String>> assetLibraryCredits({required List<String> ids}) =>
     RustLib.instance.api.crateApiAssetLibraryAssetLibraryCredits(ids: ids);
+
+/// The catalogue entry whose bytes a file is, given its digest and its length.
+///
+/// The licence question a relink asks is which entry the replacement bytes are,
+/// and this is the only thing that can answer it: a file's name is whatever a
+/// person typed and its folder is wherever they kept a copy. Both recorded facts
+/// must agree — a digest alone would match a file whose length the catalogue
+/// recorded wrong, and a length alone matches every file of that size.
+///
+/// `None` when no entry describes the bytes. A template records no digest because
+/// it is a recipe rather than a file, so it matches nothing here — which is a
+/// different answer from "the wrong bytes", and the reason this is not a bool.
+Future<String?> catalogueEntryForDigest({
+  required String sha256,
+  required BigInt bytes,
+}) => RustLib.instance.api.crateApiAssetLibraryCatalogueEntryForDigest(
+  sha256: sha256,
+  bytes: bytes,
+);
+
+/// Answers which catalogue entry a file's bytes are, using the host's own file
+/// access and the catalogue's recorded length and digest. `None` when the file
+/// cannot be read, no entry records its length, or its bytes are no catalogue
+/// asset.
+Future<CatalogueMatchView?> catalogueMatchForFile({required String path}) =>
+    RustLib.instance.api.crateApiAssetLibraryCatalogueMatchForFile(path: path);
 
 /// The licence question a shipping decision asks, in one sentence.
 ///
@@ -234,4 +260,28 @@ class AssetQuery {
           text == other.text &&
           kind == other.kind &&
           commercialOnly == other.commercialOnly;
+}
+
+/// A catalogue entry whose recorded bytes a file on this machine actually is.
+///
+/// This mirrors the desktop's `catalogueEntryForFile`: only a file whose length
+/// matches an entry with a recorded digest is read, and the digest then names
+/// the entry. A Web relink can therefore state the same credit the desktop
+/// would, without the browser needing a core or filesystem of its own.
+class CatalogueMatchView {
+  final String id;
+  final String label;
+
+  const CatalogueMatchView({required this.id, required this.label});
+
+  @override
+  int get hashCode => id.hashCode ^ label.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CatalogueMatchView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          label == other.label;
 }

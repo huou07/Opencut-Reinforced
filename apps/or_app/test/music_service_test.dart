@@ -57,4 +57,18 @@ void main() {
       await directory.delete(recursive: true);
     }
   });
+  test('renders the same WAV in memory for the page', () async {
+    final service = MusicService();
+    final bed = await service.generate(
+      moodId: 'warm',
+      tempo: 88,
+      seconds: 4,
+      name: 'bed-page-test.wav',
+    );
+    expect(bed.path, 'bed-page-test.wav');
+    expect(bed.wavBytes, isNotNull);
+    expect(bed.bytes, 44 + 4 * 44100 * 4);
+    expect(bed.wavBytes!.length, bed.bytes);
+    expect(String.fromCharCodes(bed.wavBytes!.sublist(0, 4)), 'RIFF');
+  });
 }

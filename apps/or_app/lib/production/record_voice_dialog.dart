@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -10,10 +11,22 @@ import '../design/or_typography.dart';
 import 'voice_recorder.dart';
 
 class VoiceRecording {
-  const VoiceRecording({required this.path, required this.durationMs});
+  const VoiceRecording({
+    this.path = '',
+    required this.durationMs,
+    this.bytes,
+    this.fileName,
+  });
 
+  /// The WAV path on the host for a window recording; empty for a page take.
   final String path;
   final int durationMs;
+
+  /// The recorded encoded audio bytes for a page take; null on the window.
+  final Uint8List? bytes;
+
+  /// The upload file name for a page take, including its container extension.
+  final String? fileName;
 }
 
 /// Records one microphone take, previews it, and returns the WAV to import.
@@ -246,6 +259,14 @@ class _RecordVoiceDialogState extends State<RecordVoiceDialog>
         setState(() => _notice = 'Stop the take before closing.');
       },
       child: AlertDialog(
+        // The take's controls are tall (a 24 px timer, two buttons, a permission
+        // line and the notice). At 320 wide with a 200 % text setting the column
+        // ran past the bottom of the dialog — `A RenderFlex overflowed by 24
+        // pixels on the bottom.` measured 2026-12-07, and 930 px when the dialog
+        // is laid out without the inset padding a phone leaves it — so the
+        // control that starts the take was drawn below the frame with nothing to
+        // scroll. `scrollable` asks the dialog to scroll its content instead.
+        scrollable: true,
         title: const Text('Record voice'),
         content: SizedBox(
           width: OrDialogSizes.width(context, 520),
@@ -272,8 +293,14 @@ class _RecordVoiceDialogState extends State<RecordVoiceDialog>
                 ),
               ),
               const SizedBox(height: OrSpacing.x3),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              // A `Wrap`, not a centred `Row`: at 200 % text "Start recording"
+              // and "Play" together are 250 px wider than the row they sit in
+              // (measured 2026-12-07), and a centred row draws the second button
+              // past the edge where nothing can scroll to it.
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: OrSpacing.x2,
+                runSpacing: OrSpacing.x1,
                 children: [
                   FilledButton.icon(
                     key: const ValueKey('record-voice-toggle'),
@@ -285,15 +312,13 @@ class _RecordVoiceDialogState extends State<RecordVoiceDialog>
                     icon: Icon(_recording ? Icons.stop : Icons.mic, size: 18),
                     label: Text(_recording ? 'Stop' : 'Start recording'),
                   ),
-                  if (canUse) ...[
-                    const SizedBox(width: OrSpacing.x2),
+                  if (canUse)
                     OutlinedButton.icon(
                       key: const ValueKey('record-voice-play'),
                       onPressed: _busy ? null : _play,
                       icon: const Icon(Icons.play_arrow, size: 18),
                       label: const Text('Play'),
                     ),
-                  ],
                 ],
               ),
               if (_permission != null && _permission != 'granted') ...[

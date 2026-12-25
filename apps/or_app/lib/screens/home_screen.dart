@@ -5,6 +5,7 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../library/project_templates.dart';
 import '../project/recent_projects.dart';
+import '../support/host_platform.dart';
 import 'recent_projects_list.dart';
 import '../widgets/or_widgets.dart';
 
@@ -22,6 +23,7 @@ class HomeScreen extends StatelessWidget {
     required this.onOpenResources,
     required this.onOpenLibrary,
     required this.onOpenGuide,
+    this.onOpenFiles,
     this.onUseTemplate,
     this.showWelcome = false,
     this.onDismissWelcome,
@@ -41,6 +43,7 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback onOpenResources;
   final VoidCallback onOpenLibrary;
   final VoidCallback onOpenGuide;
+  final VoidCallback? onOpenFiles;
 
   /// Creates a project from a starter template; null hides the template row.
   final ValueChanged<ProjectTemplate>? onUseTemplate;
@@ -60,7 +63,7 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const androidMessage = 'Project file access is unavailable in this build.';
+    const androidMessage = HostPlatform.projectFileAccessUnavailableReason;
 
     return OrPageLayout(
       title: 'Home',
@@ -125,6 +128,13 @@ class HomeScreen extends StatelessWidget {
                 icon: const Icon(Icons.dashboard_customize_outlined),
                 label: const Text('Library'),
               ),
+              if (onOpenFiles != null)
+                OutlinedButton.icon(
+                  key: const ValueKey('home-files'),
+                  onPressed: onOpenFiles,
+                  icon: const Icon(Icons.folder_copy_outlined),
+                  label: const Text('Files & devices'),
+                ),
               OutlinedButton.icon(
                 key: const ValueKey('home-resources'),
                 onPressed: onOpenResources,
@@ -293,7 +303,7 @@ class _WelcomePanel extends StatelessWidget {
                 OrUnavailableButton(
                   key: const ValueKey('home-welcome-new'),
                   label: 'New project',
-                  reason: 'Project file access is unavailable in this build.',
+                  reason: HostPlatform.projectFileAccessUnavailableReason,
                   primary: true,
                   onPressed: onNewProject,
                 ),

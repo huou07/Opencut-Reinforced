@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'clip_motion_presets.dart';
+import 'keyframe_graph.dart';
 
 /// Keyframes for the selected clip, edited at the playhead.
 ///
@@ -58,6 +60,7 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
   /// behind the first.
   bool _tracking = false;
   ProjectClipTracking? _tracked;
+  String? _patternProblem;
 
   @override
   void initState() {
@@ -105,7 +108,7 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
     } on ProjectGatewayException catch (error) {
       if (!mounted || generation != _generation) return;
       setState(() {
-        _error = error.message;
+        _error = projectErrorMessage(error);
         _loading = false;
       });
     }
@@ -129,9 +132,9 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
       if (!result.succeeded) {
         setState(() {
           _saving = false;
-          _error = result.message.isEmpty
-              ? 'The keyframes were not saved.'
-              : result.message;
+          _error = projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          );
         });
         return;
       }
@@ -143,7 +146,7 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = error.message;
+        _error = projectErrorMessage(error);
       });
     }
   }
@@ -231,14 +234,37 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
       if (!mounted) return;
       setState(() {
         _tracking = false;
-        _error = error.message;
+        _error = projectErrorMessage(error);
       });
     }
   }
 
+  Future<void> _loopPattern({required bool mirror}) async {
+    final next = loopPatternMotion(
+      _animation,
+      clipSeconds: _clipSeconds,
+      mirror: mirror,
+    );
+    if (next == null) {
+      setState(() {
+        _patternProblem =
+            'The pattern would exceed 64 keyframes before the clip ends. '
+            'Shorten the clip or the pattern, or delete a channel first.';
+      });
+      return;
+    }
+    setState(() {
+      _patternProblem = null;
+    });
+    await _save(next);
+  }
+
   Future<void> _applyPreset(MotionPreset preset) async {
-    final span = motionSpanFor(widget.clipDuration.secondsForDisplay);
-    await _save(preset.build(_animation, span, 0));
+    final clipSeconds = widget.clipDuration.secondsForDisplay;
+    final span = motionSpanFor(clipSeconds);
+    await _save(
+      preset.build(_animation, span: span, delay: 0, clipSeconds: clipSeconds),
+    );
   }
 
   @override
@@ -342,8 +368,70 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
                     ? () => unawaited(_applyPreset(preset))
                     : null,
               ),
+            for (final preset in motionExitPresets)
+              ActionChip(
+                key: ValueKey('animation-preset-${preset.wire}'),
+                label: Text(preset.label),
+                onPressed: widget.enabled && !_saving
+                    ? () => unawaited(_applyPreset(preset))
+                    : null,
+              ),
+            // The loop is not an entrance or an exit: it repeats for as long as
+            // the clip plays, so it sits after both groups and takes no delay
+            // from the stagger.
+            for (final preset in motionLoopPresets)
+              ActionChip(
+                key: ValueKey('animation-preset-${preset.wire}'),
+                label: Text(preset.label),
+                onPressed: widget.enabled && !_saving
+                    ? () => unawaited(_applyPreset(preset))
+                    : null,
+              ),
           ],
         ),
+        const SizedBox(height: OrSpacing.x2),
+        Text(
+          'PATTERN',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        Text(
+          'Tiles the keyframes this clip already has so they run to its end.',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        Wrap(
+          spacing: OrSpacing.x1,
+          runSpacing: OrSpacing.x1,
+          children: [
+            ActionChip(
+              key: const ValueKey('animation-loop-repeat'),
+              label: const Text('Repeat to end'),
+              onPressed: widget.enabled && !_saving && !_animation.isEmpty
+                  ? () => unawaited(_loopPattern(mirror: false))
+                  : null,
+            ),
+            ActionChip(
+              key: const ValueKey('animation-loop-mirror'),
+              label: const Text('Ping-pong to end'),
+              onPressed: widget.enabled && !_saving && !_animation.isEmpty
+                  ? () => unawaited(_loopPattern(mirror: true))
+                  : null,
+            ),
+          ],
+        ),
+        if (_patternProblem != null)
+          Text(
+            _patternProblem!,
+            key: const ValueKey('animation-loop-problem'),
+            style: TextStyle(color: OrColors.danger, fontSize: OrType.tinySize),
+          ),
         Text(
           'A preset replaces the keyframes on the channels it animates.',
           style: TextStyle(
@@ -457,7 +545,11 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
             ),
           ],
         ),
-        if (keyframes.isNotEmpty)
+        if (keyframes.isNotEmpty) ...[
+          const SizedBox(height: OrSpacing.x1),
+          // The chips stay first: they are the compact, always-visible controls a
+          // panel test and a small window reach without scrolling; the graph is the
+          // shape editor below them.
           Wrap(
             spacing: OrSpacing.x1,
             runSpacing: OrSpacing.x1,
@@ -479,6 +571,22 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
                 ),
             ],
           ),
+          const SizedBox(height: OrSpacing.x1),
+          KeyframeGraph(
+            points: keyframes,
+            clipSeconds: _clipSeconds,
+            playheadSeconds: _elapsedSeconds,
+            minimum: channel.minimum,
+            maximum: channel.maximum,
+            fieldKey: channel.wire,
+            enabled: widget.enabled && !_saving,
+            onChanged: (next) {
+              unawaited(_save(channel.write(_animation, next)));
+            },
+            displayValue: channel.display,
+            humanRange: channel.humanRange,
+          ),
+        ],
       ],
     );
   }
@@ -592,6 +700,7 @@ class _KeyframeDialogState extends State<_KeyframeDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: Text('${widget.channel.label} keyframe'),
     content: Column(
       mainAxisSize: MainAxisSize.min,
@@ -724,6 +833,7 @@ String _easingLabel(ProjectKeyframeEasing easing) => switch (easing) {
   ProjectKeyframeEasing.easeInOut => 'Ease in and out',
   ProjectKeyframeEasing.easeOutBack => 'Overshoot',
   ProjectKeyframeEasing.easeOutBounce => 'Bounce',
+  ProjectKeyframeEasing.constant => 'Constant (hold)',
 };
 
 String _secondsLabel(double seconds) => '${seconds.toStringAsFixed(2)}s';

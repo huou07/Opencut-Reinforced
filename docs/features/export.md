@@ -1,6 +1,6 @@
 # Feature — Export
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-12-22
 
 Scope: turning a project into a playable file — profiles, job behaviour, failure
 semantics, and how an export is validated.
@@ -40,6 +40,29 @@ lists MP4/WebM/lossless as Ready or Unavailable with the encoder name. A build
 whose only working encoder is FFV1 says so rather than offering an MP4 export
 that would fail.
 
+### ProRes in QuickTime
+
+`ExportProfile::ProresMovPcmS16le` writes one `.mov` with ProRes 422 video
+(`prores`, ten-bit 4:2:2, never converted to a 4:2:0 delivery format) and
+uncompressed 48 kHz stereo PCM audio. It is the profile an editor hands to
+another editor or a grade: intra-only frames, fast to seek, no second
+generation before the other program starts.
+
+The encoder is a native FFmpeg component, not an external library, so the
+packaged FFmpeg build must enable it. The shared export allowlist
+(`FFMPEG_EXPORT_CONFIGURE_ARGS` in `.github/workflows/platform-verification.yml`)
+names `prores`, and `scripts/build_linux_ffmpeg.sh` fails the build if
+`CONFIG_PRORES_ENCODER` did not configure — presence in a configure line is not
+evidence, which is the same rule the H.264 encoders follow. A build without it
+reports `prores_available: false`, the Export dialog does not offer the format,
+and the writer's refusal names the missing encoder rather than producing a file
+with the wrong codec.
+
+Selected by `--destination x.mov`, `--profile prores` (aliases
+`prores_mov_pcm_s16le`, `mov`), or the dialog's **ProRes (QuickTime)** row.
+Quality is not offered: the profile has no rate-control ladder in this writer,
+so the dialog hides the choice the same way it hides it for FFV1.
+
 ### Audio-only export
 
 `ExportProfile::WavPcmS16le` writes one 48 kHz stereo 16-bit PCM WAV and renders
@@ -61,6 +84,16 @@ frames, so a resolution dropdown and an encoder line would be describing work
 that will not happen — and replaces them with the format the file will carry.
 `ExportProfile.writesVideo` is the single answer both the dialog and the summary
 read, so a new profile cannot be half-handled.
+
+**FLAC and MP3 are not offered, and that is a build fact rather than an omission
+of the sheet.** The packaged FFmpeg is configured from an explicit allowlist
+(`scripts/build_linux_ffmpeg.sh`): it carries the FLAC and MP3 *decoders* — those
+files import and decode — but no `flac` encoder or muxer and no `libmp3lame`, and
+the export path has no audio-only branch except the WAV writer. Adding FLAC means
+the `flac` muxer plus its native encoder in the allowlist and a second audio-only
+writer path; MP3 additionally means a new build dependency. Measured from the
+rebuilt prefix on 2026-12-14: neither appears under `ffmpeg -encoders` or
+`-muxers`, while both decoders are listed.
 
 ### Image sequence
 
@@ -192,6 +225,15 @@ The table is now checked against the bridge's own source:
 that names an export out of `crates/or_app_bridge/src/preview.rs` and requires one in
 `exportRefusalSentence`. All four have sentences now, and the comment says the promise
 is held rather than asserted.
+
+## Generated assets at a higher export frame rate
+
+The export dialog reads the project's AI generation status when it opens. If the
+sequence/export frame rate is higher than the recorded frame rate of any
+generated media item, it shows a warning naming the regeneration need rather
+than letting a 30 fps source silently repeat frames to fill a 60 fps export; the
+warning is also available from the project AI-generation query and
+`or project ai-generation`. Export itself never regenerates or edits the asset.
 
 ## A failed export names the refusal, not the encoder
 
@@ -520,8 +562,13 @@ the Export dialog starts — same profiles, quality, short side and validation.
 the app writes under its support directory, or the one `or session serve
 --descriptor` writes), not a project file; passing a project answers `local IPC
 endpoint descriptor is invalid`. The host that answers must own an export
-runtime: the desktop app does, and `or session serve` does not yet, so a CLI
-export today attaches to the app. The destination extension selects the
+runtime: the desktop app does, and so does `or session serve`, which starts the
+app's own runtimes in the CLI process through `or_app_bridge::host_handlers()`
+(measured on this Debian host on 2026-12-13: a headless `session serve` plus
+`export start --attach` wrote 68 frames at 320x180 as FFV1/PCM in 513 ms, and an
+independent `ffprobe` read back 68 frames, 2.266 s, FFV1 + pcm_s16le, from a debug
+build). No app has to be open, which is what makes a delivery reachable to an
+agent that edits headlessly. The destination extension selects the
 container (`.mp4`, `.webm`, `.mkv`); an optional `--profile` must agree with it
 and the path must be absolute. The
 command waits for the terminal state; `--no-wait` returns the queued job. `or export
@@ -533,10 +580,55 @@ workspace guide is `docs/export-and-delivery.md`.
 
 SRT/WebVTT subtitles are supported. `or captions export --out FILE.srt|.vtt`
 collects every caption clip in start order with the same encoder the app uses.
-OpenTimelineIO is a bounded Rust/serde JSON
-adapter over a documented subset (never a second project format), with Lottie
-1.0/dotLottie 2.0 as bounded interchange; EDL/XML are future. Importers do not
-execute expressions or fetch remote assets.
+
+### OpenTimelineIO
+
+`crates/or_core/src/otio.rs` reads and writes OTIO as plain JSON: a
+`Timeline.1` whose `tracks` is a `Stack.1` of `Track.1`s, with `Gap.1` children
+where the project has a hole, `Clip.2` children for media, and an
+`ExternalReference.1` whose `target_url` is the media item's own `file:` URI.
+Nothing is spawned and no Python is involved — the document that OR holds is
+walked directly, so the format works on a host with no OTIO installation.
+
+It is an interchange format, never a second project format: a project opens from
+`.orproj` and OTIO is written beside it.
+
+- `or project export-otio --file PATH --out FILE.otio` writes the programme
+  timeline. The command reports the clips it wrote, the holes it needed and
+  **every clip OTIO cannot carry** — text, captions and compound clips leave a
+  hole of their own duration and are named in the report, so a title track never
+  disappears silently inside another editor.
+- `or project import-otio --file PATH --from FILE.otio` adds the document's
+  tracks and clips. A reference that names a file on this host is imported into
+  the library first; one that names nothing is reported as unresolved and its
+  clip is skipped rather than placed against the wrong reel. A file that exists
+  but cannot play on the track the timeline names — a sound file on a Video
+  track, say — is reported as `mismatched` and its clip skipped, and a track
+  whose every clip is skipped is not created empty.
+
+Both verbs are also in the app. **File → Export Timeline as OTIO…** (and the command
+palette's item of the same name) asks the host to convert the open cut; a window
+writes `<project name>.otio` beside the project, a browser downloads the text, and
+the notice names the clips OTIO could not carry. **File → Import Timeline from
+OTIO…** (same palette item) asks for a timeline file, adds its tracks and clips
+through the bridge, imports the media the references name, and reports the counts
+plus any unresolved or mismatched references. The served Web page has both directions:
+import asks for a host `.otio` path, calls the host importer and adds the same tracks
+and clips; the conversion and reference resolution stay on the host.
+
+OTIO has no speed, no direction and no freeze, so a clip that does not play its
+source one-for-one is written with the **source span it really reads** and its
+timeline duration in `metadata.or`; reading it back restores both. The round trip
+is held by a lane that exports a two-clip cut, imports it into an empty project
+and requires the second export to be byte-identical to the first
+(`crates/or_cli/tests/otio_round_trip.rs`), and by unit lanes over the document
+shapes (`crates/or_core/tests/otio_interchange.rs`): contiguous tape, gaps,
+source ranges, a slow clip, an unexportable title, a foreign document with
+nested stacks and a missing reference, and the refusal codes.
+
+Lottie 1.0/dotLottie 2.0 remain bounded motion interchange (`or motion
+from-lottie`); EDL/XML are future. Importers do not execute expressions or fetch
+remote assets.
 
 ## Related
 

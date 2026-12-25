@@ -6,6 +6,9 @@ import 'package:or_app/assistant/assistant_settings.dart';
 import 'package:or_app/support/host_platform.dart';
 
 void main() {
+  Future<String?> runnable(String _) async => null;
+  Future<String?> broken(String _) async => 'libavutil.so.60: cannot open';
+
   test('settings round-trip and reject malformed fields', () {
     const settings = AssistantSettings(
       harnessPath: '/opt/dsh',
@@ -93,11 +96,96 @@ void main() {
       expect(patch, contains('- id: system-prompt'));
       expect(patch, contains('tools/or <verb> --attach project.json --json'));
       expect(patch, contains('tools/or project summary'));
-      expect(patch, contains('mcp__or__run_cli'));
-      expect(patch, isNot(contains('mcp__or__motion_insert_scene')));
-      expect(patch, isNot(contains('Use only the mcp__or__* tools')));
+      expect(patch, contains('tools/or timeline overview'));
+      expect(patch, contains('Do not spawn sub-agents'));
+      // The CLI is the one surface: the persona names no MCP tools.
+      expect(patch, isNot(contains('mcp__or__')));
       expect(patch, contains('- id: llm-pi-ai'));
       expect(patch, isNot(contains('searchProvider')));
+    },
+  );
+
+  test(
+    'Antigravity and Pi are registered with clean labels and launch args',
+    () {
+      final labels = {
+        for (final kind in AssistantHarnessKind.values) kind: kind.label,
+      };
+      for (final label in labels.values) {
+        expect(label, isNot(contains('(ACP)')));
+      }
+      expect(labels[AssistantHarnessKind.antigravity], 'Antigravity');
+      expect(labels[AssistantHarnessKind.pi], 'Pi');
+      expect(labels[AssistantHarnessKind.commandCode], 'Command Code');
+      expect(labels[AssistantHarnessKind.claudeCode], 'Claude Code');
+      expect(labels[AssistantHarnessKind.codex], 'Codex');
+      expect(labels[AssistantHarnessKind.opencode], 'OpenCode');
+
+      expect(AssistantHarnessKind.antigravity.wireName, 'antigravity');
+      expect(AssistantHarnessKind.pi.wireName, 'pi');
+      expect(harnessExecutableName(AssistantHarnessKind.antigravity), 'agy');
+      expect(harnessExecutableName(AssistantHarnessKind.pi), 'pi-acp');
+      expect(harnessBaseCommandName(AssistantHarnessKind.antigravity), 'agy');
+      expect(harnessBaseCommandName(AssistantHarnessKind.pi), 'pi');
+      expect(
+        harnessDownloadUrl(AssistantHarnessKind.antigravity),
+        contains('antigravity.google'),
+      );
+      expect(harnessDownloadUrl(AssistantHarnessKind.pi), contains('pi'));
+      expect(
+        harnessKindForExecutable('/tmp/bin/agy'),
+        AssistantHarnessKind.antigravity,
+      );
+      expect(
+        harnessKindForExecutable('C:\\bin\\pi-acp.cmd'),
+        AssistantHarnessKind.pi,
+      );
+    },
+  );
+
+  test(
+    'Antigravity and Pi are detected and launched with their ACP modes',
+    () async {
+      final root = await Directory.systemTemp.createTemp('or-harness-new-');
+      addTearDown(() => root.delete(recursive: true));
+      final bin = Directory('${root.path}/bin')..createSync();
+      final host = _localHost(root, bin);
+      final agy = File(_binary(host, bin, 'agy'))..writeAsStringSync('');
+      final piAcp = File(_binary(host, bin, 'pi-acp'))..writeAsStringSync('');
+
+      final antigravity = await resolveHarnessLaunch(
+        settings: const AssistantSettings(
+          harnessKind: AssistantHarnessKind.antigravity,
+        ),
+        patchPath: '${root.path}/agents.patch.yml',
+        environment: host.environment,
+        platform: host,
+      );
+      expect(antigravity, isNotNull);
+      expect(antigravity!.executable, agy.path);
+      expect(antigravity.kind, AssistantHarnessKind.antigravity);
+      expect(antigravity.arguments, ['acp']);
+
+      final pi = await resolveHarnessLaunch(
+        settings: const AssistantSettings(harnessKind: AssistantHarnessKind.pi),
+        patchPath: '${root.path}/agents.patch.yml',
+        environment: host.environment,
+        platform: host,
+      );
+      expect(pi, isNotNull);
+      expect(pi!.executable, piAcp.path);
+      expect(pi.kind, AssistantHarnessKind.pi);
+      expect(pi.arguments, isEmpty);
+
+      final missing = await resolveHarnessLaunch(
+        settings: const AssistantSettings(
+          harnessKind: AssistantHarnessKind.antigravity,
+        ),
+        patchPath: '${root.path}/agents.patch.yml',
+        environment: {'HOME': '${root.path}/empty', 'PATH': ''},
+        platform: _localHost(root, Directory('${root.path}/empty/bin')),
+      );
+      expect(missing, isNull);
     },
   );
 
@@ -243,18 +331,47 @@ void main() {
           environment: const {'PATH': ''},
           currentDirectory: root,
           executablePath: '${root.path}/or_app',
+          probeCli: runnable,
         ),
         cli.path,
       );
-      // A missing stored path does not win: it falls through to detection, so
-      // the answer is anything but the path that is not there.
+      // A stored path that cannot run does not win: it falls through to
+      // detection, so the answer is anything but the broken path.
+      final brokenCli = File('${root.path}/broken-or')..writeAsStringSync('');
       final stale = await resolveOrCliPath(
-        settings: AssistantSettings(orCliPath: '${root.path}/missing-or'),
+        settings: AssistantSettings(orCliPath: brokenCli.path),
         environment: const {'PATH': ''},
         currentDirectory: root,
         executablePath: '${root.path}/or_app',
+        probeCli: broken,
       );
-      expect(stale, isNot('${root.path}/missing-or'));
+      expect(stale, isNot(brokenCli.path));
+    },
+  );
+
+  test(
+    'a packaged app prefers its bundled CLI over a stale saved debug CLI',
+    () async {
+      final root = await Directory.systemTemp.createTemp('or-cli-stale-');
+      addTearDown(() => root.delete(recursive: true));
+      final appDir = Directory('${root.path}/opt/opencut-reinforced')
+        ..createSync(recursive: true);
+      final executable = '${appDir.path}/or_app';
+      File(executable).writeAsStringSync('');
+      final bundled = File('${appDir.path}/or')
+        ..writeAsStringSync('#!/bin/sh\nexit 0\n');
+      final debugDir = Directory('${root.path}/checkout/target/debug')
+        ..createSync(recursive: true);
+      final debugCli = File('${debugDir.path}/or')..writeAsStringSync('');
+
+      final resolved = await resolveOrCliPath(
+        settings: AssistantSettings(orCliPath: debugCli.path),
+        environment: const {'PATH': ''},
+        currentDirectory: Directory('${root.path}/checkout'),
+        executablePath: executable,
+        probeCli: broken,
+      );
+      expect(resolved, bundled.path);
     },
   );
 
@@ -268,6 +385,7 @@ void main() {
       environment: {'PATH': '', 'OR_CLI_PATH': cli.path},
       currentDirectory: root,
       executablePath: '${root.path}/or_app',
+      probeCli: runnable,
     );
     expect(resolved, cli.path);
 
@@ -300,6 +418,7 @@ void main() {
       environment: {'PATH': ''},
       currentDirectory: besideExecutable.parent,
       executablePath: '${besideExecutable.parent.path}/or_app',
+      probeCli: runnable,
     );
     expect(
       movedStored != null && p.equals(movedStored, besideExecutable.path),

@@ -35,6 +35,12 @@ class _MediaProvenanceDialog extends StatelessWidget {
     final command = item.provenanceCommand;
     return AlertDialog(
       key: const ValueKey('media-provenance-dialog'),
+      // A companion record is a list of paths, and a path wraps to two or three
+      // lines at a large text setting. Measured 2026-12-07 at a 200 % text
+      // setting: `A RenderFlex overflowed by 185 pixels on the bottom.` — the
+      // record a person is supposed to be able to check was the part drawn past
+      // the dialog, and there was nothing to scroll.
+      scrollable: true,
       title: Text(version == null ? 'Made by $tool' : 'Made by $tool $version'),
       content: SizedBox(
         width: OrDialogSizes.width(context, 460),

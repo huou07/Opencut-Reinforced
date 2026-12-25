@@ -1,5 +1,6 @@
 use serde::Serialize;
 
+mod ai_generation;
 mod application;
 mod asset_catalog;
 mod audio_cleanup;
@@ -22,6 +23,8 @@ mod media_artifacts;
 mod media_helpers;
 mod media_import;
 mod media_probe;
+mod otio;
+mod portable;
 mod project;
 mod project_document;
 mod project_file_session;
@@ -29,6 +32,9 @@ mod project_recovery;
 mod project_storage;
 mod render_plan;
 mod render_snapshot;
+pub mod scene3d;
+pub mod scene3d_direction;
+pub mod scene3d_manifest;
 mod subtitle_io;
 mod time;
 mod timeline;
@@ -40,29 +46,33 @@ mod workspace;
 mod workspace_session;
 
 pub use application::{
-    ApplicationRequest, ApplicationResponse, CURRENT_TRANSACTION_SCHEMA_VERSION, ChangeSet,
-    CommandCall, CommandDescriptor, CommandEnvelope, CommandResult, ExportPerformance,
-    ExportProfile, ExportQuality, ExportRequest, ExportResponse, LegacyTimelineClipState,
-    MAX_MEDIA_PAGE_SIZE, MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MediaListPage,
-    MotionMaterializeRequest, MotionMaterializeResponse, OperationError, OperationErrorCode,
+    ApplicationRequest, ApplicationResponse, AssistantSessionSummaryView, AssistantSessionsView,
+    CURRENT_TRANSACTION_SCHEMA_VERSION, ChangeSet, CommandCall, CommandDescriptor, CommandEnvelope,
+    CommandResult, ExportPerformance, ExportProfile, ExportQuality, ExportRequest, ExportResponse,
+    LegacyTimelineClipState, MAX_MEDIA_PAGE_SIZE, MAX_TIMELINE_CLIP_PAGE_SIZE,
+    MAX_TIMELINE_MARKER_PAGE_SIZE, MediaListPage, MotionMaterializeRequest,
+    MotionMaterializeResponse, OperationError, OperationErrorCode, PortableQueryResult,
     ProjectChange, ProjectSession, ProjectSummary, QueryDescriptor, QueryEnvelope, QueryResult,
-    SequenceSummary, SequenceTimelineView, SequenceTrackView, ShaderSummary, TimelineClipPage,
-    TimelineClipPageV2, TimelineClipState, TimelineEditMode, TimelineMarkerPage,
-    TimelineMarkerState, TimelineSequenceSettings, TimelineSnapMovingAnchor, TimelineSnapOperation,
-    TimelineSnapResult, TimelineSnapTargetKind, TimelineTrackSummary, TimelineTrackSummaryV2,
-    TimelineTrimEdge, TransactionEnvelope, TransactionResult, TranscriptionFailure,
-    TranscriptionJobView, TranscriptionProposalView, TranscriptionRequest, TranscriptionResponse,
-    TranscriptionSegmentView, command_catalog, query_catalog,
+    SEQUENCE_EDIT_COMMANDS, SequenceSummary, SequenceTimelineView, SequenceTrackView,
+    ShaderSummary, TimelineClipPage, TimelineClipPageV2, TimelineClipState, TimelineEditMode,
+    TimelineMarkerPage, TimelineMarkerState, TimelineSequenceSettings, TimelineSnapMovingAnchor,
+    TimelineSnapOperation, TimelineSnapResult, TimelineSnapTargetKind, TimelineTrackSummary,
+    TimelineTrackSummaryV2, TimelineTrimEdge, TransactionEnvelope, TransactionResult,
+    TranscriptionFailure, TranscriptionJobView, TranscriptionProposalView, TranscriptionRequest,
+    TranscriptionResponse, TranscriptionSegmentView, command_catalog, query_catalog,
 };
 pub use asset_catalog::{
     ASSETS, AssetEntry, AssetKind, AssetLicence, AssetSearch, AssetSource, AssetView,
-    MAX_ASSET_ENTRIES, asset_entry, attribution_for, licences, search_assets,
+    MAX_ASSET_ENTRIES, asset_entry, attribution_for, catalogue_entry_for_bytes, credit_lines,
+    licences, search_assets,
 };
 pub use audio_cleanup::{
     AudioCleanupError, AudioCleanupErrorCode, AudioCleanupRequest, AudioCleanupResult,
-    FfmpegBuildCapabilities, audio_cleanup_arguments, clean_audio, clean_audio_file,
-    describe_ffmpeg_build, measure_noise_floor, measure_noise_floor_db, percentile,
-    window_rms_dbfs,
+    FfmpegBuildCapabilities, IN_PROCESS_PIPELINE, InProcessAudioCleanup, InProcessExportInventory,
+    audio_cleanup_arguments, clean_audio, clean_audio_file, describe_ffmpeg_build,
+    in_process_audio_cleanup_installed, in_process_export_inventory_installed,
+    install_in_process_audio_cleanup, install_in_process_export_inventory, measure_noise_floor,
+    measure_noise_floor_db, percentile, window_rms_dbfs,
 };
 pub use audio_enhance::{EnhanceRecipe, VoicePreset, apply_recipe, enhance_recipe, recipe_summary};
 pub use cache::{
@@ -79,7 +89,7 @@ pub use composition_link::{
     CompositionRender, CompositionSourceKind, CompositionState, CompositionStatus, load_ledger,
     render_duration, save_ledger, stored_source_path,
 };
-pub use digest::sha256_hex;
+pub use digest::{hex_lower, sha256_hex};
 pub use effect_catalog::{
     EffectCatalogEntry, EffectCategory, EffectTarget, catalog, catalog_in, entry as catalog_entry,
     search as search_effects,
@@ -112,39 +122,71 @@ pub use loudness_target::{
     LOUDNESS_DEADBAND_LU, LoudnessCorrection, LoudnessTarget, correction_for, correction_summary,
 };
 pub use lut::{Lut, LutError, MAX_LUT_RAMP, MAX_LUT_SIZE, MIN_LUT_SIZE};
+pub use otio::{
+    OtioClipIn, OtioError, OtioExport, OtioSkipped, OtioTimeline, OtioTrackIn, export_otio,
+    import_otio,
+};
 
+pub use ai_generation::{
+    AI_VIDEO_FRAME_RATE_PRESETS, AI_VIDEO_RESOLUTION_PRESETS, AiGenerationState,
+    AiVideoGenerationSettings, GeneratedAssetState, MAX_AI_VIDEO_DIMENSION,
+    MAX_AI_VIDEO_RATE_DENOMINATOR, MAX_AI_VIDEO_RATE_NUMERATOR, MIN_AI_VIDEO_DIMENSION,
+    MediaGenerationKind, MediaGenerationMetadata, rate_greater_than, resolution_for_short_side,
+};
 pub use lut_library::{
     LUT_LIBRARY_SUFFIX, LutLibrary, LutLibraryError, MAX_LUT_FILE_BYTES, StoredLut,
     library_root as lut_library_root,
 };
 pub use media::{
     AndroidSafDocumentUri, AudioStreamMetadata, MAX_MEDIA_CHANNEL_LAYOUT_BYTES,
-    MAX_MEDIA_CODEC_NAME_BYTES, MAX_MEDIA_CODEC_TYPE_BYTES, MAX_MEDIA_FORMAT_NAME_BYTES,
-    MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_PIXEL_FORMAT_BYTES, MAX_MEDIA_SOURCE_URI_BYTES,
-    MAX_MEDIA_STREAMS, MediaId, MediaItem, MediaMetadata, MediaMetadataValidationError,
-    MediaSourceRef, MediaSourceUri, MediaSourceUriError, MediaStreamMetadata, MissingSourceMatch,
-    NameSearch, OtherStreamMetadata, VideoStreamMetadata, match_missing_source, source_file_name,
-    source_matches_query,
+    MAX_MEDIA_CODEC_NAME_BYTES, MAX_MEDIA_CODEC_TYPE_BYTES, MAX_MEDIA_CREDIT_TEXT_BYTES,
+    MAX_MEDIA_FORMAT_NAME_BYTES, MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_PIXEL_FORMAT_BYTES,
+    MAX_MEDIA_SOURCE_URI_BYTES, MAX_MEDIA_STREAMS, MAX_PROJECT_MEDIA_PATH_BYTES, MediaCredit,
+    MediaId, MediaItem, MediaMetadata, MediaMetadataValidationError, MediaSourceRef,
+    MediaSourceUri, MediaSourceUriError, MediaStreamMetadata, MissingSourceMatch, NameSearch,
+    OtherStreamMetadata, VideoStreamMetadata, is_valid_project_media_path, match_missing_source,
+    project_relative_media_path, source_file_name, source_matches_query,
 };
 pub use media_artifacts::{
-    MediaArtifactErrorCode, MediaArtifactEvent, MediaArtifactEventState,
+    InProcessArtifacts, MediaArtifactErrorCode, MediaArtifactEvent, MediaArtifactEventState,
     MediaArtifactNotApplicableReason, MediaArtifactRequest, MediaArtifactRequestError,
     MediaArtifactRequestState, MediaArtifactService, MediaArtifactServiceConfig,
     MediaArtifactServiceInitError, SOURCE_FINGERPRINT_MAX_TOTAL_SAMPLE_BYTES,
     SOURCE_FINGERPRINT_SAMPLE_WINDOW_BYTES, SourceFingerprintError,
-    ffmpeg_executable_from_environment, fingerprint_media_source,
+    ffmpeg_executable_from_environment, fingerprint_media_source, in_process_artifacts_installed,
+    install_in_process_artifacts,
 };
 pub use media_helpers::{
     FFMPEG_PATH_ENVIRONMENT_VARIABLE, FFPROBE_PATH_ENVIRONMENT_VARIABLE, HelperProvenance,
-    ffmpeg_executable, ffmpeg_provenance, ffprobe_executable, helper_provenance,
-    packaged_helper_directory, resolve_helper_executable,
+    ffmpeg_executable, ffmpeg_program_named_by_environment, ffmpeg_provenance, ffprobe_executable,
+    ffprobe_program_named_by_environment, helper_provenance, packaged_helper_directory,
+    resolve_helper_executable,
 };
 pub use media_import::{
     MediaImportError, prepare_media_import, prepare_media_import_from_probe,
     prepare_media_import_with_probe,
 };
 pub use media_probe::{
-    MediaProbeError, MediaProbeErrorCode, parse_media_probe_output, probe_media_file,
+    InProcessProbe, MediaProbeError, MediaProbeErrorCode, in_process_probe_installed,
+    install_in_process_probe, parse_media_probe_output, probe_media_file,
+};
+pub use portable::{
+    AUTHORING_BUNDLE_FORMAT, AgentContextClip, AgentContextClipImportance, AgentContextData,
+    AgentContextRenderOnlyMedia, AgentContextScene, AgentContextSessionSummary, AgentContextShader,
+    AgentContextSource, AuthoringBundle, AuthoringBundleSummary, AuthoringSourceContent,
+    BundleBlob, BundleExternalMedia, BundleIssue, BundleManifest, BundleMissingDependency,
+    BundleRelationRole, BundleRelationship, BundleSourceEntry, BundleSourceKind,
+    BundleVerification, CURRENT_AGENT_CONTEXT_SCHEMA_VERSION,
+    CURRENT_AUTHORING_BUNDLE_SCHEMA_VERSION, CURRENT_PROJECT_SESSION_ARCHIVE_SCHEMA_VERSION,
+    MAX_AGENT_CONTEXT_MARKDOWN_BYTES, MAX_AGENT_NOTES_BYTES, MAX_ASSISTANT_SESSION_ENTRIES,
+    MAX_ASSISTANT_SESSIONS, MAX_BUNDLE_PATH_BYTES, MAX_BUNDLE_SOURCE_BYTES, MAX_BUNDLE_SOURCES,
+    MAX_BUNDLE_TOTAL_SOURCE_BYTES, PROJECT_AGENT_CONTEXT_FORMAT, PROJECT_SESSION_ARCHIVE_FORMAT,
+    PortableError, PortableSyncReport, ProjectAgentContext, ProjectAssistantEntry,
+    ProjectAssistantRole, ProjectAssistantSession, ProjectSessionArchive, build_bundle_summary,
+    build_context, current_context_source_hash, is_safe_bundle_path, portable_relative_path,
+    read_authoring_source, redact_sensitive_text, refresh_context_data, sanitize_assistant_session,
+    session_role_from_cli, source_kind_from_cli, sync_portable_data, verify_bundle,
+    write_authoring_source,
 };
 pub use project::{
     ProjectId, ProjectInstanceId, ProjectRevision, ProjectRevisionOverflow, UuidV4ParseError,
@@ -155,7 +197,7 @@ pub use project_document::{
 };
 pub use project_file_session::{
     ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
-    ProjectFileSessionError, ProjectFileSessionErrorCode,
+    ProjectFileSessionError, ProjectFileSessionErrorCode, ProjectStatusSnapshot, ResolvedSave,
 };
 pub use project_recovery::{
     CURRENT_RECOVERY_SCHEMA_VERSION, MAX_RECOVERY_FILE_BYTES, ProjectRecoveryError,
@@ -179,6 +221,29 @@ pub use render_snapshot::{
     RenderSnapshot, SnapshotDifference, SnapshotSequence, delivery_sidecar_path, file_digest,
     snapshot_sidecar_path,
 };
+pub use scene3d::{
+    CameraKeyframe, CameraPose, EnvironmentKeyframe, LoftSection, MAX_SCENE3D_BYTES,
+    MAX_SCENE3D_DEPTH, MAX_SCENE3D_DURATION_MS, MAX_SCENE3D_HEIGHT, MAX_SCENE3D_KEYFRAMES,
+    MAX_SCENE3D_MESH_INDICES, MAX_SCENE3D_MESH_VERTICES, MAX_SCENE3D_OBJECT_KEYFRAMES,
+    MAX_SCENE3D_OBJECTS, MAX_SCENE3D_REPEAT, MAX_SCENE3D_WIDTH, ObjectAnimation, ObjectKeyframe,
+    SCENE3D_FORMAT, SUPPORTED_MODEL_EXTENSIONS, Scene3dDocument, Scene3dError, SceneAlphaMode,
+    SceneAssetSource, SceneCamera, SceneDependencyIssue, SceneEasing, SceneEnvironment,
+    SceneGeometry, SceneMaterial, SceneMotion, SceneObject, SceneObjectKind, SceneProjection,
+    SceneRepeat, SceneShot, SceneTransform, check_scene_dependencies, empty_scene,
+    import_model_into_scene, prepare_scene_for_project, sanitize_dependency_uri,
+    sunset_drive_preset,
+};
+pub use scene3d_direction::{
+    DirectionError, OffsetSpace, ProjectedPoint, ShotAddReport, ShotCameraMetrics, ShotDirection,
+    ShotMove, WorldPose, add_shot_direction, camera_cut_times, effective_shots, object_world_pose,
+    project_point, shot_camera_metrics, update_shot_direction,
+};
+pub use scene3d_manifest::{
+    BoundsRequirement, COMPONENT_MANIFEST_FORMAT, ComponentManifest, ComponentMatcher,
+    ComponentRequirement, ManifestError, ManifestReport, MaterialRequirement, ObjectMaterialFacts,
+    RequirementReport, SceneObjectFacts, SpanRequirement, ValidationIssue,
+    validate_component_manifest,
+};
 pub use subtitle_io::{
     CaptionExportError, CaptionFileFormat, CaptionImportError, CaptionImportPlan, ImportedCaption,
     MAX_CAPTION_EXPORT_BYTES, MAX_CAPTION_FILE_BYTES, MAX_IMPORTED_CAPTIONS, encode_caption_file,
@@ -186,12 +251,12 @@ pub use subtitle_io::{
 };
 pub use time::{RationalRate, RationalTime, TimeError, TimeRange};
 pub use timeline::{
-    AudioBus, AudioBusStages, AudioSettings, BlendMode, BusId, ChorusSettings, ChromaKey,
-    ClipAnimation, ClipContent, ClipId, ClipSettings, CompressorSettings, Corner, CornerPin, Crop,
-    DEFAULT_TEXT_LINE_HEIGHT_PERMILLE, EchoSettings, EffectReference, EqSettings, FontIdentity,
-    GLOW_THRESHOLD_BASIS_POINTS, Keyframe, KeyframeEasing, KeyframeTrack, LinkId, LutReference,
-    MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_CLIP_EFFECTS, MAX_COMPOUND_DEPTH, MAX_HELD_SEQUENCES,
-    MAX_HELD_SHADERS, MAX_KEYFRAMES_PER_CHANNEL, MAX_MASTER_GAIN_MILLIDECIBELS,
+    AudioBus, AudioBusStages, AudioSettings, BackgroundRemoval, BlendMode, BusId, ChorusSettings,
+    ChromaKey, ClipAnimation, ClipContent, ClipId, ClipSettings, CompressorSettings, Corner,
+    CornerPin, Crop, DEFAULT_TEXT_LINE_HEIGHT_PERMILLE, EchoSettings, EffectReference, EqSettings,
+    FontIdentity, GLOW_THRESHOLD_BASIS_POINTS, Keyframe, KeyframeEasing, KeyframeTrack, LinkId,
+    LutReference, MAX_AUDIO_GAIN_MILLIDECIBELS, MAX_CLIP_EFFECTS, MAX_COMPOUND_DEPTH,
+    MAX_HELD_SEQUENCES, MAX_HELD_SHADERS, MAX_KEYFRAMES_PER_CHANNEL, MAX_MASTER_GAIN_MILLIDECIBELS,
     MAX_MOTION_BLUR_DISTANCE_MILLI, MAX_NOISE_REDUCTION_DECIBELS, MAX_SEQUENCE_NAME_BYTES,
     MAX_SHADER_NAME_BYTES, MAX_SHADER_SOURCE_BYTES, MAX_TEXT_LETTER_SPACING_MILLI_POINTS,
     MAX_TEXT_LINE_HEIGHT_PERMILLE, MAX_TEXT_SIZE_MILLI_POINTS, MAX_TIMELINE_CAPTION_BYTES,
@@ -222,10 +287,12 @@ pub use user_asset::{
     UserAssetFacts, UserAssetLicence, UserAssetState, UserAssetStore, user_asset_root,
 };
 pub use workspace::{
-    CURRENT_WORKSPACE_SCHEMA_VERSION, GroupId, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_GROUPS,
-    MAX_WORKSPACE_NAME_BYTES, MAX_WORKSPACE_PATH_BYTES, MAX_WORKSPACE_PROJECTS,
-    ProjectBranchOrigin, WORKSPACE_MANIFEST_FILE_NAME, Workspace, WorkspaceError, WorkspaceFinding,
-    WorkspaceGroup, WorkspaceId, WorkspaceProject, load_workspace, save_workspace, scan_workspace,
+    AGENT_SKILLS_DIR, AgentSkill, CURRENT_WORKSPACE_SCHEMA_VERSION, GroupId,
+    MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_GROUPS, MAX_WORKSPACE_NAME_BYTES,
+    MAX_WORKSPACE_PATH_BYTES, MAX_WORKSPACE_PROJECTS, ProjectBranchOrigin,
+    WORKSPACE_MANIFEST_FILE_NAME, Workspace, WorkspaceError, WorkspaceFinding, WorkspaceGroup,
+    WorkspaceId, WorkspaceProject, agent_skill_text, agent_skills, load_workspace, save_workspace,
+    scan_workspace,
 };
 pub use workspace_session::{
     CURRENT_SESSION_SCHEMA_VERSION, MAX_GROUP_NAME_BYTES, MAX_SESSION_FILE_BYTES,

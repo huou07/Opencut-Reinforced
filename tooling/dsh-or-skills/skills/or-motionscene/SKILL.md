@@ -14,6 +14,8 @@ before changing the contract.
 - A scene is versioned, validated, bounded and declarative. Treat source code as
   untrusted text: parse it; never execute it or embed scripts, expressions,
   network calls or provider instructions in the canonical scene.
+- Write the Rust under `or-rust`; scene semantics are this skill's, the language
+  conventions are not.
 - Reuse the existing render, bridge and FFmpeg materialisation paths. Do not add
   a second text or animation engine.
 - Preview and materialisation evaluate the same scene deterministically.

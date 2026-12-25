@@ -1,6 +1,6 @@
 # Feature — Visual Settings, Effects, Colour and Audio Controls
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-12-19
 
 Scope: per-clip visual and audio parameters, the closed effect/transition set, and
 the colour assumptions behind preview and export.
@@ -16,9 +16,11 @@ units (%, °, px, dB, s) while retaining exact project values.
 
 Transform channels (position, scale, rotation) and opacity can be keyframed per
 clip. A keyframe stores an offset from the clip start, an exact integer value in
-the same fixed-point unit as the static field, and one of six easings: linear,
+the same fixed-point unit as the static field, and one of seven easings: linear,
 cubic ease in, ease out and ease in-out, Overshoot (a spring-like pass beyond
-the target) and Bounce (four decaying hops that still land exactly on it).
+the target), Bounce (four decaying hops that still land exactly on it) and
+Constant (a step: the earlier value holds until the next keyframe, then jumps to
+it).
 Interpolated values may pass the target on Overshoot; opacity and scale are
 clamped at render time. Before the first and after the last
 keyframe the track holds the nearest value, and a channel with no keyframes keeps
@@ -32,11 +34,25 @@ project file omits an empty animation, and validation rejects unsorted
 keyframes, offsets past the clip end, more than 64 keyframes per channel, and
 values outside the clip limits.
 
-Four motion presets write ordinary keyframes through the same command: Fade in
-(opacity), Slide up (position), Zoom in (scale) and Pop (a short scale bump).
-A preset replaces the keyframes on the channels it animates and leaves the rest
-alone, so it is a starting point that the chips can then be edited or cleared;
-the project file stores keyframes, never a preset name. Applying a preset is one
+Eight motion presets write ordinary keyframes through the same command. The
+entrances are Fade in (opacity), Slide up (position), Zoom in (scale) and Pop (a
+short scale bump); the exits beside them are Fade out, Zoom out and Slide down,
+and each exit reads the clip's own length so its last keyframe lands on the
+clip's end however long the clip is (a 0.4 s fade on a 12 s clip leaves 11.6 s
+untouched). Pulse loop is neither an entrance nor an exit: it repeats a short
+scale beat across the clip, splitting the clip into whole cycles so the last beat
+lands on its end, and it drops to a coarser cycle rather than exceed the 64
+keyframes a channel allows (a ten-minute clip keeps 31 beats). Beside the presets, **Repeat to end** and **Ping-pong to end** tile the
+keyframes a clip already has until they reach its end: the repeat restarts the
+pattern at each copy's end, and the ping-pong plays it backwards between copies
+so two copies meet on one value. A repeated copy's restart cannot share an
+instant with the previous copy's last keyframe, so it starts a millisecond later
+rather than write an illegal duplicate; a copy cut by the clip's end holds its
+last value to the end, and a pattern that would need more than 64 keyframes is
+refused with a line under the buttons instead of being truncated.
+A preset replaces the keyframes on the channels it animates and
+leaves the rest alone, so it is a starting point that the chips can then be
+edited or cleared; the project file stores keyframes, never a preset name. Applying a preset is one
 undoable command, so a single undo removes the keyframes it wrote. Copy and Paste in the
 same header move the channels that have keyframes onto another clip without
 touching that clip's static fields. A clip with any keyframe shows a diamond in
@@ -46,10 +62,25 @@ without selecting it, and its accessibility label says "animated".
 Copy animation and Paste animation carry a clip's keyframes to another clip.
 Paste replaces only the channels the copied animation has, so a slide can be
 reused on a clip that already fades; the clipboard lives in the process and is
-never written to the project file. Graph editing and effect-parameter keyframes
-remain deferred.
+never written to the project file.
 
-Stagger applies one of those presets across a multi-clip selection, each clip
+Each keyframed channel also draws a draggable graph beneath its chips. Pressing
+a handle grabs it and dragging moves both time and value; pressing empty space
+adds a point there, except at an instant that already has one, where it selects
+the existing point. The curve is sampled with the engine's own easing functions,
+so the drawn line and the rendered picture agree, and the selected point exposes
+the seven easing chips and a Remove point action. The chips stay above the graph
+so the compact panel still reaches every keyframe without scrolling.
+Effect-parameter keyframes remain deferred.
+
+A clip can also be retimed as a stepped speed ramp from the inspector's **Speed
+ramp…** dialog beside Playback speed. The clip is split into four equal pieces,
+each piece gets the rate its place on the ramp asks for (snapped to quarter
+steps between 1/16× and 16×), and the pieces are moved back into one contiguous
+run while staying ordinary editable clips. Every step is an ordinary command and
+preview and export play the result through the existing per-clip rate path.
+
+Stagger applies one of the entrances across a multi-clip selection, each clip
 starting a little later than the one before, so a row of titles enters as a
 cascade instead of together. The timeline's selection toolbar and the `A` key
 open the same dialog (preset and 0–0.5 s offset); the action writes each clip as
@@ -752,6 +783,69 @@ Measured on a 640×360 H.264+AAC clip exported to MP4: the tone stays at −24.1
 and the hiss falls from −51.4 dB to −66.8 dB with 18 dB reduction. Text, caption
 and audio-track behaviour is unchanged, and the media-library "clean audio" action
 still writes a new cleaned WAV; the timeline action no longer needs it.
+
+## Background removal and alpha matting (2026-12-19)
+
+The existing chroma key remains a colour-distance effect for clean green/blue
+screens. Background removal is a separate per-clip visual setting
+(`background_removal`: model id, edge shift, feather) and is **model-assisted
+alpha matting**, not a colour key, feathered mask or coarse segmentation mask.
+OR installs a verified ONNX model through the existing model store
+(`or_ai::matting_models`): `u2netp` (U-2-Net small, Apache-2.0 weights / MIT
+rembg packaging, ~4.6 MB) and `isnet-general` (IS-Net/DIS general-use, Apache-2.0
+weights / MIT rembg packaging, ~179 MB). The host machine runs inference through
+the shared ONNX Runtime path (CPU now, two intra-op threads); the desktop app and
+served web UI both control that host and refuse clearly when the model is not
+installed. No client-side inference and no new model-management subsystem.
+
+For each frame the segmentation model proposes the subject region; unknown edge
+pixels are solved with local foreground/background colour sampling plus edge-aware
+guided filtering into straight-alpha RGBA, including foreground colour
+decontamination so a green fringe is not carried over the composite. Results are
+cached in a bounded 160 MiB LRU keyed by source URI, a content fingerprint of the
+decoded frame, frame size, model, edge settings and the installed model file's
+size/mtime stamp: stills and held frames decode the same picture at every
+timestamp and reuse one matte, relinking a file with different bytes misses the
+cache, and reinstalling or replacing a model file invalidates both the cache and
+its verification memo. Identical neighbour frames are skipped. When a video clip
+has a different previous and next source frame, a coarse multi-block motion
+estimate warps each neighbour's raw cutout into the current frame and blends its
+alpha and edge colour only where the mapped source luma matches and the alpha
+estimates agree; disoccluded content keeps the current frame's answer and static
+frames are unchanged. Preview and export run the same `or_media::matting` path
+(`crates/or_app_bridge/src/preview.rs`), so alpha compositing, transforms and
+transitions agree deterministically regardless of seek order. Settings are
+bounded in the project and round-trip through schema 19. Unit lanes cover the
+motion-compensated refinement and input validation; the real OIIA green-screen
+clip is measured with both models over light/dark/checker backgrounds, adjacent
+frame stability and preview/export output (see the 2026-12-19 evidence receipt).
+A missing installed model is a clear refusal (`MATTING_MODEL_MISSING`), never a
+silent substitution or chroma-key fallback; `or matte install|remove --model`
+manages the host model store and removing or replacing a file invalidates the
+preview cache and verification memo through the installed-model stamp.
+
+## Beat detection (2026-12-19)
+
+`or_audio::beats` runs beat/tempo analysis in the core host. The default
+`beat-this` detector uses Beat This! small0 (MIT code and weights; model manifest
+`beat-this-small0`, ONNX export of the 10 MB model, Foscarin,
+Schlüter and Widmer 2024), with 22.05 kHz mono features (1024-tap Hann STFT/441-hop,
+128 Slaney mels, ln(1+1000x)), 1500-frame windows with 6-frame borders and
+parabolic peak placement; outputs beat times with confidence, downbeats and
+tempo. The optional `bananav` detector is the attributed port of BananaV
+`bv_mixer::beats` low-end flux/peak/autocorrelation (GPL-3.0-or-later, notice
+kept) and exists for comparison; on the requested track it measured 288 beats at
+107.3 BPM with no downbeats against Beat This!'s 228 beats at 80.5 BPM with 57
+downbeats, so Beat This! is the default. `or beats analyze --source ...` exposes
+both; `or timeline detect-beats --media ...` adds ordinary markers on the host
+(same command path in desktop and web UI, inspector BEATS card). Waveform and
+spectral-flux inspection on the real "3 Strikes" track confirmed the Beat This!
+grid: 228 beats (57 downbeats spaced ~2.98 s, four beats at 80.5 BPM, median
+inter-beat interval 0.745 s, CV 5.8%), 2.27× the random spectral-flux level and
+88% within 50 ms of a local flux peak; BananaV's 288 beats were irregular (IBI CV
+38.3%) with no downbeats. Timeline marker editing and `timeline.snap` let clip
+edges, trims and transitions align to those markers, and the shared playhead
+scrub snaps to markers so cuts land on beats.
 
 ## Deferred
 

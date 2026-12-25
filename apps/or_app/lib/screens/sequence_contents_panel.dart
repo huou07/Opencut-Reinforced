@@ -5,6 +5,8 @@ import 'package:or_app/design/or_spacing.dart';
 import 'package:or_app/design/or_typography.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/screens/editor_panel_header.dart';
+import 'package:or_app/screens/sequence_output_dialog.dart';
+import 'package:or_app/support/timeline_labels.dart';
 
 /// What a sequence a compound clip draws actually contains.
 ///
@@ -66,9 +68,11 @@ class SequenceContentsPanel extends StatelessWidget {
     this.onAddTrack,
     this.onRemoveClip,
     this.onRename,
+    this.onRemove,
     this.onEditOutput,
     this.onAskTitle,
     this.onAskCaption,
+    this.onAskMedia,
     this.onAskMove,
     this.onTrimClip,
     this.busy = false,
@@ -119,6 +123,19 @@ class SequenceContentsPanel extends StatelessWidget {
   /// rather than inert without a session, like every other edit here.
   final VoidCallback? onRename;
 
+  /// Removes this sequence from the project.
+  ///
+  /// The engine could always do it (`timeline.sequences.remove` /
+  /// `or timeline remove-sequence` / `ProjectHostHandle::remove_timeline_sequence`), and
+  /// the panel is the one surface that knows which sequence a person is looking at, so a
+  /// shot made by mistake used to be removable only from a terminal while its name stayed
+  /// in the picker for ever.
+  ///
+  /// The screen asks the question and runs the verb: the refusal that matters — a
+  /// compound clip still draws it (`TIMELINE_SEQUENCE_IN_USE`) — is the engine's, and it
+  /// arrives as a sentence the screen prints. Absent rather than inert without a session.
+  final VoidCallback? onRemove;
+
   /// Asks for a title for this sequence, on the track it is given.
   ///
   /// The gap this closes: adding a track and taking a clip out existed, but nothing
@@ -138,6 +155,9 @@ class SequenceContentsPanel extends StatelessWidget {
   /// screen asks WHAT — the difference between the two is the track kind and the content kind,
   /// both of which the caller derives from the track it was given.
   final Future<void> Function(ProjectSequenceTitleTarget target)? onAskCaption;
+
+  /// Opens the media picker and inserts a chosen media clip into this sequence.
+  final Future<void> Function()? onAskMedia;
 
   /// Asks where a clip should start, then moves it there.
   ///
@@ -194,7 +214,14 @@ class SequenceContentsPanel extends StatelessWidget {
       // who placed a compound clip of nothing should learn that here, not from a frame
       // that draws transparent. The way PAST the fact is offered beside it, because a
       // panel that states a problem and stops is a panel that wasted the trip.
-      return Padding(
+      // The empty state is a sentence plus three "Add … track" buttons, which
+      // is taller than the room a short window leaves inside an Expanded.
+      // Measured 2026-12-07 at 320x440 with a 200 % text setting: `A RenderFlex
+      // overflowed by 2.0 pixels on the bottom.` from
+      // `sequence_contents_panel.dart:214`, with the third button cut off — the
+      // one that adds the text track a title needs. Scrolled rather than
+      // shrunk, so all three stay at their own size.
+      return SingleChildScrollView(
         padding: const EdgeInsets.all(OrSpacing.x4),
         child: Column(
           key: const ValueKey('sequence-contents-empty'),
@@ -222,7 +249,7 @@ class SequenceContentsPanel extends StatelessWidget {
                       key: ValueKey('sequence-add-${kind.name}-track'),
                       onPressed: busy ? null : () => onAddTrack!(kind),
                       child: Text(
-                        'Add a ${_kindLabel(kind).toLowerCase()} track',
+                        'Add a ${trackKindLabel(kind).toLowerCase()} track',
                       ),
                     ),
                 ],
@@ -239,7 +266,9 @@ class SequenceContentsPanel extends StatelessWidget {
         vertical: OrSpacing.x1,
       ),
       children: [
-        if (_titleOffer(read) != null || _captionOffer(read) != null)
+        if (_titleOffer(read) != null ||
+            _captionOffer(read) != null ||
+            onAskMedia != null)
           Padding(
             padding: const EdgeInsets.only(
               left: OrSpacing.x2,
@@ -250,6 +279,13 @@ class SequenceContentsPanel extends StatelessWidget {
               spacing: OrSpacing.x2,
               runSpacing: OrSpacing.x2,
               children: [
+                if (onAskMedia != null)
+                  OutlinedButton.icon(
+                    key: const ValueKey('sequence-insert-media'),
+                    onPressed: busy ? null : () => onAskMedia!(),
+                    icon: const Icon(Icons.movie_outlined, size: 16),
+                    label: const Text('Add media…'),
+                  ),
                 if (_titleOffer(read) != null) _titleOffer(read)!,
                 if (_captionOffer(read) != null) _captionOffer(read)!,
               ],
@@ -334,7 +370,7 @@ class SequenceContentsPanel extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  '${_kindLabel(track.kind)} track',
+                  '${trackKindLabel(track.kind)} track',
                   style: TextStyle(
                     color: OrColors.textSecondary,
                     fontSize: OrType.metadataCompactSize,
@@ -573,13 +609,6 @@ class SequenceContentsPanel extends StatelessWidget {
     return line.length <= 40 ? line : '${line.substring(0, 40)}…';
   }
 
-  static String _kindLabel(ProjectTimelineTrackKind kind) => switch (kind) {
-    ProjectTimelineTrackKind.video => 'Video',
-    ProjectTimelineTrackKind.audio => 'Audio',
-    ProjectTimelineTrackKind.text => 'Text',
-    ProjectTimelineTrackKind.caption => 'Caption',
-  };
-
   /// A duration as seconds, because a sequence is read in seconds.
   static String _durationLabel(ProjectRationalTime duration) {
     final denominator = duration.denominator;
@@ -591,63 +620,92 @@ class SequenceContentsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final read = sequence;
-    return Column(
-      key: const ValueKey('sequence-contents-panel'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        EditorPanelHeader(
-          title: read == null ? 'Sequence' : read.name,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (onEditOutput != null)
-                IconButton(
-                  key: const ValueKey('sequence-contents-output'),
-                  tooltip: 'This sequence\'s rate, shape and shutter',
-                  onPressed: onEditOutput,
-                  icon: const Icon(Icons.aspect_ratio, size: 16),
-                ),
-              if (onRename != null)
-                IconButton(
-                  key: const ValueKey('sequence-contents-rename'),
-                  tooltip: 'Rename this sequence',
-                  onPressed: onRename,
-                  icon: const Icon(Icons.edit_outlined, size: 16),
-                ),
-              if (onRefresh != null)
-                IconButton(
-                  key: const ValueKey('sequence-contents-refresh'),
-                  tooltip: 'Read the sequence again',
-                  onPressed: onRefresh,
-                  icon: const Icon(Icons.refresh, size: 16),
-                ),
-              if (onClose != null)
-                IconButton(
-                  key: const ValueKey('sequence-contents-close'),
-                  tooltip: 'Back to the timeline',
-                  onPressed: onClose,
-                  icon: const Icon(Icons.close, size: 16),
-                ),
-            ],
-          ),
-        ),
-        if (read != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x4),
-            child: Text(
-              '${read.tracks.length} track(s) · ${read.clipCount} clip(s) · '
-              '${read.sequenceCanvas == null ? "no canvas" : "${read.sequenceCanvas!.width}x${read.sequenceCanvas!.height}"} · '
-              '${read.sequenceFrameRate == null ? "no rate" : "${read.sequenceFrameRate!.numerator}/${read.sequenceFrameRate!.denominator} fps"} · '
-              '${read.shutterBasisPoints == 0 ? "closed shutter" : "${read.shutterBasisPoints / 100}° shutter"}',
-              key: const ValueKey('sequence-contents-counts'),
-              style: TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.metadataCompactSize,
+    return LayoutBuilder(
+      builder: (context, panel) {
+        // The header and the counts line are fixed rows above an Expanded body,
+        // so a panel shorter than both overflows before the body is reached.
+        // Measured 2026-12-07 at 1024x360 with a 200 % text setting: the panel
+        // was given 114.6 px and `A RenderFlex overflowed by 98 pixels on the
+        // bottom.` from this Column, with the track list it exists for pushed
+        // off the bottom. The counts line is the row that goes — the header
+        // still names the sequence and still holds every action.
+        final roomy = panel.maxHeight >= 160;
+        return Column(
+          key: const ValueKey('sequence-contents-panel'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            EditorPanelHeader(
+              title: read == null ? 'Sequence' : read.name,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (onEditOutput != null)
+                    IconButton(
+                      key: const ValueKey('sequence-contents-output'),
+                      tooltip: 'This sequence\'s rate, shape and shutter',
+                      onPressed: onEditOutput,
+                      icon: const Icon(Icons.aspect_ratio, size: 16),
+                    ),
+                  if (onRename != null)
+                    IconButton(
+                      key: const ValueKey('sequence-contents-rename'),
+                      tooltip: 'Rename this sequence',
+                      onPressed: onRename,
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                    ),
+                  // Beside the rename, because it is the other thing about a
+                  // sequence that is not about what it draws. Drawn only when a
+                  // handler arrived, like every other control here.
+                  if (onRemove != null)
+                    IconButton(
+                      key: const ValueKey('sequence-contents-remove'),
+                      tooltip: 'Remove this sequence from the project',
+                      onPressed: busy ? null : onRemove,
+                      icon: const Icon(Icons.delete_outline, size: 16),
+                    ),
+                  if (onRefresh != null)
+                    IconButton(
+                      key: const ValueKey('sequence-contents-refresh'),
+                      tooltip: 'Read the sequence again',
+                      onPressed: onRefresh,
+                      icon: const Icon(Icons.refresh, size: 16),
+                    ),
+                  if (onClose != null)
+                    // Labelled, not only tooltipped: a browser exposes the tooltip
+                    // as a message on a node with no name, so a screen reader and a
+                    // probe could see the panel open but not name the way out.
+                    Semantics(
+                      button: true,
+                      label: 'Back to the timeline',
+                      child: IconButton(
+                        key: const ValueKey('sequence-contents-close'),
+                        tooltip: 'Back to the timeline',
+                        onPressed: onClose,
+                        icon: const Icon(Icons.close, size: 16),
+                      ),
+                    ),
+                ],
               ),
             ),
-          ),
-        Expanded(child: _body(context)),
-      ],
+            if (read != null && roomy)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x4),
+                child: Text(
+                  '${read.tracks.length} track(s) · ${read.clipCount} clip(s) · '
+                  '${read.sequenceCanvas == null ? "no canvas" : "${read.sequenceCanvas!.width}x${read.sequenceCanvas!.height}"} · '
+                  '${read.sequenceFrameRate == null ? "no rate" : "${read.sequenceFrameRate!.numerator}/${read.sequenceFrameRate!.denominator} fps"} · '
+                  '${read.shutterBasisPoints == 0 ? "closed shutter" : "${shutterAngleLabel(read.shutterBasisPoints)} shutter"}',
+                  key: const ValueKey('sequence-contents-counts'),
+                  style: TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.metadataCompactSize,
+                  ),
+                ),
+              ),
+            Expanded(child: _body(context)),
+          ],
+        );
+      },
     );
   }
 }

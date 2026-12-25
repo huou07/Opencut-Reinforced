@@ -86,16 +86,29 @@ abstract interface class RecentProjectStore {
 }
 
 /// Stores only project locations and display metadata, never project contents.
+///
 /// The canonical project and recovery files remain owned by the Rust core.
 class PersistentRecentProjectStore implements RecentProjectStore {
+  /// [reader] and [writer] replace the file with somewhere else the same text can
+  /// live. A browser has no support directory at all — `path_provider` answers
+  /// "Unsupported operation: _Namespace" — so the browser store supplies
+  /// `localStorage` and the index keeps its one JSON shape.
   PersistentRecentProjectStore({
     Future<Directory> Function()? supportDirectory,
     DateTime Function()? now,
+    Future<String?> Function()? reader,
+    Future<void> Function(String text)? writer,
   }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       // ignore: prefer_initializing_formals
+       _reader = reader,
+       // ignore: prefer_initializing_formals
+       _writer = writer;
 
   final Future<Directory> Function() _supportDirectory;
   final DateTime Function() _now;
+  final Future<String?> Function()? _reader;
+  final Future<void> Function(String text)? _writer;
   int _writeSequence = 0;
 
   Future<File> _file() async => File(
@@ -105,11 +118,26 @@ class PersistentRecentProjectStore implements RecentProjectStore {
 
   @override
   Future<List<RecentProject>> load() async {
+    final read = _reader;
+    if (read != null) {
+      final text = await read();
+      return _decode(text);
+    }
     final file = await _file();
     if (!await file.exists()) return const [];
     if (await file.length() > _maxRecentProjectsFileBytes) return const [];
+    return _decode(await file.readAsString());
+  }
+
+  /// The one reader both the file and the browser store go through, so an index
+  /// that is too large, unparseable or from another version is a convenience that
+  /// is empty rather than an error on the way into the window.
+  List<RecentProject> _decode(String? text) {
+    if (text == null || text.length > _maxRecentProjectsFileBytes) {
+      return const [];
+    }
     try {
-      final decoded = jsonDecode(await file.readAsString());
+      final decoded = jsonDecode(text);
       if (decoded is! Map<String, Object?> || decoded['version'] != 1) {
         return const [];
       }
@@ -126,10 +154,8 @@ class PersistentRecentProjectStore implements RecentProjectStore {
       result.sort((left, right) => right.lastOpened.compareTo(left.lastOpened));
       return List.unmodifiable(result);
     } on FormatException {
-      // This file is only a convenience index. Invalid data never opens a
-      // project; a later successful open can rebuild the index.
-      return const [];
-    } on FileSystemException {
+      // This index is only a convenience. Invalid data never opens a project; a
+      // later successful open can rebuild it.
       return const [];
     }
   }
@@ -198,19 +224,22 @@ class PersistentRecentProjectStore implements RecentProjectStore {
   }
 
   Future<void> _write(List<RecentProject> projects) async {
+    final text = jsonEncode({
+      'version': 1,
+      'projects': projects.map((project) => project.toJson()).toList(),
+    });
+    final write = _writer;
+    if (write != null) {
+      await write(text);
+      return;
+    }
     final file = await _file();
     await file.parent.create(recursive: true);
     final temporary = File(
       '${file.path}.tmp-${_now().microsecondsSinceEpoch}-${++_writeSequence}',
     );
     try {
-      await temporary.writeAsString(
-        jsonEncode({
-          'version': 1,
-          'projects': projects.map((project) => project.toJson()).toList(),
-        }),
-        flush: true,
-      );
+      await temporary.writeAsString(text, flush: true);
       await temporary.rename(file.path);
     } finally {
       if (await temporary.exists()) await temporary.delete();

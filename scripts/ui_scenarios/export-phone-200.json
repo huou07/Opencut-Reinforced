@@ -1,0 +1,149 @@
+{
+  "name": "export-phone-200",
+  "description": "The whole export question asked on a phone at a 200 % text setting. Evidence section 96 records why: the dialog's action bar was measured at 11 px past its own width (Size(274.0, 40.0)) and two attempts to change it changed nothing, so the render object was left unidentified. This lane is what closes that: it walks the same journey the sweep walked, requires the last step (`Continue`) to be reachable and to actually start the encode, and then waits for the RECEIPT rather than for `Export complete` \u2014 at a phone width the transient status line is folded into the tooltip by design (apps/or_app/lib/shell/app_top_bar.dart), so the receipt is the visible statement of a finished file.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "text_scale": 2.0,
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/tiny_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Packaged export"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "No timeline tracks",
+      "budget_ms": 15000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-add-video"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "V1",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "media-import"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "tiny_h264",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 10000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "V1",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-save"
+      }
+    },
+    {
+      "op": "resize",
+      "width": 320,
+      "height": 440
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "export-project"
+      },
+      "settle": false
+    },
+    {
+      "op": "wait",
+      "text": "Export video",
+      "budget_ms": 10000
+    },
+    {
+      "op": "tree",
+      "name": "export-phone"
+    },
+    {
+      "op": "shot",
+      "name": "export-phone"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Continue"
+      },
+      "settle": false
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "^Exported export\\.mp4",
+      "budget_ms": 120000
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "or-snackbar-action"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "exported"
+    }
+  ]
+}

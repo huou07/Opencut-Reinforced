@@ -8,8 +8,8 @@ import 'effect_library.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `failure`, `from_scopes`, `job_state_name`, `model_download_view`, `target_core`, `transcription_error`, `transcription_job_view`, `transcription_model_option_view`, `transcription_model_view`, `transcription_proposal_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `failure`, `from_scopes`, `job_state_name`, `model_download_view`, `target_core`, `transcription_error`, `transcription_job_view`, `transcription_model_view`, `transcription_proposal_view`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 enum CaptionFileFormatView { srt, webVtt }
 
@@ -145,6 +145,7 @@ class ExportCapabilityView {
   final bool mp4Available;
   final bool webmAvailable;
   final bool losslessAvailable;
+  final bool proresAvailable;
 
   /// The profile a new export dialog should select, by wire name.
   final String preferredProfile;
@@ -155,6 +156,7 @@ class ExportCapabilityView {
     required this.mp4Available,
     required this.webmAvailable,
     required this.losslessAvailable,
+    required this.proresAvailable,
     required this.preferredProfile,
   });
 
@@ -165,6 +167,7 @@ class ExportCapabilityView {
       mp4Available.hashCode ^
       webmAvailable.hashCode ^
       losslessAvailable.hashCode ^
+      proresAvailable.hashCode ^
       preferredProfile.hashCode;
 
   @override
@@ -177,10 +180,151 @@ class ExportCapabilityView {
           mp4Available == other.mp4Available &&
           webmAvailable == other.webmAvailable &&
           losslessAvailable == other.losslessAvailable &&
+          proresAvailable == other.proresAvailable &&
           preferredProfile == other.preferredProfile;
 }
 
 enum FontIdentityView { bundledInter, beVietnamPro }
+
+/// The ordinary video produced from a GIF.
+class GifConversionView {
+  final bool succeeded;
+  final String errorCode;
+  final String message;
+  final String source;
+  final String destination;
+  final int width;
+  final int height;
+  final int fps;
+  final BigInt frames;
+  final BigInt durationMs;
+  final int plays;
+  final bool hasTransparency;
+  final bool transparencyPreserved;
+  final bool transparentBackground;
+  final String format;
+
+  const GifConversionView({
+    required this.succeeded,
+    required this.errorCode,
+    required this.message,
+    required this.source,
+    required this.destination,
+    required this.width,
+    required this.height,
+    required this.fps,
+    required this.frames,
+    required this.durationMs,
+    required this.plays,
+    required this.hasTransparency,
+    required this.transparencyPreserved,
+    required this.transparentBackground,
+    required this.format,
+  });
+
+  @override
+  int get hashCode =>
+      succeeded.hashCode ^
+      errorCode.hashCode ^
+      message.hashCode ^
+      source.hashCode ^
+      destination.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      fps.hashCode ^
+      frames.hashCode ^
+      durationMs.hashCode ^
+      plays.hashCode ^
+      hasTransparency.hashCode ^
+      transparencyPreserved.hashCode ^
+      transparentBackground.hashCode ^
+      format.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GifConversionView &&
+          runtimeType == other.runtimeType &&
+          succeeded == other.succeeded &&
+          errorCode == other.errorCode &&
+          message == other.message &&
+          source == other.source &&
+          destination == other.destination &&
+          width == other.width &&
+          height == other.height &&
+          fps == other.fps &&
+          frames == other.frames &&
+          durationMs == other.durationMs &&
+          plays == other.plays &&
+          hasTransparency == other.hasTransparency &&
+          transparencyPreserved == other.transparencyPreserved &&
+          transparentBackground == other.transparentBackground &&
+          format == other.format;
+}
+
+/// Metadata shown before a GIF is converted to an ordinary video.
+class GifInfoView {
+  final bool succeeded;
+  final String errorCode;
+  final String message;
+  final int width;
+  final int height;
+  final int frames;
+  final BigInt durationMs;
+  final int loopCount;
+  final bool loopInfinite;
+  final bool hasTransparency;
+  final bool webmAlphaSupported;
+  final bool matroskaAlphaSupported;
+
+  const GifInfoView({
+    required this.succeeded,
+    required this.errorCode,
+    required this.message,
+    required this.width,
+    required this.height,
+    required this.frames,
+    required this.durationMs,
+    required this.loopCount,
+    required this.loopInfinite,
+    required this.hasTransparency,
+    required this.webmAlphaSupported,
+    required this.matroskaAlphaSupported,
+  });
+
+  @override
+  int get hashCode =>
+      succeeded.hashCode ^
+      errorCode.hashCode ^
+      message.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      frames.hashCode ^
+      durationMs.hashCode ^
+      loopCount.hashCode ^
+      loopInfinite.hashCode ^
+      hasTransparency.hashCode ^
+      webmAlphaSupported.hashCode ^
+      matroskaAlphaSupported.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GifInfoView &&
+          runtimeType == other.runtimeType &&
+          succeeded == other.succeeded &&
+          errorCode == other.errorCode &&
+          message == other.message &&
+          width == other.width &&
+          height == other.height &&
+          frames == other.frames &&
+          durationMs == other.durationMs &&
+          loopCount == other.loopCount &&
+          loopInfinite == other.loopInfinite &&
+          hasTransparency == other.hasTransparency &&
+          webmAlphaSupported == other.webmAlphaSupported &&
+          matroskaAlphaSupported == other.matroskaAlphaSupported;
+}
 
 /// The delivery level a loudness correction aims at, as a wire value.
 enum LoudnessTargetView {
@@ -535,6 +679,69 @@ class ProjectActionResult {
           view == other.view;
 }
 
+/// The project-level AI video generation settings, plus every generated asset's
+/// compatibility with them.
+class ProjectAiGenerationView {
+  final String projectId;
+  final String projectInstanceId;
+  final BigInt projectRevision;
+
+  /// Whether the project file stores an explicit value (false means the 1920×
+  /// 1080 @ 30 default every surface already used).
+  final bool stored;
+  final int width;
+  final int height;
+  final int frameRateNumerator;
+  final int frameRateDenominator;
+  final List<ProjectGeneratedAssetView> generatedAssets;
+
+  /// A sentence shown at export when regenerating a slower source is needed
+  /// for true motion at the sequence frame rate.
+  final String? exportWarning;
+
+  const ProjectAiGenerationView({
+    required this.projectId,
+    required this.projectInstanceId,
+    required this.projectRevision,
+    required this.stored,
+    required this.width,
+    required this.height,
+    required this.frameRateNumerator,
+    required this.frameRateDenominator,
+    required this.generatedAssets,
+    this.exportWarning,
+  });
+
+  @override
+  int get hashCode =>
+      projectId.hashCode ^
+      projectInstanceId.hashCode ^
+      projectRevision.hashCode ^
+      stored.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      frameRateNumerator.hashCode ^
+      frameRateDenominator.hashCode ^
+      generatedAssets.hashCode ^
+      exportWarning.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectAiGenerationView &&
+          runtimeType == other.runtimeType &&
+          projectId == other.projectId &&
+          projectInstanceId == other.projectInstanceId &&
+          projectRevision == other.projectRevision &&
+          stored == other.stored &&
+          width == other.width &&
+          height == other.height &&
+          frameRateNumerator == other.frameRateNumerator &&
+          frameRateDenominator == other.frameRateDenominator &&
+          generatedAssets == other.generatedAssets &&
+          exportWarning == other.exportWarning;
+}
+
 /// A named channel several tracks feed.
 ///
 /// The bridge's own shape rather than `or_core::AudioBus` for the same reason a
@@ -787,6 +994,61 @@ class ProjectExportJobView {
           progressTotal == other.progressTotal &&
           detail == other.detail &&
           failureMessage == other.failureMessage;
+}
+
+class ProjectGeneratedAssetView {
+  final String mediaId;
+  final String kind;
+  final String? source;
+  final int width;
+  final int height;
+  final int frameRateNumerator;
+  final int frameRateDenominator;
+  final bool compatible;
+  final List<String> differences;
+  final bool exportNeedsRegeneration;
+
+  const ProjectGeneratedAssetView({
+    required this.mediaId,
+    required this.kind,
+    this.source,
+    required this.width,
+    required this.height,
+    required this.frameRateNumerator,
+    required this.frameRateDenominator,
+    required this.compatible,
+    required this.differences,
+    required this.exportNeedsRegeneration,
+  });
+
+  @override
+  int get hashCode =>
+      mediaId.hashCode ^
+      kind.hashCode ^
+      source.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      frameRateNumerator.hashCode ^
+      frameRateDenominator.hashCode ^
+      compatible.hashCode ^
+      differences.hashCode ^
+      exportNeedsRegeneration.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectGeneratedAssetView &&
+          runtimeType == other.runtimeType &&
+          mediaId == other.mediaId &&
+          kind == other.kind &&
+          source == other.source &&
+          width == other.width &&
+          height == other.height &&
+          frameRateNumerator == other.frameRateNumerator &&
+          frameRateDenominator == other.frameRateDenominator &&
+          compatible == other.compatible &&
+          differences == other.differences &&
+          exportNeedsRegeneration == other.exportNeedsRegeneration;
 }
 
 class ProjectHostEventView {
@@ -1167,6 +1429,110 @@ class ProjectModelDownloadView {
           source == other.source &&
           sizeBytes == other.sizeBytes &&
           license == other.license;
+}
+
+/// What an OpenTimelineIO export produced.
+///
+/// `skipped` is not a failure: OTIO has no title tool and no compound clip, so
+/// those clips are reported instead of being dropped in silence. `complete` is
+/// the one flag a surface needs to say whether the file carries the whole cut.
+class ProjectOtioExportView {
+  final String json;
+  final int clips;
+  final int gaps;
+  final bool complete;
+  final List<ProjectOtioSkippedView> skipped;
+
+  const ProjectOtioExportView({
+    required this.json,
+    required this.clips,
+    required this.gaps,
+    required this.complete,
+    required this.skipped,
+  });
+
+  @override
+  int get hashCode =>
+      json.hashCode ^
+      clips.hashCode ^
+      gaps.hashCode ^
+      complete.hashCode ^
+      skipped.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectOtioExportView &&
+          runtimeType == other.runtimeType &&
+          json == other.json &&
+          clips == other.clips &&
+          gaps == other.gaps &&
+          complete == other.complete &&
+          skipped == other.skipped;
+}
+
+/// What an OpenTimelineIO import added.
+///
+/// `unresolved` names the references whose files are not on this host: their
+/// clips are skipped rather than placed against the wrong reel, and the surface
+/// repeats them so the person can relink or find the media.
+class ProjectOtioImportView {
+  final int tracks;
+  final int clips;
+  final int skipped;
+  final List<String> unresolved;
+
+  /// References that resolved to a file the named track cannot carry.
+  ///
+  /// A timeline can name a sound file on a Video track, or the reverse; the
+  /// clip is skipped and named rather than inserted somewhere it cannot play.
+  final List<String> mismatched;
+
+  const ProjectOtioImportView({
+    required this.tracks,
+    required this.clips,
+    required this.skipped,
+    required this.unresolved,
+    required this.mismatched,
+  });
+
+  @override
+  int get hashCode =>
+      tracks.hashCode ^
+      clips.hashCode ^
+      skipped.hashCode ^
+      unresolved.hashCode ^
+      mismatched.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectOtioImportView &&
+          runtimeType == other.runtimeType &&
+          tracks == other.tracks &&
+          clips == other.clips &&
+          skipped == other.skipped &&
+          unresolved == other.unresolved &&
+          mismatched == other.mismatched;
+}
+
+/// One clip OTIO could not carry, named by its track and kind.
+class ProjectOtioSkippedView {
+  final String track;
+  final String content;
+
+  const ProjectOtioSkippedView({required this.track, required this.content});
+
+  @override
+  int get hashCode => track.hashCode ^ content.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectOtioSkippedView &&
+          runtimeType == other.runtimeType &&
+          track == other.track &&
+          content == other.content;
 }
 
 class ProjectPreviewPreparationView {
@@ -2017,6 +2383,43 @@ class ProjectTimelineClipPageView {
           nextOffset == other.nextOffset;
 }
 
+/// One clip's full serialized content and settings, as a clipboard carries it.
+///
+/// The two JSON strings are the core's own wire shapes for `ClipContent` and
+/// `ClipSettings`: a paste hands them back unchanged so every clip-level
+/// property survives, and a bridge cannot silently drop a field it did not
+/// enumerate.
+class ProjectTimelineClipSnapshotView {
+  final String contentJson;
+  final String settingsJson;
+  final PlatformInt64 timelineDurationNumerator;
+  final int timelineDurationDenominator;
+
+  const ProjectTimelineClipSnapshotView({
+    required this.contentJson,
+    required this.settingsJson,
+    required this.timelineDurationNumerator,
+    required this.timelineDurationDenominator,
+  });
+
+  @override
+  int get hashCode =>
+      contentJson.hashCode ^
+      settingsJson.hashCode ^
+      timelineDurationNumerator.hashCode ^
+      timelineDurationDenominator.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectTimelineClipSnapshotView &&
+          runtimeType == other.runtimeType &&
+          contentJson == other.contentJson &&
+          settingsJson == other.settingsJson &&
+          timelineDurationNumerator == other.timelineDurationNumerator &&
+          timelineDurationDenominator == other.timelineDurationDenominator;
+}
+
 class ProjectTimelineClipView {
   final String clipId;
 
@@ -2585,6 +2988,15 @@ class ProjectTimelineVisualSettingsView {
   final int keySpillBasisPoints;
   final bool updateChromaKey;
 
+  /// Model-assisted alpha matting for this layer. `background_removal_model`
+  /// is empty when absent; `update_background_removal` decides whether an
+  /// update writes it, so a caller that only moves the picture cannot erase it.
+  final bool backgroundRemovalPresent;
+  final String backgroundRemovalModel;
+  final int backgroundRemovalEdgeShiftBasisPoints;
+  final int backgroundRemovalFeatherBasisPoints;
+  final bool updateBackgroundRemoval;
+
   /// Whether the clip's corners are pinned. The eight numbers below carry the
   /// identity when there is no pin, so a reader that skipped this flag could
   /// not tell "no pin" from "a pin exactly on the frame".
@@ -2818,6 +3230,11 @@ class ProjectTimelineVisualSettingsView {
     required this.keySmoothnessBasisPoints,
     required this.keySpillBasisPoints,
     required this.updateChromaKey,
+    required this.backgroundRemovalPresent,
+    required this.backgroundRemovalModel,
+    required this.backgroundRemovalEdgeShiftBasisPoints,
+    required this.backgroundRemovalFeatherBasisPoints,
+    required this.updateBackgroundRemoval,
     required this.cornerPinPresent,
     required this.cornerPinTopLeftXBasisPoints,
     required this.cornerPinTopLeftYBasisPoints,
@@ -2956,6 +3373,11 @@ class ProjectTimelineVisualSettingsView {
       keySmoothnessBasisPoints.hashCode ^
       keySpillBasisPoints.hashCode ^
       updateChromaKey.hashCode ^
+      backgroundRemovalPresent.hashCode ^
+      backgroundRemovalModel.hashCode ^
+      backgroundRemovalEdgeShiftBasisPoints.hashCode ^
+      backgroundRemovalFeatherBasisPoints.hashCode ^
+      updateBackgroundRemoval.hashCode ^
       cornerPinPresent.hashCode ^
       cornerPinTopLeftXBasisPoints.hashCode ^
       cornerPinTopLeftYBasisPoints.hashCode ^
@@ -3096,6 +3518,13 @@ class ProjectTimelineVisualSettingsView {
           keySmoothnessBasisPoints == other.keySmoothnessBasisPoints &&
           keySpillBasisPoints == other.keySpillBasisPoints &&
           updateChromaKey == other.updateChromaKey &&
+          backgroundRemovalPresent == other.backgroundRemovalPresent &&
+          backgroundRemovalModel == other.backgroundRemovalModel &&
+          backgroundRemovalEdgeShiftBasisPoints ==
+              other.backgroundRemovalEdgeShiftBasisPoints &&
+          backgroundRemovalFeatherBasisPoints ==
+              other.backgroundRemovalFeatherBasisPoints &&
+          updateBackgroundRemoval == other.updateBackgroundRemoval &&
           cornerPinPresent == other.cornerPinPresent &&
           cornerPinTopLeftXBasisPoints == other.cornerPinTopLeftXBasisPoints &&
           cornerPinTopLeftYBasisPoints == other.cornerPinTopLeftYBasisPoints &&
@@ -3327,62 +3756,13 @@ class ProjectTranscriptionJobView {
           failureMessage == other.failureMessage;
 }
 
-/// One selectable speech model in the app's picker.
-class ProjectTranscriptionModelOptionView {
-  final String modelId;
-  final String label;
-  final String version;
-  final String license;
-  final String language;
-  final BigInt sizeBytes;
-  final String source;
-  final bool installed;
-  final bool providerAvailable;
-  final bool active;
-
-  const ProjectTranscriptionModelOptionView({
-    required this.modelId,
-    required this.label,
-    required this.version,
-    required this.license,
-    required this.language,
-    required this.sizeBytes,
-    required this.source,
-    required this.installed,
-    required this.providerAvailable,
-    required this.active,
-  });
-
-  @override
-  int get hashCode =>
-      modelId.hashCode ^
-      label.hashCode ^
-      version.hashCode ^
-      license.hashCode ^
-      language.hashCode ^
-      sizeBytes.hashCode ^
-      source.hashCode ^
-      installed.hashCode ^
-      providerAvailable.hashCode ^
-      active.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is ProjectTranscriptionModelOptionView &&
-          runtimeType == other.runtimeType &&
-          modelId == other.modelId &&
-          label == other.label &&
-          version == other.version &&
-          license == other.license &&
-          language == other.language &&
-          sizeBytes == other.sizeBytes &&
-          source == other.source &&
-          installed == other.installed &&
-          providerAvailable == other.providerAvailable &&
-          active == other.active;
-}
-
+/// One speech model, as the app's picker and the chosen model both read it.
+///
+/// There used to be a second type beside this one — `ProjectTranscriptionModelOptionView` —
+/// with the same ten fields and its own conversion function, because the picker
+/// reads a LIST and the selection reads ONE. The Dart side folded both into the
+/// same `ProjectTranscriptionModel`, so the second type only ever existed in the
+/// bindings; one type answers both questions (evidence §119).
 class ProjectTranscriptionModelView {
   final String modelId;
   final String label;

@@ -23,6 +23,14 @@ Future<void> showRenameTimelineMarkerDialog({
   final valid = ValueNotifier(isValid());
   void updateValidity() => valid.value = isValid();
   controller.addListener(updateValidity);
+  // Enter in the field and a click on the button run the same function.
+  void rename(BuildContext dialogContext) {
+    final label = controller.text.trim();
+    if (label.isEmpty || label.length > 256) return;
+    Navigator.of(dialogContext).pop();
+    unawaited(onRename(project, marker, label));
+  }
+
   try {
     await showDialog<void>(
       context: context,
@@ -32,6 +40,7 @@ Future<void> showRenameTimelineMarkerDialog({
           key: ValueKey('timeline-marker-rename-label-${marker.markerId}'),
           controller: controller,
           autofocus: true,
+          onSubmitted: (_) => rename(dialogContext),
           decoration: const InputDecoration(labelText: 'Label'),
         ),
         actions: [
@@ -43,14 +52,7 @@ Future<void> showRenameTimelineMarkerDialog({
             valueListenable: valid,
             builder: (context, enabled, child) => FilledButton(
               key: ValueKey('timeline-confirm-rename-${marker.markerId}'),
-              onPressed: enabled
-                  ? () {
-                      final label = controller.text.trim();
-                      if (label.isEmpty || label.length > 256) return;
-                      Navigator.of(dialogContext).pop();
-                      unawaited(onRename(project, marker, label));
-                    }
-                  : null,
+              onPressed: enabled ? () => rename(dialogContext) : null,
               child: const Text('Rename'),
             ),
           ),

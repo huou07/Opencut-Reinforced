@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:or_app/assistant/assistant_controller.dart';
+import 'package:or_app/assistant/assistant_models.dart';
 import 'package:or_app/core_gateway.dart';
 import 'package:or_app/design/or_colors.dart';
 import 'package:or_app/design/or_spacing.dart';
@@ -26,6 +28,7 @@ import 'package:or_app/project/export_capability.dart';
 import 'package:or_app/project/export_profile.dart';
 import 'package:or_app/project/project_file_picker.dart';
 import 'package:or_app/project/project_gateway.dart';
+import 'package:or_app/library/catalogue_bytes.dart';
 import 'package:or_app/screens/clip_animation_panel.dart';
 import 'package:or_app/screens/automation_editor.dart';
 import 'package:or_app/screens/effect_browser_panel.dart';
@@ -236,6 +239,133 @@ void main() {
     },
   );
 
+  testWidgets('an empty timeline on a short window keeps its first step', (
+    tester,
+  ) async {
+    // The empty-timeline branch always drew the 46 px view-control row, while
+    // the populated branch beside it guarded the same row behind
+    // `constraints.maxHeight >= 60`. On a short window the region is smaller
+    // than the row: measured 2026-12-07 at 640x360 the empty timeline was given
+    // 37 px and rendered `A RenderFlex overflowed by 9.0 pixels on the bottom.`,
+    // so every new project on a small laptop window opened with a warning
+    // stripe where its first step should be.
+    // Both halves of what a small laptop window is: under 760 px wide the
+    // editor stacks, and a large OS text setting is what a person with one has
+    // on every window. Measured at 640x360 with a 200 % text setting, `A
+    // RenderFlex overflowed by 9.0 pixels on the bottom.` from
+    // `editor_timeline_panel.dart:664` — the empty branch's fixed 46 px control
+    // row drawn into the 37 px the timeline was given.
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    // Created at a workable size and then shrunk, because that is how a person
+    // meets it — and because at 360 px tall with 200 % text the HOME page's own
+    // New Project button is below the fold, which is a different question.
+    _setViewport(tester, const Size(900, 800));
+    await _mount(
+      tester,
+      picker: _FakeProjectPicker()..savePath = '/tmp/short.orproj',
+    );
+    await _createProject(tester, 'Short window');
+    _setViewport(tester, const Size(640, 360));
+    await tester.pumpAndSettle();
+    expect(
+      tester.takeException(),
+      isNull,
+      reason:
+          'the empty timeline must not draw a control row it has no height for',
+    );
+    // A short window under 760 px wide uses the COMPACT editor; what the region
+    // must not do is throw. The row this lane is about is asserted through the
+    // wide mount below, where it is the one that is dropped.
+    expect(
+      find.byKey(const ValueKey('mobile-editor-tool-dock')),
+      findsOneWidget,
+      reason:
+          'a 640 px window is the compact editor, so the dock is the way in',
+    );
+  });
+
+  testWidgets('a short wide window drops the empty timeline control row', (
+    tester,
+  ) async {
+    // Same defect, at a width that keeps the desktop three-column layout: the
+    // empty branch drew a 46 px control row into a region measured at 37 px.
+    // The project is created at a comfortable size and the window is then made
+    // short, which is how a person meets this: they drag the window smaller
+    // with a project already open. Creating it at 360 px tall cannot work at
+    // all — the new-project dialog does not fit — which is a different
+    // question from the one this lane asks.
+    _setViewport(tester, const Size(1440, 400));
+    await _mount(
+      tester,
+      picker: _FakeProjectPicker()..savePath = '/tmp/wide.orproj',
+    );
+    await _createProject(tester, 'Short wide');
+    _setViewport(tester, const Size(1440, 400));
+    await tester.pumpAndSettle();
+    tester.takeException();
+
+    for (final height in [400.0, 360.0, 320.0, 280.0]) {
+      _setViewport(tester, Size(1440, height));
+      await tester.pumpAndSettle();
+      final error = tester.takeException();
+      expect(
+        error,
+        isNull,
+        reason:
+            'the empty timeline must fit a $height px window: it drew a 46 px '
+            'control row into a 37 px region at 640x360',
+      );
+      expect(
+        find.text('No timeline tracks'),
+        findsOneWidget,
+        reason: 'the empty timeline is still drawn at $height px',
+      );
+    }
+  });
+
+  testWidgets('the rail fits a short window without covering its last row', (
+    tester,
+  ) async {
+    // The rail is a fixed-height Column of 40 px controls plus two headings, a
+    // divider and the developer note, so the workspace losing 8 px to them was
+    // already an overflow: measured 2026-12-07 on the real app, `A RenderFlex
+    // overflowed by 8.0 pixels on the bottom.` at 1024x420, 68 px at 1024x360
+    // and 128 px at 1024x300. The stripe is drawn over the LAST row, which is
+    // Settings, so a short window hid the way to Settings behind a warning
+    // about pixels.
+    //
+    // A short window is ordinary: a laptop in landscape with a browser snapped
+    // above the app.
+    _setViewport(tester, const Size(1024, 300));
+    await _mount(tester);
+    expect(
+      tester.takeException(),
+      isNull,
+      reason:
+          'the rail must fit, or scroll, before the window is this short: an '
+          'overflow stripe sits on top of its last destination',
+    );
+    // Every destination is still reachable: the rail scrolled rather than
+    // dropped a row, and the note stays pinned at the bottom.
+    expect(find.byKey(const ValueKey('nav-settings')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('desktop-navigation-scroll')),
+      findsOneWidget,
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('nav-settings')),
+      60,
+      scrollable: find.descendant(
+        of: find.byKey(const ValueKey('desktop-navigation-scroll')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('nav-settings')));
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsWidgets);
+  });
+
   testWidgets('a narrow top bar still states whether the project is saved', (
     tester,
   ) async {
@@ -330,6 +460,87 @@ void main() {
     expect(find.byKey(const ValueKey('settings-resources')), findsOneWidget);
     expect(find.text('Resources & updates'), findsWidgets);
     expect(find.byKey(const ValueKey('resource-update-check')), findsOneWidget);
+  });
+
+  testWidgets('opening a project serves it, and the row can turn it off', (
+    tester,
+  ) async {
+    // Two things are worth holding here, and until 2026-12-09 only the second was:
+    // opening a project SERVES it (the preference defaults on, so a person who never
+    // opened Settings still gets the surface), and the row is wired to the session
+    // the window has open and asks for the wildcard interface -- a row that started a
+    // server over no project, or over loopback, would answer every grep and serve
+    // nobody.
+    _setViewport(tester, const Size(1440, 900));
+    const path = '/tmp/web-surface-project.orproj';
+    final recents = InMemoryRecentProjectStore([
+      RecentProject(
+        path: path,
+        name: 'Remote project',
+        lastOpened: DateTime.utc(2026, 12, 8),
+      ),
+    ]);
+    final gateway = _FakeProjectGateway();
+    // The preference is read when a project opens, so the lane owns it: a real
+    // store reads a file, and a file read never finishes inside fake async -- the
+    // start would be issued into a future that this lane can never pump.
+    final settings = _editorSettings();
+    await _mount(
+      tester,
+      gateway: gateway,
+      recentProjectStore: recents,
+      editorSettingsStore: settings,
+    );
+    await tester.tap(find.byKey(const ValueKey('recent-project-$path')));
+    await tester.pumpAndSettle();
+
+    // Nothing was pressed: the project opened and the surface came up. The start
+    // is issued without being awaited (opening a project must not wait on a
+    // preference file), so the lane gives it the frame it needs and then holds
+    // what only the core could have said.
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(gateway.webSurfaceStarts, [('0.0.0.0', 8737)]);
+    expect(gateway.webSurface.running, isTrue);
+
+    // Opening a recent project lands in the editor, and the editor draws no
+    // navigation rail at all (`app_shell.dart:1596`, `if (!compact && !editor)`),
+    // so Settings is reached the way a person reaches it from there: the chord.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('settings-section-general')),
+      findsOneWidget,
+      reason: 'Ctrl+, has to reach Settings from the editor',
+    );
+    final general = find.byKey(const ValueKey('settings-section-general'));
+    await tester.ensureVisible(general);
+    await tester.tap(general);
+    await tester.pumpAndSettle();
+
+    // The row shows what the core reports, so it is already on, and the address it
+    // shows is the one the core bound.
+    final toggle = find.byKey(const ValueKey('settings-web-surface-toggle'));
+    expect(toggle, findsOneWidget);
+    expect(
+      find.textContaining('http://127.0.0.1:8737/', skipOffstage: false),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    // Turning it off is a decision, not a moment: the port is released rather than
+    // merely hidden behind a false switch, and no second start was invented.
+    expect(gateway.webSurface.running, isFalse);
+    expect(gateway.webSurfaceStarts, [('0.0.0.0', 8737)]);
+    // The cloud-voice panel on the same section asks the platform keychain for
+    // each configured key, and an unmocked channel never answers: its 10 s
+    // timer would otherwise still be pending when the lane ends. Drained here
+    // rather than mocked because the surface under test is not that panel.
+    await tester.pump(const Duration(seconds: 11));
+    tester.takeException();
   });
 
   testWidgets('settings diagnostics remain sourced from CoreGateway', (
@@ -733,6 +944,51 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('the chords the menu bar printed actually work', (tester) async {
+    // The File menu has printed ⌘N and ⌘O, and the OR menu ⌘, since they
+    // existed. A menu's `shortcut:` is a picture: `MenuAnchor` renders the
+    // label and handles nothing, so all three chords did nothing at all and the
+    // only way to reach those commands was a pointer. Each one is asserted
+    // here through the effect a person would see, not through the intent.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/or-chord';
+    await _mount(tester, gateway: gateway, picker: picker);
+
+    Future<void> press(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await press(LogicalKeyboardKey.keyN);
+    expect(
+      find.byKey(const ValueKey('new-project-name')),
+      findsOneWidget,
+      reason: '⌘N has to open the new-project dialog',
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('new-project-name')), findsNothing);
+    expect(gateway.createCalls, 0);
+
+    await press(LogicalKeyboardKey.keyO);
+    expect(
+      picker.openCalls,
+      1,
+      reason: '⌘O has to ask the picker for a project',
+    );
+
+    await press(LogicalKeyboardKey.comma);
+    expect(
+      find.byKey(const ValueKey('settings-appearance')),
+      findsOneWidget,
+      reason: '⌘, has to open Settings',
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('new project asks for a name and opens the created workspace', (
     tester,
@@ -1442,7 +1698,18 @@ void main() {
 
     expect(gateway.cleanUpAudioCalls, 1);
     expect(gateway.importMediaCalls, 0);
-    expect(find.textContaining('the helper is missing'), findsOneWidget);
+    // The bridge's own line for this code is `noise reduction failed:
+    // CLEANUP_GENERATION_FAILED`, which names neither what happened nor what to do, and
+    // the shell used to print the engine's message verbatim. The window's table answers
+    // instead — and `the helper is missing` is a stand-in for an engine message, so it
+    // must NOT be what a person reads.
+    expect(
+      find.textContaining('produced nothing usable'),
+      findsOneWidget,
+      reason: 'a cleanup refusal has to read as a sentence about the recording',
+    );
+    expect(find.textContaining('the helper is missing'), findsNothing);
+    expect(find.textContaining('CLEANUP_GENERATION_FAILED'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -1701,6 +1968,62 @@ void main() {
   );
 
   testWidgets(
+    'a failed illustration render says why in words, not in a wire code',
+    (tester) async {
+      // Every code this path can answer used to arrive as the code twice —
+      // `MOTION_INVALID_SCENE: MOTION_INVALID_SCENE` — because the bridge forwards the
+      // rasteriser's code as BOTH the code and the message, and the dialog printed both.
+      // A person who pressed Render got a warning-coloured wire identifier under it.
+      _setViewport(tester, const Size(1280, 800));
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: SizedBox.shrink())),
+      );
+      final dialog = showMotionMaterializeDialog(
+        context: tester.element(find.byType(Scaffold)),
+        chooseSource: () async => '/tmp/count_words.rs',
+        chooseDestination: (_) async => '/tmp/illustration.mkv',
+        render: (_) async => const MotionMaterializationOutcome(
+          succeeded: false,
+          destinationPath: '/tmp/illustration.mkv',
+          frameCount: 0,
+          width: 0,
+          height: 0,
+          frameRateNumerator: 0,
+          frameRateDenominator: 0,
+          bytesWritten: 0,
+          errorCode: 'MOTION_INVALID_SCENE',
+          message: 'MOTION_INVALID_SCENE',
+        ),
+        addToTimeline: (_) async => true,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose file'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose location'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('motion-materialize-render')));
+      await tester.pumpAndSettle();
+      final status = tester
+          .widget<Text>(find.byKey(const ValueKey('motion-materialize-status')))
+          .data!;
+      expect(
+        status,
+        isNot(contains('MOTION_INVALID_SCENE')),
+        reason: 'a wire identifier under the Render button names nothing a person can fix',
+      );
+      expect(status, contains('not one this build can draw'));
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'a refusal the table explains must not also be thrown',
+      );
+      await tester.tap(find.byKey(const ValueKey('motion-materialize-cancel')));
+      await tester.pumpAndSettle();
+      await dialog;
+    },
+  );
+
+  testWidgets(
     'adding an illustration imports it and appends at the project content end',
     (tester) async {
       _setViewport(tester, const Size(1440, 900));
@@ -1944,6 +2267,45 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('media-import')), findsOneWidget);
+  });
+
+  testWidgets('the dock describes a tool the sheet draws as a tool', (
+    tester,
+  ) async {
+    // The dock's own tooltip is a claim about the sheet below it, and it outlived
+    // the sheet's branch list twice: it said Scopes and Levels were "unavailable
+    // in this Developer Preview" while the sheet answered both with a panel, and
+    // it said the same about Text, Audio and Motion on a project that had no track
+    // of that kind. A description that disagrees with the control costs a tap and
+    // the trust behind it.
+    _setViewport(tester, const Size(390, 844));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/or-compact-dock.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Compact dock');
+
+    // The Inspector is offered with no selection: with none it is the only place
+    // the sequence and project facts are stated, and it used to need a selection,
+    // so a phone-sized window on a fresh project had no inspector at all.
+    expect(
+      find.byTooltip('Read this project and sequence'),
+      findsOneWidget,
+      reason: 'no selection still has facts to state',
+    );
+    for (final tool in ['Scopes', 'Levels', 'Text', 'Audio', 'Motion']) {
+      expect(
+        find.byTooltip('Open $tool'),
+        findsOneWidget,
+        reason:
+            'the sheet draws $tool, so the dock may not call it unavailable',
+      );
+    }
+    expect(
+      find.byTooltip('Open the project media library'),
+      findsOneWidget,
+      reason: 'the media library has its own sentence',
+    );
   });
 
   testWidgets('a first page failure still offers a retry', (tester) async {
@@ -2301,8 +2663,13 @@ void main() {
 
     final tile = find.byKey(const ValueKey('media-preview-media-broken'));
     expect(tile, findsOneWidget);
+    // The sentence is the REASON's, not one fixed line for four reasons: this
+    // preview failed because the request itself could not be made, which is a
+    // different fact from an artifact that was never written.
     expect(
-      find.bySemanticsLabel('Preview unavailable. Retry.'),
+      find.bySemanticsLabel(
+        'The preview request failed, so nothing came back. Retry to ask again.',
+      ),
       findsOneWidget,
     );
     final before = gateway.thumbnailRequests;
@@ -2804,6 +3171,39 @@ void main() {
     expect(find.text('clip.mp4'), findsNothing);
   });
 
+  testWidgets(
+    'a refused import says what the file is, not what the matrix is',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway()
+        ..nextImportRefusalCode = 'UNSUPPORTED_CONTAINER'
+        ..nextImportRefusalMessage =
+            'the media container is not in the import matrix';
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/refused-media.orproj'
+        ..mediaPath = '/tmp/clip.avi';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Refused media');
+
+      await tester.tap(find.byKey(const ValueKey('media-import')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Imported 0 of 1 selected files.'),
+        findsOneWidget,
+      );
+      // The engine's own words must not reach the summary: `the media container is
+      // not in the import matrix` names a table the app keeps, not a file a person
+      // chose. The sentence names what the file is and what to export it as.
+      expect(find.textContaining('the import matrix'), findsNothing);
+      expect(
+        find.textContaining('not a video, audio or image this build imports'),
+        findsOneWidget,
+      );
+      expect(find.text('clip.avi'), findsNothing);
+    },
+  );
+
   testWidgets('media import continues after one selected source fails', (
     tester,
   ) async {
@@ -2886,6 +3286,100 @@ void main() {
     expect(find.text('replacement.wav'), findsOneWidget);
     expect(find.text('original.wav'), findsNothing);
   });
+
+  testWidgets('relinking onto a different bundled asset restates the credit', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final media = _cataloguedMediaFixture(
+      'media-relink-credit',
+      '/tmp/missing/tick.wav',
+    );
+    final gateway = _FakeProjectGateway()..initialMedia = [media];
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/relink-credit.orproj'
+      ..mediaPath = '/tmp/recovered/click.wav';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      // The replacement's bytes are a DIFFERENT bundled sound, which is the case
+      // the engine cannot see on its own: a relink states a path, so the tick's
+      // credit would otherwise survive a replacement with the click.
+      catalogueLookup: (path) async => path.endsWith('click.wav')
+          ? const CatalogueMatch(id: 'or-sfx-click', label: 'Click')
+          : null,
+    );
+    await _createProject(tester, 'Relink Credit');
+
+    await tester.tap(
+      find.byKey(const ValueKey('media-actions-media-relink-credit')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('media-relink-media-relink-credit')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(gateway.relinkCatalogueCalls, 1);
+    expect(gateway.lastRelinkCatalogueAssetId, 'or-sfx-click');
+    expect(
+      gateway.relinkMediaCalls,
+      0,
+      reason: 'a relink that names an entry must not also be sent as one that says nothing',
+    );
+    expect(gateway.lastSession!.media.single.assetId, 'or-sfx-click');
+    expect(
+      find.textContaining('Relinked to Click'),
+      findsOneWidget,
+      reason: 'the person is told which credit the project now records',
+    );
+  });
+
+  testWidgets(
+    'a relink onto an ordinary file leaves the recorded credit alone',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final media = _cataloguedMediaFixture(
+        'media-relink-plain',
+        '/tmp/missing/tick.wav',
+      );
+      final gateway = _FakeProjectGateway()..initialMedia = [media];
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/relink-plain.orproj'
+        ..mediaPath = '/tmp/recovered/take-2.wav';
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        catalogueLookup: (_) async => null,
+      );
+      await _createProject(tester, 'Relink Plain');
+
+      await tester.tap(
+        find.byKey(const ValueKey('media-actions-media-relink-plain')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('media-relink-media-relink-plain')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(gateway.relinkCatalogueCalls, 0);
+      expect(gateway.relinkMediaCalls, 1);
+      expect(
+        gateway.lastSession!.media.single.assetId,
+        'or-sfx-tick',
+        reason:
+            'silence preserves: a file that moved is not a file that changed',
+      );
+      expect(
+        find.textContaining('the credit it owes has not changed'),
+        findsOneWidget,
+        reason: 'a credit that is now a claim about the wrong file must be said out loud',
+      );
+    },
+  );
 
   testWidgets('relink requires exactly one replacement source', (tester) async {
     _setViewport(tester, const Size(1440, 900));
@@ -3053,6 +3547,73 @@ void main() {
     expect(find.text('Marker 100'), findsOneWidget);
     expect(loadMore, findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Enter does what the marker dialogs\' buttons do', (
+    tester,
+  ) async {
+    // Both dialogs autofocus a single-line name field and offer one obvious
+    // button. Typing a name and pressing Enter is the shape every desktop app
+    // teaches, so it has to run the same command the button runs.
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'marker-enter-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ];
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: _FakeProjectPicker()..savePath = '/tmp/marker-enter.orproj',
+    );
+    await _createProject(tester, 'Marker enter');
+
+    await _tapTimelineCreate(tester, 'Add marker at playhead');
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('timeline-marker-time')),
+      '2/1',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('timeline-marker-label')),
+      'Typed and entered',
+    );
+    await tester.pump();
+    // A TextField learns about Enter from the platform's text-input action, not
+    // from a key event in the widget tree, so this is the honest shape: measured
+    // first, `sendKeyEvent(enter)` never reaches `onSubmitted` in a widget test.
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(
+      gateway.addTimelineMarkerCalls,
+      1,
+      reason: 'Enter in the label field has to add the marker',
+    );
+    expect(gateway.lastMarkerLabel, 'Typed and entered');
+    expect(find.text('Typed and entered'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('timeline-marker-marker-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-marker-rename-marker-1')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('timeline-marker-rename-label-marker-1')),
+      'Renamed by Enter',
+    );
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(
+      gateway.renameTimelineMarkerCalls,
+      1,
+      reason: 'Enter in the rename field has to rename the marker',
+    );
+    expect(gateway.lastMarkerLabel, 'Renamed by Enter');
   });
 
   testWidgets('marker ruler uses canonical marker commands for all actions', (
@@ -3432,6 +3993,113 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'double tapping a title edits its text without changing duration',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'text-edit-track',
+            kind: ProjectTimelineTrackKind.text,
+            clipCount: 1,
+          ),
+        ]
+        ..initialTimelineClips = {
+          'text-edit-track': [
+            ProjectTimelineClip(
+              clipId: 'text-edit-clip',
+              contentKind: ProjectTimelineClipContentKind.text,
+              text: 'Opening title',
+              formatting: ProjectTextFormatting.defaults,
+              timelineStart: ProjectRationalTime(BigInt.zero, 1),
+              timelineDuration: ProjectRationalTime(BigInt.from(7), 2),
+            ),
+          ],
+        };
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/text-double-tap.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Double tap text');
+
+      final clip = find.byKey(const ValueKey('timeline-clip-text-edit-clip'));
+      await tester.tap(clip);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(clip);
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Title'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('timeline-text-content')),
+        'Edited title',
+      );
+      await tester.tap(find.byKey(const ValueKey('timeline-save-text')));
+      await tester.pumpAndSettle();
+
+      expect(gateway.updateTimelineTextClipCalls, 1);
+      expect(gateway.lastTextContent?.text, 'Edited title');
+      expect(
+        gateway.lastTextTimelineDuration!.canonical,
+        '7/2',
+        reason: 'editing the words must not change how long the title shows',
+      );
+      final updated = gateway.lastSession!.clips['text-edit-track']!.single;
+      expect(updated.text, 'Edited title');
+      expect(updated.timelineDuration.canonical, '7/2');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('a project created nowhere says why on the page', (tester) async {
+    // The page's save picker throws UnsupportedError and the flow used to say
+    // "The new project could not be created", as if the host had refused it.
+    _setViewport(tester, const Size(1280, 800));
+    final picker = _FakeProjectPicker()..saveProjectUnsupported = true;
+    await _mount(tester, picker: picker);
+
+    await tester.tap(find.byKey(const ValueKey('home-new-project')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('new-project-name')),
+      'Made on the page',
+    );
+    await tester.tap(find.byKey(const ValueKey('confirm-new-project')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Creating a project needs the machine that owns the project: create it '
+        'in the window, then the page follows the project it has open. Open '
+        'another project the same way.',
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a caption chosen nowhere says why on the page', (tester) async {
+    // The page's picker throws UnsupportedError, which used to land in the
+    // generic catch and read "The selected caption file could not be imported"
+    // as if a file had been chosen and failed.
+    _setViewport(tester, const Size(1280, 800));
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/caption-chosen-nowhere.orproj'
+      ..captionPickUnsupported = true;
+    await _mount(tester, picker: picker);
+    await _createProject(tester, 'Caption here or there');
+
+    await _tapTimelineCreate(tester, 'Import captions (SRT)…');
+
+    expect(
+      find.text(
+        'Choosing a caption file needs the machine that owns the project: pick '
+        'the .srt in the window, then the page follows the project it has open.',
+      ),
+      findsOneWidget,
+    );
+    expect(picker.captionOpenCalls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('caption import reviews and applies user-corrected cues', (
     tester,
   ) async {
@@ -3687,6 +4355,9 @@ void main() {
       find.byKey(const ValueKey('timeline-selection-actions')),
       findsOneWidget,
     );
+    // A browser exposes an icon button's tooltip as a message on an unnamed node,
+    // so the strip's actions button must answer to its name.
+    expect(find.bySemanticsLabel('Clip actions'), findsOneWidget);
     handle.dispose();
   });
 
@@ -3959,7 +4630,7 @@ void main() {
       succeeded: true,
       relinked: ['missing-source'],
     );
-    await tester.tap(find.text('Media'));
+    await tester.tap(find.byKey(const ValueKey('editor-tool-media')));
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey('media-relink-missing')),
@@ -4000,6 +4671,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a refused shutter change reads as a sentence', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..shutterAnswer = const ProjectActionResult(
+        succeeded: false,
+        errorCode: 'INVALID_SEQUENCE_SHUTTER',
+        message:
+            'a shutter of 120000 basis points is past the 100000 basis points '
+            'this build accepts',
+      );
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/sequence-shutter-refused.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Sequence shutter refused');
+
+    await tester.tap(find.byKey(const ValueKey('inspector-sequence-shutter')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('360° shutter').last);
+    await tester.pumpAndSettle();
+
+    // The engine's own text for this code is a log line that names basis points;
+    // the table's sentence says what the person can do about it.
+    expect(
+      find.textContaining('longer than three frames at this rate'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('basis points this build accepts'),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('copy and paste recreate the clip at the playhead', (
     tester,
   ) async {
@@ -4007,6 +4711,8 @@ void main() {
     final clip = ProjectTimelineClip(
       clipId: 'copy-clip',
       mediaId: 'copy-media',
+      playbackRate: const ProjectRationalRate(3, 2),
+      reversed: true,
       timelineStart: ProjectRationalTime(BigInt.zero, 1),
       sourceStart: ProjectRationalTime(BigInt.zero, 1),
       timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
@@ -4025,6 +4731,14 @@ void main() {
     final picker = _FakeProjectPicker()..savePath = '/tmp/timeline-copy.orproj';
     await _mount(tester, gateway: gateway, picker: picker);
     await _createProject(tester, 'Timeline copy');
+    gateway.lastSession!.visualSettings['copy-clip'] =
+        ProjectTimelineVisualSettings.identity.copyWith(
+          xMilliCanvas: 125,
+          yMilliCanvas: -75,
+          scaleXMilli: 1500,
+          scaleYMilli: 1750,
+          rotationMilliDegrees: 30000,
+        );
 
     await tester.tap(find.byKey(const ValueKey('timeline-clip-copy-clip')));
     await tester.pumpAndSettle();
@@ -4034,30 +4748,127 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(find.text('Clip copied.'), findsOneWidget);
+    expect(gateway.getTimelineClipSnapshotCalls, 1);
+    expect(gateway.lastSnapshotTrackId, 'copy-track');
+    expect(gateway.lastSnapshotClipId, 'copy-clip');
     expect(gateway.insertTimelineClipCalls, 0);
 
-    // The eye moved, so the paste lands where the playhead is.
+    // The playhead is at zero and stays there: paste lands exactly at it.
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
 
-    expect(gateway.insertTimelineClipCalls, 1);
-    expect(gateway.lastInsertTrackId, 'copy-track');
-    // The playhead never moved, so the paste anchors after the copied clip.
+    expect(gateway.insertTimelineClipSnapshotCalls, 1);
+    expect(gateway.lastSnapshotInsertTrackId, 'copy-track');
     expect(
       _sameRational(
-        gateway.lastInsertTimelineStart!,
-        ProjectRationalTime(BigInt.from(2), 1),
+        gateway.lastSnapshotInsertStart!,
+        ProjectRationalTime(BigInt.zero, 1),
       ),
       isTrue,
     );
     expect(
-      _sameRational(gateway.lastInsertDuration!, clip.timelineDuration),
+      _sameRational(gateway.lastSnapshotInsertDuration!, clip.timelineDuration),
       isTrue,
     );
+    // The whole clip snapshot travels verbatim, transform and playback state
+    // included.
+    expect(
+      gateway.lastSnapshotInsertContentJson,
+      gateway.lastSnapshotContentJson,
+    );
+    expect(
+      gateway.lastSnapshotInsertSettingsJson,
+      gateway.lastSnapshotSettingsJson,
+    );
+    final settings = jsonDecode(
+      gateway.lastSnapshotInsertSettingsJson!,
+    ) as Map<String, Object?>;
+    final transform =
+        ((settings['value'] as Map<String, Object?>)['transform']
+            as Map<String, Object?>);
+    expect(transform['x_milli_canvas'], 125);
+    expect(transform['y_milli_canvas'], -75);
+    expect(transform['scale_x_milli'], 1500);
+    expect(transform['rotation_milli_degrees'], 30000);
+    final content = jsonDecode(
+      gateway.lastSnapshotInsertContentJson!,
+    ) as Map<String, Object?>;
+    expect(content['playback_rate'], {'numerator': 3, 'denominator': 2});
+    expect(content['reversed'], isTrue);
     expect(gateway.lastSession!.clips['copy-track'], hasLength(2));
+    expect(gateway.lastSession!.clips['copy-track']!.first.clipId, 'copy-clip');
+    final pastedId = gateway.lastSnapshotInsertClipId!;
+    expect(
+      tester
+          .getSemantics(find.byKey(ValueKey('timeline-clip-$pastedId')))
+          .flagsCollection
+          .isSelected,
+      ui.Tristate.isTrue,
+      reason: 'a pasted clip is selected so editing can continue immediately',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pasting a video clip onto an audio track is refused by name', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'gated-clip',
+      mediaId: 'gated-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'gated-video',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+        ProjectTimelineTrack(
+          trackId: 'gated-audio',
+          kind: ProjectTimelineTrackKind.audio,
+          clipCount: 0,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'gated-video': [clip],
+      };
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: _FakeProjectPicker()..savePath = '/tmp/timeline-gated.orproj',
+    );
+    await _createProject(tester, 'Timeline gated');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-gated-clip')));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('Clip copied.'), findsOneWidget);
+
+    await tester.tap(find.text('A1'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(gateway.insertTimelineClipSnapshotCalls, 0);
+    expect(
+      find.text(
+        'This clip belongs on a video track. Select a video track to paste it.',
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -4514,6 +5325,75 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a look the store would not remove says so and stays', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(900, 700));
+    // A store that answers `false`: the look is still there afterwards, which is
+    // how a refused removal and a removal of something already gone differ. The
+    // panel used to say nothing at all in this case, which reads as a dead
+    // button.
+    final asked = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EffectBrowserPanel(
+            loadEntries: ({required query, category}) async =>
+                const <rust.EffectCatalogEntryView>[],
+            loadPresets: () async => const <rust.EffectPresetView>[
+              rust.EffectPresetView(
+                name: 'Warm Film',
+                slug: 'warm-film',
+                effectCount: 1,
+                bypassedCount: 0,
+                blend: 'normal',
+                summary: 'Warm Film — temperature',
+                effects: [],
+                licence: '',
+                needsCredit: false,
+                commercialUse: false,
+                author: '',
+                origin: '',
+                source: '',
+                attribution: '',
+              ),
+            ],
+            deletePreset: (name) async {
+              asked.add(name);
+              return false;
+            },
+            onApply: (id) async {},
+            onApplyTransition: (id) async {},
+            onApplyPreset: (name) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Forget this look'));
+    await tester.pumpAndSettle();
+
+    expect(asked, ['Warm Film']);
+    expect(
+      find.byKey(const ValueKey('effect-preset-warm-film')),
+      findsOneWidget,
+      reason: 'a look the store kept must stay on screen',
+    );
+    expect(
+      find.byKey(const ValueKey('effect-preset-error')),
+      findsOneWidget,
+      reason: 'a refusal must be said out loud, not swallowed',
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('effect-preset-error')))
+          .data,
+      'That look could not be removed from the store.',
+    );
+  });
+
   testWidgets('the effect library remembers what a person stars and used', (
     tester,
   ) async {
@@ -4704,6 +5584,183 @@ void main() {
       gateway.lastVisualSettings?.modifiedEffects,
       contains(ProjectTimelineEffectKind.pixelate),
       reason: 'a size alone changes nothing unless the effect is marked as set',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a lookup table is added from the row that lists tables', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _tableProjectGateway('graded');
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/graded.orproj'
+      ..companionInputPath = '/tmp/picked/warm-film.cube';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Graded cut');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-graded-clip')));
+    await tester.pumpAndSettle();
+
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-lut-import'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-visual-lut-import')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-lut-import')));
+    await tester.pumpAndSettle();
+
+    // The picker was asked for a `.cube` and nothing else: the extension filter is
+    // what stops a person at the dialog instead of after the bridge reads a file.
+    expect(picker.lastCompanionInputExtensions, ['cube']);
+    final session = gateway.lastSession!;
+    expect(
+      session.importedLuts.single.path,
+      '/tmp/picked/warm-film.cube',
+      reason: 'the path is what crosses the seam; the bridge reads the file',
+    );
+    // The new table is offered at once, and it is the one now chosen: a person who
+    // picked a table and still saw "No table" would think the import had failed.
+    expect(session.lutNames, ['warm-film']);
+    expect(
+      tester
+          .widget<DropdownButton<String>>(
+            find.byKey(const ValueKey('inspector-visual-lut')),
+          )
+          .value,
+      'warm-film',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a table that is not a table says why in words', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _tableProjectGateway('refused');
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/refused.orproj'
+      ..companionInputPath = '/tmp/picked/holiday.jpg.cube';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Refused table');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-refused-clip')));
+    await tester.pumpAndSettle();
+
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-lut-import'),
+    );
+    gateway.lastSession!.importAnswer = const ProjectLutImport(
+      ok: false,
+      code: 'LUT_NO_HEADER',
+      message: 'A .cube file needs a LUT_1D_SIZE or LUT_3D_SIZE line before its values.',
+      name: '',
+      size: 0,
+      is3d: false,
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-visual-lut-import')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-lut-import')));
+    await tester.pumpAndSettle();
+
+    final error = find.byKey(const ValueKey('inspector-visual-lut-error'));
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-lut-error'),
+    );
+    expect(error, findsOneWidget, reason: 'a refused table is not silence');
+    final text = tester.widget<Text>(error).data!;
+    expect(
+      text.contains('LUT_NO_HEADER'),
+      isFalse,
+      reason: 'a wire code is not a sentence: \'$text\'',
+    );
+    // The app's OWN words, not the engine's: the table's sentence says what the file
+    // probably is, which the engine cannot — a raw `message` would pass a check that
+    // looked only for "needs a LUT_1D_SIZE line" and fail the person holding it.
+    expect(text, contains('not a lookup table'));
+    // Nothing was stored, so the menu still offers nothing.
+    expect(gateway.lastSession!.lutNames, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a table is removed from the row that shows it', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _tableProjectGateway('forget');
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/forget.orproj'
+      ..companionInputPath = '/tmp/picked/warm-film.cube';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Forget a table');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-forget-clip')));
+    await tester.pumpAndSettle();
+
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-lut-import'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-visual-lut-import')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-lut-import')));
+    await tester.pumpAndSettle();
+
+    // Keep has to be a real answer, not a decoration.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-visual-lut-remove')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-lut-remove')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('inspector-visual-lut-remove-cancel')),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.lastSession!.removedLuts, isEmpty);
+
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-lut-remove')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('inspector-visual-lut-remove-accept')),
+    );
+    await tester.pumpAndSettle();
+
+    final session = gateway.lastSession!;
+    expect(session.removedLuts, ['warm-film']);
+    expect(session.lutNames, isEmpty);
+    // The table that left can no longer be the one this layer names.
+    expect(
+      tester
+          .widget<DropdownButton<String>>(
+            find.byKey(const ValueKey('inspector-visual-lut')),
+          )
+          .value,
+      isNull,
     );
     expect(tester.takeException(), isNull);
   });
@@ -5572,6 +6629,1191 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a sequence is removed from the panel that was reading it', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    // The drill-in is reached the way a person reaches it: the compound clip's
+    // own menu. Nothing here calls the panel directly.
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show sequence contents'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-remove')),
+      findsOneWidget,
+      reason:
+          'the engine could remove a sequence and no window control reached '
+          'it, so a shot made by mistake stayed in every picker',
+    );
+
+    // Backing out of the question removes nothing.
+    await tester.tap(find.byKey(const ValueKey('sequence-contents-remove')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-remove-confirm')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('sequence-remove-cancel')));
+    await tester.pumpAndSettle();
+    expect(
+      gateway.removedSequences,
+      isEmpty,
+      reason: 'Keep has to be a real answer, not a decoration',
+    );
+
+    await tester.tap(find.byKey(const ValueKey('sequence-contents-remove')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-remove-accept')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.removedSequences, ['sequence-shot']);
+    // And the drill-in closes: leaving it open would draw one sequence's tracks
+    // under an id that no longer resolves.
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsNothing,
+      reason: 'the sequence is gone, so there is nothing left to read',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the selection strip opens a compound clip with one primary tap', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1920, 1200));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    // The strip offers the same door as a plain tap, independent of a secondary
+    // click.
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    // The strip sits under the timeline's own bottom bar in this harness, so a
+    // synthesized tap lands on the bar. Invoke the button's callback instead and
+    // say so: the hit test of the strip is not what this test is pinning.
+    final contents = tester.widget<TextButton>(
+      find.byKey(const ValueKey('timeline-selection-contents')),
+    );
+    expect(
+      contents.onPressed,
+      isNotNull,
+      reason: 'a compound clip must offer the drill-in as a plain tap',
+    );
+    contents.onPressed!();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+      reason: 'a primary tap must open the contents a right-click opens',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the keyboard walks clips in timeline order', (tester) async {
+    _setViewport(tester, const Size(1920, 1200));
+    final media = _audioMediaFixture('walk-media', '/tmp/walk.wav');
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [media]
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'walk-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 2,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'walk-track': [
+          ProjectTimelineClip(
+            clipId: 'later-clip',
+            mediaId: media.mediaId,
+            timelineStart: ProjectRationalTime(BigInt.from(5), 1),
+            sourceStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(5), 1),
+          ),
+          ProjectTimelineClip(
+            clipId: 'earlier-clip',
+            mediaId: media.mediaId,
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            sourceStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(5), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/walk.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Walk');
+    final timeline = tester.state<EditorTimelinePanelState>(
+      find.byType(EditorTimelinePanel),
+    );
+    // Nothing is selected yet, so the first press picks the clip that starts first,
+    // not the first one the page happens to list.
+    expect(timeline.selectedClipId, isNull);
+    expect(timeline.selectAdjacentClip(1), isTrue);
+    await tester.pumpAndSettle();
+    expect(timeline.selectedClipId, 'earlier-clip');
+    expect(timeline.selectAdjacentClip(1), isTrue);
+    await tester.pumpAndSettle();
+    expect(timeline.selectedClipId, 'later-clip');
+    // The end of the line clamps instead of wrapping to the other end.
+    expect(timeline.selectAdjacentClip(1), isTrue);
+    expect(timeline.selectedClipId, 'later-clip');
+    expect(timeline.selectAdjacentClip(-1), isTrue);
+    expect(timeline.selectedClipId, 'earlier-clip');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the drill-in names its way out for a browser', (tester) async {
+    _setViewport(tester, const Size(1920, 1200));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+    final clip = find.byKey(const ValueKey('timeline-clip-shot-clip'));
+    await tester.tap(clip);
+    await tester.pumpAndSettle();
+    await tester.tap(clip);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+    );
+    // A page sees the panel's controls through the semantics tree; an icon button
+    // whose only word is a tooltip is a node with no name there.
+    expect(find.bySemanticsLabel('Back to the timeline'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a plain tap opens a compound clip at a desktop viewport', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1920, 1200));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-shot-clip')));
+    await tester.pumpAndSettle();
+    final contents = find.byKey(const ValueKey('timeline-selection-contents'));
+    expect(contents, findsOneWidget);
+    // The strip scrolls horizontally, so a browser reaches the button by
+    // making it visible; a tap must then land on it, not on a neighbour.
+    await tester.ensureVisible(contents);
+    await tester.pumpAndSettle();
+    await tester.tap(contents);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+      reason: 'one primary tap must open the sequence the clip draws',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a double tap on a compound clip opens it without the menu', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1920, 1200));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    final clip = find.byKey(const ValueKey('timeline-clip-shot-clip'));
+    await tester.tap(clip);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tap(clip);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+      reason:
+          'a browser has only the primary button, so the clip body must '
+          'carry the door the right-click menu carries on the desktop',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('placing a sequence clip is as long as the shot it draws', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'video-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ]
+      ..sequenceSummaries = const [
+        ProjectSequenceSummary(
+          id: 'sequence-long',
+          name: 'Long shot',
+          tracks: 1,
+          clips: 2,
+        ),
+      ]
+      ..sequenceTracks = [
+        ProjectSequenceTrack(
+          trackId: 'inner-track',
+          kind: ProjectTimelineTrackKind.video,
+          state: ProjectTimelineTrackState.defaults,
+          clips: [
+            ProjectTimelineClip(
+              clipId: 'inner-a',
+              mediaName: 'a.mp4',
+              timelineStart: ProjectRationalTime(BigInt.zero, 1),
+              sourceStart: ProjectRationalTime(BigInt.zero, 1),
+              timelineDuration: ProjectRationalTime(BigInt.from(12), 1),
+            ),
+            ProjectTimelineClip(
+              clipId: 'inner-b',
+              mediaName: 'b.mp4',
+              timelineStart: ProjectRationalTime(BigInt.from(12), 1),
+              sourceStart: ProjectRationalTime(BigInt.zero, 1),
+              timelineDuration: ProjectRationalTime(BigInt.from(8), 1),
+            ),
+          ],
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.tap(find.textContaining('Long shot'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-clip-duration-apply')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(gateway.placedCompoundClips.length, 1);
+    // The shot holds 12 + 8 seconds. The clip used to be written five seconds long for
+    // every sequence, and a compound clip CUTS the nested programme — so the other
+    // fifteen seconds were dropped with nothing on screen saying so.
+    expect(
+      gateway.placedCompoundClips.single.$3,
+      '20/1',
+      reason: 'a placed shot has to be as long as the shot',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a shot made from the picker is placed, not refused as stale', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'video-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    // No sequences at all, which is what a fresh project holds: the picker asks for a
+    // name, MAKES the shot, then places it. Making it is a command, so the project's
+    // revision moves — and the placement used the snapshot taken before that call, was
+    // refused as a revision conflict, and left the timeline empty after two questions.
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-name-field')),
+      'Shot A',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-name-create')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Shot A'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-clip-duration-apply')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(gateway.createdSequences, ['Shot A']);
+    expect(gateway.placedCompoundClips.length, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a new sequence can be made when one already exists and its '
+      'clip duration can be chosen', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'video-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ]
+      ..sequenceSummaries = const [
+        ProjectSequenceSummary(
+          id: 'sequence-a',
+          name: 'Existing shot',
+          tracks: 1,
+          clips: 1,
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.tap(find.byKey(const ValueKey('sequence-picker-new')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-name-field')),
+      'Second shot',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-name-create')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-clip-duration-field')),
+      '2.5',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-clip-duration-apply')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(gateway.createdSequences, ['Second shot']);
+    expect(gateway.placedCompoundClips.single.$3, '5/2');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a sequence the project refused says which refusal it was', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    // A timeline to place the shot on: the refusal this lane is about happens while
+    // MAKING the shot, which the picker offers when the project holds none.
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'video-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ]
+      ..createSequenceFailure = 'TIMELINE_SEQUENCE_LIMIT_EXCEEDED';
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-name-field')),
+      'Shot A',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-name-create')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.createdSequences, isEmpty);
+    // The engine names this one; the window used to answer with one guess that named
+    // two OTHER refusals and left this one out entirely.
+    expect(
+      find.textContaining('holds as many sequences as it can'),
+      findsOneWidget,
+      reason: 'the refusal that happened is the one a person is told about',
+    );
+    expect(
+      find.textContaining('The name may be in use'),
+      findsNothing,
+      reason: 'a guess about a different refusal is not a message',
+    );
+    expect(gateway.placedCompoundClips, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the empty media library keeps its own way out at 200 % text', (
+    tester,
+  ) async {
+    // The empty state is a sentence plus the button that resolves it, drawn in
+    // whatever height the panel has left. At a 200 % text setting the sentence
+    // wraps to four lines and the button no longer fit: measured 2026-12-07 on
+    // the real app at 1024x600, `A RenderFlex overflowed by 52 pixels on the
+    // bottom.` from `editor_media_library.dart:365` — and the stripe is drawn
+    // over the bottom of the box, which is where "Clear search" and "Import"
+    // live. The state that most needs its own way out is the one that lost it.
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    _setViewport(tester, const Size(1024, 600));
+    final search = TextEditingController(text: 'nothing-matches-this');
+    addTearDown(search.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            // The panel is the tool column's share of a short window at a 200 %
+            // text setting. Measured 2026-12-07: with the sentences drawn in a
+            // plain Column, 240 px overflowed by 52 px and 210 px by 82 px, and
+            // both fit once the empty state scrolls.
+            height: 240,
+            child: EditorMediaLibraryPanel(
+              searchController: search,
+              onSearch: (_) {},
+              page: ProjectMediaPage(
+                projectId: 'project',
+                projectInstanceId: 'instance',
+                projectRevision: BigInt.one,
+                items: const [],
+                totalCount: 0,
+                offset: 0,
+                limit: 50,
+                nextOffset: null,
+              ),
+              previews: const {},
+              loading: false,
+              loadingMore: false,
+              error: null,
+              onImport: () {},
+              onImportFolder: () {},
+              onLoadMore: () {},
+              onRefresh: () {},
+              onRemove: (_) {},
+              onRelink: (_) {},
+              onGenerateCaptions: (_) async {},
+              onCleanUpAudio: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester.takeException(),
+      isNull,
+      reason:
+          'the empty-search sentence and its Clear search button must both fit, '
+          'or scroll, rather than overflow the panel they are the only content of',
+    );
+    // Both ways in keep their size and their words: the panel's job is files,
+    // and a short window must not be the reason one of them is unreachable.
+    expect(find.byKey(const ValueKey('media-search-clear')), findsOneWidget);
+  });
+
+  testWidgets('a short media panel keeps both import buttons reachable', (
+    tester,
+  ) async {
+    // The panel at 1440x320 with a 200 % text setting was given 90.6 px. Its
+    // wrapped action row alone needed 108, so the containing Column overflowed
+    // by 17 px — over the empty state's hint, at the bottom of the box. A
+    // control that exists and cannot be reached is worse than a taller header,
+    // so below the room two lines need the actions become one scrolling row and
+    // stay at full size.
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    _setViewport(tester, const Size(1440, 320));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            height: 90.6,
+            child: EditorMediaLibraryPanel(
+              showTitle: false,
+              page: ProjectMediaPage(
+                projectId: 'project',
+                projectInstanceId: 'instance',
+                projectRevision: BigInt.one,
+                items: const [],
+                totalCount: 0,
+                offset: 0,
+                limit: 50,
+                nextOffset: null,
+              ),
+              previews: const {},
+              loading: false,
+              loadingMore: false,
+              error: null,
+              onImport: () {},
+              onImportFolder: () {},
+              onLoadMore: () {},
+              onRefresh: () {},
+              onRemove: (_) {},
+              onRelink: (_) {},
+              onGenerateCaptions: (_) async {},
+              onCleanUpAudio: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester.takeException(),
+      isNull,
+      reason: 'the action row must fit the panel, or scroll inside it',
+    );
+    for (final key in ['media-import', 'media-import-folder']) {
+      final finder = find.byKey(ValueKey(key));
+      expect(finder, findsOneWidget, reason: '$key must still be drawn');
+      // Reachable means laid out at its own size, not clipped to nothing: the
+      // scrolling row scrolls, it does not shrink a button.
+      expect(
+        tester.getSize(finder).height,
+        greaterThan(20),
+        reason: '$key must keep a real height',
+      );
+    }
+  });
+
+  testWidgets('the compact media insert creates the track it needs too', (
+    tester,
+  ) async {
+    // The rail passed `onEnsureTrack` to `_EditorToolPanel` and the compact
+    // sheet's mount did not, so on a phone-sized window the media dialog lost the
+    // branch that creates the track its insert needs and answered "Add a
+    // compatible Video or Audio track first." — the same dead end the rail had
+    // already closed. Measured at 800x900 through the real window before the fix:
+    // the tree held that sentence where the rail's tree holds "Insert Clip".
+    _setViewport(tester, const Size(800, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [
+        ProjectMediaItem(
+          mediaId: 'media-compact',
+          sourceUri: Uri.file('/tmp/compact.mp4').toString(),
+          formatNames: const ['mp4'],
+          duration: '2 s',
+          videoDetails: '1920×1080 h264',
+          audioDetails: null,
+          containerDuration: ProjectRationalTime(BigInt.from(2), 1),
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/compact-media.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Compact media');
+    expect(gateway.addTimelineTrackCalls, 0);
+
+    // The dock is the only way to the library at this width.
+    await tester.tap(find.byKey(const ValueKey('mobile-editor-tool-media')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('media-add-timeline-media-compact')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      gateway.addTimelineTrackCalls,
+      1,
+      reason:
+          'the sheet has to create the track its insert needs, the way the rail '
+          'does, rather than name the chore',
+    );
+    expect(
+      find.text('Add a compatible Video or Audio track first.'),
+      findsNothing,
+    );
+    expect(find.text('Insert Clip'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('placing a sequence clip creates the track it needs', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..sequenceSummaries = const [
+        ProjectSequenceSummary(
+          id: 'sequence-shot',
+          name: 'Shot A',
+          tracks: 1,
+          clips: 1,
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+    expect(gateway.addTimelineTrackCalls, 0);
+
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.tap(find.textContaining('Shot A'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-clip-duration-apply')),
+    );
+    await tester.pumpAndSettle();
+
+    // The media dialog has always created the track its insert needs. This one
+    // answered "Add an unlocked video track first", which is a chore named instead
+    // of done — two dialogs, two rules, and this one the worse of the two.
+    expect(gateway.addTimelineTrackCalls, 1);
+    expect(gateway.placedCompoundClips.length, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an empty sequence is still placeable, five seconds long', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'video-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ]
+      ..sequenceSummaries = const [
+        ProjectSequenceSummary(
+          id: 'sequence-empty',
+          name: 'Fresh shot',
+          tracks: 0,
+          clips: 0,
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.tap(find.textContaining('Fresh shot'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-clip-duration-apply')),
+    );
+    await tester.pumpAndSettle();
+
+    // Empty is the state every sequence starts in, and a zero-length clip is one the
+    // engine refuses — so the placeholder has to be a length a person can see and drag.
+    expect(gateway.placedCompoundClips.single.$3, '5/1');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a track the sequence refused says what the engine said', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      }
+      ..addSequenceTrackAnswer = const ProjectActionResult(
+        succeeded: false,
+        errorCode: 'TIMELINE_TRACK_ID_ALREADY_EXISTS',
+        message: 'the track 1111 is already on this timeline',
+      );
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show sequence contents'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-add-video-track')));
+    await tester.pumpAndSettle();
+
+    // The refusal the engine wrote reaches the person. Before this, every scoped edit
+    // answered a bare bool and the panel printed one sentence per door, so a reason the
+    // engine had already worded was thrown away at the seam.
+    expect(
+      find.textContaining('already has a track with that ID'),
+      findsOneWidget,
+      reason: 'the engine names the reason, so the panel must print it',
+    );
+    expect(
+      find.textContaining('could not be added to the sequence'),
+      findsNothing,
+      reason: 'a generic line in place of a reason sends a person guessing',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a refused sequence removal says why and keeps the panel', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      }
+      ..removalAnswer = const ProjectActionResult(
+        succeeded: false,
+        errorCode: 'TIMELINE_SEQUENCE_IN_USE',
+        message: 'A sequence is still named by a compound clip.',
+      );
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show sequence contents'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-contents-remove')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-remove-accept')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.removedSequences, ['sequence-shot']);
+    // The engine's own sentence reaches the person: it is the only answer that
+    // says what to do about it.
+    expect(
+      find.textContaining('still draws that sequence'),
+      findsOneWidget,
+      reason:
+          'a bare "could not be removed" sends a person hunting a fault '
+          'that is not there',
+    );
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+      reason: 'a refused removal leaves the sequence where it was',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the compact drill-in offers the same three doors as the rail', (
+    tester,
+  ) async {
+    // The compact Inspector sheet mounts `SequenceContentsPanel` beside the
+    // desktop rail's copy, and the two mounts drifted: the sheet passed no
+    // `onRemove`, `onAskTitle` or `onAskCaption`. The panel draws a control only
+    // when its callback arrived, so at 800x900 — still under the editor's own
+    // 980 px breakpoint, which makes the sheet the only tool surface — a person
+    // could open a shot's contents and then neither remove the shot, put a title
+    // in it nor caption it, while the rail beside it on a wide window drew all
+    // three. Measured with `scripts/or_ui.py` before the fix: the drill-in opened
+    // and `sequence-contents-remove` was absent.
+    _setViewport(tester, const Size(800, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..sequenceTracks = [
+        const ProjectSequenceTrack(
+          trackId: 'inner-text',
+          kind: ProjectTimelineTrackKind.text,
+          state: ProjectTimelineTrackState.defaults,
+          clips: [],
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/compact-shot.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Compact shot');
+
+    // The drill-in is reached the way a person reaches it on a phone: the clip's
+    // menu, then the dock's Inspector, whose sheet REPLACES the inspector while a
+    // sequence is open.
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show sequence contents'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('mobile-editor-tool-inspector')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+      reason: 'the sheet has to draw the drill-in a compact window can reach',
+    );
+    expect(
+      find.byKey(const ValueKey('sequence-contents-remove')),
+      findsOneWidget,
+      reason:
+          'the rail could remove a sequence and the sheet could not, so a shot '
+          'made by mistake stayed in every picker on a phone',
+    );
+    expect(
+      find.byKey(const ValueKey('sequence-insert-title')),
+      findsOneWidget,
+      reason:
+          'a sequence with a text track and no clips is where a title goes, and '
+          'the sheet offered no way to put one there',
+    );
+    // The caption door is gated on the sequence having a caption TRACK, and this
+    // one has only a text track: an offer here would be a button the engine
+    // refuses. Absent is the correct answer, and asserting it keeps the fix from
+    // becoming a mount that hands every door over regardless of the content.
+    expect(find.byKey(const ValueKey('sequence-insert-caption')), findsNothing);
+
+    // Backing out removes nothing, which is what makes the button an answer
+    // rather than a decoration.
+    await tester.tap(find.byKey(const ValueKey('sequence-contents-remove')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-remove-cancel')));
+    await tester.pumpAndSettle();
+    expect(gateway.removedSequences, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the rail drill-in can restate the shot it is showing', (
+    tester,
+  ) async {
+    // The other half of the same drift: the compact sheet passed `onEditOutput`
+    // and the DESKTOP RAIL passed nothing, so the button that states a
+    // sequence's canvas, rate and shutter existed only on a phone-sized window —
+    // while the capability matrix said the three were statable "from the contents
+    // panel". Measured with `scripts/or_ui.py` at 1440x900 before the fix:
+    // `step 16 (expect) not_found: {'key': 'sequence-contents-output'}`.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/rail-shot.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Rail shot');
+
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show sequence contents'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-output')),
+      findsOneWidget,
+      reason:
+          'a wide window could rename and remove a sequence but not say what '
+          'shape it is, so the one canvas, rate and shutter a shot has was '
+          'answerable only from the terminal or from a phone',
+    );
+
+    await tester.tap(find.byKey(const ValueKey('sequence-contents-output')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-output-dialog')),
+      findsOneWidget,
+    );
+    // A shutter alone is a complete answer: the other two fields keep what the
+    // sequence states rather than being restated by a person who came for this.
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-output-shutter')),
+      '90',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sequence-output-apply')));
+    await tester.pumpAndSettle();
+    expect(gateway.sequenceOutputs, [
+      ('sequence-shot', null, null, null, null, 2500),
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a saved transition can be forgotten from the row that made it', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'forget-clip',
+      mediaId: 'forget-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'forget-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'forget-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    gateway.lastSession!.transitionPresets.addAll([
+      ProjectTransitionPreset(
+        name: 'Keep me',
+        slug: 'keep-me',
+        kind: 'wipe',
+        kindLabel: 'Wipe',
+        duration: ProjectRationalTime(BigInt.one, 4),
+        summary: 'Wipe for 1/4 (steady), incoming',
+        side: ProjectTransitionSide.incoming,
+      ),
+      ProjectTransitionPreset(
+        name: 'Saved by mistake',
+        slug: 'saved-by-mistake',
+        kind: 'cross_dissolve',
+        kindLabel: 'Cross dissolve',
+        duration: ProjectRationalTime(BigInt.one, 2),
+        summary: 'Cross dissolve for 1/2 (steady), incoming',
+        side: ProjectTransitionSide.incoming,
+      ),
+    ]);
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-forget-clip')));
+    await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('transition-forget-saved-saved-by-mistake'),
+    );
+    expect(
+      find.byKey(const ValueKey('transition-forget-saved-saved-by-mistake')),
+      findsOneWidget,
+      reason:
+          'a store that can drop a name and a picker that cannot is a dead end '
+          'whose only way out is the terminal',
+    );
+
+    // Backing out of the question removes nothing: the answer is a file on
+    // disk and the store keeps no undo.
+    //
+    // `ensureVisible` rather than the scroll above: the row that lists saved
+    // transitions sits above a section whose height depends on what the project
+    // holds, so a scroll that stops as soon as the key EXISTS can leave the icon
+    // under the pinned Apply row — the finder finds it and the tap lands on the
+    // wrong widget.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('transition-forget-saved-saved-by-mistake')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('transition-forget-saved-saved-by-mistake')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('transition-forget-confirm')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('transition-forget-cancel')));
+    await tester.pumpAndSettle();
+    expect(
+      gateway.lastSession!.transitionPresets.map((preset) => preset.name),
+      containsAll(<String>['Keep me', 'Saved by mistake']),
+      reason: 'Keep must be a real answer, not a dialog that always deletes',
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('transition-forget-saved-saved-by-mistake')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('transition-forget-accept')));
+    await tester.pumpAndSettle();
+
+    expect(
+      gateway.lastSession!.transitionPresets.map((preset) => preset.name),
+      isNot(contains('Saved by mistake')),
+      reason: 'the name the person confirmed must be the one the store lost',
+    );
+    expect(
+      gateway.lastSession!.transitionPresets.map((preset) => preset.name),
+      contains('Keep me'),
+      reason: 'forgetting one preset must leave the neighbour alone',
+    );
+    // And the row redraws from the store rather than from the one tap: a chip
+    // that stayed after a delete would offer a cut that is no longer there.
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('transition-saved-saved-by-mistake')),
+      findsNothing,
+      reason: 'the picker must stop offering a transition that was removed',
+    );
+    expect(
+      find.byKey(const ValueKey('transition-saved-keep-me')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('the join is drawn over the clip the picker is standing on', (
     tester,
@@ -6495,7 +8737,10 @@ void main() {
       // longer re-reads preview state, blanks the stage or re-binds the
       // texture for every project revision.
       expect(gateway.previewSeekCalls, seekCallsBefore + 1);
-      expect(gateway.previewStateCalls, stateCallsBefore);
+      // The one additional preview-state read is the shell remembering the
+      // active tab's playhead after the rename, not the viewer re-reading its
+      // state on the revision.
+      expect(gateway.previewStateCalls, stateCallsBefore + 1);
       expect(gateway.lastPreviewSeek?.canonical, '2/1');
       expect(find.byKey(const ValueKey('preview-error')), findsNothing);
       expect(tester.takeException(), isNull);
@@ -6518,7 +8763,9 @@ void main() {
     await _renameActiveProject(tester, 'Autosaved edit');
     await tester.pump(const Duration(seconds: 30));
     await tester.pumpAndSettle();
-    expect(gateway.autosaveCalls, 1);
+    // One prompt checkpoint after the dirty revision (the 350 ms recovery
+    // schedule) plus the 30 s periodic failsafe.
+    expect(gateway.autosaveCalls, 2);
     expect(find.text('Recovery saved'), findsOneWidget);
     expect(gateway.lastSession!.view.dirty, isTrue);
     expect(tester.takeException(), isNull);
@@ -6576,6 +8823,54 @@ void main() {
     expect(gateway.exportCancelCalls, 1);
     expect(find.text('Export cancelled'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('undoing nothing says the same thing from every surface', (
+    tester,
+  ) async {
+    // The shell intercepted `NOTHING_TO_UNDO` and `NOTHING_TO_REDO` with its own
+    // sentences while `project_error_message.dart` owned two more, in a different
+    // voice, so the same refusal read two ways depending on which button produced
+    // it: "Nothing to undo. This project has no earlier change in this session."
+    // from the palette, "There is nothing to undo: this project has no change
+    // behind it yet." from anything that showed the mapped sentence.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/undo-nothing.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Undo nothing');
+
+    // Nothing has been edited, so the engine refuses both.
+    for (final (label, sentence) in const [
+      (
+        'Undo Project Change',
+        'There is nothing to undo: this project has no change behind it yet.',
+      ),
+      (
+        'Redo Project Change',
+        'There is nothing to redo: nothing has been undone since the last edit.',
+      ),
+    ]) {
+      await tester.tap(find.byKey(const ValueKey('open-command-palette')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('command-palette-query')),
+        label,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(
+          ValueKey('command-${label.toLowerCase().replaceAll(' ', '-')}'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(sentence), findsOneWidget, reason: label);
+      expect(
+        find.textContaining('This project has no earlier change'),
+        findsNothing,
+        reason: 'the shell must not keep a second sentence for $label',
+      );
+    }
   });
 
   testWidgets('a build without an H.264 encoder exports WebM and says why', (
@@ -6876,6 +9171,12 @@ void main() {
       await _mount(tester, gateway: gateway, picker: picker);
       await _createProject(tester, 'Compact close');
 
+      // The compact editor has one bottom bar (the tool rail is on the left);
+      // its overflow menu is how the shell destinations stay one tap away.
+      await tester.tap(find.byKey(const ValueKey('workspace-actions')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('nav-projects')));
       await tester.pumpAndSettle();
 
@@ -6975,6 +9276,44 @@ void main() {
       expect(find.text('branch from r0'), findsOneWidget);
       expect(find.text('2 projects · 1 branch'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  // The workspace reader answers `Result<_, ProjectBridgeError>`, whose generated Dart
+  // class has no `toString`: interpolating it printed `Instance of 'ProjectBridgeError'`
+  // and lost the code and the message together. Measured with a probe in this tree.
+  testWidgets(
+    'a series that could not be read says why, not what type it was',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()
+        ..openPath = '/series/groups/geometry/projects/master/master.orproj';
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        workspaceRoot: (path) => path.contains('/groups/') ? '/series' : null,
+        workspaceReader: (root) async => throw const rust.ProjectBridgeError(
+          code: 'WORKSPACE_UNREADABLE',
+          message: 'the workspace file is not valid JSON',
+        ),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('home-open-project')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-projects')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('workspace-error')), findsOneWidget);
+      expect(find.textContaining('Instance of'), findsNothing);
+      expect(find.textContaining('WORKSPACE_UNREADABLE'), findsNothing);
+      expect(
+        find.textContaining('workspace file is written by hand'),
+        findsOneWidget,
+      );
     },
   );
 
@@ -7160,6 +9499,48 @@ void main() {
       );
     },
   );
+
+  testWidgets('reopening a background project activates its existing tab instead of '
+      'opening a second session', (tester) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/switch.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Current project');
+    picker.openPath = '/tmp/next.orproj';
+    await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home-open-project')));
+    await tester.pumpAndSettle();
+    expect(gateway.openCalls, 1);
+
+    // Switch back to the first tab, then open the second path again from Home.
+    await tester.tap(
+      find.byKey(const ValueKey('project-tab-/tmp/switch.orproj')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+    await tester.pumpAndSettle();
+    picker.openPath = '/tmp/next.orproj';
+    await tester.tap(find.byKey(const ValueKey('home-open-project')));
+    await tester.pumpAndSettle();
+
+    expect(
+      gateway.openCalls,
+      1,
+      reason: 'the already-open project must not get a second session handle',
+    );
+    expect(
+      find.byKey(const ValueKey('project-tab-/tmp/next.orproj')),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('workspace-project-name')))
+          .data,
+      'Opened Project',
+    );
+  });
 
   testWidgets('a background export belongs to its own tab, not to the one in '
       'front', (tester) async {
@@ -7897,6 +10278,100 @@ void main() {
 
     expect(gateway.frozenCalls, 1);
     expect(gateway.lastFrozen, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an edit key on a locked track says why nothing happened', (
+    tester,
+  ) async {
+    // Delete, split, duplicate and ripple delete are bound to keys as well as
+    // to strip buttons, and those buttons are drawn disabled on a locked track.
+    // The keys used to land on a guard that returned in silence: the owner
+    // pressed delete with a clip selected and nothing moved and nothing said
+    // why. The right-click menu explained itself; the keyboard did not.
+    _setViewport(tester, const Size(1440, 900));
+    const lockedSentence = 'This track is locked. Unlock it to edit its clips.';
+    ProjectTimelineClip clip(String id, int start) => ProjectTimelineClip(
+      clipId: id,
+      timelineStart: ProjectRationalTime(BigInt.from(start), 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'locked-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 2,
+          state: ProjectTimelineTrackState(
+            locked: true,
+            visible: true,
+            muted: false,
+            solo: false,
+          ),
+        ),
+      ]
+      ..initialTimelineClips = {
+        'locked-track': [clip('locked-a', 0), clip('locked-b', 4)],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/locked-key.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Locked keys');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-locked-a')));
+    await tester.pumpAndSettle();
+
+    for (final press in <(String, Future<void> Function())>[
+      ('delete', () => tester.sendKeyEvent(LogicalKeyboardKey.delete)),
+      ('split', () => tester.sendKeyEvent(LogicalKeyboardKey.keyS)),
+      (
+        'duplicate',
+        () async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        },
+      ),
+      (
+        'ripple delete',
+        () async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        },
+      ),
+    ]) {
+      await press.$2();
+      await tester.pumpAndSettle();
+      expect(
+        find.text(lockedSentence),
+        findsWidgets,
+        reason: 'pressing ${press.$1} on a locked track has to say why',
+      );
+      expect(
+        find.text('Delete clip?'),
+        findsNothing,
+        reason: 'a locked clip is not one the owner may confirm deleting',
+      );
+    }
+
+    // Shift-click selects the second clip as well, and a multi-clip delete on a
+    // locked track used to drop both from the selection without deleting
+    // anything and without a word.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-locked-b')));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(lockedSentence),
+      findsWidgets,
+      reason: 'a set deleted across a locked track has to say what it skipped',
+    );
+    expect(gateway.deleteTimelineClipCalls, 0);
+    expect(gateway.splitTimelineClipCalls, 0);
+    expect(gateway.rippleDeleteTimelineClipCalls, 0);
+    expect(gateway.insertTimelineClipCalls, 0);
     expect(tester.takeException(), isNull);
   });
 
@@ -8759,6 +11234,52 @@ void main() {
   });
 
   testWidgets(
+    'a remembered tab with a recovery checkpoint is kept and recovered on restore',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      const rememberedId = '33333333-3333-4333-8333-333333333333';
+      const path = '/tmp/recover-restore.orproj';
+      final store = MemorySessionStore(
+        const RememberedSession(
+          tabs: [RememberedTab(projectId: rememberedId, path: path)],
+          activeProjectId: rememberedId,
+        ),
+      );
+      final gateway = _FakeProjectGateway()
+        ..recoveryInspection = _inspection(ProjectRecoveryKind.candidate)
+        .._savedByPath[path] = ProjectReadModel(
+          projectId: rememberedId,
+          projectInstanceId: 'instance-recover-restore',
+          revision: BigInt.zero,
+          name: 'Recover Restore',
+          dirty: false,
+          descriptorPath: '/tmp/or-session-recover-restore.json',
+        );
+      await _mount(
+        tester,
+        gateway: gateway,
+        sessionStore: store,
+        settle: false,
+      );
+      for (var pump = 0; pump < 20; pump++) {
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+
+      expect(find.text('Recovery checkpoint found'), findsOneWidget);
+      expect(store.session.tabs.single.path, path);
+      await tester.tap(find.text('Recover'));
+      for (var pump = 0; pump < 20; pump++) {
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+
+      expect(gateway.applyRecoveryCalls, 1);
+      expect(gateway.openCalls, 1);
+      expect(find.byType(EditorShellPreviewScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'a remembered playhead reaches the editor when the tab comes back',
     (tester) async {
       _setViewport(tester, const Size(1280, 800));
@@ -9610,6 +12131,44 @@ void main() {
     },
   );
 
+  testWidgets('a track a full timeline refused says why', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [
+        ProjectMediaItem(
+          mediaId: 'media-full',
+          sourceUri: Uri.file('/tmp/full.mp4').toString(),
+          formatNames: const ['mp4'],
+          duration: '2 s',
+          videoDetails: '1920×1080 h264',
+          audioDetails: null,
+          containerDuration: ProjectRationalTime(BigInt.from(2), 1),
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/timeline-full.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'A full timeline');
+
+    // The engine refuses the 257th track with `TIMELINE_LIMIT_EXCEEDED`, and the
+    // path that adds a track on the way to placing a clip answered every refusal
+    // of that command with the same four words — "The track could not be added." —
+    // so the one case a person can act on (a timeline with no room left) read like
+    // a button that did nothing.
+    gateway.nextTimelineFailure = 'TIMELINE_LIMIT_EXCEEDED';
+    await tester.tap(
+      find.byKey(const ValueKey('media-add-timeline-media-full')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(gateway.addTimelineTrackCalls, 1);
+    expect(find.text('The track could not be added.'), findsNothing);
+    expect(
+      find.textContaining('reached a limit this build sets'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('project switch clears the previous timeline read snapshot', (
     tester,
   ) async {
@@ -9816,37 +12375,79 @@ void main() {
     );
     await _createProject(tester, 'Pointer trim');
 
+    // Dragging the start handle right shortens the clip: never snapped, and it
+    // commits a resize that keeps the end fixed.
     await tester.drag(
       find.byKey(ValueKey('timeline-trim-handle-start-trim-pointer-clip')),
       const Offset(32, 0),
     );
     await tester.pumpAndSettle();
-    expect(gateway.lastSnapOperation, ProjectTimelineSnapOperation.trimStart);
-    expect(gateway.lastTrimEdge, ProjectTimelineTrimEdge.start);
+    expect(gateway.resolveTimelineSnapCalls, 0);
+    expect(gateway.resizeTimelineClipCalls, 1);
+    expect(gateway.lastResizeEdge, ProjectTimelineTrimEdge.start);
     expect(
       _sameRational(
-        gateway.lastTrimTimelineTime!,
+        gateway.lastResizeTimelineTime!,
         ProjectRationalTime(BigInt.from(5), 2),
       ),
       isTrue,
     );
+    expect(gateway.trimTimelineClipCalls, 0);
     expect(gateway.moveTimelineClipCalls, 0);
 
+    // Dragging it left extends the clip, which may snap through the existing
+    // snap path.
+    await tester.drag(
+      find.byKey(ValueKey('timeline-trim-handle-start-trim-pointer-clip')),
+      const Offset(-32, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.resolveTimelineSnapCalls, 1);
+    expect(gateway.lastSnapOperation, ProjectTimelineSnapOperation.trimStart);
+    expect(gateway.resizeTimelineClipCalls, 2);
+    expect(
+      _sameRational(
+        gateway.lastResizeTimelineTime!,
+        ProjectRationalTime(BigInt.from(2), 1),
+      ),
+      isTrue,
+    );
+
+    // Dragging the end handle right extends and may snap.
     await tester.drag(
       find.byKey(const ValueKey('timeline-trim-handle-end-trim-pointer-clip')),
       const Offset(32, 0),
     );
     await tester.pumpAndSettle();
+    expect(gateway.resolveTimelineSnapCalls, 2);
     expect(gateway.lastSnapOperation, ProjectTimelineSnapOperation.trimEnd);
-    expect(gateway.lastTrimEdge, ProjectTimelineTrimEdge.end);
+    expect(gateway.resizeTimelineClipCalls, 3);
+    expect(gateway.lastResizeEdge, ProjectTimelineTrimEdge.end);
     expect(
       _sameRational(
-        gateway.lastTrimTimelineTime!,
+        gateway.lastResizeTimelineTime!,
         ProjectRationalTime(BigInt.from(17), 2),
       ),
       isTrue,
     );
-    expect(gateway.trimTimelineClipCalls, 2);
+
+    // Dragging the end handle left shortens: the snap path is not consulted.
+    await tester.drag(
+      find.byKey(const ValueKey('timeline-trim-handle-end-trim-pointer-clip')),
+      const Offset(-32, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.resolveTimelineSnapCalls, 2);
+    expect(gateway.resizeTimelineClipCalls, 4);
+    expect(gateway.lastResizeEdge, ProjectTimelineTrimEdge.end);
+    expect(
+      _sameRational(
+        gateway.lastResizeTimelineTime!,
+        ProjectRationalTime(BigInt.from(8), 1),
+      ),
+      isTrue,
+    );
+    expect(gateway.trimTimelineClipCalls, 0);
   });
 
   testWidgets('move stays on same-kind lanes and rejects opposite-kind drops', (
@@ -10654,6 +13255,94 @@ void main() {
     },
   );
 
+  testWidgets('mobile portrait hides the track gutter behind sticky pills', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(390, 844));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'pill-video',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+        ProjectTimelineTrack(
+          trackId: 'pill-audio',
+          kind: ProjectTimelineTrackKind.audio,
+          clipCount: 0,
+        ),
+      ];
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/timeline-pills.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Track pills');
+
+    final videoPill = find.byKey(
+      const ValueKey('timeline-track-pill-pill-video'),
+    );
+    expect(videoPill, findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('timeline-track-pill-pill-audio')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('timeline-track-enabled-pill-video')),
+      findsNothing,
+      reason: 'the full header column must be hidden on mobile portrait',
+    );
+    final laneWidth = tester
+        .getSize(find.byKey(const ValueKey('timeline-pan-pill-video')))
+        .width;
+    expect(
+      laneWidth,
+      greaterThan(340),
+      reason: 'hiding the gutter leaves nearly the whole screen to clips',
+    );
+
+    await tester.tap(videoPill);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('track-pill-sheet-pill-video')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('track-pill-toggle-enabled-pill-video')),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.lastTrackState?.visible, isFalse);
+    await tester.tap(
+      find.byKey(const ValueKey('track-pill-rename-pill-video')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('track-rename-field')),
+      'Dialogue',
+    );
+    await tester.tap(find.byKey(const ValueKey('track-rename-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('Dialogue'), findsWidgets);
+    await tester.tap(
+      find.byKey(const ValueKey('track-pill-sheet-close-pill-video')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Dialogue'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-track-header-toggle')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('timeline-track-enabled-pill-video')),
+      findsOneWidget,
+      reason: 'the toolbar toggle restores the full header column',
+    );
+    expect(
+      find.byKey(const ValueKey('timeline-track-pill-pill-video')),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('compact real timeline does not overflow', (tester) async {
     _setViewport(tester, const Size(390, 844));
     final clip = ProjectTimelineClip(
@@ -10840,7 +13529,8 @@ void main() {
       find.byKey(const ValueKey('editor-viewer-surface')),
     );
     expect(surface.height, greaterThanOrEqualTo(0));
-    expect(surface.width, 320.0);
+    // 320 px editor width minus the 52 px tool rail and its 1 px divider.
+    expect(surface.width, 267.0);
   });
 
   testWidgets('compact layout adds tracks through the same command path', (
@@ -10973,6 +13663,32 @@ void main() {
     );
     // A long message must not overflow the short viewport either.
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a snackbar action announces its own label', (tester) async {
+    // The page probe on 2026-12-14 found the receipt's Download action as a
+    // 68x18 button with a null accessibility label — the visible text never
+    // reached the semantics tree inside a snackbar. Measured here on the node
+    // the reader would announce.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    await _mount(tester, gateway: gateway);
+    final handle = tester.ensureSemantics();
+    OrSnackBar.show(
+      tester.element(find.byType(Scaffold).first),
+      'Exported Demo.mp4',
+      actionLabel: 'Download',
+      onAction: () {},
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final node = tester.getSemantics(
+      find.byKey(const ValueKey('or-snackbar-action')),
+    );
+    // The node carries the message and the action's own word; what matters for a
+    // reader is that the action is announced, not that it is anonymous.
+    expect(node.label, contains('Download'));
+    handle.dispose();
   });
 
   testWidgets('candidate recovery offers recover discard and cancel', (
@@ -11121,7 +13837,17 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('discard-stale-recovery')));
     await tester.pumpAndSettle();
     expect(gateway.discardRecoveryCalls, 1);
-    expect(find.byKey(const ValueKey('project-notice')), findsNothing);
+    // The row is not required to be EMPTY afterwards, and asserting that it was
+    // is what this lane said until 2026-12-09: a statement about the editor now
+    // lives in this row rather than in a band over the timeline (evidence §156,
+    // §158), so discarding a checkpoint leaves the row showing the confirmation
+    // it raised. What must be gone is the recovery notice and its button.
+    expect(find.byKey(const ValueKey('discard-stale-recovery')), findsNothing);
+    expect(
+      find.textContaining('stale recovery checkpoint is present'),
+      findsNothing,
+    );
+    expect(find.text('Stale recovery checkpoint discarded.'), findsOneWidget);
   });
 
   testWidgets('unsupported platform lifecycle shows storage unavailable', (
@@ -11145,6 +13871,98 @@ void main() {
     expect(gateway.createCalls, 0);
     expect(gateway.openCalls, 0);
   });
+
+  testWidgets('closing a project mid-action says why nothing happened', (
+    tester,
+  ) async {
+    // Close Project used to `return` silently while `_busy` was set: the top bar
+    // disables its own button, but the Projects screen's Close stays enabled, so a
+    // press during a save moved nothing and said nothing — the broken-button
+    // report. Every other guarded surface in the shell already answered with this
+    // sentence; this one now does too.
+    _setViewport(tester, const Size(390, 844));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/busy-close.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Busy close');
+
+    // A save that has not answered yet is the action that owns the project.
+    final held = Completer<void>();
+    gateway.nextSaveCompleter = held;
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    // The compact editor's project menu is how Projects stays one tap away.
+    await tester.tap(find.byKey(const ValueKey('workspace-actions')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Projects'));
+    await tester.pump();
+    final close = find.byKey(const ValueKey('active-project-close'));
+    await tester.ensureVisible(close);
+    await tester.pump();
+    await tester.tap(close);
+    await tester.pump();
+    expect(
+      find.text(
+        'Another project action is still running. Wait for it to finish, then try again.',
+      ),
+      findsOneWidget,
+      reason: 'closing the project during a save has to say why it did nothing',
+    );
+    expect(gateway.closeCalls, 0);
+
+    held.complete();
+    await tester.pumpAndSettle();
+  });
+
+  for (final door in const [
+    (label: 'New Project', key: LogicalKeyboardKey.keyN),
+    (label: 'Open Project', key: LogicalKeyboardKey.keyO),
+  ]) {
+    testWidgets('${door.label} says why it did nothing while an action runs', (
+      tester,
+    ) async {
+      // Both doors used to `return` silently while `_busy` was set, so a press
+      // during a save moved nothing and said nothing. One lane per door because a
+      // shared lane would pass on the other door's message.
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()..savePath = '/tmp/busy-door.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Busy door');
+
+      final held = Completer<void>();
+      gateway.nextSaveCompleter = held;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+
+      await _sendShortcut(tester, door.key);
+      expect(
+        find.text(
+          'Another project action is still running. Wait for it to finish, then try again.',
+        ),
+        findsOneWidget,
+        reason: '${door.label} during a save has to say why it did nothing',
+      );
+      expect(
+        find.byKey(const ValueKey('new-project-name')),
+        findsNothing,
+        reason: 'no dialog may open behind the running action',
+      );
+      expect(
+        picker.openCalls,
+        0,
+        reason: 'no picker may open behind the running action',
+      );
+
+      held.complete();
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('keyboard shortcuts use the same live gateway operations', (
     tester,
@@ -11459,9 +14277,9 @@ void main() {
     await tester.pumpAndSettle();
 
     // Empty lane space past the clip end, at the 64 px/s the lane draws with.
-    final marquee = find.byKey(const ValueKey('timeline-marquee-$trackId'));
-    expect(marquee, findsOneWidget);
-    final laneRect = tester.getRect(marquee);
+    final pan = find.byKey(const ValueKey('timeline-pan-$trackId'));
+    expect(pan, findsOneWidget);
+    final laneRect = tester.getRect(pan);
     await tester.tapAt(laneRect.topLeft + const Offset(384, 30));
     await tester.pumpAndSettle();
     expect(gateway.lastPreviewSeek!.canonical, '6/1');
@@ -11484,6 +14302,244 @@ void main() {
     expect(gateway.lastSession!.undo, isEmpty);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'dragging empty timeline space pans both axes without selecting or zooming',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      const firstTrack = 'pan-track-0';
+      final gateway = _FakeProjectGateway()
+        ..preview = ProjectPreviewState(
+          position: ProjectRationalTime(BigInt.zero, 1),
+          contentEnd: ProjectRationalTime(BigInt.from(120), 1),
+          sequenceFrameRate: const ProjectRationalRate(24, 1),
+          playing: false,
+          generation: BigInt.zero,
+          frameSequence: BigInt.zero,
+          width: 0,
+          height: 0,
+        )
+        ..initialTimelineTracks = [
+          const ProjectTimelineTrack(
+            trackId: firstTrack,
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 1,
+          ),
+          for (var i = 1; i < 12; i++)
+            ProjectTimelineTrack(
+              trackId: 'pan-track-$i',
+              kind: ProjectTimelineTrackKind.video,
+              clipCount: 0,
+            ),
+        ]
+        ..initialTimelineClips = {
+          firstTrack: [
+            ProjectTimelineClip(
+              clipId: 'pan-clip',
+              mediaId: 'pan-media',
+              timelineStart: ProjectRationalTime(BigInt.zero, 1),
+              sourceStart: ProjectRationalTime(BigInt.zero, 1),
+              timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+            ),
+          ],
+        };
+      final picker = _FakeProjectPicker()..savePath = '/tmp/pan.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Pan');
+      await tester.pumpAndSettle();
+
+      final panel = tester.state<EditorTimelinePanelState>(
+        find.byType(EditorTimelinePanel),
+      );
+      final vertical = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('timeline-vertical-scroll')),
+      );
+      final verticalController = vertical.controller!;
+
+      await tester.tap(find.byKey(const ValueKey('timeline-clip-pan-clip')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('timeline-selection-label')),
+        findsOneWidget,
+      );
+
+      final pan = find.byKey(const ValueKey('timeline-pan-$firstTrack'));
+      expect(tester.widget<MouseRegion>(pan).cursor, SystemMouseCursors.grab);
+      final laneRect = tester.getRect(pan);
+      final start = Offset(laneRect.left + 600, laneRect.top + 30);
+      final zoomBefore = panel.timelineZoom;
+      expect(panel.timelineScrollPixels, 0);
+      expect(verticalController.offset, 0);
+
+      // A mouse drag horizontally moves only the time viewport.
+      final horizontal = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      for (var i = 0; i < 10; i++) {
+        await horizontal.moveBy(const Offset(-20, 0));
+      }
+      await tester.pump();
+      expect(
+        tester.widget<MouseRegion>(pan).cursor,
+        SystemMouseCursors.grabbing,
+      );
+      await horizontal.up();
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, greaterThan(0));
+      expect(verticalController.offset, 0);
+      expect(
+        panel.timelineZoom,
+        zoomBefore,
+        reason: 'panning changes the visible range, never the zoom level',
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-selection-label')),
+        findsOneWidget,
+        reason: 'panning empty space must not change the clip selection',
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-marquee-band')),
+        findsNothing,
+        reason: 'the empty-space drag is a pan, not a select window',
+      );
+      expect(gateway.moveTimelineClipCalls, 0);
+      expect(gateway.trimTimelineClipCalls, 0);
+      expect(gateway.lastSession!.undo, isEmpty);
+
+      // Dragging the other way clamps at the start.
+      await tester.dragFrom(start, const Offset(400, 0));
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, 0);
+      expect(verticalController.offset, 0);
+
+      // A touch drag vertically moves only the track list.
+      final verticalDrag = await tester.startGesture(start);
+      for (var i = 0; i < 10; i++) {
+        await verticalDrag.moveBy(const Offset(0, -16));
+      }
+      await verticalDrag.up();
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, 0);
+      expect(verticalController.offset, greaterThan(0));
+
+      // Dragging down clamps at the top.
+      final fourthLane = tester.getRect(
+        find.byKey(const ValueKey('timeline-pan-pan-track-4')),
+      );
+      final fourthStart = Offset(fourthLane.left + 600, fourthLane.top + 30);
+      await tester.dragFrom(fourthStart, const Offset(0, 300));
+      await tester.pumpAndSettle();
+      expect(verticalController.offset, 0);
+
+      // A diagonal mouse drag moves both axes together, following the pointer
+      // like grabbing a canvas.
+      final diagonal = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      for (var i = 0; i < 10; i++) {
+        await diagonal.moveBy(const Offset(-20, -16));
+      }
+      await diagonal.up();
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, greaterThan(0));
+      expect(verticalController.offset, greaterThan(0));
+      expect(panel.timelineZoom, zoomBefore);
+      expect(
+        find.byKey(const ValueKey('timeline-selection-label')),
+        findsOneWidget,
+      );
+      expect(gateway.moveTimelineClipCalls, 0);
+      expect(gateway.trimTimelineClipCalls, 0);
+      expect(gateway.lastSession!.undo, isEmpty);
+
+      // Dragging back moves both offsets and clamps at zero.
+      final horizontalAfterPan = panel.timelineScrollPixels;
+      final verticalAfterPan = verticalController.offset;
+      final backLane = tester.getRect(
+        find.byKey(const ValueKey('timeline-pan-pan-track-4')),
+      );
+      final backStart = Offset(backLane.left + 600, backLane.top + 30);
+      await tester.dragFrom(backStart, const Offset(100, 80));
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, lessThan(horizontalAfterPan));
+      expect(verticalController.offset, lessThan(verticalAfterPan));
+      await tester.dragFrom(backStart, const Offset(2000, 2000));
+      await tester.pumpAndSettle();
+      expect(panel.timelineScrollPixels, 0);
+      expect(verticalController.offset, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'timeline wheel maps vertical to horizontal time and ctrl wheel zooms',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      const trackId = 'wheel-track-0';
+      final gateway = _FakeProjectGateway()
+        ..preview = ProjectPreviewState(
+          position: ProjectRationalTime(BigInt.zero, 1),
+          contentEnd: ProjectRationalTime(BigInt.from(120), 1),
+          sequenceFrameRate: const ProjectRationalRate(24, 1),
+          playing: false,
+          generation: BigInt.zero,
+          frameSequence: BigInt.zero,
+          width: 0,
+          height: 0,
+        )
+        ..initialTimelineTracks = [
+          const ProjectTimelineTrack(
+            trackId: trackId,
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 0,
+          ),
+        ];
+      final picker = _FakeProjectPicker()..savePath = '/tmp/wheel.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Wheel');
+      await tester.pumpAndSettle();
+
+      final panel = tester.state<EditorTimelinePanelState>(
+        find.byType(EditorTimelinePanel),
+      );
+      final vertical = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('timeline-vertical-scroll')),
+      );
+      final verticalController = vertical.controller!;
+      final lane = find.byKey(const ValueKey('timeline-pan-$trackId'));
+      final laneRect = tester.getRect(lane);
+      final position = Offset(
+        laneRect.left + 120,
+        laneRect.top + laneRect.height / 2,
+      );
+
+      GestureBinding.instance.handlePointerEvent(
+        PointerScrollEvent(
+          position: position,
+          scrollDelta: const Offset(0, 160),
+        ),
+      );
+      await tester.pump();
+      expect(panel.timelineScrollPixels, greaterThan(0));
+      expect(verticalController.offset, 0);
+
+      final zoomBefore = panel.timelineZoom;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      GestureBinding.instance.handlePointerEvent(
+        PointerScrollEvent(
+          position: position,
+          scrollDelta: const Offset(0, -80),
+        ),
+      );
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(panel.timelineZoom, greaterThan(zoomBefore));
+      expect(panel.timelineScrollPixels, greaterThan(0));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('empty preview keeps play and frame step unavailable', (
     tester,
@@ -11754,6 +14810,60 @@ void main() {
     );
   });
 
+  testWidgets('a phone with large text spends its height on the timeline', (
+    tester,
+  ) async {
+    // Everything outside the workspace takes a fixed share of a 320x440 window —
+    // two bars above it, the tool dock below it — and with a 200 % text setting
+    // those bars are taller than at 100 %. The workspace was left 197 px, the
+    // compact layout's 4:2 split gave the timeline 18, and its empty state drew
+    // three buttons below its own clip: the journey that taps one was answered
+    // `not_hittable … covered by RenderDecoratedBox`. Nothing threw, so no lane
+    // that only looks for exceptions would have found it.
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    // Mounted at a phone's WIDTH but a workable height, then shrunk: at 440 px
+    // tall the home page's own New Project button is below the fold at 200 %
+    // text, which is a fact about that page rather than about this layout.
+    await _mountClipWorkspace(
+      tester,
+      size: const Size(320, 900),
+      name: 'Phone at 200 percent',
+    );
+    _setViewport(tester, const Size(320, 440));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.takeException(),
+      isNull,
+      reason:
+          'nothing in the compact editor may overflow at a phone size with a '
+          'large text setting: at 320 wide the transport row alone needed 400 px',
+    );
+    final timeline = tester.getSize(
+      find.byKey(const ValueKey('editor-timeline-region')),
+    );
+    final viewer = tester.getSize(
+      find.byKey(const ValueKey('editor-viewer-panel')),
+    );
+    expect(
+      timeline.height,
+      greaterThan(viewer.height),
+      reason:
+          'on a phone with large text the work is in the timeline: it must get '
+          'the larger share, or its first step is drawn outside its own region',
+    );
+    // Measured, not inferred: the old 4:2 split gave the timeline 18 px of the
+    // 197 the workspace had, which is shorter than the timeline's own ruler.
+    expect(
+      timeline.height,
+      greaterThanOrEqualTo(100),
+      reason:
+          'a timeline shorter than its ruler cannot show even one lane, which '
+          'is what made every control in it unreachable rather than merely tight',
+    );
+  });
+
   testWidgets('compact editor spends its height on the preview and the lanes', (
     tester,
   ) async {
@@ -11763,7 +14873,9 @@ void main() {
     // controls. The compact presentation now drops those headers and shows
     // the timeline controls only when the region can also hold a lane.
     for (final (size, minimumSurface, minimumTimeline) in const [
-      (Size(390, 844), 200.0, 150.0),
+      // The compact editor keeps the desktop-style vertical tool rail in the
+      // width, so the 390-wide preview is width-limited to roughly 192 px high.
+      (Size(390, 844), 180.0, 150.0),
       (Size(320, 480), 48.0, 60.0),
       (Size(320, 440), 22.0, 50.0),
     ]) {
@@ -11846,6 +14958,38 @@ void main() {
       ui.Tristate.isTrue,
       reason: 'C must arm the blade tool even after focus was dropped',
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the timeline create menu announces every item by name', (
+    tester,
+  ) async {
+    // The page published ten menuitems with an empty name: a screen reader or a
+    // driving script could see the menu but not one item in it. Each item now
+    // states its own label instead of leaving it to the child's text.
+    await _mountClipWorkspace(
+      tester,
+      size: const Size(1280, 800),
+      name: 'Create menu labels',
+    );
+    final handle = tester.ensureSemantics();
+    await tester.tap(find.byKey(const ValueKey('timeline-create-menu')));
+    await tester.pumpAndSettle();
+    for (final label in const [
+      'Add video track',
+      'Add audio track',
+      'Add text track',
+      'Add title',
+      'Add marker at playhead',
+      'Import captions (SRT)…',
+    ]) {
+      expect(
+        find.bySemanticsLabel(label),
+        findsOneWidget,
+        reason: '$label must be announced as a menu item',
+      );
+    }
+    handle.dispose();
     expect(tester.takeException(), isNull);
   });
 
@@ -12219,6 +15363,63 @@ void main() {
     );
   });
 
+  testWidgets('a snackbar action stays readable on a phone at 200 % text', (
+    tester,
+  ) async {
+    // The export completion message carries the host's reveal label, which is
+    // `Show in Explorer` on Windows — the longest of the three. Material decides
+    // whether an action goes on the message's row or its own from an estimate
+    // that counts the close button's tap target as 24 px, so at this size the
+    // estimate passed and the button was drawn 306 px past the bar. The action
+    // is now part of the content, which the framework hands to an `Expanded`.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 440);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final label in const [
+      'Show in Explorer',
+      'Show in Finder',
+      'Show in Files',
+      'Reveal',
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OrTheme.dark,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => OrSnackBar.show(
+                  context,
+                  'Exported export-project.mp4 · 12.4 MB',
+                  actionLabel: label,
+                  onAction: () {},
+                ),
+                child: const Text('export'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('export'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'the "$label" action must fit the bar it belongs to',
+      );
+      expect(find.text(label), findsOneWidget);
+      // The message and the action both survive: a fix that dropped either
+      // would pass an exception-only check.
+      expect(
+        find.textContaining('Exported export-project.mp4'),
+        findsOneWidget,
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    }
+  });
+
   testWidgets('the shared snackbar carries the OR message styling', (
     tester,
   ) async {
@@ -12456,6 +15657,49 @@ void main() {
           .widget<Text>(find.byKey(const ValueKey('preview-canvas-label')))
           .data,
       '1080 × 1920',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a refused canvas says why in words, not in engine prose', (
+    tester,
+  ) async {
+    // `set_timeline_sequence_canvas` answers `INVALID_SEQUENCE_CANVAS` with the
+    // engine's lower-case fragment ("choose an even canvas size between 16 and
+    // 7680 within a 4:1 ratio"), and the viewer printed the exception's own
+    // message. The app table has the sentence; this lane asserts the viewer asks
+    // for it. The two-sided size is the one way to reach the refusal from the
+    // menu, because every preset is valid — so the fake answers the code.
+    final gateway = _FakeProjectGateway()
+      ..canvasAnswer = const ProjectActionResult(
+        succeeded: false,
+        errorCode: 'INVALID_SEQUENCE_CANVAS',
+        message:
+            'choose an even canvas size between 16 and 7680 within a 4:1 ratio',
+      );
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/canvas-refused.orproj';
+    _setViewport(tester, const Size(1280, 800));
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Canvas refused');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('preview-canvas')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('preview-canvas-1080x1920')));
+    await tester.pumpAndSettle();
+
+    final banner = find.byKey(const ValueKey('preview-error'));
+    expect(banner, findsOneWidget);
+    final said = tester.widget<Text>(banner).data ?? '';
+    expect(
+      said,
+      contains('both sides are needed'),
+      reason: 'the banner must read as a sentence the table already holds',
+    );
+    expect(
+      said,
+      isNot(contains('4:1 ratio')),
+      reason: 'the engine fragment must not reach the banner',
     );
     expect(tester.takeException(), isNull);
   });
@@ -13319,7 +16563,12 @@ void main() {
       findsOneWidget,
       reason: 'the count is the receipt\'s answer, not a guess from a digest',
     );
-    expect(find.textContaining('clip-moved'), findsOneWidget);
+    // The row names the shot and the track a person can find, not the clip's id:
+    // a receipt that answered `clip-moved` told the reader nothing they could
+    // act on (docs/design/ux-invariants.md, and the Advanced clip actions dialog
+    // dropped the same thing on 2026-10-29).
+    expect(find.textContaining('Shot 3 on track 1'), findsOneWidget);
+    expect(find.textContaining('clip-moved'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
     await tester.pumpAndSettle();
@@ -14214,6 +17463,88 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the inspector tab waits for the palette, as the invariants say', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    // A controller whose conversation the lane ends itself: whether the tab is
+    // offered depends on the assistant being ready, and a real harness never
+    // starts inside a widget test.
+    final assistant = AssistantController();
+    addTearDown(assistant.dispose);
+    await _mount(
+      tester,
+      picker: _FakeProjectPicker()..savePath = '/tmp/inspector-door.orproj',
+      assistantController: assistant,
+    );
+    await _createProject(tester, 'Inspector door');
+
+    // While the harness is starting the inspector is the fallback surface, so
+    // both tabs are drawn.
+    expect(find.byKey(const ValueKey('editor-tab-inspector')), findsOneWidget);
+
+    // Once the assistant is ready the advanced tab hides unless the preference
+    // or the palette asked for it — docs/design/ux-invariants.md.
+    assistant.debugSeedConversation(state: AssistantConnectionState.ready);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor-tab-assistant')), findsOneWidget);
+    expect(find.byKey(const ValueKey('editor-tab-inspector')), findsNothing);
+
+    // The palette is the second door, and opening it once reveals the tab for
+    // the session without writing the preference.
+    await tester.tap(find.byKey(const ValueKey('open-command-palette')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('command-palette-query')),
+      'Show Inspector Panel',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('command-show-inspector-panel')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('editor-tab-inspector')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'the inspector preference keeps the tab after the assistant is up',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      // Ready BEFORE the editor is built, so `!ready` cannot be what keeps the
+      // tab: with the assistant up at first frame, only the stored preference
+      // can put the Inspector tab on the rail.
+      final assistant = AssistantController()
+        ..debugSeedConversation(state: AssistantConnectionState.ready);
+      addTearDown(assistant.dispose);
+      await _mount(
+        tester,
+        picker: _FakeProjectPicker()..savePath = '/tmp/inspector-pref.orproj',
+        assistantController: assistant,
+        editorSettingsStore: EditorSettingsStore(
+          loader: () async => const EditorSettings(showInspector: true),
+          saver: (settings) async {},
+        ),
+      );
+      await _createProject(tester, 'Inspector preferred');
+
+      // Move the rail onto the assistant first: a build that ignored the
+      // preference would have hidden the Inspector tab by now, so the tab can
+      // only still be there because the file says so.
+      await tester.tap(find.byKey(const ValueKey('editor-tab-assistant')));
+      await tester.pumpAndSettle();
+
+      // The switch in Settings owns this: a build that ignored it would hide the
+      // tab here and leave the preference with nothing to change.
+      expect(
+        find.byKey(const ValueKey('editor-tab-inspector')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('the library is reachable from Home and opens its tabs', (
     tester,
   ) async {
@@ -14395,6 +17726,67 @@ void main() {
       find.byKey(const ValueKey('animation-keyframe-opacity-0')),
     );
     expect((chip.label as Text).data, contains('Overshoot'));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a keyframe can be set to step instead of travel', (
+    tester,
+  ) async {
+    final gateway = _FakeProjectGateway();
+    final view = ProjectReadModel(
+      projectId: 'project-id',
+      projectInstanceId: 'instance-id',
+      revision: BigInt.zero,
+      name: 'Animation',
+      dirty: false,
+      descriptorPath: '/tmp/or-animation.json',
+    );
+    final session = _FakeSession('/tmp/or-animation.orproj', view);
+    Widget panel(ProjectReadModel project) => MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: ClipAnimationPanel(
+            gateway: gateway,
+            session: session,
+            project: project,
+            trackId: 'track-1',
+            clipId: 'clip-1',
+            clipStart: ProjectRationalTime(BigInt.zero, 1),
+            clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+            playhead: ProjectRationalTime(BigInt.one, 1),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(panel(view));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('animation-add-opacity')));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(panel(session.view));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('animation-keyframe-opacity-0')),
+    );
+    await tester.pumpAndSettle();
+    // The dialog offers every easing, including the step, so a counter or a
+    // typewriter reveal is one click rather than a hand-built curve.
+    await tester.tap(
+      find.byKey(const ValueKey('animation-dialog-easing-constant')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('animation-dialog-save')));
+    await tester.pumpAndSettle();
+
+    expect(
+      gateway.lastAnimation.opacityBasisPoints.single.easing,
+      ProjectKeyframeEasing.constant,
+    );
+    final chip = tester.widget<InputChip>(
+      find.byKey(const ValueKey('animation-keyframe-opacity-0')),
+    );
+    expect((chip.label as Text).data, contains('Constant'));
     expect(tester.takeException(), isNull);
   });
 
@@ -14609,6 +18001,316 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets("an exit preset lands on the clip's own end", (tester) async {
+    final gateway = _FakeProjectGateway();
+    final view = ProjectReadModel(
+      projectId: 'project-id',
+      projectInstanceId: 'instance-id',
+      revision: BigInt.zero,
+      name: 'Animation',
+      dirty: false,
+      descriptorPath: '/tmp/or-animation.json',
+    );
+    final session = _FakeSession('/tmp/or-animation.orproj', view);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ClipAnimationPanel(
+              gateway: gateway,
+              session: session,
+              project: view,
+              trackId: 'track-1',
+              clipId: 'clip-1',
+              clipStart: ProjectRationalTime(BigInt.zero, 1),
+              clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('animation-preset-fade-out')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.updateAnimationCalls, 1);
+    final keyframes = gateway.lastAnimation.opacityBasisPoints;
+    expect(keyframes, hasLength(2));
+    expect(keyframes.first.value, 10000);
+    expect(keyframes.last.value, 0);
+    // Four seconds of clip with the 0.7 s ceiling: the fade starts at 3.3 s and
+    // finishes on the clip's end, not on a fixed offset from its start.
+    expect(keyframes.first.at.secondsForDisplay, closeTo(3.3, 0.001));
+    expect(keyframes.last.at.secondsForDisplay, closeTo(4.0, 0.001));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a loop preset pulses for the whole clip', (tester) async {
+    final gateway = _FakeProjectGateway();
+    final view = ProjectReadModel(
+      projectId: 'project-id',
+      projectInstanceId: 'instance-id',
+      revision: BigInt.zero,
+      name: 'Animation',
+      dirty: false,
+      descriptorPath: '/tmp/or-animation.json',
+    );
+    final session = _FakeSession('/tmp/or-animation.orproj', view);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ClipAnimationPanel(
+              gateway: gateway,
+              session: session,
+              project: view,
+              trackId: 'track-1',
+              clipId: 'clip-1',
+              clipStart: ProjectRationalTime(BigInt.zero, 1),
+              clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('animation-preset-pulse-loop')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.updateAnimationCalls, 1);
+    final x = gateway.lastAnimation.scaleXMilli;
+    // Four seconds at 0.7 s a pulse is five whole beats: a start, then two
+    // keyframes each.
+    expect(x, hasLength(11));
+    expect(x.last.at.secondsForDisplay, closeTo(4.0, 0.001));
+    expect(x.last.value, 1000);
+    expect(gateway.lastAnimation.scaleYMilli.length, x.length);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the loop pattern tiles the animation to the clip end', (
+    tester,
+  ) async {
+    final gateway = _FakeProjectGateway();
+    final view = ProjectReadModel(
+      projectId: 'project-id',
+      projectInstanceId: 'instance-id',
+      revision: BigInt.zero,
+      name: 'Animation',
+      dirty: false,
+      descriptorPath: '/tmp/or-animation.json',
+    );
+    final session = _FakeSession('/tmp/or-animation.orproj', view);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ClipAnimationPanel(
+              gateway: gateway,
+              session: session,
+              project: view,
+              trackId: 'track-1',
+              clipId: 'clip-1',
+              clipStart: ProjectRationalTime(BigInt.zero, 1),
+              clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('animation-preset-fade-in')));
+    await tester.pumpAndSettle();
+    expect(gateway.updateAnimationCalls, 1);
+    final entrance = gateway.lastAnimation.opacityBasisPoints;
+    expect(entrance, hasLength(2));
+
+    await tester.tap(find.byKey(const ValueKey('animation-loop-repeat')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.updateAnimationCalls, 2);
+    final tiled = gateway.lastAnimation.opacityBasisPoints;
+    expect(tiled.length, greaterThan(entrance.length));
+    expect(tiled.last.at.secondsForDisplay, closeTo(4.0, 0.001));
+    for (var i = 1; i < tiled.length; i += 1) {
+      expect(
+        tiled[i].at.secondsForDisplay,
+        greaterThan(tiled[i - 1].at.secondsForDisplay),
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'the tab manager is always reachable and opening it never switches project',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()..savePath = '/tmp/tab-manager.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+
+      expect(find.byKey(const ValueKey('project-tabs-open')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('project-tabs-open')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('project-tabs-sheet')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('project-tabs-sheet-empty')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('project-tabs-sheet-close')));
+      await tester.pumpAndSettle();
+      expect(gateway.closeCalls, 0);
+
+      await _createProject(tester, 'Tab manager');
+      expect(find.byKey(const ValueKey('project-tabs-open')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('project-tabs-open')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('project-tabs-sheet')),
+          matching: find.text('Tab manager'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('project-tabs-sheet')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('project-tabs-sheet-close')));
+      await tester.pumpAndSettle();
+      expect(gateway.closeCalls, 0);
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('the tab manager button is present on a phone with no project', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(390, 844));
+    final gateway = _FakeProjectGateway();
+    await _mount(tester, gateway: gateway);
+    expect(find.byKey(const ValueKey('project-tabs-open')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('project-tabs-open')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('project-tabs-sheet')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('project-tabs-sheet-close')));
+    await tester.pumpAndSettle();
+    expect(gateway.closeCalls, 0);
+    expect(find.byKey(const ValueKey('home-new-project')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Home and Settings keep the active project and editor state; Close Project saves first',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()..savePath = '/tmp/nav-state.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Navigation state');
+
+      await tester.tap(find.byKey(const ValueKey('editor-tool-audio')));
+      await tester.pumpAndSettle();
+      final audioTool = find.byKey(const ValueKey('editor-tool-audio'));
+      final handle = tester.ensureSemantics();
+      expect(
+        tester.getSemantics(audioTool).flagsCollection.isSelected,
+        ui.Tristate.isTrue,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('exit-editor-preview')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-new-project')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsNothing,
+      );
+      expect(gateway.closeCalls, 0);
+
+      // The tab manager is also a way back into the current project without
+      // reopening or closing it.
+      await tester.tap(find.byKey(const ValueKey('project-tabs-open')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('project-tabs-sheet')),
+          matching: find.text('Navigation state'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSemantics(audioTool).flagsCollection.isSelected,
+        ui.Tristate.isTrue,
+      );
+      expect(gateway.closeCalls, 0);
+
+      await tester.tap(find.byKey(const ValueKey('exit-editor-preview')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-new-project')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('nav-settings')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-section-advanced')),
+        findsOneWidget,
+      );
+      expect(gateway.closeCalls, 0);
+
+      await tester.tap(find.byKey(const ValueKey('settings-section-advanced')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('settings-open-editor-preview')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .getSemantics(find.byKey(const ValueKey('editor-tool-audio')))
+            .flagsCollection
+            .isSelected,
+        ui.Tristate.isTrue,
+        reason: 'returning to the project must preserve the editor state',
+      );
+      expect(gateway.closeCalls, 0);
+      handle.dispose();
+
+      await _renameActiveProject(tester, 'Close saves');
+      gateway.nextSaveFailure = 'PROJECT_FILE_CHANGED';
+      await tester.tap(find.byKey(const ValueKey('workspace-close')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(gateway.closeCalls, 0);
+      expect(find.textContaining('The project remains open'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('workspace-close')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(gateway.closeCalls, 1);
+      expect(find.byKey(const ValueKey('home-new-project')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('workspace-project-name')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 double _contrastRatio(Color foreground, Color background) {
@@ -14736,6 +18438,31 @@ Future<void> _mountClipWorkspace(
 /// a finder for a row below the fold matches nothing and `scrollUntilVisible`
 /// cannot start. This walks the scroll position instead, stopping as soon as the
 /// widget exists or a step moves nothing.
+/// A one-clip video project for the inspector's lookup-table row.
+///
+/// The clip is selected by tapping `timeline-clip-<prefix>-clip`, so the prefix keeps
+/// the lanes apart in one file.
+_FakeProjectGateway _tableProjectGateway(String prefix) {
+  final clip = ProjectTimelineClip(
+    clipId: '$prefix-clip',
+    mediaId: '$prefix-media',
+    timelineStart: ProjectRationalTime(BigInt.zero, 1),
+    sourceStart: ProjectRationalTime(BigInt.zero, 1),
+    timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+  );
+  return _FakeProjectGateway()
+    ..initialTimelineTracks = [
+      ProjectTimelineTrack(
+        trackId: '$prefix-track',
+        kind: ProjectTimelineTrackKind.video,
+        clipCount: 1,
+      ),
+    ]
+    ..initialTimelineClips = {
+      '$prefix-track': [clip],
+    };
+}
+
 Future<void> _scrollInspectorTo(
   WidgetTester tester,
   Finder scrollable,
@@ -14777,6 +18504,20 @@ Future<void> _mount(
   /// Reads a workspace folder. Only reached when [workspaceRoot] answers a path.
   Future<WorkspaceReadResult> Function(String root)? workspaceReader,
 
+  /// Answers which catalogue entry a replacement file's bytes are.
+  ///
+  /// Default "no entry describes them", so a lane that relinks an ordinary file
+  /// sends exactly what it sent before this lookup existed; the lanes about the
+  /// credit pass a function that names an entry.
+  Future<CatalogueMatch?> Function(String path)? catalogueLookup,
+
+  /// The assistant the editor rail sees.
+  ///
+  /// Null builds the shell's own, which never reaches a ready state inside a
+  /// lane. Whether the Inspector tab is offered depends on that state, so the
+  /// lanes about the tab pass a controller whose conversation they ended.
+  AssistantController? assistantController,
+
   /// False when the lane expects a spinner to keep running.
   ///
   /// A window restoring a tab row shows progress while it reopens files, and
@@ -14802,6 +18543,8 @@ Future<void> _mount(
       deliveryProbe: deliveryProbe ?? deliveryLooksReusable,
       workspaceRoot: workspaceRoot ?? ((_) => null),
       workspaceReader: workspaceReader,
+      catalogueLookup: catalogueLookup ?? ((_) async => null),
+      assistantController: assistantController,
     ),
   );
   if (settle) await tester.pumpAndSettle();
@@ -14914,6 +18657,13 @@ class _FakeCoreGateway implements CoreGateway {
   ];
 
   @override
+  Future<List<AssetEntry>> searchAssets({
+    String query = '',
+    String kind = '',
+    bool commercialOnly = false,
+  }) async => const [];
+
+  @override
   Future<PerformanceReportView> performanceReport() async =>
       const PerformanceReportView(
         cpuArch: 'arm64',
@@ -14963,6 +18713,10 @@ class _FakeProjectPicker implements ProjectFilePicker {
   String? savePath;
   String? exportPath;
   String? captionPath;
+  String? timelinePath;
+  int timelineOpenCalls = 0;
+  bool captionPickUnsupported = false;
+  bool saveProjectUnsupported = false;
   String? companionInputPath;
   int companionInputCalls = 0;
   String? lastCompanionInputLabel;
@@ -15028,6 +18782,11 @@ class _FakeProjectPicker implements ProjectFilePicker {
   Future<String?> saveProjectPath({required String suggestedName}) async {
     saveCalls++;
     lastSuggestedProjectName = suggestedName;
+    if (saveProjectUnsupported) {
+      throw UnsupportedError(
+        'a browser cannot choose where the host saves a project',
+      );
+    }
     return savePath;
   }
 
@@ -15062,7 +18821,19 @@ class _FakeProjectPicker implements ProjectFilePicker {
   @override
   Future<String?> openCaptionFile() async {
     captionOpenCalls++;
+    if (captionPickUnsupported) {
+      // What the page's picker does: a browser has no host to choose from.
+      throw UnsupportedError(
+        'a browser cannot pick a caption file on the host',
+      );
+    }
     return captionPath;
+  }
+
+  @override
+  Future<String?> openTimelineFile() async {
+    timelineOpenCalls++;
+    return timelinePath;
   }
 
   @override
@@ -15200,7 +18971,148 @@ final Uint8List _onePixelPng = Uint8List.fromList(<int>[
   0x82,
 ]);
 
+/// What the fake's render answers for one link: the ledger state it leaves behind.
+///
+/// It used to be `ProjectCompositionRefresh`, the shape the removed blocking door
+/// returned. A render in this app is a JOB (`renderComposition`), so the only thing the
+/// fake ever read from that shape was the state a finished render leaves — and a type
+/// that exists for one field of one double is the kind of thing that outlives the door
+/// it was written for.
+class ProjectCompositionRenderOutcome {
+  const ProjectCompositionRenderOutcome({
+    required this.state,
+    this.rendered = true,
+  });
+
+  final String state;
+  final bool rendered;
+}
+
 class _FakeProjectGateway implements ProjectGateway {
+  /// What an import returns; a lane that only exercises the flow can set it.
+  ProjectOtioImport otioImport = const ProjectOtioImport(
+    tracks: 1,
+    clips: 2,
+    skipped: 0,
+    unresolved: <String>[],
+    mismatched: <String>[],
+  );
+
+  @override
+  Future<ProjectOtioImport> importOtio(
+    ProjectSessionHandle session,
+    String path,
+  ) async => otioImport;
+
+  /// The desktop draws its preview through a texture, so this fake has no still to
+  /// hand out. Recorded rather than silently absent: a lane that expected a still on
+  /// the desktop path would otherwise pass while nothing was drawn.
+  int frameRequests = 0;
+
+  @override
+  Future<ProjectOtioExport> exportOtio(ProjectSessionHandle session) async {
+    return const ProjectOtioExport(
+      json: '{}',
+      clips: 0,
+      gaps: 0,
+      complete: true,
+      skipped: [],
+    );
+  }
+
+  @override
+  Future<Uint8List> previewFramePng(
+    ProjectSessionHandle session,
+    ProjectRationalTime position, {
+    int maxWidth = 1280,
+    bool cache = true,
+  }) async {
+    frameRequests += 1;
+    throw UnsupportedError('the desktop draws through a texture');
+  }
+
+  @override
+  Future<ProjectActionResult> detectMediaBeats(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required ProjectRationalTime timelineOffset,
+    String detector = 'beat-this',
+    double sensitivity = 50,
+    double minConfidence = 0.5,
+    bool addMarkers = true,
+  }) async => const ProjectActionResult(succeeded: true);
+
+  @override
+  Future<Uint8List> previewScene3d(
+    ProjectSessionHandle session,
+    String sceneJson, {
+    required int timeMs,
+    int width = 640,
+    int height = 360,
+  }) async => Uint8List(0);
+
+  @override
+  Future<ProjectScene3dAddResult> addScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String sceneJson,
+  ) async => const ProjectScene3dAddResult(
+    result: ProjectActionResult(succeeded: true),
+    mediaId: '00000000-0000-4000-8000-000000000001',
+  );
+
+  @override
+  Future<ProjectActionResult> updateScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String sceneJson,
+  ) async => const ProjectActionResult(succeeded: true);
+
+  /// The surface a start or stop answered with, so a lane can drive the Settings
+  /// row without a socket: the panel only reads the state it is handed back.
+  ProjectWebSurfaceState webSurface = const ProjectWebSurfaceState.stopped();
+
+  /// Every start this fake was asked for, in order: host first, then port.
+  List<(String, int)> webSurfaceStarts = [];
+
+  @override
+  Future<ProjectWebSurfaceState> startWebSurface(
+    ProjectSessionHandle session, {
+    required String host,
+    required int port,
+  }) async {
+    webSurfaceStarts.add((host, port));
+    webSurface = ProjectWebSurfaceState(
+      running: true,
+      host: host,
+      port: port,
+      address: '127.0.0.1:$port',
+      connections: 0,
+    );
+    return webSurface;
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> stopWebSurface(
+    ProjectSessionHandle session,
+  ) async {
+    webSurface = const ProjectWebSurfaceState.stopped();
+    return webSurface;
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> webSurfaceState(
+    ProjectSessionHandle session,
+  ) async => webSurface;
+
+  /// What a sequence's own timeline answers, so a lane can decide how long a shot is.
+  ///
+  /// Default empty: a sequence that holds nothing has no length of its own, which is the
+  /// case the picker's placeholder covers.
+  List<ProjectSequenceTrack> sequenceTracks = const [];
+
   @override
   Future<ProjectSequenceTimeline> sequenceTimeline(
     ProjectSessionHandle session,
@@ -15211,8 +19123,15 @@ class _FakeProjectGateway implements ProjectGateway {
     projectRevision: 0,
     sequenceId: sequenceId,
     name: 'Shot',
-    tracks: const [],
+    tracks: sequenceTracks,
   );
+
+  /// What a scoped track add answers, so a lane can decide how the door refuses.
+  ///
+  /// A separate answer from `removalAnswer` because the two doors say different things: the
+  /// removal's refusals are about a sequence still being drawn, and this one's are about the
+  /// track the verb was asked for.
+  ProjectActionResult? addSequenceTrackAnswer;
 
   @override
   Future<ProjectActionResult> addSequenceTrack(
@@ -15220,7 +19139,8 @@ class _FakeProjectGateway implements ProjectGateway {
     ProjectReadModel current, {
     required String sequenceId,
     required ProjectTimelineTrackKind kind,
-  }) async => const ProjectActionResult(succeeded: true);
+  }) async =>
+      addSequenceTrackAnswer ?? const ProjectActionResult(succeeded: true);
 
   @override
   Future<ProjectActionResult> insertSequenceTextClip(
@@ -15231,6 +19151,18 @@ class _FakeProjectGateway implements ProjectGateway {
     required ProjectRationalTime timelineStart,
     required ProjectRationalTime timelineDuration,
     required String text,
+  }) async => const ProjectActionResult(succeeded: true);
+
+  @override
+  Future<ProjectActionResult> insertSequenceMediaClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required String mediaId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime sourceStart,
+    required ProjectRationalTime duration,
   }) async => const ProjectActionResult(succeeded: true);
 
   /// How many times a SEQUENCE-scoped deletion was asked for, and for which sequence.
@@ -15439,14 +19371,13 @@ class _FakeProjectGateway implements ProjectGateway {
     required String clipId,
   }) async => const ProjectActionResult(succeeded: true);
 
-  @override
-  Future<ProjectActionResult> runSequenceCommand(
-    ProjectSessionHandle session,
-    ProjectReadModel current, {
-    required String sequenceId,
-    required String commandId,
-    required String arguments,
-  }) async => const ProjectActionResult(succeeded: true);
+  /// Every sequence the app made, in order, so a lane can tell a create that ran
+  /// from one the picker only asked for.
+  final List<String> createdSequences = [];
+
+  /// The code `createTimelineSequence` answers instead of making one, when a test
+  /// is about a refusal a person has to be able to read.
+  String? createSequenceFailure;
 
   @override
   Future<ProjectActionResult> createTimelineSequence(
@@ -15457,7 +19388,32 @@ class _FakeProjectGateway implements ProjectGateway {
     required int frameRateDenominator,
     required int canvasWidth,
     required int canvasHeight,
-  }) async => const ProjectActionResult(succeeded: true);
+  }) async {
+    final handle = _session(session);
+    if (current.revision != handle.view.revision) return _revisionConflict();
+    if (createSequenceFailure case final code?) {
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: code,
+        message: 'this project already holds as many sequences as it can',
+      );
+    }
+    createdSequences.add(name);
+    sequenceSummaries = [
+      ...sequenceSummaries,
+      ProjectSequenceSummary(
+        id: 'sequence-$name',
+        name: name,
+        tracks: 0,
+        clips: 0,
+      ),
+    ];
+    // A real create is a COMMAND, so it bumps the revision. Answering success
+    // without moving it would let a stale snapshot pass every lane while the
+    // packaged app refused the very next call as a REVISION_CONFLICT.
+    _timelineChanged(handle);
+    return ProjectActionResult(succeeded: true, view: handle.view);
+  }
 
   /// Every output that was stated, so a lane can assert WHAT was asked for.
   final List<(String, int?, int?, int?, int?, int?)> sequenceOutputs = [];
@@ -15495,12 +19451,24 @@ class _FakeProjectGateway implements ProjectGateway {
     return const ProjectActionResult(succeeded: true);
   }
 
+  /// Every sequence removal the surface asked for, in order.
+  final List<String> removedSequences = [];
+
+  /// What the engine answers to a removal, so a lane can drive the refusal that
+  /// a person actually meets: a compound clip still drawing the sequence.
+  ProjectActionResult removalAnswer = const ProjectActionResult(
+    succeeded: true,
+  );
+
   @override
   Future<ProjectActionResult> removeTimelineSequence(
     ProjectSessionHandle session,
     ProjectReadModel current, {
     required String sequenceId,
-  }) async => const ProjectActionResult(succeeded: true);
+  }) async {
+    removedSequences.add(sequenceId);
+    return removalAnswer;
+  }
 
   @override
   Future<ProjectActionResult> insertTimelineCompoundClip(
@@ -15510,7 +19478,17 @@ class _FakeProjectGateway implements ProjectGateway {
     required String sequenceId,
     required ProjectRationalTime timelineStart,
     required ProjectRationalTime timelineDuration,
-  }) async => const ProjectActionResult(succeeded: true);
+  }) async {
+    final handle = _session(session);
+    if (current.revision != handle.view.revision) return _revisionConflict();
+    placedCompoundClips.add((trackId, sequenceId, timelineDuration.canonical));
+    _timelineChanged(handle);
+    return ProjectActionResult(succeeded: true, view: handle.view);
+  }
+
+  /// The sequences a picker is offered, and how many times one was placed.
+  List<ProjectSequenceSummary> sequenceSummaries = const [];
+  final List<(String, String, String)> placedCompoundClips = [];
 
   @override
   Future<ProjectSequenceList> listProjectSequences(
@@ -15519,7 +19497,7 @@ class _FakeProjectGateway implements ProjectGateway {
     projectId: 'project',
     projectInstanceId: 'instance',
     projectRevision: 0,
-    items: const [],
+    items: sequenceSummaries,
   );
 
   /// Every batch relink the app asked for, in order.
@@ -15605,7 +19583,6 @@ class _FakeProjectGateway implements ProjectGateway {
   int captionImportCalls = 0;
   int captionPreviewCalls = 0;
   int startTranscriptionCalls = 0;
-  String? importedCaptionPath;
   List<ProjectCaptionCue>? lastReviewedCaptions;
 
   /// Lets a widget test exercise the gateway's refusal path.
@@ -15635,7 +19612,14 @@ class _FakeProjectGateway implements ProjectGateway {
   ProjectRationalRate? lastPreviewRate;
   double? lastPreviewSpeed;
   ProjectSequenceCanvas? lastSequenceCanvas;
+
+  /// What the canvas command answers instead of success, so a lane can drive a
+  /// refusal the engine really sends (`INVALID_SEQUENCE_CANVAS`).
+  ProjectActionResult? canvasAnswer;
   int lastSequenceShutterBasisPoints = 0;
+
+  /// What the shutter write answers, when a lane needs it to refuse.
+  ProjectActionResult? shutterAnswer;
   int? lastMasterGainMillidecibels;
   int? lastMasterCeilingMillidecibels;
   int? lastExportShortSide;
@@ -15670,6 +19654,8 @@ class _FakeProjectGateway implements ProjectGateway {
   bool nextRenameConflict = false;
   bool nextImportBackendUnavailable = false;
   bool nextImportSourceNotFound = false;
+  String? nextImportRefusalCode;
+  String? nextImportRefusalMessage;
   Set<int> failedImportCalls = {};
   String? lastCreatePath;
   String? lastCreateName;
@@ -15734,6 +19720,23 @@ class _FakeProjectGateway implements ProjectGateway {
   ProjectRationalTime? lastMoveTimelineStart;
   int deleteTimelineClipCalls = 0;
   int trimTimelineClipCalls = 0;
+  int resizeTimelineClipCalls = 0;
+  String? lastResizeClipId;
+  ProjectTimelineTrimEdge? lastResizeEdge;
+  ProjectRationalTime? lastResizeTimelineTime;
+  int getTimelineClipSnapshotCalls = 0;
+  String? lastSnapshotTrackId;
+  String? lastSnapshotClipId;
+  String? lastSnapshotContentJson;
+  String? lastSnapshotSettingsJson;
+  ProjectRationalTime? lastSnapshotDuration;
+  int insertTimelineClipSnapshotCalls = 0;
+  String? lastSnapshotInsertTrackId;
+  String? lastSnapshotInsertClipId;
+  ProjectRationalTime? lastSnapshotInsertStart;
+  ProjectRationalTime? lastSnapshotInsertDuration;
+  String? lastSnapshotInsertContentJson;
+  String? lastSnapshotInsertSettingsJson;
   int moveTimelineTrackCalls = 0;
   int cleanUpAudioCalls = 0;
   String? lastCleanUpSource;
@@ -15772,6 +19775,8 @@ class _FakeProjectGateway implements ProjectGateway {
   int importMediaCalls = 0;
   String? lastImportedPath;
   int relinkMediaCalls = 0;
+  int relinkCatalogueCalls = 0;
+  String? lastRelinkCatalogueAssetId;
   int removeMediaCalls = 0;
   String? lastImportSource;
   String? lastCataloguedAssetId;
@@ -15992,7 +19997,7 @@ class _FakeProjectGateway implements ProjectGateway {
     ProjectSequenceCanvas? canvas,
   ) async {
     lastSequenceCanvas = canvas;
-    return ProjectActionResult(succeeded: true, view: current);
+    return canvasAnswer ?? ProjectActionResult(succeeded: true, view: current);
   }
 
   @override
@@ -16002,7 +20007,7 @@ class _FakeProjectGateway implements ProjectGateway {
     int fractionBasisPoints,
   ) async {
     lastSequenceShutterBasisPoints = fractionBasisPoints;
-    return ProjectActionResult(succeeded: true, view: current);
+    return shutterAnswer ?? ProjectActionResult(succeeded: true, view: current);
   }
 
   @override
@@ -16327,7 +20332,7 @@ class _FakeProjectGateway implements ProjectGateway {
     final trackExists = session.tracks.any(
       (track) =>
           track.trackId == trackId &&
-          track.kind == ProjectTimelineTrackKind.video,
+          track.kind != ProjectTimelineTrackKind.audio,
     );
     final clipExists = (session.clips[trackId] ?? const <ProjectTimelineClip>[])
         .any((clip) => clip.clipId == clipId);
@@ -16651,21 +20656,6 @@ class _FakeProjectGateway implements ProjectGateway {
   }
 
   @override
-  Future<ProjectActionResult> importTimelineCaptions(
-    ProjectSessionHandle handle,
-    ProjectReadModel current,
-    String path,
-  ) async {
-    captionImportCalls++;
-    importedCaptionPath = path;
-    return ProjectActionResult(
-      succeeded: true,
-      message: 'Imported captions from $path.',
-      view: _session(handle).view,
-    );
-  }
-
-  @override
   Future<ProjectActionResult> importReviewedTimelineCaptions(
     ProjectSessionHandle handle,
     ProjectReadModel current,
@@ -16876,13 +20866,10 @@ class _FakeProjectGateway implements ProjectGateway {
     String id,
   ) async => dependenciesByLink[id] ?? const [];
 
-  /// What a refresh answered, keyed by link id. An id that is absent answers the one
-  /// thing a stale link can say here: that it was rendered and is current now.
-  Map<String, ProjectCompositionRefresh> refreshesByLink = const {};
-
-  /// Every id a refresh was asked about, in order, so a lane can prove the button asked
-  /// once rather than on every rebuild.
-  final List<String> refreshedLinks = [];
+  /// What a render answered, keyed by link id. An id that is absent answers the one
+  /// thing a render of a stale link can say here: that it was rendered and is current
+  /// now.
+  Map<String, ProjectCompositionRenderOutcome> refreshesByLink = const {};
 
   /// The job triple a render row uses now.
   ///
@@ -16904,12 +20891,7 @@ class _FakeProjectGateway implements ProjectGateway {
     // the answer, and "the row settles" is the claim this lane makes.
     final answer =
         refreshesByLink[id] ??
-        ProjectCompositionRefresh(
-          id: id,
-          rendered: true,
-          state: 'current',
-          frameCount: 30,
-        );
+        const ProjectCompositionRenderOutcome(state: 'current');
     if (answer.rendered) {
       compositions = [
         for (final row in compositions)
@@ -16963,44 +20945,6 @@ class _FakeProjectGateway implements ProjectGateway {
       jobId: 'job-fake',
       state: 'cancelled',
     );
-  }
-
-  @override
-  Future<ProjectCompositionRefresh> refreshComposition(
-    ProjectSessionHandle handle,
-    String id,
-  ) async {
-    refreshedLinks.add(id);
-    final answer =
-        refreshesByLink[id] ??
-        ProjectCompositionRefresh(
-          id: id,
-          rendered: true,
-          state: 'current',
-          frameCount: 30,
-        );
-    // The fake keeps the contract the real gateway has: a render that was recorded changes
-    // what the NEXT list says. A fake whose list never moved could not tell a shell that
-    // re-reads the ledger from one that assumed the answer.
-    if (answer.rendered) {
-      compositions = [
-        for (final row in compositions)
-          if (row.id == id)
-            ProjectComposition(
-              id: row.id,
-              mediaId: row.mediaId,
-              sourceKind: row.sourceKind,
-              source: row.source,
-              output: row.output,
-              state: answer.state,
-              detail: row.detail,
-              dependencies: row.dependencies,
-            )
-          else
-            row,
-      ];
-    }
-    return answer;
   }
 
   @override
@@ -17421,6 +21365,232 @@ class _FakeProjectGateway implements ProjectGateway {
     }
     final moved = session.tracks.removeAt(index);
     session.tracks.insert(toIndex, moved);
+    _timelineChanged(session);
+    return ProjectActionResult(succeeded: true, view: session.view);
+  }
+
+  @override
+  Future<ProjectActionResult> resizeTimelineClip(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectTimelineTrimEdge edge,
+    required ProjectRationalTime timelineTime,
+  }) async {
+    resizeTimelineClipCalls++;
+    lastResizeClipId = clipId;
+    lastResizeEdge = edge;
+    lastResizeTimelineTime = timelineTime;
+    final session = _session(handle);
+    final failure = _timelineFailure();
+    if (failure != null) return failure;
+    if (current.revision != session.view.revision) return _revisionConflict();
+    for (final entry in session.clips.entries) {
+      final index = entry.value.indexWhere((clip) => clip.clipId == clipId);
+      if (index < 0) continue;
+      final clip = entry.value[index];
+      final currentEdge = edge == ProjectTimelineTrimEdge.start
+          ? clip.timelineStart
+          : clip.timelineEnd;
+      if (_sameRational(currentEdge, timelineTime)) {
+        return ProjectActionResult(succeeded: true, view: session.view);
+      }
+      final duration = edge == ProjectTimelineTrimEdge.start
+          ? _subtractRational(clip.timelineEnd, timelineTime)
+          : _subtractRational(timelineTime, clip.timelineStart);
+      entry.value[index] = ProjectTimelineClip(
+        clipId: clip.clipId,
+        contentKind: clip.contentKind,
+        playbackRate: clip.playbackRate,
+        reversed: clip.reversed,
+        hasAudio: clip.hasAudio,
+        frozen: clip.frozen,
+        mediaId: clip.mediaId,
+        mediaName: clip.mediaName,
+        text: clip.text,
+        formatting: clip.formatting,
+        timelineStart: edge == ProjectTimelineTrimEdge.start
+            ? timelineTime
+            : clip.timelineStart,
+        timelineDuration: duration,
+        sourceStart: clip.sourceStart,
+        animated: clip.animated,
+        link: clip.link,
+        sequenceId: clip.sequenceId,
+        sequenceName: clip.sequenceName,
+      );
+      _timelineChanged(session);
+      return ProjectActionResult(succeeded: true, view: session.view);
+    }
+    return _timelineOperationFailure('TIMELINE_CLIP_NOT_FOUND');
+  }
+
+  @override
+  Future<ProjectTimelineClipSnapshot> getTimelineClipSnapshot(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+  }) async {
+    getTimelineClipSnapshotCalls++;
+    lastSnapshotTrackId = trackId;
+    lastSnapshotClipId = clipId;
+    final session = _session(handle);
+    final clips = session.clips[trackId] ?? const <ProjectTimelineClip>[];
+    final clip = clips.where((item) => item.clipId == clipId).firstOrNull;
+    if (clip == null) {
+      throw const ProjectGatewayException(
+        'TIMELINE_CLIP_NOT_FOUND',
+        'the clip is not on that track',
+      );
+    }
+    final settings =
+        session.visualSettings[clipId] ??
+        ProjectTimelineVisualSettings.identity;
+    Map<String, Object?> time(ProjectRationalTime value) => {
+      'numerator': value.numerator.toInt(),
+      'denominator': value.denominator,
+    };
+    final content = <String, Object?>{
+      'type': switch (clip.contentKind) {
+        ProjectTimelineClipContentKind.media => 'media',
+        ProjectTimelineClipContentKind.text => 'text',
+        ProjectTimelineClipContentKind.caption => 'caption',
+        ProjectTimelineClipContentKind.compound => 'compound',
+      },
+      if (clip.mediaId != null) 'media_id': clip.mediaId,
+      if (clip.sourceStart != null)
+        'source_range': {
+          'start': time(clip.sourceStart!),
+          'duration': time(clip.timelineDuration),
+        },
+      if (clip.contentKind == ProjectTimelineClipContentKind.media)
+        'playback_rate': {
+          'numerator': clip.playbackRate.numerator,
+          'denominator': clip.playbackRate.denominator,
+        },
+      if (clip.reversed) 'reversed': true,
+      if (clip.frozen) 'frozen': true,
+      if (clip.text != null) 'text': clip.text,
+      if (clip.sequenceId != null) 'sequence': clip.sequenceId,
+    };
+    final settingsJson = jsonEncode({
+      'kind': 'visual',
+      'value': {
+        'transform': {
+          'x_milli_canvas': settings.xMilliCanvas,
+          'y_milli_canvas': settings.yMilliCanvas,
+          'scale_x_milli': settings.scaleXMilli,
+          'scale_y_milli': settings.scaleYMilli,
+          'rotation_milli_degrees': settings.rotationMilliDegrees,
+          'anchor_x_basis_points': settings.anchorXBasisPoints,
+          'anchor_y_basis_points': settings.anchorYBasisPoints,
+        },
+        'opacity': {'basis_points': settings.opacityBasisPoints},
+      },
+    });
+    final contentJson = jsonEncode(content);
+    final snapshot = ProjectTimelineClipSnapshot(
+      contentJson: contentJson,
+      settingsJson: settingsJson,
+      timelineDuration: clip.timelineDuration,
+    );
+    lastSnapshotContentJson = contentJson;
+    lastSnapshotSettingsJson = settingsJson;
+    lastSnapshotDuration = clip.timelineDuration;
+    return snapshot;
+  }
+
+  @override
+  Future<ProjectActionResult> insertTimelineClipSnapshot(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String contentJson,
+    required String settingsJson,
+  }) async {
+    insertTimelineClipSnapshotCalls++;
+    lastSnapshotInsertTrackId = trackId;
+    lastSnapshotInsertClipId = clipId;
+    lastSnapshotInsertStart = timelineStart;
+    lastSnapshotInsertDuration = timelineDuration;
+    lastSnapshotInsertContentJson = contentJson;
+    lastSnapshotInsertSettingsJson = settingsJson;
+    final session = _session(handle);
+    final failure = _timelineFailure();
+    if (failure != null) return failure;
+    if (current.revision != session.view.revision) return _revisionConflict();
+    final track = session.tracks.where((item) => item.trackId == trackId);
+    if (track.isEmpty) {
+      return _timelineOperationFailure('TIMELINE_TRACK_NOT_FOUND');
+    }
+    final content = jsonDecode(contentJson);
+    if (content is! Map<String, Object?>) {
+      return _timelineOperationFailure('INVALID_CLIP_SNAPSHOT');
+    }
+    ProjectRationalTime? readTime(Object? raw) {
+      if (raw is! Map<String, Object?>) return null;
+      final numerator = raw['numerator'];
+      final denominator = raw['denominator'];
+      if (numerator is! int || denominator is! int || denominator <= 0) {
+        return null;
+      }
+      return ProjectRationalTime(BigInt.from(numerator), denominator);
+    }
+
+    final kind = switch (content['type']) {
+      'text' => ProjectTimelineClipContentKind.text,
+      'caption' => ProjectTimelineClipContentKind.caption,
+      'compound' => ProjectTimelineClipContentKind.compound,
+      _ => ProjectTimelineClipContentKind.media,
+    };
+    final rate = content['playback_rate'];
+    final source = content['source_range'];
+    final sourceStart = source is Map<String, Object?>
+        ? readTime(source['start'])
+        : null;
+    final clips = session.clips.putIfAbsent(trackId, () => []);
+    clips.add(
+      ProjectTimelineClip(
+        clipId: clipId,
+        contentKind: kind,
+        playbackRate: rate is Map<String, Object?>
+            ? ProjectRationalRate(
+                rate['numerator'] as int? ?? 1,
+                rate['denominator'] as int? ?? 1,
+              )
+            : const ProjectRationalRate(1, 1),
+        reversed: content['reversed'] == true,
+        frozen: content['frozen'] == true,
+        mediaId: content['media_id'] as String?,
+        text: content['text'] as String?,
+        formatting:
+            kind == ProjectTimelineClipContentKind.text ||
+                kind == ProjectTimelineClipContentKind.caption
+            ? ProjectTextFormatting.defaults
+            : null,
+        timelineStart: timelineStart,
+        timelineDuration: timelineDuration,
+        sourceStart: sourceStart,
+        sequenceId: content['sequence'] as String?,
+      ),
+    );
+    clips.sort((a, b) => _compareRational(a.timelineStart, b.timelineStart));
+    session.tracks = [
+      for (final item in session.tracks)
+        if (item.trackId == trackId)
+          ProjectTimelineTrack(
+            trackId: item.trackId,
+            kind: item.kind,
+            clipCount: clips.length,
+            state: item.state,
+          )
+        else
+          item,
+    ];
     _timelineChanged(session);
     return ProjectActionResult(succeeded: true, view: session.view);
   }
@@ -17866,6 +22036,16 @@ class _FakeProjectGateway implements ProjectGateway {
         message: 'probe unavailable',
       );
     }
+    if (nextImportRefusalCode case final code?) {
+      final message = nextImportRefusalMessage ?? 'refused';
+      nextImportRefusalCode = null;
+      nextImportRefusalMessage = null;
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: code,
+        message: message,
+      );
+    }
     if (nextImportSourceNotFound) {
       nextImportSourceNotFound = false;
       return const ProjectActionResult(
@@ -17942,6 +22122,22 @@ class _FakeProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectActionResult> relinkCatalogueAsset(
+    ProjectSessionHandle handle,
+    ProjectReadModel current,
+    String mediaId,
+    String source, {
+    required String assetId,
+  }) async {
+    relinkCatalogueCalls++;
+    lastRelinkCatalogueAssetId = assetId;
+    return _relink(handle, current, mediaId, source, assetId: assetId);
+  }
+
+  /// The relink that says nothing. Counted apart from the one that names an entry,
+  /// because the difference between them is what the credit depends on.
+
+  @override
   Future<ProjectActionResult> relinkMedia(
     ProjectSessionHandle handle,
     ProjectReadModel current,
@@ -17949,6 +22145,16 @@ class _FakeProjectGateway implements ProjectGateway {
     String source,
   ) async {
     relinkMediaCalls++;
+    return _relink(handle, current, mediaId, source, assetId: null);
+  }
+
+  Future<ProjectActionResult> _relink(
+    ProjectSessionHandle handle,
+    ProjectReadModel current,
+    String mediaId,
+    String source, {
+    required String? assetId,
+  }) async {
     lastRelinkMediaId = mediaId;
     lastRelinkSource = source;
     final session = _session(handle);
@@ -17978,6 +22184,9 @@ class _FakeProjectGateway implements ProjectGateway {
       containerDuration: previous.containerDuration,
       firstVideoDuration: previous.firstVideoDuration,
       firstAudioDuration: previous.firstAudioDuration,
+      // A relink that states an id restates the credit; one that states none keeps
+      // the recorded one, which is the engine's own rule.
+      assetId: assetId ?? previous.assetId,
     );
     session.view = _copyView(
       session.view,
@@ -18281,7 +22490,8 @@ int _compareRational(ProjectRationalTime left, ProjectRationalTime right) =>
       right.numerator * BigInt.from(left.denominator),
     );
 
-class _FakeSession implements ProjectSessionHandle, ProjectTransitionHandle {
+class _FakeSession
+    implements ProjectSessionHandle, ProjectTransitionHandle, ProjectLutHandle {
   _FakeSession(this.path, this.view);
 
   final String path;
@@ -18310,6 +22520,101 @@ class _FakeSession implements ProjectSessionHandle, ProjectTransitionHandle {
 
   /// The transitions this session says are saved, in the order it lists them.
   final List<ProjectTransitionPreset> transitionPresets = [];
+
+  /// The `.cube` tables this project's folder holds, and every pick that arrived.
+  ///
+  /// A list rather than a map because that is what the inspector draws, and the
+  /// picks are recorded so a lane can assert the PATH the host was asked for —
+  /// the file is read by the bridge, so this seam only ever carries it.
+  final List<String> lutNames = [];
+  final List<({String path, String name})> importedLuts = [];
+  final List<String> removedLuts = [];
+
+  /// What `importLut` answers; by default it stores the table it was handed, the
+  /// way the bridge does, so the list the inspector redraws matches the file.
+  ProjectLutImport? importAnswer;
+
+  @override
+  Future<List<String>> listLuts() async => List.of(lutNames);
+
+  @override
+  Future<ProjectLutImport> importLut({
+    required String path,
+    String name = '',
+  }) async {
+    importedLuts.add((path: path, name: name));
+    final answer =
+        importAnswer ??
+        ProjectLutImport(
+          ok: true,
+          code: '',
+          message: '',
+          // Both separators, not `Platform.pathSeparator`: the path a lane hands
+          // this fake is written with forward slashes, and on Windows the platform
+          // separator is the backslash, so splitting on the platform's alone left
+          // the WHOLE path as the name and the lane failed on a host difference
+          // rather than on the row.
+          name: name.isNotEmpty
+              ? name
+              : path
+                    .split(RegExp(r'[\\/]'))
+                    .last
+                    .replaceFirst(RegExp(r'\.cube$', caseSensitive: false), ''),
+          size: 3,
+          is3d: false,
+        );
+    if (answer.ok && !lutNames.contains(answer.name)) lutNames.add(answer.name);
+    return answer;
+  }
+
+  @override
+  Future<bool> removeLut(String name) async {
+    removedLuts.add(name);
+    final before = lutNames.length;
+    lutNames.remove(name);
+    return lutNames.length != before;
+  }
+
+  @override
+  Future<List<ProjectShaderSummary>> listShaders() async => const [];
+
+  // The inspector's LUT row is what these lanes drive; a shader edit is a dialog
+  // of its own, so these answer a refusal rather than inventing a library.
+  @override
+  Future<ProjectActionResult> addShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required String source,
+  }) async => const ProjectActionResult(
+    succeeded: false,
+    errorCode: 'UNSUPPORTED_CLIP_CONTENT',
+    message: 'this fake holds no shader library',
+  );
+
+  @override
+  Future<ProjectActionResult> updateShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+    required String name,
+    required String source,
+  }) async => const ProjectActionResult(
+    succeeded: false,
+    errorCode: 'UNSUPPORTED_CLIP_CONTENT',
+    message: 'this fake holds no shader library',
+  );
+
+  @override
+  Future<ProjectActionResult> removeShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+  }) async => const ProjectActionResult(
+    succeeded: false,
+    errorCode: 'UNSUPPORTED_CLIP_CONTENT',
+    message: 'this fake holds no shader library',
+  );
 
   /// Every save the surface asked for, so a lane can assert both the name, which
   /// cut it meant AND the terms it was saved under.
@@ -18392,6 +22697,23 @@ ProjectMediaItem _mediaFixture(String id, String path) => ProjectMediaItem(
   videoDetails: '1920×1080 h264',
   audioDetails: 'AAC',
 );
+
+/// A media item the project records as one bundled sound.
+///
+/// The credit exists only when a project says which entry its bytes are, so a lane
+/// about restating it has to start from a catalogued row — the same shape
+/// `importCatalogueAsset` writes.
+ProjectMediaItem _cataloguedMediaFixture(String id, String path) =>
+    ProjectMediaItem(
+      mediaId: id,
+      sourceUri: Uri.file(path).toString(),
+      formatNames: const ['wav'],
+      duration: '3 s',
+      videoDetails: null,
+      audioDetails: '48000 Hz 1 ch pcm_s16le',
+      assetId: 'or-sfx-tick',
+      assetCredit: 'Sound generated by Opencut Reinforced.',
+    );
 
 ProjectMediaItem _audioMediaFixture(String id, String path) => ProjectMediaItem(
   mediaId: id,

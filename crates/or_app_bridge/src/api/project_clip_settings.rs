@@ -370,18 +370,14 @@ impl ProjectHostHandle {
         ),
         ProjectBridgeError,
     > {
-        let (project_id, project_instance_id, revision, track_kind, clip) = self
-            .find_timeline_clip_state(
-                project_id,
-                project_instance_id,
-                expected_revision,
-                track_id,
-                clip_id,
-            )?;
-        if !track_kind.is_visual() {
-            return Err(unsupported_visual_settings());
-        }
-        Ok((project_id, project_instance_id, revision, clip))
+        super::project::find_visual_clip_host(
+            &self.host.shared_handle(),
+            project_id,
+            project_instance_id,
+            expected_revision,
+            track_id,
+            clip_id,
+        )
     }
 
     fn find_clip_with_audio(
@@ -811,6 +807,24 @@ fn apply_visual_settings(
             spill_basis_points: settings.key_spill_basis_points,
         };
         visual.chroma_key = (settings.chroma_key_present && !key.removes_nothing()).then_some(key);
+    }
+    if settings.update_background_removal {
+        if settings.background_removal_present {
+            let removal = or_core::BackgroundRemoval {
+                model_id: settings.background_removal_model.trim().to_owned(),
+                edge_shift_basis_points: settings.background_removal_edge_shift_basis_points,
+                feather_basis_points: settings.background_removal_feather_basis_points,
+            };
+            if !removal.is_valid() {
+                return Err(ProjectBridgeError {
+                    code: "INVALID_BACKGROUND_REMOVAL".to_owned(),
+                    message: "background removal needs the u2netp or isnet-general model, edge shift within -5000..5000 and feather within 0..10000".to_owned(),
+                });
+            }
+            visual.background_removal = Some(removal);
+        } else {
+            visual.background_removal = None;
+        }
     }
     if settings.update_corner_pin {
         // An identity pin is the user asking for none, which is what clearing it
@@ -1363,7 +1377,7 @@ mod visual_write_tests {
     fn a_caller_that_names_one_effect_ends_with_that_effect_on_the_clip() {
         // Every kind the writer knows, so the next kind added is covered here
         // without anyone remembering this lane exists.
-        let kinds: Vec<EffectReference> = (1..=20u8)
+        let kinds: Vec<EffectReference> = (1..=crate::api::project::LAST_EFFECT_KIND)
             .map(|kind| match kind {
                 1 => EffectReference::Brightness { amount_milli: 250 },
                 2 => EffectReference::Contrast {

@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../support/atomic_file.dart';
+
 /// Whether the first-run panel has been dismissed.
 ///
 /// This is not project state: dismissing the panel never changes an edit, and the
@@ -51,10 +53,7 @@ class WelcomeStore {
   Future<void> save(WelcomeState state) {
     final write = _pending.then((_) async {
       final file = await stateFile();
-      await file.parent.create(recursive: true);
-      final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(jsonEncode(state.toJson()));
-      await temporary.rename(file.path);
+      await writeJsonAtomically(file, state.toJson());
     });
     _pending = write.catchError((_) {});
     return write;

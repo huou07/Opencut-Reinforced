@@ -1,0 +1,1551 @@
+{
+  "continuity": {
+    "camera_cuts": [
+      0,
+      3500,
+      8000,
+      12000,
+      15500,
+      19500,
+      21500
+    ],
+    "checked_objects": [
+      {
+        "at_ms": 16524,
+        "max_speed_mps": 1.9782581329345703,
+        "object_id": "keeper_elbow_L"
+      },
+      {
+        "at_ms": 6324,
+        "max_speed_mps": 1.6323492527008057,
+        "object_id": "keeper_knee_L"
+      },
+      {
+        "at_ms": 6324,
+        "max_speed_mps": 1.4589980840682983,
+        "object_id": "keeper"
+      },
+      {
+        "at_ms": 6324,
+        "max_speed_mps": 1.4589980840682983,
+        "object_id": "keeper_head"
+      },
+      {
+        "at_ms": 6324,
+        "max_speed_mps": 1.4589980840682983,
+        "object_id": "keeper_hip_L"
+      },
+      {
+        "at_ms": 6324,
+        "max_speed_mps": 1.4589980840682983,
+        "object_id": "keeper_hip_R"
+      },
+      {
+        "at_ms": 6324,
+        "max_speed_mps": 1.4589980840682983,
+        "object_id": "keeper_shoulder_L"
+      },
+      {
+        "at_ms": 6324,
+        "max_speed_mps": 1.4589980840682983,
+        "object_id": "keeper_shoulder_R"
+      },
+      {
+        "at_ms": 6324,
+        "max_speed_mps": 1.4380367994308472,
+        "object_id": "keeper_elbow_R"
+      },
+      {
+        "at_ms": 6324,
+        "max_speed_mps": 1.4318122863769531,
+        "object_id": "lantern_glow"
+      },
+      {
+        "at_ms": 6324,
+        "max_speed_mps": 1.4318122863769531,
+        "object_id": "lantern_halo"
+      },
+      {
+        "at_ms": 6324,
+        "max_speed_mps": 1.4302905797958374,
+        "object_id": "lantern_model"
+      },
+      {
+        "at_ms": 15504,
+        "max_speed_mps": 1.4297451972961426,
+        "object_id": "keeper_knee_R"
+      },
+      {
+        "at_ms": 16014,
+        "max_speed_mps": 1.2015018463134766,
+        "object_id": "boat"
+      },
+      {
+        "at_ms": 16048,
+        "max_speed_mps": 1.2015018463134766,
+        "object_id": "boat_bow_lamp"
+      },
+      {
+        "at_ms": 23970,
+        "max_speed_mps": 0.19584298133850098,
+        "object_id": "wave_03"
+      },
+      {
+        "at_ms": 23970,
+        "max_speed_mps": 0.1833597868680954,
+        "object_id": "wave_02"
+      },
+      {
+        "at_ms": 7276,
+        "max_speed_mps": 0.17917856574058533,
+        "object_id": "wave_06"
+      },
+      {
+        "at_ms": 612,
+        "max_speed_mps": 0.1750272810459137,
+        "object_id": "wave_01"
+      },
+      {
+        "at_ms": 23970,
+        "max_speed_mps": 0.16667048633098602,
+        "object_id": "wave_05"
+      },
+      {
+        "at_ms": 21658,
+        "max_speed_mps": 0.15836602449417114,
+        "object_id": "wave_07"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.15833798050880432,
+        "object_id": "wave_04"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "lighthouse_beam"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "lighthouse_lamp_core"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "lighthouse_light"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "lighthouse_tower"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "moon"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "pier_lamp_glow"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "star_01"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "star_02"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "star_03"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "star_04"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "star_05"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "star_06"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "star_07"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "star_08"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "star_09"
+      },
+      {
+        "at_ms": 0,
+        "max_speed_mps": 0.0,
+        "object_id": "star_10"
+      }
+    ],
+    "cuts": [
+      {
+        "ambient_delta": 5.990266799926758e-6,
+        "at_ms": 3500,
+        "camera_position_jump_m": 13.110754013061523,
+        "camera_target_jump_m": 11.256811141967773,
+        "exposure_delta": 5.9604644775390625e-6,
+        "from_shot": "harbor_tilt",
+        "max_focus_object_jump_m": 0.0011639713775366545,
+        "sun_angle_delta_deg": 0.0,
+        "sun_intensity_delta": 0.00037980079650878906,
+        "to_shot": "boat_track",
+        "worst_object": "boat"
+      },
+      {
+        "ambient_delta": 5.990266799926758e-6,
+        "at_ms": 8000,
+        "camera_position_jump_m": 15.376736640930176,
+        "camera_target_jump_m": 12.07082462310791,
+        "exposure_delta": 6.079673767089844e-6,
+        "from_shot": "boat_track",
+        "max_focus_object_jump_m": 0.0011396408081054688,
+        "sun_angle_delta_deg": 0.0,
+        "sun_intensity_delta": 0.0003800392150878906,
+        "to_shot": "lantern_dolly",
+        "worst_object": "boat"
+      },
+      {
+        "ambient_delta": 3.337860107421875e-6,
+        "at_ms": 12000,
+        "camera_position_jump_m": 19.716100692749023,
+        "camera_target_jump_m": 13.512102127075195,
+        "exposure_delta": 0.000016689300537109375,
+        "from_shot": "lantern_dolly",
+        "max_focus_object_jump_m": 0.00046979120816104114,
+        "sun_angle_delta_deg": 0.0,
+        "sun_intensity_delta": 0.0004665851593017578,
+        "to_shot": "beacon_orbit",
+        "worst_object": "lantern_model"
+      },
+      {
+        "ambient_delta": 3.337860107421875e-6,
+        "at_ms": 15500,
+        "camera_position_jump_m": 17.63164520263672,
+        "camera_target_jump_m": 20.69575309753418,
+        "exposure_delta": 0.000016689300537109375,
+        "from_shot": "beacon_orbit",
+        "max_focus_object_jump_m": 0.0023087814915925264,
+        "sun_angle_delta_deg": 0.0,
+        "sun_intensity_delta": 0.0004668235778808594,
+        "to_shot": "arrival_crane",
+        "worst_object": "keeper"
+      },
+      {
+        "ambient_delta": 4.976987838745117e-6,
+        "at_ms": 19500,
+        "camera_position_jump_m": 5.908173084259033,
+        "camera_target_jump_m": 2.4132072925567627,
+        "exposure_delta": 9.894371032714844e-6,
+        "from_shot": "arrival_crane",
+        "max_focus_object_jump_m": 0.00011464593262644485,
+        "sun_angle_delta_deg": 0.0,
+        "sun_intensity_delta": 0.00006246566772460938,
+        "to_shot": "keeper_pan",
+        "worst_object": "keeper"
+      },
+      {
+        "ambient_delta": 5.0067901611328125e-6,
+        "at_ms": 21500,
+        "camera_position_jump_m": 12.573384284973145,
+        "camera_target_jump_m": 1.7501920461654663,
+        "exposure_delta": 9.894371032714844e-6,
+        "from_shot": "keeper_pan",
+        "max_focus_object_jump_m": 0.00007499754428863525,
+        "sun_angle_delta_deg": 0.0,
+        "sun_intensity_delta": 0.00006246566772460938,
+        "to_shot": "night_wide",
+        "worst_object": "boat"
+      }
+    ]
+  },
+  "error_count": 2,
+  "errors": [
+    {
+      "code": "FOCUS_OUT_OF_FRAME",
+      "message": "focus `lantern_model` is not inside the camera frame at the shot midpoint (center Some([-0.20452781, 1.6256291]))",
+      "object_id": "lantern_model",
+      "severity": "error",
+      "shot_id": "lantern_dolly",
+      "time_ms": 10000.0
+    },
+    {
+      "code": "FOCUS_OUT_OF_FRAME",
+      "message": "focus `lighthouse_lamp_core` is not inside the camera frame at the shot midpoint (center Some([1.1283252, 1.0535488]))",
+      "object_id": "lighthouse_lamp_core",
+      "severity": "error",
+      "shot_id": "night_wide",
+      "time_ms": 22750.0
+    }
+  ],
+  "file": "/home/huou07/Projects/OR/showcase/last-lantern/sources/scene.or3d",
+  "format": "or.scene3d-review/1",
+  "issues": [
+    {
+      "code": "FOCUS_TOO_SMALL",
+      "message": "focus `lighthouse_lamp_core` covers only 0.00% of the frame",
+      "object_id": "lighthouse_lamp_core",
+      "severity": "warning",
+      "shot_id": "harbor_tilt",
+      "time_ms": 1750.0
+    },
+    {
+      "code": "FOCUS_OUT_OF_FRAME",
+      "message": "focus `lantern_model` is not inside the camera frame at the shot midpoint (center Some([-0.20452781, 1.6256291]))",
+      "object_id": "lantern_model",
+      "severity": "error",
+      "shot_id": "lantern_dolly",
+      "time_ms": 10000.0
+    },
+    {
+      "code": "FOCUS_TOO_SMALL",
+      "message": "focus `lighthouse_lamp_core` covers only 0.00% of the frame",
+      "object_id": "lighthouse_lamp_core",
+      "severity": "warning",
+      "shot_id": "beacon_orbit",
+      "time_ms": 13750.0
+    },
+    {
+      "code": "FOCUS_TOO_SMALL",
+      "message": "focus `lantern_model` covers only 0.34% of the frame",
+      "object_id": "lantern_model",
+      "severity": "warning",
+      "shot_id": "keeper_pan",
+      "time_ms": 20500.0
+    },
+    {
+      "code": "FOCUS_OUT_OF_FRAME",
+      "message": "focus `lighthouse_lamp_core` is not inside the camera frame at the shot midpoint (center Some([1.1283252, 1.0535488]))",
+      "object_id": "lighthouse_lamp_core",
+      "severity": "error",
+      "shot_id": "night_wide",
+      "time_ms": 22750.0
+    }
+  ],
+  "manifest": null,
+  "ok": false,
+  "scene": {
+    "brief": "The Last Lantern — a 24-second cinematic 3D harbor scene (1920x1080, 30 fps)\n\nA quiet fishing harbor at sunset. A small wooden ferry sails in from the open sea while a lone lighthouse keeper walks along the pier carrying an antique brass hurricane lantern. He stops, lifts and lights the lantern as the sun sinks; the first stars appear and the lighthouse beacon wakes over the water. The boat noses into the pier head; the keeper walks to the edge, turns toward the boat and waves while the lantern glows. The film ends on a wide blue-hour frame with the sweeping beacon, warm harbor windows, lantern light and stars over the water.\n\nShots: establishing tilt over the harbor; low side tracking beside the approaching boat; close dolly as the keeper lights the lantern; orbit around the lighthouse as the beam ignites; crane reveal of the docking and wave; pan following the keeper to the pier edge; wide blue-hour final. Audio: an original calm procedural music bed, synthesized ocean/harbor ambience, and SFX placed on the cut, lantern ignition, beacon reveal and docking moments.",
+    "declared_shots": true,
+    "duration_ms": 24000,
+    "fps": 30,
+    "height": 1080,
+    "name": "The Last Lantern",
+    "width": 1920
+  },
+  "shots": [
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 40.0,
+          "position": [
+            -13.470000267028809,
+            1.5549999475479126,
+            8.899999618530273
+          ],
+          "target": [
+            -13.470000267028809,
+            0.9050000309944153,
+            2.4000000953674316
+          ]
+        },
+        "fov_max": 50.0,
+        "fov_min": 40.0,
+        "middle": {
+          "fov_degrees": 50.0,
+          "position": [
+            -9.5,
+            6.199999809265137,
+            20.5
+          ],
+          "target": [
+            -4.0,
+            3.75,
+            0.0
+          ]
+        },
+        "position_path_m": 29.363330841064453,
+        "start": {
+          "fov_degrees": 45.0,
+          "position": [
+            0.0,
+            2.0,
+            8.0
+          ],
+          "target": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        "target_path_m": 20.1942138671875
+      },
+      "camera_motion": "tilt",
+      "cut_from_previous": false,
+      "description": null,
+      "duration_ms": 3500,
+      "end_ms": 3500,
+      "environment": {
+        "ambient_intensity": 0.3347499966621399,
+        "exposure": 1.0052499771118164,
+        "fog_density": 0.0018699999200180173,
+        "sky_horizon": [
+          0.956250011920929,
+          0.3955000042915344,
+          0.1704999953508377
+        ],
+        "sky_top": [
+          0.051500000059604645,
+          0.08125000447034836,
+          0.24249999225139618
+        ],
+        "sun_azimuth_deg": -42.03158950805664,
+        "sun_color": [
+          1.0,
+          0.5202500224113464,
+          0.2329999953508377
+        ],
+        "sun_direction": [
+          -0.6557690501213074,
+          0.20177510380744934,
+          0.7274982929229736
+        ],
+        "sun_elevation_deg": 11.640782356262207,
+        "sun_intensity": 4.067500114440918
+      },
+      "focus": [
+        "lighthouse_lamp_core",
+        "boat"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              0.49911609292030334,
+              0.25994762778282166
+            ],
+            "coverage": 2.8610824820418657e-10,
+            "depth": 32.6515998840332,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              0.5106775164604187,
+              0.535036027431488
+            ],
+            "coverage": 3.157554218091718e-10,
+            "depth": 31.912389755249023,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "lighthouse_lamp_core",
+          "start": {
+            "center_ndc": [
+              0.5304209589958191,
+              0.8193292617797852
+            ],
+            "coverage": 3.6854608254088816e-10,
+            "depth": 30.72453498840332,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        },
+        {
+          "end": {
+            "center_ndc": [
+              -0.6633551716804504,
+              -0.6932294368743896
+            ],
+            "coverage": 0.09188414365053177,
+            "depth": 16.299962997436523,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.7207065224647522,
+              -0.41728320717811584
+            ],
+            "coverage": 0.08197692036628723,
+            "depth": 16.57206153869629,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "boat",
+          "start": {
+            "center_ndc": [
+              -0.7881343364715576,
+              -0.16200438141822815
+            ],
+            "coverage": 0.07216627895832062,
+            "depth": 16.590469360351562,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "harbor_tilt",
+      "preview": {
+        "bright_fraction": 0.0009722222457639873,
+        "dark_fraction": 0.0015277777565643191,
+        "height": 270,
+        "luma_std": 0.25764787197113037,
+        "mean_luma": 0.371964693069458,
+        "mean_saturation": 0.353157639503479,
+        "time_ms": 1750,
+        "width": 480
+      },
+      "purpose": "Establish the harbor, incoming ferry, pier and lighthouse under a low warm sun",
+      "start_ms": 0,
+      "title": "Harbor at sunset"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 34.0,
+          "position": [
+            1.5499999523162842,
+            2.2899999618530273,
+            -0.14999985694885254
+          ],
+          "target": [
+            0.0,
+            2.4200000762939453,
+            -2.6499998569488525
+          ]
+        },
+        "fov_max": 40.0,
+        "fov_min": 34.0,
+        "middle": {
+          "fov_degrees": 40.0,
+          "position": [
+            -12.165000915527344,
+            1.5575000047683716,
+            8.899999618530273
+          ],
+          "target": [
+            -12.165000915527344,
+            0.9075000286102295,
+            2.4000000953674316
+          ]
+        },
+        "position_path_m": 17.97274398803711,
+        "start": {
+          "fov_degrees": 40.0,
+          "position": [
+            -13.470000267028809,
+            1.5549999475479126,
+            8.899999618530273
+          ],
+          "target": [
+            -13.470000267028809,
+            0.9050000309944153,
+            2.4000000953674316
+          ]
+        },
+        "target_path_m": 14.677404403686523
+      },
+      "camera_motion": "tracking",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 4500,
+      "end_ms": 8000,
+      "environment": {
+        "ambient_intensity": 0.3227500021457672,
+        "exposure": 1.0172499418258667,
+        "fog_density": 0.00203000009059906,
+        "sky_horizon": [
+          0.856249988079071,
+          0.3395000100135803,
+          0.19449999928474426
+        ],
+        "sky_top": [
+          0.04349999874830246,
+          0.061250001192092896,
+          0.20250000059604645
+        ],
+        "sun_azimuth_deg": -46.31549072265625,
+        "sun_color": [
+          1.0,
+          0.45225000381469727,
+          0.21700000762939453
+        ],
+        "sun_direction": [
+          -0.7101360559463501,
+          0.18888837099075317,
+          0.6782535314559937
+        ],
+        "sun_elevation_deg": 10.887918472290039,
+        "sun_intensity": 3.307499885559082
+      },
+      "focus": [
+        "boat"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              -0.08780960738658905,
+              0.08188281208276749
+            ],
+            "coverage": 0.7799080014228821,
+            "depth": 6.513612270355225,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.08780936896800995,
+              0.0818827673792839
+            ],
+            "coverage": 0.7799080014228821,
+            "depth": 6.513612270355225,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "boat",
+          "start": {
+            "center_ndc": [
+              -0.08780916035175323,
+              0.0818827897310257
+            ],
+            "coverage": 0.7799081206321716,
+            "depth": 6.513612270355225,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "boat_track",
+      "preview": {
+        "bright_fraction": 0.008695987984538078,
+        "dark_fraction": 0.0043441359885036945,
+        "height": 270,
+        "luma_std": 0.23142369091510773,
+        "mean_luma": 0.3177315294742584,
+        "mean_saturation": 0.39280396699905396,
+        "time_ms": 5750,
+        "width": 480
+      },
+      "purpose": "Low side tracking beside the ferry as it crosses the harbor toward the pier",
+      "start_ms": 3500,
+      "title": "Ferry approaches"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 48.0,
+          "position": [
+            19.743282318115234,
+            5.199999809265137,
+            3.5585527420043945
+          ],
+          "target": [
+            12.0,
+            6.300000190734863,
+            -7.5
+          ]
+        },
+        "fov_max": 48.0,
+        "fov_min": 34.0,
+        "middle": {
+          "fov_degrees": 34.0,
+          "position": [
+            1.2000000476837158,
+            2.2649998664855957,
+            -0.6999999284744263
+          ],
+          "target": [
+            0.0,
+            2.4200000762939453,
+            -2.6499998569488525
+          ]
+        },
+        "position_path_m": 20.930057525634766,
+        "start": {
+          "fov_degrees": 34.0,
+          "position": [
+            1.5499999523162842,
+            2.2899999618530273,
+            -0.14999985694885254
+          ],
+          "target": [
+            0.0,
+            2.4200000762939453,
+            -2.6499998569488525
+          ]
+        },
+        "target_path_m": 13.512102127075195
+      },
+      "camera_motion": "dolly",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 4000,
+      "end_ms": 12000,
+      "environment": {
+        "ambient_intensity": 0.3100000023841858,
+        "exposure": 1.0299999713897705,
+        "fog_density": 0.002199999988079071,
+        "sky_horizon": [
+          0.75,
+          0.2800000011920929,
+          0.2199999988079071
+        ],
+        "sky_top": [
+          0.03500000014901161,
+          0.03999999910593033,
+          0.1599999964237213
+        ],
+        "sun_azimuth_deg": -51.11550521850586,
+        "sun_color": [
+          1.0,
+          0.3799999952316284,
+          0.20000000298023224
+        ],
+        "sun_direction": [
+          -0.7666599750518799,
+          0.1731167733669281,
+          0.6182741522789001
+        ],
+        "sun_elevation_deg": 9.969084739685059,
+        "sun_intensity": 2.5
+      },
+      "focus": [
+        "keeper",
+        "lantern_model"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              0.010804412886500359,
+              0.22698333859443665
+            ],
+            "coverage": 0.4539374113082886,
+            "depth": 1.7049936056137085,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              0.008298522792756557,
+              0.1653565764427185
+            ],
+            "coverage": 0.30497708916664124,
+            "depth": 2.3225369453430176,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "keeper",
+          "start": {
+            "center_ndc": [
+              0.019887398928403854,
+              -0.005242976825684309
+            ],
+            "coverage": 0.2272336184978485,
+            "depth": 2.8913397789001465,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        },
+        {
+          "end": {
+            "center_ndc": [
+              -0.2960440218448639,
+              2.433333396911621
+            ],
+            "coverage": 0.0,
+            "depth": 1.2505534887313843,
+            "has_bounds": true,
+            "in_frame": false
+          },
+          "mid": {
+            "center_ndc": [
+              -0.20452781021595,
+              1.6256290674209595
+            ],
+            "coverage": 0.0,
+            "depth": 1.8366097211837769,
+            "has_bounds": true,
+            "in_frame": false
+          },
+          "object_id": "lantern_model",
+          "start": {
+            "center_ndc": [
+              -0.021724801510572433,
+              0.2802477777004242
+            ],
+            "coverage": 0.03570311889052391,
+            "depth": 2.0271217823028564,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "lantern_dolly",
+      "preview": {
+        "bright_fraction": 0.005686728283762932,
+        "dark_fraction": 0.0587577149271965,
+        "height": 270,
+        "luma_std": 0.20365126430988312,
+        "mean_luma": 0.301765501499176,
+        "mean_saturation": 0.42986804246902466,
+        "time_ms": 10000,
+        "width": 480
+      },
+      "purpose": "Push in on the keeper as he lifts and lights the brass hurricane lantern",
+      "start_ms": 8000,
+      "title": "The keeper lights the lantern"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 46.0,
+          "position": [
+            -10.699999809265137,
+            1.649999976158142,
+            7.800000190734863
+          ],
+          "target": [
+            -5.600000381469727,
+            1.3499999046325684,
+            2.200000047683716
+          ]
+        },
+        "fov_max": 48.0,
+        "fov_min": 46.0,
+        "middle": {
+          "fov_degrees": 48.0,
+          "position": [
+            13.176229476928711,
+            5.199999809265137,
+            5.944719314575195
+          ],
+          "target": [
+            12.0,
+            6.300000190734863,
+            -7.5
+          ]
+        },
+        "position_path_m": 31.657861709594727,
+        "start": {
+          "fov_degrees": 48.0,
+          "position": [
+            19.743282318115234,
+            5.199999809265137,
+            3.5585527420043945
+          ],
+          "target": [
+            12.0,
+            6.300000190734863,
+            -7.5
+          ]
+        },
+        "target_path_m": 20.696678161621094
+      },
+      "camera_motion": "orbit",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 3500,
+      "end_ms": 15500,
+      "environment": {
+        "ambient_intensity": 0.3162499964237213,
+        "exposure": 1.0612499713897705,
+        "fog_density": 0.0024500000290572643,
+        "sky_horizon": [
+          0.41875001788139343,
+          0.21125000715255737,
+          0.2449999898672104
+        ],
+        "sky_top": [
+          0.02187500149011612,
+          0.027499999850988388,
+          0.10687500238418579
+        ],
+        "sun_azimuth_deg": -46.50179672241211,
+        "sun_color": [
+          0.78125,
+          0.4674999713897705,
+          0.6062500476837158
+        ],
+        "sun_direction": [
+          -0.677412211894989,
+          0.3576604723930359,
+          0.6427998542785645
+        ],
+        "sun_elevation_deg": 20.956586837768555,
+        "sun_intensity": 1.625
+      },
+      "focus": [
+        "lighthouse_lamp_core",
+        "lighthouse_tower"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              0.0,
+              0.6692615151405334
+            ],
+            "coverage": 1.920557934909084e-9,
+            "depth": 13.88136100769043,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              0.0,
+              0.6694246530532837
+            ],
+            "coverage": 1.4869261377725707e-9,
+            "depth": 13.877955436706543,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "lighthouse_lamp_core",
+          "start": {
+            "center_ndc": [
+              4.341162096466178e-8,
+              0.6694583296775818
+            ],
+            "coverage": 2.052267245034045e-9,
+            "depth": 13.877250671386719,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        },
+        {
+          "end": {
+            "center_ndc": [
+              0.0,
+              -0.004132761619985104
+            ],
+            "coverage": 0.13013018667697906,
+            "depth": 13.542287826538086,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              0.0,
+              -0.004133798647671938
+            ],
+            "coverage": 0.10742933303117752,
+            "depth": 13.538795471191406,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "lighthouse_tower",
+          "start": {
+            "center_ndc": [
+              4.4499245177576086e-8,
+              -0.004134019371122122
+            ],
+            "coverage": 0.13793210685253143,
+            "depth": 13.538071632385254,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "beacon_orbit",
+      "preview": {
+        "bright_fraction": 0.00016975308244582266,
+        "dark_fraction": 0.03573302552103996,
+        "height": 270,
+        "luma_std": 0.20294739305973053,
+        "mean_luma": 0.3028726577758789,
+        "mean_saturation": 0.3377724587917328,
+        "time_ms": 13750,
+        "width": 480
+      },
+      "purpose": "Orbit the lighthouse as dusk deepens and the beacon sweeps over the water",
+      "start_ms": 12000,
+      "title": "Beacon wakes"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 36.0,
+          "position": [
+            -5.199999809265137,
+            2.700000047683716,
+            5.400000095367432
+          ],
+          "target": [
+            -1.6166818141937256,
+            2.490000009536743,
+            1.4253299236297607
+          ]
+        },
+        "fov_max": 46.0,
+        "fov_min": 36.0,
+        "middle": {
+          "fov_degrees": 46.0,
+          "position": [
+            -7.801271438598633,
+            2.9485273361206055,
+            9.350000381469727
+          ],
+          "target": [
+            -3.7012717723846436,
+            1.348527193069458,
+            2.200000047683716
+          ]
+        },
+        "position_path_m": 11.46644401550293,
+        "start": {
+          "fov_degrees": 46.0,
+          "position": [
+            -10.699999809265137,
+            1.649999976158142,
+            7.800000190734863
+          ],
+          "target": [
+            -5.600000381469727,
+            1.3499999046325684,
+            2.200000047683716
+          ]
+        },
+        "target_path_m": 4.453056335449219
+      },
+      "camera_motion": "crane",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 4000,
+      "end_ms": 19500,
+      "environment": {
+        "ambient_intensity": 0.32374998927116394,
+        "exposure": 1.0875000953674316,
+        "fog_density": 0.0026374999433755875,
+        "sky_horizon": [
+          0.18906250596046448,
+          0.15406250953674316,
+          0.2487499862909317
+        ],
+        "sky_top": [
+          0.012500000186264515,
+          0.018124999478459358,
+          0.06843750178813934
+        ],
+        "sun_azimuth_deg": -42.27368927001953,
+        "sun_color": [
+          0.6124999523162842,
+          0.53125,
+          0.878125011920929
+        ],
+        "sun_direction": [
+          -0.5681985020637512,
+          0.535259485244751,
+          0.625018298625946
+        ],
+        "sun_elevation_deg": 32.36151123046875,
+        "sun_intensity": 1.053125023841858
+      },
+      "focus": [
+        "boat",
+        "keeper"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              -0.3062451481819153,
+              -0.14255009591579437
+            ],
+            "coverage": 0.39541327953338623,
+            "depth": 8.811394691467285,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.35100191831588745,
+              -0.17306706309318542
+            ],
+            "coverage": 0.4937252998352051,
+            "depth": 7.215577125549316,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "boat",
+          "start": {
+            "center_ndc": [
+              -0.3760263919830322,
+              -0.15984086692333221
+            ],
+            "coverage": 0.5479747653007507,
+            "depth": 6.019707202911377,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        },
+        {
+          "end": {
+            "center_ndc": [
+              0.16704024374485016,
+              0.34427765011787415
+            ],
+            "coverage": 0.014905530959367752,
+            "depth": 10.573043823242188,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              0.16104409098625183,
+              0.36870765686035156
+            ],
+            "coverage": 0.016774458810687065,
+            "depth": 10.664884567260742,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "keeper",
+          "start": {
+            "center_ndc": [
+              0.1767164170742035,
+              0.2596694827079773
+            ],
+            "coverage": 0.009697969071567059,
+            "depth": 12.985386848449707,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "arrival_crane",
+      "preview": {
+        "bright_fraction": 0.0068055554293096066,
+        "dark_fraction": 0.005246913526207209,
+        "height": 270,
+        "luma_std": 0.16801314055919647,
+        "mean_luma": 0.199685737490654,
+        "mean_saturation": 0.46228107810020447,
+        "time_ms": 17500,
+        "width": 480
+      },
+      "purpose": "Crane up as the ferry docks and the keeper reaches the pier edge and waves",
+      "start_ms": 15500,
+      "title": "Arrival and wave"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 50.0,
+          "position": [
+            4.0,
+            5.5,
+            13.5
+          ],
+          "target": [
+            -1.0,
+            3.0,
+            0.0
+          ]
+        },
+        "fov_max": 50.0,
+        "fov_min": 36.0,
+        "middle": {
+          "fov_degrees": 36.0,
+          "position": [
+            -5.199999809265137,
+            2.700000047683716,
+            5.400000095367432
+          ],
+          "target": [
+            -1.644705891609192,
+            2.490000009536743,
+            1.4711765050888062
+          ]
+        },
+        "position_path_m": 12.573384284973145,
+        "start": {
+          "fov_degrees": 36.0,
+          "position": [
+            -5.199999809265137,
+            2.700000047683716,
+            5.400000095367432
+          ],
+          "target": [
+            -1.6166818141937256,
+            2.490000009536743,
+            1.4253299236297607
+          ]
+        },
+        "target_path_m": 1.8614609241485596
+      },
+      "camera_motion": "pan",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 2000,
+      "end_ms": 21500,
+      "environment": {
+        "ambient_intensity": 0.33125001192092896,
+        "exposure": 1.1024999618530273,
+        "fog_density": 0.002712500048801303,
+        "sky_horizon": [
+          0.12718750536441803,
+          0.12218750268220901,
+          0.22624999284744263
+        ],
+        "sky_top": [
+          0.00950000062584877,
+          0.014374999329447746,
+          0.05531249940395355
+        ],
+        "sun_azimuth_deg": -40.37126922607422,
+        "sun_color": [
+          0.5374999642372131,
+          0.5537499785423279,
+          0.934374988079071
+        ],
+        "sun_direction": [
+          -0.4927169382572174,
+          0.6491349935531616,
+          0.5795289874076843
+        ],
+        "sun_elevation_deg": 40.47641372680664,
+        "sun_intensity": 0.9593750238418579
+      },
+      "focus": [
+        "keeper",
+        "lantern_model"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              -0.07931386679410934,
+              0.02646678313612938
+            ],
+            "coverage": 0.11656631529331207,
+            "depth": 5.080655574798584,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.07850232720375061,
+              0.030534138903021812
+            ],
+            "coverage": 0.11251790076494217,
+            "depth": 5.149888038635254,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "keeper",
+          "start": {
+            "center_ndc": [
+              -0.07643341273069382,
+              0.03572241589426994
+            ],
+            "coverage": 0.10906793177127838,
+            "depth": 5.2069525718688965,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        },
+        {
+          "end": {
+            "center_ndc": [
+              -0.1989743411540985,
+              0.36322221159935
+            ],
+            "coverage": 0.0035069044679403305,
+            "depth": 4.31689453125,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.1968449354171753,
+              0.35810229182243347
+            ],
+            "coverage": 0.0033869154285639524,
+            "depth": 4.382894992828369,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "lantern_model",
+          "start": {
+            "center_ndc": [
+              -0.1951557695865631,
+              0.35416218638420105
+            ],
+            "coverage": 0.003297152929008007,
+            "depth": 4.434786319732666,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "keeper_pan",
+      "preview": {
+        "bright_fraction": 0.009421296417713165,
+        "dark_fraction": 0.00932870339602232,
+        "height": 270,
+        "luma_std": 0.1499817818403244,
+        "mean_luma": 0.2391073852777481,
+        "mean_saturation": 0.34943637251853943,
+        "time_ms": 20500,
+        "width": 480
+      },
+      "purpose": "Fixed left camera panning with the keeper at the edge as he waves to the ferry",
+      "start_ms": 19500,
+      "title": "Keeper at the pier edge"
+    },
+    {
+      "camera": {
+        "end": {
+          "fov_degrees": 50.0,
+          "position": [
+            4.0,
+            5.5,
+            13.5
+          ],
+          "target": [
+            -1.0,
+            3.0,
+            0.0
+          ]
+        },
+        "fov_max": 50.0,
+        "fov_min": 50.0,
+        "middle": {
+          "fov_degrees": 50.0,
+          "position": [
+            4.0,
+            5.5,
+            13.5
+          ],
+          "target": [
+            -1.0,
+            3.0,
+            0.0
+          ]
+        },
+        "position_path_m": 0.0,
+        "start": {
+          "fov_degrees": 50.0,
+          "position": [
+            4.0,
+            5.5,
+            13.5
+          ],
+          "target": [
+            -1.0,
+            3.0,
+            0.0
+          ]
+        },
+        "target_path_m": 0.0
+      },
+      "camera_motion": "wide",
+      "cut_from_previous": true,
+      "description": null,
+      "duration_ms": 2500,
+      "end_ms": 24000,
+      "environment": {
+        "ambient_intensity": 0.33687499165534973,
+        "exposure": 1.1137499809265137,
+        "fog_density": 0.002768749836832285,
+        "sky_horizon": [
+          0.0807812511920929,
+          0.09828124940395355,
+          0.20937499403953552
+        ],
+        "sky_top": [
+          0.007250000257045031,
+          0.011562500149011612,
+          0.04546874761581421
+        ],
+        "sun_azimuth_deg": -38.8035888671875,
+        "sun_color": [
+          0.48124998807907104,
+          0.5706250071525574,
+          0.9765625
+        ],
+        "sun_direction": [
+          -0.43570587038993835,
+          0.7187284827232361,
+          0.5418393015861511
+        ],
+        "sun_elevation_deg": 45.94960403442383,
+        "sun_intensity": 0.8890625238418579
+      },
+      "focus": [
+        "lighthouse_lamp_core",
+        "boat",
+        "keeper"
+      ],
+      "framing": [
+        {
+          "end": {
+            "center_ndc": [
+              1.1283252239227295,
+              1.053548812866211
+            ],
+            "coverage": 0.0,
+            "depth": 15.81787109375,
+            "has_bounds": true,
+            "in_frame": false
+          },
+          "mid": {
+            "center_ndc": [
+              1.1283252239227295,
+              1.053548812866211
+            ],
+            "coverage": 0.0,
+            "depth": 15.81787109375,
+            "has_bounds": true,
+            "in_frame": false
+          },
+          "object_id": "lighthouse_lamp_core",
+          "start": {
+            "center_ndc": [
+              1.1283252239227295,
+              1.053548812866211
+            ],
+            "coverage": 0.0,
+            "depth": 15.81787109375,
+            "has_bounds": true,
+            "in_frame": false
+          }
+        },
+        {
+          "end": {
+            "center_ndc": [
+              -0.4432595670223236,
+              -0.2950247526168823
+            ],
+            "coverage": 0.10345035791397095,
+            "depth": 14.353158950805664,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.44310179352760315,
+              -0.29934415221214294
+            ],
+            "coverage": 0.10342510789632797,
+            "depth": 14.358293533325195,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "boat",
+          "start": {
+            "center_ndc": [
+              -0.443289190530777,
+              -0.29421454668045044
+            ],
+            "coverage": 0.10345511138439178,
+            "depth": 14.352192878723145,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        },
+        {
+          "end": {
+            "center_ndc": [
+              -0.12494298815727234,
+              -0.1005341112613678
+            ],
+            "coverage": 0.010119064711034298,
+            "depth": 13.644011497497559,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "mid": {
+            "center_ndc": [
+              -0.12502512335777283,
+              -0.10080981999635696
+            ],
+            "coverage": 0.010119064711034298,
+            "depth": 13.643601417541504,
+            "has_bounds": true,
+            "in_frame": true
+          },
+          "object_id": "keeper",
+          "start": {
+            "center_ndc": [
+              -0.12507988512516022,
+              -0.10088742524385452
+            ],
+            "coverage": 0.010119064711034298,
+            "depth": 13.643080711364746,
+            "has_bounds": true,
+            "in_frame": true
+          }
+        }
+      ],
+      "id": "night_wide",
+      "preview": {
+        "bright_fraction": 0.0014429012080654502,
+        "dark_fraction": 0.03150463104248047,
+        "height": 270,
+        "luma_std": 0.1319413185119629,
+        "mean_luma": 0.17748701572418213,
+        "mean_saturation": 0.5658720135688782,
+        "time_ms": 22750,
+        "width": 480
+      },
+      "purpose": "Wide blue-hour final: sweeping lighthouse beam, glowing lantern, docked ferry, warm windows and stars",
+      "start_ms": 21500,
+      "title": "Blue hour harbor"
+    }
+  ],
+  "summary": "Review checks rendered preview metrics, declared focus framing, shot coverage, object motion continuity and lighting continuity; aesthetic approval still requires looking at the previews.",
+  "warning_count": 3,
+  "warnings": [
+    {
+      "code": "FOCUS_TOO_SMALL",
+      "message": "focus `lighthouse_lamp_core` covers only 0.00% of the frame",
+      "object_id": "lighthouse_lamp_core",
+      "severity": "warning",
+      "shot_id": "harbor_tilt",
+      "time_ms": 1750.0
+    },
+    {
+      "code": "FOCUS_TOO_SMALL",
+      "message": "focus `lighthouse_lamp_core` covers only 0.00% of the frame",
+      "object_id": "lighthouse_lamp_core",
+      "severity": "warning",
+      "shot_id": "beacon_orbit",
+      "time_ms": 13750.0
+    },
+    {
+      "code": "FOCUS_TOO_SMALL",
+      "message": "focus `lantern_model` covers only 0.34% of the frame",
+      "object_id": "lantern_model",
+      "severity": "warning",
+      "shot_id": "keeper_pan",
+      "time_ms": 20500.0
+    }
+  ]
+}

@@ -38,8 +38,11 @@ const VP9_MAX_THREADS: usize = 16;
 ///
 /// Slice threading is bit-exact: every slice is independent, so the file is the
 /// one a single thread produces. The cap keeps the per-thread picture buffers
-/// bounded on a 1080p timeline.
-const FFV1_MAX_THREADS: usize = 8;
+/// bounded on a 1080p timeline. Measured on the Debian host at 1920×1080, 300
+/// frames: 16 threads encoded at 104.6–108.4 fps against 98.6–98.7 at 8, with
+/// identical bytes (16 276 849); peak process RSS measured 793 MB on the 16-thread
+/// arm. Past 16 no host in the measured set gained. This used to be capped at 8.
+const FFV1_MAX_THREADS: usize = 16;
 
 /// Hardware first, then the operating system's own encoder, then software.
 ///
@@ -392,6 +395,17 @@ const AUDIO_RATE: u32 = 48_000;
 const COMPRESSED_AUDIO_QUEUE_FRAMES: usize = 4_096;
 static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// The one sentence an export states when the destination is a folder.
+///
+/// Three surfaces can reach this: the WAV writer in
+/// `crates/or_media/src/audio_export.rs`, the container writer below it, and
+/// `check_export_destination`, which asks before a job is queued so the answer
+/// arrives while the dialog the owner just used is still on screen. The answer
+/// was written out three times; a person comparing two exports would be reading
+/// one sentence either way, so it lives here.
+pub const EXPORT_DESTINATION_IS_A_FOLDER: &str =
+    "Export destination is a folder. Choose a file name and try again.";
+
 /// Failure while preparing or writing a software export profile.
 #[derive(Debug)]
 pub struct ExportEncodeError(String);
@@ -432,6 +446,12 @@ pub enum FfmpegExportProfile {
     /// build carries on this host (VideoToolbox on macOS, Media Foundation on
     /// Windows, a vendor encoder when one is linked).
     Mp4H264Aac,
+    /// QuickTime with ProRes 422 video and uncompressed PCM audio.
+    ///
+    /// Intra-only frames, a codec every NLE opens, and the profile an editor
+    /// hands to a grade. The picture stays 10-bit 4:2:2 (`yuv422p10le`) rather
+    /// than being converted to a 4:2:0 delivery format.
+    ProresMovPcmS16le,
 }
 
 impl FfmpegExportProfile {
@@ -445,6 +465,7 @@ impl FfmpegExportProfile {
             Self::MatroskaFfv1PcmS16le => "Matroska",
             Self::WebmVp9Opus => "WebM",
             Self::Mp4H264Aac => "MP4",
+            Self::ProresMovPcmS16le => "QuickTime",
         }
     }
 }
@@ -469,6 +490,9 @@ pub struct ExportCapability {
     pub webm_available: bool,
     /// Whether the lossless profile's FFV1 and PCM S16LE encoders are present.
     pub lossless_available: bool,
+    /// Whether the ProRes profile's `prores` encoder and the QuickTime muxer
+    /// are both present.
+    pub prores_available: bool,
 }
 
 impl ExportCapability {
@@ -532,12 +556,15 @@ pub fn describe_export_capability() -> ExportCapability {
         && codec::encoder::find_by_name("libopus").is_some();
     let lossless = codec::encoder::find(codec::Id::FFV1).is_some()
         && codec::encoder::find(codec::Id::PCM_S16LE).is_some();
+    let prores = codec::encoder::find_by_name("prores").is_some()
+        && codec::encoder::find(codec::Id::PCM_S16LE).is_some();
     // A profile is available when its ENCODERS and its MUXER are both here. The encoders
     // alone said yes on a build that could not write the file, which is how a packet copy
     // produced zero bytes while `webm_available` was true.
     let mp4_muxer = can_write_container("mp4");
     let webm_muxer = can_write_container("webm");
     let matroska_muxer = can_write_container("matroska");
+    let quicktime_muxer = can_write_container("mov");
     ExportCapability {
         h264_encoder: h264.map(str::to_owned),
         h264_hardware: matches!(
@@ -547,6 +574,7 @@ pub fn describe_export_capability() -> ExportCapability {
         mp4_available: h264.is_some() && aac && mp4_muxer,
         webm_available: vp9 && webm_muxer,
         lossless_available: lossless && matroska_muxer,
+        prores_available: prores && quicktime_muxer,
     }
 }
 
@@ -951,18 +979,18 @@ impl FfmpegExportWriter {
         }
         if matches!(
             profile,
-            FfmpegExportProfile::WebmVp9Opus | FfmpegExportProfile::Mp4H264Aac
+            FfmpegExportProfile::WebmVp9Opus
+                | FfmpegExportProfile::Mp4H264Aac
+                | FfmpegExportProfile::ProresMovPcmS16le
         ) && (!width.is_multiple_of(2) || !height.is_multiple_of(2))
         {
             return Err(ExportEncodeError(
-                "WebM and MP4 export require even video dimensions".to_owned(),
+                "WebM, MP4 and QuickTime export require even video dimensions".to_owned(),
             ));
         }
         let destination = destination.as_ref().to_path_buf();
         if destination.is_dir() {
-            return Err(ExportEncodeError(
-                "Export destination is a folder. Choose a file name and try again.".to_owned(),
-            ));
+            return Err(ExportEncodeError(EXPORT_DESTINATION_IS_A_FOLDER.to_owned()));
         }
         let staging_directory = create_staging_directory(&destination)?;
         let mut staging_guard = StagingDirectoryGuard::new(staging_directory.clone());
@@ -1016,6 +1044,18 @@ impl FfmpegExportWriter {
                     })?,
                     format::Pixel::YUV420P,
                     Some(yuv_scaler(width, height, format::Pixel::YUV420P)?),
+                ),
+                FfmpegExportProfile::ProresMovPcmS16le => (
+                    "mov",
+                    "output.mov",
+                    codec::encoder::find_by_name("prores").ok_or_else(|| {
+                        ExportEncodeError("linked FFmpeg has no ProRes encoder".to_owned())
+                    })?,
+                    codec::encoder::find(codec::Id::PCM_S16LE).ok_or_else(|| {
+                        ExportEncodeError("linked FFmpeg has no PCM S16LE encoder".to_owned())
+                    })?,
+                    format::Pixel::YUV422P10LE,
+                    Some(yuv_scaler(width, height, format::Pixel::YUV422P10LE)?),
                 ),
                 FfmpegExportProfile::Mp4H264Aac => (
                     "mov",
@@ -1212,6 +1252,7 @@ impl FfmpegExportWriter {
             }
             FfmpegExportProfile::WebmVp9Opus => or_core::ExportProfile::WebmVp9Opus,
             FfmpegExportProfile::Mp4H264Aac => or_core::ExportProfile::Mp4H264Aac,
+            FfmpegExportProfile::ProresMovPcmS16le => or_core::ExportProfile::ProresMovPcmS16le,
         });
         if audio_rate > 0 {
             audio_context.set_bit_rate(audio_rate as usize);
@@ -2448,7 +2489,7 @@ fn describe_staging_failure(parent: &Path, error: &std::io::Error) -> String {
 pub fn check_export_destination(destination: &Path) -> Result<(), ExportEncodeError> {
     if destination.is_dir() {
         return Err(ExportEncodeError(
-            "Export destination is a folder. Choose a file name and try again.".to_string(),
+            EXPORT_DESTINATION_IS_A_FOLDER.to_string(),
         ));
     }
     let parent = destination
@@ -2693,6 +2734,7 @@ mod quality_tests {
             FfmpegExportProfile::Mp4H264Aac => capability.mp4_available,
             FfmpegExportProfile::WebmVp9Opus => capability.webm_available,
             FfmpegExportProfile::MatroskaFfv1PcmS16le => capability.lossless_available,
+            FfmpegExportProfile::ProresMovPcmS16le => capability.prores_available,
         };
         assert!(preferred_available, "{preferred:?} is not available");
     }
@@ -2701,8 +2743,10 @@ mod quality_tests {
 #[cfg(all(test, unix))]
 mod destination_tests {
     use super::{
-        ExportWriterOptions, FfmpegExportProfile, FfmpegExportWriter, check_export_destination,
+        EXPORT_DESTINATION_IS_A_FOLDER, ExportWriterOptions, FfmpegExportProfile,
+        FfmpegExportWriter, SoftwareExportProfile, check_export_destination,
     };
+    use crate::audio_export::WavPcmExportWriter;
     use std::os::unix::fs::PermissionsExt;
 
     fn scratch(name: &str) -> std::path::PathBuf {
@@ -2741,6 +2785,44 @@ mod destination_tests {
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
         allow_writes(&directory);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// One sentence, so two exports cannot answer the same mistake differently.
+    ///
+    /// A destination that is a folder is reachable through three doors: the WAV
+    /// writer (`crates/or_media/src/audio_export.rs`), the container writer and
+    /// `check_export_destination`, which the app calls before queueing a job so a
+    /// person hears about it while the dialog is still open. The sentence lived in
+    /// all three; this lane is what keeps it in one after a fourth door is added.
+    #[test]
+    fn a_destination_that_is_a_folder_answers_with_one_sentence() {
+        let directory = scratch("is-a-folder");
+        let early = check_export_destination(&directory).expect_err("a folder is not a file");
+        assert_eq!(early.to_string(), EXPORT_DESTINATION_IS_A_FOLDER);
+        // Both writers, because a container export and an audio-only export are
+        // two different files with one answer between them.
+        let container = match FfmpegExportWriter::create_with_profile(
+            &directory,
+            SoftwareExportProfile::WebmVp9Opus,
+            64,
+            48,
+            30,
+            1,
+        ) {
+            Ok(_) => panic!("a folder must not open as a container destination"),
+            Err(error) => error,
+        };
+        assert_eq!(container.to_string(), EXPORT_DESTINATION_IS_A_FOLDER);
+        let audio = match WavPcmExportWriter::create(&directory) {
+            Ok(_) => panic!("a folder must not open as an audio destination"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            audio.to_string(),
+            EXPORT_DESTINATION_IS_A_FOLDER,
+            "the early answer, the container writer and the audio writer must be one sentence"
+        );
         let _ = std::fs::remove_dir_all(&directory);
     }
 

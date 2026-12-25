@@ -1,10 +1,12 @@
 # Feature — Assistant Panel
 
-Last reviewed: 2026-11-04
+Last reviewed: 2026-12-24
 
 Scope: the in-editor AI panel, its connection to a local DeepSeek Harness over
 ACP, the `or` CLI surface and MCP fallback that edit the open project, and the
-states the panel must show. Architecture rationale is
+states the panel must show. The desktop window and the served Web page share the
+same Assistant; on the page the host owns the process and the page only carries the
+connection. Architecture rationale is
 [ADR 0009](../adr/0009-assistant-panel-and-harness-boundary.md).
 
 ## Surface
@@ -19,9 +21,26 @@ states the panel must show. Architecture rationale is
 ## Connection
 
 - OR starts the installed harness as `dsh --profile acp --patch <overlay>` and
-  speaks ACP v1 over newline-delimited JSON-RPC stdio. On macOS this requires the
+  speaks ACP v1 over newline-delimited JSON-RPC stdio. On the served page the host
+  starts that process and proxies connect, prompt, configuration, permission and
+  event traffic over `/api/assistant/*`; the page's `RemoteAssistantClient` never
+  starts a local executable or reads harness credentials. On macOS this requires the
   unsandboxed Developer Preview build: a sandboxed child would inherit the app's
   sandbox and could not read the harness credentials or run its own bridge.
+- On the served page, a connect request while the host already owns a session adopts
+  that live session (returning its id, model options and event cursor) instead of
+  failing. A reloaded page returns to the same conversation, and Reconnect is
+  disabled while a session is connected. Verified 2026-12-16 in the
+  [browser receipt](../evidence/2026-12-16/the-browser-owns-the-project.md).
+- On the Web surface the host performs detection and launch: `GET
+  /api/assistant/status` lists every installed harness with its path, the page
+  sends the chosen harness kind on connect, and the host searches the same
+  install roots as the desktop plus versioned nvm/pnpm paths a GUI-launched app
+  cannot see. A `Command Code (ACP)` entry runs `cmd acp` directly. The host
+  passes `LD_LIBRARY_PATH` (and FFmpeg prefix variables) to the `or mcp` entry so
+  the CLI's shared libraries resolve, and translates a copied web-profile
+  `acp-command-code` provider to the `commandcode` provider the `acp` profile
+  registers.
 - The overlay is generated per connection: the active dsh profile's provider
   catalog and default provider/model are copied, the `acp` bundle selects that
   model, and the persona is replaced with OR's editing contract. The overlay
@@ -33,18 +52,25 @@ states the panel must show. Architecture rationale is
   folder or a chosen folder. Changing the choice starts a new conversation; the
   workspace does not follow the project when another project opens.
 - **Model** and **reasoning effort** come from the session's advertised ACP
-  configuration options. The choice is persisted and applied to the next
-  connection and the live session.
+  configuration options, including the newer `models` object exposed by Claude
+  Code (selected through `session/set_model`) and Pi's `thought_level` option.
+  The choice is persisted and applied to the next connection and the live
+  session. Empty or malformed discovery degrades to no choices instead of
+  leaving a stale model from an earlier harness.
 - **Harness** selects which ACP harness the panel starts: Auto-detect,
-  DeepSeek Harness, Claude Code, Codex, OpenCode or a custom command. Detection
-  is one platform seam, so Windows, Linux and macOS follow the same rules: the
-  app looks for the executable of the *selected* kind — `dsh`, `claude-code-acp`,
-  `codex-acp` or `opencode` — on `PATH` (split on `;` on Windows), in the
-  per-platform install folders, in `~/.local/bin` and in the package-manager
-  roots a GUI launch does not inherit (`~/.bun/bin`, `~/.cargo/bin`,
-  `~/.npm-global/bin`, `~/.local/bin`, `~/Library/pnpm`, `%APPDATA%\npm`, and
-  the DeepSeek Harness program folders on Windows). Auto-detect tries DSH, then
-  Claude Code, Codex and OpenCode, and adopts the kind it finds.
+  DeepSeek Harness, Command Code, Claude Code, Codex, OpenCode, Antigravity, Pi
+  or a custom command. Harness names carry no redundant `(ACP)` suffix; ACP is
+  the shared transport. Detection is one platform seam, so Windows, Linux and
+  macOS follow the same rules: the app looks for the executable of the
+  *selected* kind — `dsh`, `cmd`, `claude-code-acp`, `codex-acp`, `opencode`,
+  `agy` or `pi-acp` — on `PATH` (split on `;` on Windows), in the per-platform
+  install folders, in `~/.local/bin` and in the package-manager roots a GUI
+  launch does not inherit (`~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin`,
+  `~/.local/bin`, `~/.pi/agent/bin`, `~/Library/pnpm`, `%APPDATA%\npm`, and
+  the DeepSeek Harness program folders on Windows). Antigravity launches
+  `agy acp`; Pi launches the ACP adapter `pi-acp` (which starts `pi --mode rpc`).
+  Auto-detect tries DSH, Command Code, Claude Code, Codex, OpenCode, Antigravity
+  and Pi, and adopts the kind it finds.
 - A stored path is honoured only when it plausibly belongs to the selected
   harness (judged by the executable name) or when the kind is Custom; otherwise
   it is ignored in favour of discovery, so a path detected for DSH cannot stand
@@ -55,17 +81,19 @@ states the panel must show. Architecture rationale is
   its install hint; the panel wait state names the harness that is starting.
 - If the harness or the `or` CLI cannot be found, the panel shows a setup error
   with the concrete fix; it never sends a prompt into a session without tools.
-  **Settings → External tools** repeats detection, opens the harness download
-  page and lets the user point at an executable instead of editing settings by
-  hand.
+  A saved CLI path is probed with `or version --json`: a binary that cannot
+  start (missing shared libraries, moved build) is reported with its stderr and
+  falls back to the CLI bundled beside the app. **Settings → External tools**
+  repeats detection, opens the harness download page and lets the user point at
+  an executable instead of editing settings by hand.
 
 ## Editing
 
 The agent's default editing surface is the `or` CLI bound to this build
 (`tools/or` in the workspace). Every command attaches to the running app through
-the workspace `project.json` pointer; the CLI follows its `descriptor_path` on
-each call, so the app, the CLI and the assistant share one session, one project
-and one history. The persona and the workspace guides route reads and mutations
+the session's workspace pointer (`project.json` on desktop, `project.web.json` on
+a served web session); the CLI follows its `descriptor_path` on each call, so the
+app, the CLI and the assistant share one session, one project and one history. The persona and the workspace guides route reads and mutations
 through the CLI and treat the MCP tools as a fallback. A packaged bundle ships the
 CLI beside the app binary (`Contents/MacOS/or`, or `or.exe` next to
 `or_app.exe`), so the assistant does not depend on the checkout's `target/` after
@@ -97,6 +125,14 @@ The line is selected from the same static usage block by whole-word prefix, so
 there is no second table to keep in step, and a verb the CLI does not have says
 `no help for `or …`` and exits 2 rather than dumping every other verb.
 
+A word `or` does not take is refused in one screen, and the answer names the verb
+that was meant: `or projet` prints `unknown command: projet`, then
+`did you mean `or project`?`, then the twenty words `or` takes — 283 bytes, against
+the 18 831 it used to print by appending the whole usage block after one line. That
+list comes out of the usage block itself (`bootstrap_words()`), so it cannot drift
+from the block it stands in for, and a word after a verb is called an argument while
+a flag before one is called an option rather than both being called commands.
+
 `run_cli` refuses to pass `--attach` or `--json`, because it adds both: a caller
 that supplied its own could attach somewhere else than the session it is talking
 to. The server attaches through the *pointer* when it was started with
@@ -107,6 +143,55 @@ verb that needs one of those fails without it.
 Times accept exact `NUM/DEN` seconds or decimal seconds. Neither surface can
 write project files directly, read arbitrary paths through IPC, or run shell
 commands through the IPC boundary.
+
+## 3D scenes, matting and beats from chat (2026-12-19)
+
+The Assistant reaches the same host capabilities as the app: `or 3d` scaffolds,
+authors (`object-list|add|update|remove`, `material-set`, `camera-set`,
+parametric geometry and hierarchy via structured JSON including booleans,
+subdivision and transforms), directs shots (`shot-add` with relative tracking,
+dolly, orbit, crane, pan, tilt, close-up and wide moves that expand into camera
+keyframes; `shot-list`), previews storyboards (`preview-sheet` with per-shot
+frames and a labelled contact sheet), reviews rendered frames and continuity
+(`review`: exposure/contrast, focus framing, shot coverage, motion teleports,
+cut object/lighting continuity and optional manifest validation), imports models (glb/gltf/obj/stl/ply native; fbx
+via the optional Blender converter; usda/usdz through the built-in text USD
+preview-surface importer; explicit limits for USDC, compressed USDZ, unborn
+Alembic and unsupported extensions; dependency copying and `inspect-model`
+reporting kept data and every missing dependency/warning), validates, renders
+multi-angle previews (`render-views`), compares scene states
+(`diff --before --after`) and adds/updates live `or.scene3d/1` media and clips.
+For semantic modelling, objects carry a `role` tag and `or 3d manifest-validate
+--file SCENE --manifest M.json --json` checks a structured
+`or.component-manifest/1` document against measured geometry/material facts
+(required/optional parts, counts, parent/ancestor relations, size/ratio/span
+bounds and material/texture properties), returning structured errors/warnings
+with matched object ids. The workspace guide documents the brief → asset sourcing → compose/animate →
+direct shots → preview-sheet → review/iterate → project/export workflow so
+weaker models get a structured scaffold and stronger models retain full
+geometry/material/camera control. The `3d` scene schema stores `brief` and the
+ordered `shots` plan in the same document, so directing and continuity intent
+travel with the live scene in the Authoring Bundle. Model `or 3d`/timeline edits stay ordinary project state; `or timeline
+set-clip-visual --background-removal u2netp|isnet-general` applies genuine alpha
+matting (not a chroma key) with host-installed verified models, and `or timeline
+detect-beats` runs Beat This! (or the BananaV comparison) on real audio and
+writes timeline markers. Workspace guides describe these verbs and the quality
+bar; CLI and bridge remain one validated command path, so an Assistant edit is
+previewable, editable and exportable in both desktop and served web UI. When the
+active harness model declares image input, `read_image` returns real screenshots
+and native preview frames for visual review; when the model route does not, the
+assistant must say so and rely on CLI/layout checks instead of claiming visual
+approval.
+
+The 2026-12-19 Assistant-led rerun sent the verbatim Cinematic Showcase brief
+from the built desktop app's Assistant panel (vision-capable model, Agent
+workspace). Its first run was retained after crashing at 13:43:55 on rapid CLI
+mutations; the crash was traced to the Linux viewer texture plugin returning
+`FALSE` without a `GError` and fixed. The corrected rerun on a fresh project
+built 8 tracks / 98 clips / 32 media / 18 caption clips and exported a
+186.005 s 1920×1080 30 fps H.264/AAC showcase through OR; transcript, tool calls,
+screenshots, recordings, project snapshots and both final runs are preserved in
+`cinematic-showcase-2026-12-19/evidence/` (local-review-only assets).
 
 ## MotionScene from chat
 
@@ -140,10 +225,19 @@ routes them through `docs/script-and-voice.md` and `docs/audio-prep.md`:
   as the in-app dialog (mood, tempo, length, drums), printing the same readback
   and `plan.notes`; explicit `--mood`, `--tempo`, `--duration` and `--seed` still
   win. It is deterministic per seed and has no network path.
-- `tools/or media clean-audio --source <file> --out <file>` runs the packaged
-  FFmpeg noise reduction on one file and writes another; the agent imports the
-  result as its own item, and the app's **Clean up Audio** menu action does the
-  same in one step. Recording a take and picking a speech model stay app-only.
+- `tools/or media clean-audio --source <file> --out <file>` reduces noise in one
+  file and writes another; the agent imports the result as its own item, and the
+  app's **Clean up Audio** menu action does the same in one step. The algorithm
+  is in the process (`or_media::denoise`), so the floor it measures and the
+  reduction it applies are the same code on every host and no helper program is
+  started. The `--json` report's `chain` field names what actually ran —
+  `or_media::denoise` here, `afftdn=nf=…:nr=…` only on a host that still reaches
+  the helper — because a report that named an FFmpeg filter for a run that never
+  invoked one is a measurement nobody can act on. The result is written one chunk
+  at a time and the decoded source is released before the write, so a long
+  recording is not held in memory twice: measured on a 5-minute stereo WAV, peak
+  memory fell from 303 MiB to 249 MiB with no change to the output beyond
+  rounding. Recording a take and picking a speech model stay app-only.
 - `tools/or captions transcribe --media <id>` runs the app's **selected** local
   multilingual whisper model (Vietnamese and English are detected automatically)
   and returns bounded cues; `tools/or timeline import-captions` applies a
@@ -166,8 +260,10 @@ project unsaved for review.
   "this clip" and "here" refer to what the user sees.
 - ACP permission requests render inline with the harness's own options. **Allow
   tool calls without asking** is an explicit opt-in in Assistant settings.
-- Stop cancels the turn; new conversation closes the ACP session and creates a
-  fresh one without restarting the process.
+- Stop cancels the turn; new conversation opens another ACP session in the same
+  harness process. The conversation picker lists, switches, renames and deletes
+  sessions, and a browser page replays a session's retained host transcript after
+  reload (process-scoped; history is bounded to 1,000 events per session).
 
 ## States
 
@@ -178,7 +274,9 @@ them. Android has no assistant: the desktop process boundary is explicit.
 
 ## Bounds
 
-- Prompt text is capped at 16,000 characters; transcripts are in-memory only.
+- Prompt text is capped at 16,000 characters. Native transcripts are in-memory
+  only; the Web host retains up to 1,000 events per session for replay until the
+  host process ends.
 - CLI and MCP pages are bounded (100 items); the agent must page rather than load
   an unbounded timeline.
 - `--attach` accepts the endpoint descriptor or a session pointer such as the
@@ -195,8 +293,13 @@ them. Android has no assistant: the desktop process boundary is explicit.
 
 ## Gaps
 
-- Desktop only; no Android assistant.
-- No session list, resume or transcript replay; a new app session starts fresh.
+- No Android assistant; the served Web page reaches the host's Assistant, not a harness started in the browser.
+- No automatic persistent native harness session across an app/host restart
+  remains; native sessions and the Web host's retained transcripts stay
+  process-scoped. Project-scoped neutral history is packaged separately inside
+  the project file through `or project session import` (merge-by-default,
+  redacted credentials, no hidden reasoning), and survives copying the project
+  to another machine; it does not assume a provider session can be resumed.
 - No image/audio prompt attachments.
 - No review-before-apply diff for edits; permissions and undo are the safety net.
 - The agent can call `undo`, but there is no grouped "revert this turn".
@@ -222,7 +325,23 @@ them. Android has no assistant: the desktop process boundary is explicit.
   OpenAI-compatible entry whose start command is user-supplied, so Kokoro,
   Chatterbox, Piper wrappers or another language are not blocked by a hardcoded
   engine. The engine stays a separate loopback process; only the terminal step is
-  removed. Enrolment lives in the server process, so a restart forgets the cloned voice;
+  removed. On the served Web page the Generate voiceover dialog's installed-voice
+  picker lists a reachable local engine's voices (prefixed `Local · `) and synthesizes
+  them through the host; its Local speech engine panel lists, installs, starts and
+  stops the host-owned engine, streams its log and offers the custom start command.
+  The page also accepts a browser-chosen reference clip in that panel and enrols it
+  as a cloned `Local · ` voice after the rights acknowledgement; when the host engine
+  is healthy the new voice can be selected in the installed-voice picker and narrates
+  through the host. The host returns the stored reference clip to the engine when the
+  voice list is read after an engine restart, so the page's picker offers a clone the
+  engine forgot without uploading it again. Cloud providers remain desktop
+  actions; **Record voice…** records in the browser and the host imports the take into
+  the project, as recorded in
+  [the recording receipt](../evidence/2026-12-16/the-page-records-a-take.md). See
+  [the local-engine receipt](../evidence/2026-12-16/the-host-owns-the-local-engine.md)
+  and [the voice-enrolment receipt](../evidence/2026-12-16/the-page-enrols-a-voice.md).
+  On the desktop window, enrolment lives in the server process, so a restart forgets
+  the cloned voice;
   the dialog keeps the clip path, recognises a missing-voice answer (404/400 or
   voice-worded text), re-enrols once and retries that clip. The clip is uploaded
   unchanged, so its multipart part declares its real format (WAV, MP3, FLAC, OGG
@@ -236,8 +355,10 @@ them. Android has no assistant: the desktop process boundary is explicit.
   stops and asks for the acknowledgement rather than re-cloning, and a
   re-enrolment records the new voice id and clip without writing consent itself.
   The offline `tools/voiceover.mjs` path still uses the system voice.
-- The music bed has no tempo/beat sync to the edit and no per-scene ducking; the
-  user adjusts clip gain by hand.
+- Beat markers can now be detected on the host and added through
+  `timeline detect-beats` (Beat This! default, BananaV comparison), but automatic
+  beat-synced trims/transitions and per-scene ducking are still manual; the user
+  adjusts clip gain and transitions by hand.
 - `--apply` reports a placed track and caption count but has no per-step undo
   group; review before saving.
 

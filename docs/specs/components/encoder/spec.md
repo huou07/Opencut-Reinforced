@@ -1,7 +1,7 @@
 # Specification — Encoder and writer
 
 Status: READY
-Last reviewed: 2026-11-11
+Last reviewed: 2026-12-22
 
 Scope: the frame-to-bitstream contract inside an export job — the conversion
 pipeline, encoder configuration, threaded writer, muxing, and the correctness
@@ -47,7 +47,7 @@ picture or the file.
   Speed, `good`/`4`/`32` for Quality), no B-frames, threads clamped to 16 with
   `row-mt=1`, and tiles chosen by size ((2,1) Quality, (2,2) Speed at ≥1280×720;
   (1,0) at ≥640 wide; otherwise none).
-- **R9** FFV1 is slice-threaded with a documented thread cap; VAAPI sets an
+- **R9** FFV1 is slice-threaded with a documented thread cap of 16; VAAPI sets an
   explicit quality ladder and a submission depth; NVENC uses its own preset ladder
   (Quality `p5`, Speed `p2`).
 - **R10** A writer optimisation MUST either produce byte-identical output for a
@@ -145,6 +145,12 @@ picture or the file.
   identical bytes); FFV1 slices 4/8/16 (Windows s16 +3.4 % but 28 603 524 →
   28 151 141 B, so the layout change is not free); hardware Media Foundation
   encoding (22 668 163 B vs 2 602 736 B, CLI wrote 0 bytes).
+- Measured on the Debian i5-13500T (2026-12-22, 300 frames of the 13-debian
+  1080p project, same bytes 16 276 849 B): FFV1 at 16 threads held 104.6–108.4 fps
+  against 98.6–98.7 fps at 8 (16-thread peak RSS 793 MB), so the cap is 16.
+  A VP9 sweep at 4/8/16 threads held 48.0–48.7 / 44.9 / 48.0–48.7 fps with
+  identical bytes; the clamp stays 16. MP4 (h264_vaapi) measured 601 MB peak
+  RSS, WebM 951 MB, MKV 793 MB on this 300-frame benchmark.
 - Rejected: unbounded prep queues. The prepared frame must be the next frame the
   encoder wants, so depth 1 is both sufficient and the memory bound.
 - Rejected: parallel independent writers. One file, one writer.
@@ -153,7 +159,7 @@ picture or the file.
 
 - The number of libvpx threads is set from available parallelism clamped to 16. The
   measured libvpx CLI curve on the Windows part (19 745 ms at 1 thread → 10 140 ms
-  at 12) suggests the clamp is right, but a per-host thread sweep has not been
-  repeated since the pipeline landed.
+  at 12) suggests the clamp is right; a Debian sweep on 2026-12-22 (4/8/16 threads)
+  found 16 no worse than 4 with identical bytes, so the clamp stays 16.
 - Whether the writer should expose a hardware-encoder frame path (no readback) is
   undecided and blocked on wgpu external-texture support.

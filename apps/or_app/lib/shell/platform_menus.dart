@@ -22,12 +22,15 @@ class PlatformMenus extends StatelessWidget {
     required this.onNewProject,
     required this.onOpenProject,
     required this.onSaveProject,
+    this.onSaveProjectAs,
     required this.onExport,
+    required this.onExportOtio,
     required this.onUndo,
     required this.onRedo,
     required this.onCloseProject,
     required this.onHome,
     required this.onProjects,
+    this.onFiles,
     required this.onSettings,
     required this.onCommandPalette,
     required this.onSplit,
@@ -43,6 +46,7 @@ class PlatformMenus extends StatelessWidget {
     required this.canImport,
     required this.onImportMedia,
     required this.onImportFolder,
+    required this.onImportOtio,
     required this.child,
   });
 
@@ -53,12 +57,18 @@ class PlatformMenus extends StatelessWidget {
   final VoidCallback onNewProject;
   final VoidCallback onOpenProject;
   final VoidCallback onSaveProject;
+  final VoidCallback? onSaveProjectAs;
   final VoidCallback onExport;
+
+  /// Writes the cut as OpenTimelineIO, the format another editor imports.
+  final VoidCallback onExportOtio;
+  final VoidCallback onImportOtio;
   final VoidCallback onUndo;
   final VoidCallback onRedo;
   final VoidCallback onCloseProject;
   final VoidCallback onHome;
   final VoidCallback onProjects;
+  final VoidCallback? onFiles;
   final VoidCallback onSettings;
   final VoidCallback onCommandPalette;
   final VoidCallback onSplit;
@@ -80,9 +90,13 @@ class PlatformMenus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (Platform.isMacOS && !debugUseInWindowMenuBar) {
+    // A browser has no system menu bar, and `Platform` throws there; the in-window
+    // bar is the honest renderer for a page.
+    if (!kIsWeb && Platform.isMacOS && !debugUseInWindowMenuBar) {
       return PlatformMenuBar(menus: _macOSMenus(), child: child);
     }
+    final compact = MediaQuery.sizeOf(context).width < 760;
+    if (compact) return child;
     return Column(
       children: [
         _inWindowMenuBar(context),
@@ -115,6 +129,15 @@ class PlatformMenus extends StatelessWidget {
         onSelected: canEditProject ? onSaveProject : null,
       ),
       _OrMenuAction(
+        'Save As…',
+        shortcut: const SingleActivator(
+          LogicalKeyboardKey.keyS,
+          meta: true,
+          shift: true,
+        ),
+        onSelected: canEditProject ? onSaveProjectAs : null,
+      ),
+      _OrMenuAction(
         'Import Media…',
         shortcut: const SingleActivator(LogicalKeyboardKey.keyI, meta: true),
         onSelected: onImportMedia,
@@ -129,9 +152,17 @@ class PlatformMenus extends StatelessWidget {
         onSelected: onImportFolder,
       ),
       _OrMenuAction(
+        'Import Timeline from OTIO…',
+        onSelected: canEditProject ? onImportOtio : null,
+      ),
+      _OrMenuAction(
         'Export Video…',
         shortcut: const SingleActivator(LogicalKeyboardKey.keyE, meta: true),
         onSelected: canExport ? onExport : null,
+      ),
+      _OrMenuAction(
+        'Export Timeline as OTIO…',
+        onSelected: canExport ? onExportOtio : null,
       ),
       const _OrMenuSeparator(),
       _OrMenuAction(
@@ -197,6 +228,8 @@ class PlatformMenus extends StatelessWidget {
     _OrMenu('View', [
       _OrMenuAction('Home', onSelected: onHome),
       _OrMenuAction('Projects', onSelected: onProjects),
+      if (onFiles != null)
+        _OrMenuAction('Files & devices…', onSelected: onFiles),
       _OrMenuAction(
         'Command Palette…',
         shortcut: const SingleActivator(LogicalKeyboardKey.keyK, meta: true),

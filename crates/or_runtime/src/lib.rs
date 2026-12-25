@@ -283,17 +283,7 @@ pub enum QueueSendError<T> {
     Cancelled(T),
 }
 
-impl<T> QueueSendError<T> {
-    pub fn is_backpressure(&self) -> bool {
-        matches!(self, Self::Backpressure(_))
-    }
-
-    pub fn into_item(self) -> T {
-        match self {
-            Self::Backpressure(item) | Self::Closed(item) | Self::Cancelled(item) => item,
-        }
-    }
-}
+impl<T> QueueSendError<T> {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QueueReceiveError {
@@ -372,23 +362,6 @@ impl FrameDescriptor {
     ) -> Result<Self, FrameDescriptorError> {
         Self::new(
             FrameMemoryDomain::Software,
-            width,
-            height,
-            pixel_format,
-            FrameColorInfo::default(),
-            FrameTiming::at(timestamp),
-            FrameAccess::ReadOnly,
-        )
-    }
-
-    pub fn hardware_surface(
-        width: u32,
-        height: u32,
-        pixel_format: FramePixelFormat,
-        timestamp: RationalTime,
-    ) -> Result<Self, FrameDescriptorError> {
-        Self::new(
-            FrameMemoryDomain::HardwareSurface,
             width,
             height,
             pixel_format,
@@ -751,6 +724,17 @@ struct ViewerFrameState {
     in_flight: usize,
 }
 
+/// Byte order of the published software frame handed to a platform adapter.
+///
+/// Windows and macOS composite BGRA pixel buffers; Linux's
+/// FlPixelBufferTexture contract explicitly demands RGBA, so Linux skips the
+/// channel swap here instead of having the plugin swap it straight back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ViewerPixelOrder {
+    Bgra,
+    Rgba,
+}
+
 /// Bounded CPU presentation storage shared by native Flutter texture adapters.
 /// It keeps one latest frame and at most three Flutter-owned leases in flight.
 pub struct ViewerTextureAdapter {
@@ -813,6 +797,26 @@ impl ViewerTextureAdapter {
         timestamp: RationalTime,
         pixels: Vec<u8>,
     ) -> Result<(), ViewerTextureError> {
+        self.publish_rgba_ordered(
+            generation,
+            width,
+            height,
+            timestamp,
+            pixels,
+            ViewerPixelOrder::Bgra,
+        )
+    }
+
+    /// Publishes RGBA software pixels in the platform adapter's byte order.
+    pub fn publish_rgba_ordered(
+        &self,
+        generation: u64,
+        width: u32,
+        height: u32,
+        timestamp: RationalTime,
+        pixels: Vec<u8>,
+        order: ViewerPixelOrder,
+    ) -> Result<(), ViewerTextureError> {
         let byte_count = (width as usize)
             .checked_mul(height as usize)
             .and_then(|pixels| pixels.checked_mul(4))
@@ -829,23 +833,50 @@ impl ViewerTextureAdapter {
         }
 
         let mut pixels = pixels;
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            let alpha = u32::from(pixel[3]);
-            if alpha == 255 {
-                // Premultiplying by 255 is the identity, and video frames are
-                // opaque, so only the red and blue channels swap.
-                pixel.swap(0, 2);
-            } else {
-                let (red, green, blue) = (pixel[0], pixel[1], pixel[2]);
-                pixel[0] = premultiply_channel(blue, alpha);
-                pixel[1] = premultiply_channel(green, alpha);
-                pixel[2] = premultiply_channel(red, alpha);
+        match order {
+            ViewerPixelOrder::Bgra => {
+                for pixel in pixels.as_chunks_mut::<4>().0 {
+                    let alpha = u32::from(pixel[3]);
+                    if alpha == 255 {
+                        // Premultiplying by 255 is the identity, and video
+                        // frames are opaque, so only red and blue swap.
+                        pixel.swap(0, 2);
+                    } else {
+                        let (red, green, blue) = (pixel[0], pixel[1], pixel[2]);
+                        pixel[0] = premultiply_channel(blue, alpha);
+                        pixel[1] = premultiply_channel(green, alpha);
+                        pixel[2] = premultiply_channel(red, alpha);
+                    }
+                }
+            }
+            ViewerPixelOrder::Rgba => {
+                // Linux asks for RGBA directly. Opaque video frames are the
+                // common case and need no write pass at all.
+                let has_transparency = pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 255);
+                if has_transparency {
+                    for pixel in pixels.as_chunks_mut::<4>().0 {
+                        let alpha = u32::from(pixel[3]);
+                        if alpha != 255 {
+                            let (red, green, blue) = (pixel[0], pixel[1], pixel[2]);
+                            pixel[0] = premultiply_channel(red, alpha);
+                            pixel[1] = premultiply_channel(green, alpha);
+                            pixel[2] = premultiply_channel(blue, alpha);
+                        }
+                    }
+                }
             }
         }
 
-        let descriptor =
-            FrameDescriptor::software(width, height, FramePixelFormat::Bgra8, timestamp)
-                .map_err(|_| ViewerTextureError::InvalidSize)?;
+        let format = match order {
+            ViewerPixelOrder::Bgra => FramePixelFormat::Bgra8,
+            ViewerPixelOrder::Rgba => FramePixelFormat::Rgba8,
+        };
+        let descriptor = FrameDescriptor::software(width, height, format, timestamp)
+            .map_err(|_| ViewerTextureError::InvalidSize)?;
         let frame = FrameLease::from_software(descriptor, pixels)
             .map_err(|_| ViewerTextureError::InvalidPixels)?;
         let mut state = lock(&self.state);
@@ -1180,7 +1211,13 @@ impl Error for BudgetAcquireError {}
 /// the machine is bounded without an idle project starving an active one.
 pub const MACHINE_RENDER_FRAMES: usize = 4;
 pub const MACHINE_RENDER_BYTES: u64 = 256 * 1024 * 1024;
-pub const MACHINE_DECODE_FRAMES: usize = 16;
+/// Decode's in-flight ceiling is shared across every runtime in the process.
+/// Each cached video session retains a preceding and a lookahead frame, and a
+/// desktop window plus several open web project tabs can each keep sessions for
+/// several sources; sixteen was sized for one project and starved the next
+/// project or an export as soon as a second project had decoded a few clips.
+/// The byte ceiling (256 MiB) still bounds the memory this count can represent.
+pub const MACHINE_DECODE_FRAMES: usize = 64;
 pub const MACHINE_DECODE_BYTES: u64 = 256 * 1024 * 1024;
 pub const MACHINE_AUDIO_BYTES: u64 = 32 * 1024 * 1024;
 pub const MACHINE_AUDIO_IN_FLIGHT: usize = 256;
@@ -1662,6 +1699,42 @@ mod tests {
         assert_eq!(lease.generation(), 7);
         drop(lease);
         assert_eq!(adapter.resource_snapshot(), (8, 0, 0));
+    }
+
+    #[test]
+    fn viewer_rgba_order_keeps_byte_order_and_premultiplies_transparency() {
+        let adapter = ViewerTextureAdapter::default();
+        adapter
+            .publish_rgba_ordered(
+                1,
+                1,
+                1,
+                RationalTime::ZERO,
+                vec![200, 100, 50, 255],
+                ViewerPixelOrder::Rgba,
+            )
+            .unwrap();
+        let opaque = adapter.acquire_latest().unwrap();
+        assert_eq!(opaque.pixels(), &[200, 100, 50, 255]);
+        assert_eq!(opaque.descriptor().pixel_format(), FramePixelFormat::Rgba8);
+        drop(opaque);
+
+        adapter
+            .publish_rgba_ordered(
+                2,
+                1,
+                1,
+                time(1, 24),
+                vec![200, 100, 50, 128],
+                ViewerPixelOrder::Rgba,
+            )
+            .unwrap();
+        let transparent = adapter.acquire_latest().unwrap();
+        assert_eq!(transparent.pixels(), &[100, 50, 25, 128]);
+        assert_eq!(
+            transparent.descriptor().pixel_format(),
+            FramePixelFormat::Rgba8
+        );
     }
 
     #[test]

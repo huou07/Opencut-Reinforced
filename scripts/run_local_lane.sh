@@ -369,6 +369,16 @@ packaged_build_deb() {
   (cd apps/or_app && flutter --no-version-check build linux \
     "--${OR_LANE_BUILD_MODE:-debug}" --no-pub) || exit 1
 
+  # `flutter build linux` rewrites the bundle and deletes data/web. Rebuild the
+  # Flutter web editor and stage it again so the embedded surface serves the
+  # same UI as the window instead of answering 404 at the root.
+  (cd apps/or_app && flutter --no-version-check build web --release --no-pub --no-web-resources-cdn) || exit 1
+  bash "$root/scripts/stage_web_bundle.sh" "$bundle" "$root/apps/or_app/build/web" || exit 1
+  [[ -f "$bundle/data/web/index.html" && -f "$bundle/data/web/main.dart.js" ]] || {
+    echo "the Flutter web bundle was not staged into $bundle/data/web" >&2
+    exit 1
+  }
+
   local bridge
   bridge="$(find "$bundle" -name libor_app_bridge.so -print -quit)"
   if [[ -z "$bridge" ]]; then
@@ -410,6 +420,10 @@ packaged_build_deb() {
   # carry `or_app` and the media helpers and nothing else.
   (cd "$root" && cargo build --locked --release -p or_cli) || exit 1
   install -m 755 "$root/target/release/or" "$bundle/or" || exit 1
+  # The bundled CLI lives beside or_app while the pinned FFmpeg libraries live
+  # in lib/. Its default $ORIGIN RUNPATH cannot see them; point it at the
+  # bundle's own lib folder so `or version` works without LD_LIBRARY_PATH.
+  patchelf --set-rpath '$ORIGIN/lib' "$bundle/or" || exit 1
   local cli_version expected_version
   cli_version="$(env -u LD_LIBRARY_PATH "$bundle/or" version 2>/dev/null | head -n1 || true)"
   expected_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n1)"
@@ -445,7 +459,13 @@ packaged_build_deb() {
   # in lib/ with its own $ORIGIN RUNPATH.
   python3 "$root/scripts/stage_desktop_runtime.py" --os linux \
     --runtime-dir "$bundle" --repo-root "$root" --require "$required" \
+    --or-cli "$bundle/or" \
     "${download[@]}" || exit 1
+  # stage_desktop_runtime copies the raw target/release/or over the bundle copy;
+  # restore the bundle-relative RUNPATH after that copy.
+  if [[ -f "$bundle/or" ]]; then
+    patchelf --set-rpath '$ORIGIN/lib' "$bundle/or" || exit 1
+  fi
 
   mkdir -p "$(dirname "$deb")"
   bash scripts/package_linux_deb.sh "$bundle" "$deb" "$OR_LANE_HEAD" || exit 1

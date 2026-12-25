@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,7 +10,9 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../production/effect_kind_naming.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
+import '../widgets/or_color_field.dart';
 import '../widgets/or_widgets.dart';
 import 'clip_animation_panel.dart';
 import 'clip_layout_presets.dart';
@@ -21,6 +24,8 @@ import 'effect_browser_panel.dart';
 import 'automation_editor.dart';
 import 'inspector_audio_validation.dart';
 import 'shader_editor_dialog.dart';
+import 'speed_ramp.dart';
+import 'speed_ramp_dialog.dart';
 import 'transition_preview.dart';
 
 /// Human-facing unit conversion for the inspector. Canonical state stays in the
@@ -78,6 +83,7 @@ int? _basisPercentToBasisPoints(String text) {
 
 /// A corner position in percent, which a pin is allowed to put outside the
 /// frame: `-40` means forty percent of a layer width to the left of the layer.
+///
 /// The bound is the core's `CornerPin::MAX_BASIS_POINTS`, ten layer widths.
 int? _signedBasisPercentToBasisPoints(String text) {
   final value = _finiteNumber(text);
@@ -322,8 +328,12 @@ class EditorInspectorPanel extends StatefulWidget {
     this.onSetSequenceFrameRate,
     this.sequenceShutterBasisPoints = 0,
     this.onSetSequenceShutter,
+    this.aiGeneration,
+    this.onSetAiGeneration,
+    this.pickLutTable,
     required this.onUpdate,
     required this.onUpdateAudio,
+    this.onDetectBeats,
     this.onUpdatePlaybackRate,
     this.onSetReversed,
     this.onSetFrozen,
@@ -356,7 +366,23 @@ class EditorInspectorPanel extends StatefulWidget {
   /// Zero is the closed shutter, and it is the default a project that never
   /// asked for one is in.
   final int sequenceShutterBasisPoints;
+
+  /// Asks the host for one `.cube` file to add to this project's table folder.
+  ///
+  /// The inspector does not open file dialogs itself: which panel a host offers,
+  /// and whether a sandboxed build may read the answer, is the host's business.
+  /// Null means the host has no way to pick one, and then no import control is
+  /// drawn — which is what keeps this row honest on a build without a picker.
+  final Future<String?> Function()? pickLutTable;
   final ValueChanged<int>? onSetSequenceShutter;
+
+  /// The project-level AI video generation settings and every generated asset's
+  /// compatibility with them.
+  final ProjectAiGenerationStatus? aiGeneration;
+
+  /// Writes (width, height, frame-rate numerator, frame-rate denominator).
+  final void Function(int width, int height, int numerator, int denominator)?
+  onSetAiGeneration;
   final int trackCount;
   final int clipCount;
   final Future<ProjectReadModel?> Function(
@@ -394,6 +420,14 @@ class EditorInspectorPanel extends StatefulWidget {
     bool frozen,
   )?
   onSetFrozen;
+  final Future<ProjectReadModel?> Function(
+    ProjectReadModel project,
+    String mediaId,
+    ProjectRationalTime timelineOffset,
+    String detector,
+    bool addMarkers,
+  )?
+  onDetectBeats;
   final VoidCallback? onClose;
 
   /// Where the playhead sits on the sequence, so a keyframe can be added at
@@ -495,8 +529,90 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       licence: draft.licence,
     );
     if (!mounted) return;
-    setState(() => _transitionPresetError = result.ok ? null : result.message);
+    setState(
+      () => _transitionPresetError = result.ok
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.code, result.message),
+            ),
+    );
     if (result.ok) await _loadTransitionPresets();
+  }
+
+  /// Forgets a saved transition.
+  ///
+  /// The store could always drop one — `or effects transitions delete` and
+  /// `ProjectTransitionHandle::deleteTransitionPreset` both existed — but no
+  /// control reached it, so a name saved by mistake stayed in the picker for
+  /// ever and the only way out was the terminal. The row that offers
+  /// **Save in as…** therefore also offers the way back.
+  ///
+  /// The chip is not re-read from the store to decide what to remove: the name
+  /// IS the key the store uses, and a re-read between the tap and the delete
+  /// could remove a preset the person did not see.
+  Future<void> _forgetSavedTransition(ProjectTransitionPreset preset) async {
+    final capability = widget.session is ProjectTransitionHandle
+        ? widget.session! as ProjectTransitionHandle
+        : null;
+    if (capability == null || _saving) return;
+    // Asked before it goes, because the answer is a file on disk and the store
+    // keeps no undo. The question carries the name and the edge, since two
+    // presets can be the same join saved for opposite ends of a clip.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('transition-forget-confirm'),
+        title: Text('Forget ${preset.name}?'),
+        content: Text(
+          '${preset.summary}\n\nThe saved transition is removed from this '
+          'machine. Clips that already use it keep the cut they were given.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('transition-forget-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            key: const ValueKey('transition-forget-accept'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Forget'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      final gone = await capability.deleteTransitionPreset(preset.name);
+      if (!mounted) return;
+      setState(() {
+        // A store that answers false removed nothing, so the chip stays and the
+        // sentence says why rather than the row quietly keeping the name as if
+        // the delete had landed.
+        _transitionPresetError = gone
+            ? null
+            : 'That transition could not be removed from the store.';
+        if (gone) {
+          _savedTransitions = _savedTransitions
+              .where((saved) => saved.slug != preset.slug)
+              .toList(growable: false);
+          if (_previewingTransitionSlug == preset.slug) {
+            _previewingTransitionSlug = null;
+          }
+        }
+      });
+      if (gone) await _loadTransitionPresets();
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _transitionPresetError =
+              'That transition could not be removed: $error',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   /// Applies a saved transition to the cut it was captured from.
@@ -547,10 +663,18 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     if (_catalog.isNotEmpty) return;
     try {
       final entries = await rust.listEffects(query: '');
-      final ProjectLutHandle? luts = widget.session is ProjectLutHandle
-          ? widget.session! as ProjectLutHandle
-          : null;
-      if (luts != null) {
+      if (!mounted) return;
+      setState(() => _catalog = entries);
+    } catch (_) {
+      // A catalogue that cannot be read (notably on the served Web, where the
+      // native catalogue binding is absent) leaves the fields usable and must
+      // not prevent the host-backed LUT and shader libraries from loading.
+    }
+    final ProjectLutHandle? luts = widget.session is ProjectLutHandle
+        ? widget.session! as ProjectLutHandle
+        : null;
+    if (luts != null) {
+      try {
         final names = await luts.listLuts();
         final shaders = await luts.listShaders();
         if (mounted) {
@@ -561,12 +685,10 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             _shaders = shaders;
           });
         }
+      } catch (_) {
+        // The LUT/shader lists are optional picker sources; a read failure
+        // leaves the fields on their existing values.
       }
-      if (!mounted) return;
-      setState(() => _catalog = entries);
-    } catch (_) {
-      // A catalogue that cannot be read leaves the fields usable; it does not
-      // take the inspector down with it.
     }
   }
 
@@ -635,6 +757,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
 
   /// The chroma key the inspector will write, or null for none.
   ProjectTimelineChromaKey? _chromaKey;
+
+  /// The model-assisted background removal this clip carries, or null for none.
+  ProjectTimelineBackgroundRemoval? _backgroundRemoval;
+
+  String _beatDetector = 'beat-this';
+  bool _beatBusy = false;
 
   /// The curve set as text, the same form the engine stores. Empty means the
   /// identity, which is also how a project says it never graded.
@@ -714,7 +842,18 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         oldWidget.trackId != widget.trackId ||
         oldWidget.clipId != widget.clipId ||
         oldWidget.isVisualTrack != widget.isVisualTrack ||
-        oldWidget.isAudioTrack != widget.isAudioTrack) {
+        oldWidget.isAudioTrack != widget.isAudioTrack ||
+        // The CLIP itself, not only its id: the shell resolves a clip out of the
+        // clip page whose `project_revision` matches the project it holds, so a
+        // revision that lands before the clip page does leaves this panel
+        // reloading with `clip == null` — the visual fields are refreshed and the
+        // audio ones are skipped, because only a resolved media clip shows them.
+        // When the page catches up the rows are DRAWN again (from `clip`) but no
+        // revision changed, so nothing re-read them. Measured on the
+        // `video-clip-audio` journey: after an undo the "Reduce noise" field held
+        // the pre-undo 12 dB while the project said 0.
+        oldWidget.clip?.clipId != widget.clip?.clipId ||
+        oldWidget.clip?.contentKind != widget.clip?.contentKind) {
       _loadSettings();
       unawaited(_loadTransitionPresets());
     }
@@ -825,21 +964,46 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     side: const BorderSide(color: OrColors.border),
                     onPressed: () => _applySavedTransition(preset),
                   ),
-                  InkResponse(
-                    key: ValueKey('transition-preview-saved-${preset.slug}'),
-                    onTap: () => setState(
-                      () => _previewingTransitionSlug =
-                          _previewingTransitionSlug == preset.slug
+                  Tooltip(
+                    // Named, because a bare cross beside a name is one tap from
+                    // losing a cut somebody tuned.
+                    message: 'Forget this saved transition',
+                    child: InkResponse(
+                      key: ValueKey('transition-forget-saved-${preset.slug}'),
+                      onTap: _saving
                           ? null
-                          : preset.slug,
+                          : () => _forgetSavedTransition(preset),
+                      radius: 12,
+                      child: const Icon(
+                        Icons.delete_outline,
+                        size: 14,
+                        color: OrColors.textMuted,
+                      ),
                     ),
-                    radius: 12,
-                    child: Icon(
-                      _previewingTransitionSlug == preset.slug
-                          ? Icons.visibility_off
-                          : Icons.visibility,
-                      size: 14,
-                      color: OrColors.textSecondary,
+                  ),
+                  Tooltip(
+                    // Named for the same reason the bin beside it is: an eye and
+                    // an eye with a slash are the only difference a screen reader
+                    // would otherwise hear, which is nothing.
+                    message: _previewingTransitionSlug == preset.slug
+                        ? 'Stop previewing this transition'
+                        : 'Preview this transition',
+                    child: InkResponse(
+                      key: ValueKey('transition-preview-saved-${preset.slug}'),
+                      onTap: () => setState(
+                        () => _previewingTransitionSlug =
+                            _previewingTransitionSlug == preset.slug
+                            ? null
+                            : preset.slug,
+                      ),
+                      radius: 12,
+                      child: Icon(
+                        _previewingTransitionSlug == preset.slug
+                            ? Icons.visibility_off
+                            : Icons.visibility,
+                        size: 14,
+                        color: OrColors.textSecondary,
+                      ),
                     ),
                   ),
                 ],
@@ -873,26 +1037,35 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
             const SizedBox(height: OrSpacing.x1),
           ],
       ],
-      Wrap(
-        spacing: OrSpacing.x1,
-        runSpacing: OrSpacing.x1,
-        children: [
-          TextButton(
-            key: const ValueKey('transition-save-in'),
-            onPressed: _saving
-                ? null
-                : () => _saveTransitionPreset(outgoing: false),
-            child: const Text('Save in as…'),
+      if (widget.session is ProjectTransitionHandle)
+        Wrap(
+          spacing: OrSpacing.x1,
+          runSpacing: OrSpacing.x1,
+          children: [
+            TextButton(
+              key: const ValueKey('transition-save-in'),
+              onPressed: _saving
+                  ? null
+                  : () => _saveTransitionPreset(outgoing: false),
+              child: const Text('Save in as…'),
+            ),
+            TextButton(
+              key: const ValueKey('transition-save-out'),
+              onPressed: _saving
+                  ? null
+                  : () => _saveTransitionPreset(outgoing: true),
+              child: const Text('Save out as…'),
+            ),
+          ],
+        )
+      else
+        const Text(
+          'Saved transition presets are available in the desktop app.',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
           ),
-          TextButton(
-            key: const ValueKey('transition-save-out'),
-            onPressed: _saving
-                ? null
-                : () => _saveTransitionPreset(outgoing: true),
-            child: const Text('Save out as…'),
-          ),
-        ],
-      ),
+        ),
       if (_transitionPresetError != null)
         Text(
           _transitionPresetError!,
@@ -1226,7 +1399,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       }
     } on ProjectGatewayException catch (error) {
       if (!mounted || generation != _loadGeneration) return;
-      setState(() => _error = error.message);
+      setState(() => _error = projectErrorMessage(error));
     } catch (_) {
       if (!mounted || generation != _loadGeneration) return;
       setState(() => _error = 'Video settings could not be loaded.');
@@ -1365,6 +1538,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _cornerPin = settings.cornerPin;
     if (_cornerPin != null) _writeCornerPinFields(_cornerPin!);
     _chromaKey = settings.chromaKey;
+    _backgroundRemoval = settings.backgroundRemoval;
     _adjustment = settings.adjustment;
     _updateAdjustment = false;
     _lutName = settings.lutName;
@@ -1623,6 +1797,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       mask: mask,
       cornerPin: cornerPin,
       chromaKey: chromaKey,
+      backgroundRemoval: _backgroundRemoval,
       // The panel shows all three, so it writes all three: a mode, a mask and a
       // key are what a person sees in these controls, and a panel that showed
       // one and did not write it would be lying. The viewer gesture leaves them
@@ -1631,6 +1806,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       updateMask: true,
       updateCornerPin: true,
       updateChromaKey: true,
+      updateBackgroundRemoval: true,
       adjustment: _adjustment,
       updateAdjustment: _updateAdjustment,
       curveMaster: _curveMaster,
@@ -1818,6 +1994,64 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       similarityBasisPoints: similarity,
       smoothnessBasisPoints: smoothness,
       spillBasisPoints: spill,
+    );
+  }
+
+  Future<void> _detectBeats() async {
+    final clip = widget.clip;
+    final project = widget.project;
+    final detect = widget.onDetectBeats;
+    final mediaId = clip?.mediaId;
+    if (clip == null || project == null || detect == null || mediaId == null) {
+      return;
+    }
+    setState(() => _beatBusy = true);
+    try {
+      final updated = await detect(
+        project,
+        mediaId,
+        clip.timelineStart,
+        _beatDetector,
+        true,
+      );
+      if (!mounted) return;
+      if (updated != null && mounted) {
+        OrSnackBar.show(
+          context,
+          'Beats detected; markers added to the timeline.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _beatBusy = false);
+    }
+  }
+
+  Widget _backgroundRemovalChip(String? modelId, String label) {
+    final selected = _backgroundRemoval?.modelId == modelId;
+    return ChoiceChip(
+      key: ValueKey('inspector-background-removal-${modelId ?? 'none'}'),
+      label: Text(
+        label,
+        style: TextStyle(
+          color: selected ? OrColors.text : OrColors.textSecondary,
+          fontSize: OrType.tinySize,
+        ),
+      ),
+      selected: selected,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      backgroundColor: OrColors.backgroundRaised,
+      side: const BorderSide(color: OrColors.border),
+      onSelected: (_) => setState(() {
+        _backgroundRemoval = modelId == null
+            ? null
+            : ProjectTimelineBackgroundRemoval(
+                modelId: modelId,
+                edgeShiftBasisPoints:
+                    _backgroundRemoval?.edgeShiftBasisPoints ?? 0,
+                featherBasisPoints: _backgroundRemoval?.featherBasisPoints ?? 0,
+              );
+      }),
     );
   }
 
@@ -2171,50 +2405,121 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           ),
         ),
         const SizedBox(height: OrSpacing.x1),
-        InputDecorator(
-          decoration: const InputDecoration(
-            labelText: 'Playback speed',
-            isDense: true,
-            contentPadding: EdgeInsets.symmetric(
-              horizontal: OrSpacing.x2,
-              vertical: OrSpacing.x1,
+        Row(
+          children: [
+            Expanded(
+              child: InputDecorator(
+                decoration: const InputDecoration(
+                  labelText: 'Playback speed',
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: OrSpacing.x2,
+                    vertical: OrSpacing.x1,
+                  ),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    key: const ValueKey('inspector-playback-rate'),
+                    value: currentValue,
+                    isExpanded: true,
+                    items: choices
+                        .map(
+                          (rate) => DropdownMenuItem<String>(
+                            value: '${rate.numerator}/${rate.denominator}',
+                            child: Text(
+                              _playbackRateLabel(rate),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: enabled
+                        ? (value) {
+                            if (value == null) return;
+                            final rate = choices.firstWhere(
+                              (candidate) =>
+                                  '${candidate.numerator}/${candidate.denominator}' ==
+                                  value,
+                            );
+                            unawaited(_applyPlaybackRate(rate));
+                          }
+                        : null,
+                  ),
+                ),
+              ),
             ),
-          ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<String>(
-              key: const ValueKey('inspector-playback-rate'),
-              value: currentValue,
-              isExpanded: true,
-              items: choices
-                  .map(
-                    (rate) => DropdownMenuItem<String>(
-                      value: '${rate.numerator}/${rate.denominator}',
-                      child: Text(
-                        _playbackRateLabel(rate),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  )
-                  .toList(growable: false),
-              onChanged: enabled
-                  ? (value) {
-                      if (value == null) return;
-                      final rate = choices.firstWhere(
-                        (candidate) =>
-                            '${candidate.numerator}/${candidate.denominator}' ==
-                            value,
-                      );
-                      unawaited(_applyPlaybackRate(rate));
-                    }
+            // Beside the speed field rather than on its own row: the inspector
+            // has a fixed height and a second row pushed the audio controls
+            // below the fold for a clip that only wanted its pace changed.
+            TextButton(
+              key: const ValueKey('inspector-speed-ramp'),
+              onPressed: enabled && !clip.frozen
+                  ? () => unawaited(_openSpeedRamp())
                   : null,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x1),
+                minimumSize: Size.zero,
+              ),
+              child: const Text('Speed ramp…'),
             ),
-          ),
+          ],
         ),
         _reverseRow(enabled),
         _freezeRow(enabled),
         const SizedBox(height: OrSpacing.x3),
       ],
     );
+  }
+
+  Future<void> _openSpeedRamp() async {
+    final clip = widget.clip;
+    final gateway = widget.gateway;
+    final session = widget.session;
+    final trackId = widget.trackId;
+    final clipId = widget.clipId;
+    if (clip == null ||
+        gateway == null ||
+        session == null ||
+        trackId == null ||
+        clipId == null) {
+      return;
+    }
+    final choice = await showSpeedRampDialog(context);
+    if (choice == null || !mounted) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final outcome = await applySegmentedSpeedRamp(
+        gateway: gateway,
+        session: session,
+        trackId: trackId,
+        clipId: clipId,
+        clip: clip,
+        startRate: choice.start,
+        endRate: choice.end,
+        segments: choice.segments,
+      );
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        if (!outcome.succeeded) {
+          _error = outcome.message.isNotEmpty
+              ? outcome.message
+              : projectErrorMessage(
+                  ProjectGatewayException(outcome.errorCode, outcome.message),
+                );
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = failureSentence(error);
+      });
+    }
   }
 
   String _playbackRateLabel(ProjectRationalRate rate) =>
@@ -2295,11 +2600,20 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       children: [
         Row(
           children: [
-            Text(
-              label,
-              style: TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.tinySize,
+            // A `Spacer` cannot take space from the TEXT beside it — the label
+            // keeps its natural width and the row overflows instead — so the
+            // label takes the row's remainder. Measured 2026-12-07 at 1440 wide
+            // with a 200 % text setting: this header and the four below it
+            // overflowed the 304 px inspector by 31 px, which is the width of the
+            // word that hung past the panel's edge.
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                ),
               ),
             ),
             const Spacer(),
@@ -2388,12 +2702,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       children: [
         Row(
           children: [
-            Text(
-              'CORNERS',
-              style: TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.tinySize,
-                fontWeight: FontWeight.w600,
+            Flexible(
+              child: Text(
+                'CORNERS',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             const Spacer(),
@@ -2489,7 +2806,16 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        // A Wrap, not a Row: at the largest text setting the heading and the
+        // button's own label do not both fit one line, and neither may be
+        // ellipsised — the button says what it does and the heading names the
+        // section. Measured 2026-12-08 at a 304 px panel and 3.0: the Row drew
+        // `A RenderFlex overflowed by 15 pixels on the right`.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: OrSpacing.x2,
+          runSpacing: OrSpacing.x1,
           children: [
             Text(
               'COLOUR WHEELS',
@@ -2499,7 +2825,6 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            const Spacer(),
             TextButton(
               key: const ValueKey('inspector-wheels-neutral'),
               onPressed:
@@ -2585,6 +2910,122 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     );
   }
 
+  /// Adds one picked `.cube` to this project's table folder.
+  ///
+  /// The file is read by the bridge, not here, because the eight-megabyte cap is a
+  /// fact about the file: a host that answered with the bytes would already have
+  /// loaded something this build refuses to store. A stored table is offered
+  /// immediately — a person who picked a table and cannot find it in the menu would
+  /// reasonably conclude the import failed.
+  Future<void> _importLut() async {
+    final handle = widget.session;
+    final pick = widget.pickLutTable;
+    if (handle is! ProjectLutHandle || pick == null) return;
+    final luts = handle as ProjectLutHandle;
+    final path = await pick();
+    if (path == null || path.isEmpty || !mounted) return;
+    setState(() => _saving = true);
+    final ProjectLutImport imported;
+    try {
+      imported = await luts.importLut(path: path);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _lutError = 'That table could not be added: ${failureSentence(error)}';
+      });
+      return;
+    }
+    if (!mounted) return;
+    final refusal = imported.ok
+        ? null
+        : projectErrorMessage(
+            ProjectGatewayException(imported.code, imported.message),
+          );
+    final names = imported.ok ? await luts.listLuts() : const <String>[];
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _lutError = refusal;
+      if (!imported.ok) return;
+      _lutNames
+        ..clear()
+        ..addAll(names);
+      // Choosing the table that was just added is what the person meant by
+      // importing it; leaving the menu on "No table" would hide the work.
+      _lutName = imported.name;
+      _lutPercent = 100;
+      _updateLut = true;
+    });
+  }
+
+  /// Removes the named table from this project's folder.
+  ///
+  /// A clip that still names it keeps naming it: the renderer already reports a
+  /// name it cannot resolve, and quietly ungrading every clip that used the table
+  /// would be the app editing a grade nobody asked it to touch.
+  Future<void> _forgetLut(String name) async {
+    final handle = widget.session;
+    if (handle is! ProjectLutHandle) return;
+    final luts = handle as ProjectLutHandle;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove "$name"?'),
+        content: const Text(
+          'The table is deleted from this project. Clips that use it keep naming '
+          'it, and the renderer will say the table is missing until another is '
+          'chosen.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('inspector-visual-lut-remove-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            key: const ValueKey('inspector-visual-lut-remove-accept'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    setState(() => _saving = true);
+    bool removed;
+    try {
+      removed = await luts.removeLut(name);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _lutError =
+            'That table could not be removed: ${failureSentence(error)}';
+      });
+      return;
+    }
+    if (!mounted) return;
+    final names = await luts.listLuts();
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _lutError = removed
+          ? null
+          : 'There was no table called "$name" left to remove.';
+      _lutNames
+        ..clear()
+        ..addAll(names);
+      if (!_lutNames.contains(_lutName)) {
+        _lutName = '';
+        _updateLut = true;
+      }
+    });
+  }
+
+  /// The last table import's or removal's refusal, shown beside the picker.
+  String? _lutError;
+
   /// Opens the shader editor for the selected shader, or for a new one.
   ///
   /// Creating or editing a shader RELOADS the library afterwards, because the picker
@@ -2638,7 +3079,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         }
       });
     } else {
-      setState(() => _shaderError = result.message);
+      setState(
+        () => _shaderError = projectErrorMessage(
+          ProjectGatewayException(result.errorCode, result.message),
+        ),
+      );
     }
   }
 
@@ -2651,6 +3096,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// resolved by name when the frame is built: the list IS the project's library, so
   /// the row can only offer what would actually draw.
   Widget _shaderRow() {
+    final canEdit = widget.session is ProjectLutHandle;
     final known = _shaders.any((shader) => shader.name == _shaderName);
     final selected = _shaderName.isEmpty ? '' : (known ? _shaderName : null);
     return Column(
@@ -2671,7 +3117,12 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                 child: Text(shader.name),
               ),
           ],
-          onChanged: widget.busy || _saving || _loading || widget.trackLocked
+          onChanged:
+              !canEdit ||
+                  widget.busy ||
+                  _saving ||
+                  _loading ||
+                  widget.trackLocked
               ? null
               : (value) {
                   setState(() {
@@ -2684,28 +3135,37 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                 },
         ),
         const SizedBox(height: OrSpacing.x1),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                key: const ValueKey('inspector-visual-shader-edit'),
-                onPressed:
-                    widget.busy || _saving || _loading || widget.trackLocked
-                    ? null
-                    : () => unawaited(
-                        _editShader(
-                          existing: _shaders
-                              .where((shader) => shader.name == _shaderName)
-                              .firstOrNull,
+        if (canEdit)
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  key: const ValueKey('inspector-visual-shader-edit'),
+                  onPressed:
+                      widget.busy || _saving || _loading || widget.trackLocked
+                      ? null
+                      : () => unawaited(
+                          _editShader(
+                            existing: _shaders
+                                .where((shader) => shader.name == _shaderName)
+                                .firstOrNull,
+                          ),
                         ),
-                      ),
-                child: Text(
-                  _shaderName.isEmpty ? 'Write a shader' : 'Edit shader',
+                  child: Text(
+                    _shaderName.isEmpty ? 'Write a shader' : 'Edit shader',
+                  ),
                 ),
               ),
+            ],
+          )
+        else
+          const Text(
+            'Shader library editing is available in the desktop app.',
+            style: TextStyle(
+              color: OrColors.textMuted,
+              fontSize: OrType.tinySize,
             ),
-          ],
-        ),
+          ),
         if (_shaderError != null) ...[
           const SizedBox(height: OrSpacing.x1),
           Text(
@@ -2755,20 +3215,35 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   }
 
   Widget _lutRow() {
+    final canEdit = widget.session is ProjectLutHandle;
+    final selected = _lutName.isNotEmpty && _lutNames.contains(_lutName)
+        ? _lutName
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DropdownButton<String>(
           key: const ValueKey('inspector-visual-lut'),
-          value: _lutName.isEmpty ? null : _lutName,
-          hint: const Text('No table'),
+          value: selected,
+          hint: Text(
+            _lutName.isEmpty
+                ? 'No table'
+                : (canEdit
+                      ? '$_lutName (missing)'
+                      : '$_lutName (desktop only)'),
+          ),
           isExpanded: true,
           items: [
             const DropdownMenuItem<String>(value: '', child: Text('No table')),
             for (final name in _lutNames)
               DropdownMenuItem<String>(value: name, child: Text(name)),
           ],
-          onChanged: widget.busy || _saving || _loading || widget.trackLocked
+          onChanged:
+              !canEdit ||
+                  widget.busy ||
+                  _saving ||
+                  _loading ||
+                  widget.trackLocked
               ? null
               : (value) {
                   setState(() {
@@ -2777,6 +3252,54 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   });
                 },
         ),
+        if (!canEdit)
+          const Padding(
+            padding: EdgeInsets.only(top: OrSpacing.x1),
+            child: Text(
+              'LUT tables are available in the desktop app.',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          )
+        else if (widget.pickLutTable != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  key: const ValueKey('inspector-visual-lut-import'),
+                  onPressed:
+                      widget.busy || _saving || _loading || widget.trackLocked
+                      ? null
+                      : () => unawaited(_importLut()),
+                  child: const Text('Add a .cube table'),
+                ),
+              ),
+              if (_lutName.isNotEmpty) ...[
+                const SizedBox(width: OrSpacing.x2),
+                IconButton(
+                  key: const ValueKey('inspector-visual-lut-remove'),
+                  tooltip: 'Remove this table from the project',
+                  icon: const Icon(Icons.delete_outline, size: 16),
+                  onPressed:
+                      widget.busy || _saving || _loading || widget.trackLocked
+                      ? null
+                      : () => unawaited(_forgetLut(_lutName)),
+                ),
+              ],
+            ],
+          ),
+        ],
+        if (_lutError != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          Text(
+            _lutError!,
+            key: const ValueKey('inspector-visual-lut-error'),
+            style: TextStyle(color: OrColors.danger, fontSize: OrType.tinySize),
+          ),
+        ],
         if (_lutName.isNotEmpty) ...[
           const SizedBox(height: OrSpacing.x1),
           Row(
@@ -3389,6 +3912,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
               '${widget.clipCount} clip${widget.clipCount == 1 ? '' : 's'}',
         ),
         const SizedBox(height: OrSpacing.x4),
+        _inspectorSectionLabel('AI VIDEO GENERATION'),
+        ..._aiGenerationRows(),
+        const SizedBox(height: OrSpacing.x4),
         _inspectorSectionLabel('PROJECT'),
         _inspectorFactRow('Name', project?.name ?? 'No project open'),
         _inspectorFactRow(
@@ -3412,6 +3938,350 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         ),
       ],
     );
+  }
+
+  List<Widget> _aiGenerationRows() {
+    final status = widget.aiGeneration;
+    final settings =
+        status?.settings ??
+        const ProjectAiGenerationSettings(
+          width: 1920,
+          height: 1080,
+          frameRateNumerator: 30,
+          frameRateDenominator: 1,
+        );
+    final rows = <Widget>[];
+    if (widget.onSetAiGeneration == null) {
+      rows.add(
+        _inspectorFactRow(
+          'Resolution',
+          '${settings.width} × ${settings.height}',
+        ),
+      );
+      rows.add(
+        _inspectorFactRow(
+          'Frame rate',
+          '${settings.frameRateNumerator}/${settings.frameRateDenominator} fps',
+        ),
+      );
+    } else {
+      rows.add(_aiResolutionRow(settings));
+      rows.add(_aiFrameRateRow(settings));
+    }
+    if (status != null) {
+      final outdated = status.outdatedAssets;
+      rows.add(
+        _inspectorFactRow(
+          'Generated assets',
+          '${status.generatedAssets.length}'
+              '${outdated.isEmpty ? '' : ' · ${outdated.length} outdated'}',
+        ),
+      );
+      for (final asset in outdated) {
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Text(
+              '${asset.mediaId} (${asset.width}×${asset.height}, '
+              '${asset.frameRateNumerator}/${asset.frameRateDenominator} fps) '
+              'differs in ${asset.differences.join(', ')} — regenerate to match.',
+              key: ValueKey('inspector-ai-outdated-${asset.mediaId}'),
+              style: const TextStyle(
+                color: OrColors.warning,
+                fontSize: OrType.tinySize,
+                height: 1.4,
+              ),
+            ),
+          ),
+        );
+      }
+      if (status.exportWarning != null) {
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              status.exportWarning!,
+              key: const ValueKey('inspector-ai-warning'),
+              style: const TextStyle(
+                color: OrColors.warning,
+                fontSize: OrType.tinySize,
+                height: 1.4,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    rows.add(
+      Text(
+        'These settings affect generated video only; they never change the '
+        'sequence canvas/frame rate or an export profile.',
+        style: TextStyle(
+          color: OrColors.textMuted,
+          fontSize: OrType.tinySize,
+          height: 1.4,
+        ),
+      ),
+    );
+    return rows;
+  }
+
+  Widget _aiResolutionRow(ProjectAiGenerationSettings settings) {
+    final preset = ProjectAiGenerationSettings.presetForShape(
+      settings.width,
+      settings.height,
+      settings.width,
+      settings.height,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          const SizedBox(
+            width: 88,
+            child: Text(
+              'Resolution',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          ),
+          Expanded(
+            child: PopupMenuButton<int?>(
+              key: const ValueKey('inspector-ai-resolution'),
+              tooltip: 'AI video generation resolution',
+              onSelected: (short) async {
+                final callback = widget.onSetAiGeneration;
+                if (callback == null) return;
+                if (short == null) {
+                  final dims = await _askCustomAiSize(settings);
+                  if (dims == null) return;
+                  callback(
+                    dims.$1,
+                    dims.$2,
+                    settings.frameRateNumerator,
+                    settings.frameRateDenominator,
+                  );
+                  return;
+                }
+                final dims = ProjectAiGenerationSettings.dimensionsForShortSide(
+                  short,
+                  settings.width,
+                  settings.height,
+                );
+                callback(
+                  dims.$1,
+                  dims.$2,
+                  settings.frameRateNumerator,
+                  settings.frameRateDenominator,
+                );
+              },
+              itemBuilder: (context) => [
+                for (final short
+                    in ProjectAiGenerationSettings.resolutionPresets)
+                  PopupMenuItem<int?>(value: short, child: Text('${short}p')),
+                const PopupMenuItem<int?>(value: null, child: Text('Custom…')),
+              ],
+              child: Text(
+                '${settings.width} × ${settings.height}'
+                '${preset == null ? '' : ' (${preset}p)'}',
+                style: const TextStyle(
+                  color: OrColors.selection,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _aiFrameRateRow(ProjectAiGenerationSettings settings) {
+    final rateLabel =
+        '${settings.frameRateNumerator}/${settings.frameRateDenominator} fps';
+    final preset =
+        settings.frameRateDenominator == 1 &&
+            ProjectAiGenerationSettings.frameRatePresets.contains(
+              '${settings.frameRateNumerator}',
+            )
+        ? '${settings.frameRateNumerator}'
+        : null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          const SizedBox(
+            width: 88,
+            child: Text(
+              'Frame rate',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          ),
+          Expanded(
+            child: PopupMenuButton<String?>(
+              key: const ValueKey('inspector-ai-fps'),
+              tooltip: 'AI video generation frame rate',
+              onSelected: (value) async {
+                final callback = widget.onSetAiGeneration;
+                if (callback == null) return;
+                if (value == null) {
+                  final parsed = await _askCustomAiRate(settings);
+                  if (parsed == null) return;
+                  callback(
+                    settings.width,
+                    settings.height,
+                    parsed.$1,
+                    parsed.$2,
+                  );
+                  return;
+                }
+                callback(settings.width, settings.height, int.parse(value), 1);
+              },
+              itemBuilder: (context) => [
+                for (final fps in ProjectAiGenerationSettings.frameRatePresets)
+                  PopupMenuItem<String?>(value: fps, child: Text('$fps fps')),
+                const PopupMenuItem<String?>(
+                  value: null,
+                  child: Text('Custom…'),
+                ),
+              ],
+              child: Text(
+                preset == null ? rateLabel : '$preset fps',
+                style: const TextStyle(
+                  color: OrColors.selection,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<(int, int)?> _askCustomAiSize(
+    ProjectAiGenerationSettings settings,
+  ) async {
+    final width = TextEditingController(text: '${settings.width}');
+    final height = TextEditingController(text: '${settings.height}');
+    final result = await showDialog<(int, int)>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Custom AI video size'),
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const ValueKey('inspector-ai-custom-width'),
+              controller: width,
+              decoration: const InputDecoration(labelText: 'Width'),
+            ),
+            TextField(
+              key: const ValueKey('inspector-ai-custom-height'),
+              controller: height,
+              decoration: const InputDecoration(labelText: 'Height'),
+            ),
+            const SizedBox(height: OrSpacing.x2),
+            const Text(
+              'Between 16 and 4096 pixels in each side.',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.metadataSize,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('inspector-ai-custom-size-apply'),
+            onPressed: () {
+              final w = int.tryParse(width.text.trim());
+              final h = int.tryParse(height.text.trim());
+              if (w == null || h == null) return;
+              if (w < 16 || h < 16 || w > 4096 || h > 4096) return;
+              Navigator.of(dialogContext).pop((w, h));
+            },
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    );
+    width.dispose();
+    height.dispose();
+    return result;
+  }
+
+  Future<(int, int)?> _askCustomAiRate(
+    ProjectAiGenerationSettings settings,
+  ) async {
+    final rate = TextEditingController(
+      text: '${settings.frameRateNumerator}/${settings.frameRateDenominator}',
+    );
+    final result = await showDialog<(int, int)>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Custom AI frame rate'),
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const ValueKey('inspector-ai-custom-rate'),
+              controller: rate,
+              decoration: const InputDecoration(labelText: 'fps or NUM/DEN'),
+            ),
+            const SizedBox(height: OrSpacing.x2),
+            const Text(
+              'Exact rates are accepted as NUM/DEN, e.g. 24000/1001.',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.metadataSize,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('inspector-ai-custom-rate-apply'),
+            onPressed: () {
+              final text = rate.text.trim();
+              final parts = text.split('/');
+              final numerator = int.tryParse(parts.first.trim());
+              final denominator = parts.length == 1
+                  ? 1
+                  : int.tryParse(parts[1].trim());
+              if (numerator == null ||
+                  denominator == null ||
+                  parts.length > 2 ||
+                  numerator <= 0 ||
+                  denominator <= 0) {
+                return;
+              }
+              Navigator.of(dialogContext).pop((numerator, denominator));
+            },
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    );
+    rate.dispose();
+    return result;
   }
 
   /// The sequence frame rate is a project setting, so the inspector row that
@@ -3637,7 +4507,63 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _echoSection(),
     const SizedBox(height: OrSpacing.x3),
     ..._automationSections(),
+    ..._beatsSection(),
   ];
+
+  List<Widget> _beatsSection() {
+    if (widget.clip?.mediaId == null ||
+        !(widget.clip?.hasAudio ?? false) ||
+        widget.onDetectBeats == null) {
+      return const [];
+    }
+    return [
+      const SizedBox(height: OrSpacing.x3),
+      Text(
+        'BEATS',
+        style: TextStyle(
+          color: OrColors.textMuted,
+          fontSize: OrType.tinySize,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const SizedBox(height: OrSpacing.x1),
+      Row(
+        children: [
+          Expanded(
+            child: DropdownButton<String>(
+              key: const ValueKey('inspector-beat-detector'),
+              value: _beatDetector,
+              isDense: true,
+              isExpanded: true,
+              dropdownColor: OrColors.backgroundRaised,
+              style: TextStyle(color: OrColors.text, fontSize: OrType.tinySize),
+              items: const [
+                DropdownMenuItem(
+                  value: 'beat-this',
+                  child: Text('Beat This! (model)'),
+                ),
+                DropdownMenuItem(
+                  value: 'bananav',
+                  child: Text('BananaV flux (compare)'),
+                ),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => _beatDetector = value);
+                }
+              },
+            ),
+          ),
+          const SizedBox(width: OrSpacing.x1),
+          TextButton(
+            key: const ValueKey('inspector-detect-beats'),
+            onPressed: _beatBusy ? null : _detectBeats,
+            child: Text(_beatBusy ? 'Detecting…' : 'Detect'),
+          ),
+        ],
+      ),
+    ];
+  }
 
   /// Gain and pan drawn over the clip's own time.
   ///
@@ -4535,6 +5461,18 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
               child: Text(
                 _error!,
                 key: const ValueKey('inspector-error'),
+                // Three lines, then the ellipsis. The commit bar is pinned under
+                // a scrollable list, so a sentence that grows without a bound
+                // makes the bar taller than the panel and the whole Column draws
+                // past its own bottom edge. Measured 2026-12-08 on a 320-wide
+                // window at the largest text setting, mid-drag: `A RenderFlex
+                // overflowed by 14 pixels on the bottom` from the Column in this
+                // file — the bar measured 143 px without a message and the
+                // sentence at 3.0 adds more than the list's leftovers. The same
+                // call as the shared snackbar: a message nobody can read because
+                // it is clipped is worse than one that ellipsises.
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.error,
                   fontSize: OrType.tinySize,
@@ -4777,12 +5715,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   const SizedBox(height: OrSpacing.x3),
                   Row(
                     children: [
-                      Text(
-                        'MASK',
-                        style: TextStyle(
-                          color: OrColors.textMuted,
-                          fontSize: OrType.tinySize,
-                          fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Text(
+                          'MASK',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.tinySize,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       const Spacer(),
@@ -4987,12 +5928,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   const SizedBox(height: OrSpacing.x3),
                   Row(
                     children: [
-                      Text(
-                        'CHROMA KEY',
-                        style: TextStyle(
-                          color: OrColors.textMuted,
-                          fontSize: OrType.tinySize,
-                          fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Text(
+                          'CHROMA KEY',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.tinySize,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       const Spacer(),
@@ -5027,13 +5971,32 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                         const _KeySwatches(),
                         const SizedBox(width: OrSpacing.x1),
                         Text(
-                          'Keyed colour',
+                          'Quick keyed colours',
                           style: TextStyle(
                             color: OrColors.textSecondary,
                             fontSize: OrType.tinySize,
                           ),
                         ),
                       ],
+                    ),
+                    OrColorField(
+                      key: const ValueKey('inspector-key-colour'),
+                      label: 'Keyed colour',
+                      color: ProjectTextColor(
+                        red: _chromaKey!.red,
+                        green: _chromaKey!.green,
+                        blue: _chromaKey!.blue,
+                        alpha: 255,
+                      ),
+                      allowAlpha: false,
+                      onChanged: (value) => setState(() {
+                        final current = _chromaKey!;
+                        _chromaKey = current.copyWith(
+                          red: value.red,
+                          green: value.green,
+                          blue: value.blue,
+                        );
+                      }),
                     ),
                     const SizedBox(height: OrSpacing.x1),
                     _pair(
@@ -5049,6 +6012,132 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                       'key_spill',
                       'Spill removal (%)',
                       signed: false,
+                    ),
+                  ],
+                  ..._beatsSection(),
+                  const SizedBox(height: OrSpacing.x3),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'BACKGROUND REMOVAL',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.tinySize,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (_backgroundRemoval != null)
+                        TextButton(
+                          key: const ValueKey(
+                            'inspector-background-removal-off',
+                          ),
+                          onPressed: () =>
+                              setState(() => _backgroundRemoval = null),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: OrSpacing.x1,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            'Remove',
+                            style: TextStyle(
+                              color: OrColors.textSecondary,
+                              fontSize: OrType.tinySize,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: OrSpacing.x1),
+                  Wrap(
+                    spacing: OrSpacing.x1,
+                    runSpacing: OrSpacing.x1,
+                    children: [
+                      _backgroundRemovalChip(null, 'Off'),
+                      _backgroundRemovalChip('u2netp', 'U2-Netp'),
+                      _backgroundRemovalChip('isnet-general', 'IS-Net'),
+                    ],
+                  ),
+                  if (_backgroundRemoval != null) ...[
+                    const SizedBox(height: OrSpacing.x1),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 76,
+                          child: Text(
+                            'Edge',
+                            style: TextStyle(
+                              color: OrColors.textSecondary,
+                              fontSize: OrType.tinySize,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            key: const ValueKey(
+                              'inspector-background-removal-edge',
+                            ),
+                            value: _backgroundRemoval!.edgeShiftBasisPoints
+                                .toDouble()
+                                .clamp(-5000, 5000),
+                            min: -5000,
+                            max: 5000,
+                            onChanged: (value) => setState(() {
+                              final current = _backgroundRemoval!;
+                              _backgroundRemoval =
+                                  ProjectTimelineBackgroundRemoval(
+                                    modelId: current.modelId,
+                                    edgeShiftBasisPoints: value.round(),
+                                    featherBasisPoints:
+                                        current.featherBasisPoints,
+                                  );
+                            }),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 76,
+                          child: Text(
+                            'Feather',
+                            style: TextStyle(
+                              color: OrColors.textSecondary,
+                              fontSize: OrType.tinySize,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            key: const ValueKey(
+                              'inspector-background-removal-feather',
+                            ),
+                            value: _backgroundRemoval!.featherBasisPoints
+                                .toDouble()
+                                .clamp(0, 10000),
+                            min: 0,
+                            max: 10000,
+                            onChanged: (value) => setState(() {
+                              final current = _backgroundRemoval!;
+                              _backgroundRemoval =
+                                  ProjectTimelineBackgroundRemoval(
+                                    modelId: current.modelId,
+                                    edgeShiftBasisPoints:
+                                        current.edgeShiftBasisPoints,
+                                    featherBasisPoints: value.round(),
+                                  );
+                            }),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                   const SizedBox(height: OrSpacing.x3),
@@ -5068,49 +6157,63 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   // scroll view and grows to its content. A bounded box would
                   // clip the last row and give the panel a scrollbar of its own,
                   // which is two scrollbars for one list.
-                  EffectBrowserPanel(
-                    enabled:
-                        !widget.busy &&
-                        !_saving &&
-                        !_loading &&
-                        !widget.trackLocked,
-                    compact: true,
-                    scrollable: false,
-                    onApply: _applyCatalogEntry,
-                    onApplyTransition: _applyCatalogEntry,
-                    canSavePreset:
-                        widget.trackId != null && widget.clipId != null,
-                    // Saving goes through the session, which owns the host
-                    // handle; the panel does not reach for a global.
-                    savePreset: (name, licence) async {
-                      final ProjectPresetHandle? session =
-                          widget.session is ProjectPresetHandle
-                          ? widget.session! as ProjectPresetHandle
-                          : null;
-                      if (session is! ProjectPresetHandle) {
-                        return const rust.EffectPresetSaveView(
-                          ok: false,
-                          code: 'PRESET_UNAVAILABLE',
-                          message: 'This project cannot save a look yet.',
+                  if (kIsWeb)
+                    const Text(
+                      'The searchable effect library and saved looks are '
+                      'available in the desktop app; the effect controls below '
+                      'work here.',
+                      style: TextStyle(
+                        color: OrColors.textMuted,
+                        fontSize: OrType.tinySize,
+                      ),
+                    )
+                  else
+                    EffectBrowserPanel(
+                      enabled:
+                          !widget.busy &&
+                          !_saving &&
+                          !_loading &&
+                          !widget.trackLocked,
+                      compact: true,
+                      scrollable: false,
+                      onApply: _applyCatalogEntry,
+                      onApplyTransition: _applyCatalogEntry,
+                      canSavePreset:
+                          widget.session is ProjectPresetHandle &&
+                          widget.trackId != null &&
+                          widget.clipId != null,
+                      // Saving goes through the session, which owns the host
+                      // handle; the panel does not reach for a global.
+                      savePreset: (name, licence) async {
+                        final ProjectPresetHandle? session =
+                            widget.session is ProjectPresetHandle
+                            ? widget.session! as ProjectPresetHandle
+                            : null;
+                        if (session is! ProjectPresetHandle) {
+                          return const rust.EffectPresetSaveView(
+                            ok: false,
+                            code: 'PRESET_UNAVAILABLE',
+                            message: 'This project cannot save a look yet.',
+                            file: '',
+                          );
+                        }
+                        final saved = await session.savePreset(
+                          trackId: widget.trackId!,
+                          clipId: widget.clipId!,
+                          name: name,
+                          licence: licence,
+                        );
+                        return rust.EffectPresetSaveView(
+                          ok: saved.ok,
+                          code: saved.code,
+                          message: saved.message,
                           file: '',
                         );
-                      }
-                      final saved = await session.savePreset(
-                        trackId: widget.trackId!,
-                        clipId: widget.clipId!,
-                        name: name,
-                        licence: licence,
-                      );
-                      return rust.EffectPresetSaveView(
-                        ok: saved.ok,
-                        code: saved.code,
-                        message: saved.message,
-                        file: '',
-                      );
-                    },
-                    deletePreset: (name) => rust.deleteEffectPreset(name: name),
-                    onApplyPreset: _applyPreset,
-                  ),
+                      },
+                      deletePreset: (name) =>
+                          rust.deleteEffectPreset(name: name),
+                      onApplyPreset: _applyPreset,
+                    ),
                   const SizedBox(height: OrSpacing.x3),
                   Text(
                     'EFFECTS',
@@ -5399,9 +6502,8 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
 
 /// The three screen colours a key is most often set to.
 ///
-/// They are swatches rather than a colour picker because a green screen is a
-/// physical decision made once on set: the person knows which colour is behind
-/// them, and three taps beat opening a picker for it.
+/// They are quick swatches; the custom colour field above them handles a lit or
+/// off-standard screen without falling back to the CLI.
 class _KeySwatches extends StatelessWidget {
   const _KeySwatches();
 
@@ -5523,6 +6625,7 @@ const _visualFieldKeys = [
 ];
 
 /// The eight corner fields, clockwise from the top left, each an x then a y.
+///
 /// Declared as a flat list because that is the order the panel draws them and
 /// the order [values] is read in.
 const _cornerPinFieldKeys = [

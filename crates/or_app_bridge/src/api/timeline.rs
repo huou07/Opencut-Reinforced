@@ -455,6 +455,118 @@ impl ProjectHostHandle {
         }
     }
 
+    /// Sets a group's own fader and pan, keeping stages and mute/solo.
+    pub fn set_timeline_bus_level(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        bus_id: String,
+        gain_millidecibels: i32,
+        pan_basis_points: i32,
+    ) -> ProjectBusResult {
+        let (project_id_parsed, instance_parsed) = match (
+            ProjectId::from_str(&project_id),
+            ProjectInstanceId::from_str(&project_instance_id),
+        ) {
+            (Ok(project), Ok(instance)) => (project, instance),
+            _ => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: "INVALID_PROJECT_ID".to_owned(),
+                    message: "the project id could not be parsed".to_owned(),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        if !(-24_000..=12_000).contains(&gain_millidecibels) {
+            return ProjectBusResult {
+                succeeded: false,
+                error_code: "INVALID_BUS_GAIN".to_owned(),
+                message: "the group fader must be between -24 and +12 dB".to_owned(),
+                bus_id: String::new(),
+            };
+        }
+        let pan = i16::try_from(pan_basis_points)
+            .ok()
+            .filter(|value| (-10_000..=10_000).contains(value));
+        let Some(pan) = pan else {
+            return ProjectBusResult {
+                succeeded: false,
+                error_code: "INVALID_BUS_PAN".to_owned(),
+                message: "the group pan must be between full left and full right".to_owned(),
+                bus_id: String::new(),
+            };
+        };
+        let buses = match self.buses_now(project_id_parsed, instance_parsed) {
+            Ok(buses) => buses,
+            Err(error) => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: error.code.clone(),
+                    message: error.message.clone(),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        let target = match or_core::BusId::from_str(&bus_id) {
+            Ok(target) => target,
+            Err(_) => {
+                return ProjectBusResult {
+                    succeeded: false,
+                    error_code: "INVALID_BUS_ID".to_owned(),
+                    message: format!("{bus_id} is not a group id"),
+                    bus_id: String::new(),
+                };
+            }
+        };
+        let Some(index) = buses.iter().position(|bus| bus.id() == target) else {
+            return ProjectBusResult {
+                succeeded: false,
+                error_code: "BUS_NOT_FOUND".to_owned(),
+                message: "that group is not in this project".to_owned(),
+                bus_id: String::new(),
+            };
+        };
+        let mut buses = buses;
+        let existing = &buses[index];
+        let updated = or_core::AudioBus::new(
+            existing.id(),
+            existing.name().to_owned(),
+            existing.stages().clone(),
+            gain_millidecibels,
+            pan,
+        )
+        .with_mute_and_solo(existing.muted(), existing.solo());
+        if !updated.is_valid() {
+            return ProjectBusResult {
+                succeeded: false,
+                error_code: "INVALID_BUS_LEVEL".to_owned(),
+                message: "that group level is not a usable one".to_owned(),
+                bus_id: String::new(),
+            };
+        }
+        buses[index] = updated;
+        let revision = or_core::ProjectRevision::new(expected_revision);
+        let envelope = CommandEnvelope::set_timeline_buses(
+            project_id_parsed,
+            instance_parsed,
+            revision,
+            buses,
+        );
+        let outcome = self.dispatch_command(envelope);
+        ProjectBusResult {
+            succeeded: outcome.succeeded,
+            error_code: outcome.error_code,
+            message: outcome.message,
+            bus_id: if outcome.succeeded {
+                bus_id
+            } else {
+                String::new()
+            },
+        }
+    }
+
     /// Changes the room on a group both voices already feed.
     ///
     /// A read-modify-WRITE of the whole set, through the same command the picker's
@@ -771,6 +883,153 @@ impl ProjectHostHandle {
                     timeline_duration,
                     ClipContent::Compound { sequence_id },
                     ClipSettings::Visual(VisualSettings::default()),
+                )
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn resize_timeline_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        clip_id: String,
+        edge: TimelineTrimEdgeView,
+        timeline_time_numerator: i64,
+        timeline_time_denominator: u32,
+    ) -> ProjectActionResult {
+        let clip_id = match ClipId::from_str(&clip_id) {
+            Ok(clip_id) => clip_id,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let timeline_time =
+            match RationalTime::new(timeline_time_numerator, timeline_time_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::resize_timeline_clip(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    clip_id,
+                    match edge {
+                        TimelineTrimEdgeView::Start => TimelineTrimEdge::Start,
+                        TimelineTrimEdgeView::End => TimelineTrimEdge::End,
+                    },
+                    timeline_time,
+                )
+            },
+        )
+    }
+
+    /// Reads one clip's complete content and settings for the clipboard.
+    pub fn get_timeline_clip_snapshot(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        track_id: String,
+        clip_id: String,
+    ) -> Result<ProjectTimelineClipSnapshotView, ProjectBridgeError> {
+        let (_, _, _, _, clip) = self.find_timeline_clip_state(
+            &project_id,
+            &project_instance_id,
+            expected_revision,
+            &track_id,
+            &clip_id,
+        )?;
+        let content_json =
+            serde_json::to_string(&clip.content).map_err(|error| ProjectBridgeError {
+                code: "CLIP_SNAPSHOT_UNREADABLE".to_owned(),
+                message: format!("The clip's content could not be copied: {error}"),
+            })?;
+        let settings_json =
+            serde_json::to_string(&clip.settings).map_err(|error| ProjectBridgeError {
+                code: "CLIP_SNAPSHOT_UNREADABLE".to_owned(),
+                message: format!("The clip's settings could not be copied: {error}"),
+            })?;
+        Ok(ProjectTimelineClipSnapshotView {
+            content_json,
+            settings_json,
+            timeline_duration_numerator: clip.timeline_duration.numerator(),
+            timeline_duration_denominator: clip.timeline_duration.denominator(),
+        })
+    }
+
+    /// Inserts a copied clip as a new clip at `timeline_start`, keeping every
+    /// property in the snapshot.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_timeline_clip_snapshot(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        track_id: String,
+        clip_id: String,
+        timeline_start_numerator: i64,
+        timeline_start_denominator: u32,
+        timeline_duration_numerator: i64,
+        timeline_duration_denominator: u32,
+        content_json: String,
+        settings_json: String,
+    ) -> ProjectActionResult {
+        let clip_id = match ClipId::from_str(&clip_id) {
+            Ok(clip_id) => clip_id,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let track_id = match TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        let timeline_start =
+            match RationalTime::new(timeline_start_numerator, timeline_start_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let timeline_duration =
+            match RationalTime::new(timeline_duration_numerator, timeline_duration_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let content: ClipContent = match serde_json::from_str(&content_json) {
+            Ok(content) => content,
+            Err(error) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_CLIP_SNAPSHOT".to_owned(),
+                    message: format!("The copied clip content could not be read: {error}"),
+                });
+            }
+        };
+        let settings: ClipSettings = match serde_json::from_str(&settings_json) {
+            Ok(settings) => settings,
+            Err(error) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_CLIP_SNAPSHOT".to_owned(),
+                    message: format!("The copied clip settings could not be read: {error}"),
+                });
+            }
+        };
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    clip_id,
+                    track_id,
+                    timeline_start,
+                    timeline_duration,
+                    content,
+                    settings,
                 )
             },
         )
@@ -2159,23 +2418,6 @@ impl ProjectHostHandle {
         )
     }
 
-    /// Puts a TEXT clip inside a held sequence.
-    ///
-    /// The gap this closes: the window could make a sequence, add a track to it and take
-    /// a clip out, but had no way to put one IN — so every sequence made in the window
-    /// stayed empty and a compound clip drawing it was transparent. The panel showed
-    /// "no clips" and the only door was the CLI.
-    ///
-    /// Text rather than media, deliberately: a media clip needs a `MediaId` from the
-    /// library plus a source range, and the panel that would offer those is the timeline
-    /// itself. A title is what a person can type today with nothing else on screen, and
-    /// it is enough to make a sequence stop being an empty rectangle.
-    ///
-    /// `timeline.clip.insert_content` with the engine's own settings shape — spelled
-    /// through `ClipSettings`/`VisualSettings` rather than as a JSON literal, because a
-    /// literal is a second definition of the envelope and goes stale the day a field is
-    /// added.
-    #[allow(clippy::too_many_arguments)]
     /// Puts a caption clip inside the SEQUENCE a drill-in is showing.
     ///
     /// The engine allows one on a caption track, exactly as it allows a title on a text track —
@@ -2241,6 +2483,22 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Puts a TEXT clip inside a held sequence.
+    ///
+    /// The gap this closes: the window could make a sequence, add a track to it and take
+    /// a clip out, but had no way to put one IN — so every sequence made in the window
+    /// stayed empty and a compound clip drawing it was transparent. The panel showed
+    /// "no clips" and the only door was the CLI.
+    ///
+    /// Text rather than media, deliberately: a media clip needs a `MediaId` from the
+    /// library plus a source range, and the panel that would offer those is the timeline
+    /// itself. A title is what a person can type today with nothing else on screen, and
+    /// it is enough to make a sequence stop being an empty rectangle.
+    ///
+    /// `timeline.clip.insert_content` with the engine's own settings shape — spelled
+    /// through `ClipSettings`/`VisualSettings` rather than as a JSON literal, because a
+    /// literal is a second definition of the envelope and goes stale the day a field is
+    /// added.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_sequence_text_clip(
         &self,
@@ -2299,6 +2557,82 @@ impl ProjectHostHandle {
             expected_revision,
             sequence_id,
             "timeline.clip.insert_content".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
+    /// Puts a MEDIA clip inside a held sequence.
+    ///
+    /// The sequence panel could create tracks and title/caption clips, but a video or audio
+    /// sequence still had no way to receive its actual footage from the GUI. This is the same
+    /// `timeline.clip.insert` verb the root timeline uses, scoped through the one sequence
+    /// command door; the arguments come from the engine's own envelope so a field added to
+    /// the root insert cannot drift from this scoped insert.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_sequence_media_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        track_id: String,
+        media_id: String,
+        timeline_start_numerator: i64,
+        timeline_start_denominator: u32,
+        source_start_numerator: i64,
+        source_start_denominator: u32,
+        duration_numerator: i64,
+        duration_denominator: u32,
+    ) -> ProjectActionResult {
+        let track_id = match TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        let media_id = match MediaId::from_str(&media_id) {
+            Ok(media_id) => media_id,
+            Err(error) => return invalid_timeline_id("INVALID_MEDIA_ID", error.to_string()),
+        };
+        let timeline_start =
+            match RationalTime::new(timeline_start_numerator, timeline_start_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let source_start = match RationalTime::new(source_start_numerator, source_start_denominator)
+        {
+            Ok(time) => time,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let duration = match RationalTime::new(duration_numerator, duration_denominator) {
+            Ok(time) => time,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let source_range = match TimeRange::new(source_start, duration) {
+            Ok(range) => range,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::insert_timeline_clip_with_mode(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            ClipId::generate(),
+            track_id,
+            media_id,
+            timeline_start,
+            source_range,
+            or_core::TimelineEditMode::Insert,
+            None,
+        )
+        .arguments;
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.clip.insert".to_owned(),
             arguments.to_string(),
         )
     }

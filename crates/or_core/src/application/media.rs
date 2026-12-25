@@ -97,8 +97,9 @@ impl ProjectSession {
         let item = arguments
             .item
             .inheriting_asset_of(&before)
+            .and_then(|item| item.inheriting_credit_of(&before))
             .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
-        if before == item {
+        if before == item && !arguments.force {
             return Ok(ChangeSet::default());
         }
         if self
@@ -134,6 +135,80 @@ impl ProjectSession {
         self.history.push_undo(change_set.clone());
         Ok(change_set)
     }
+
+    /// Records (or clears) the resolution, frame rate and generation
+    /// configuration a generated media item was produced with.
+    pub(super) fn apply_media_set_generation(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: MediaSetGenerationArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let Some(index) = self
+            .project
+            .media_items()
+            .iter()
+            .position(|item| item.id() == arguments.media_id)
+        else {
+            return Err(OperationError::new(OperationErrorCode::MediaNotFound));
+        };
+        let before = self.project.media_items()[index].clone();
+        let after = before
+            .clone()
+            .with_generation(arguments.generation)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        if before == after {
+            return Ok(ChangeSet::default());
+        }
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        self.history
+            .undo
+            .try_reserve(1)
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+        let change_set = ChangeSet::media_relinked(before, after.clone(), index)?;
+        self.project
+            .replace_media_for_command(index, after, after_revision);
+        self.history.push_undo(change_set.clone());
+        Ok(change_set)
+    }
+
+    /// Sets the project-level resolution and frame rate generated videos are
+    /// produced at. A value outside the supported bounds is refused rather than
+    /// clamped: a silent clamp would make the generated file disagree with the
+    /// setting that asked for it.
+    pub(super) fn apply_project_ai_generation_set(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: ProjectAiGenerationSetArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let after = crate::AiVideoGenerationSettings::new(
+            arguments.width,
+            arguments.height,
+            arguments.frame_rate,
+        )
+        .ok_or_else(|| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let before = self.project.ai_generation_settings();
+        if before == Some(after) {
+            return Ok(ChangeSet::default());
+        }
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        self.history
+            .undo
+            .try_reserve(1)
+            .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+        let change_set = ChangeSet::project_ai_generation_changed(before, Some(after))?;
+        self.project
+            .set_ai_generation_for_command(Some(after), after_revision);
+        self.history.push_undo(change_set.clone());
+        Ok(change_set)
+    }
 }
 
 #[derive(Deserialize)]
@@ -152,6 +227,27 @@ struct MediaRemoveArguments {
 #[serde(deny_unknown_fields)]
 struct MediaRelinkArguments {
     item: MediaItem,
+    /// Apply the update even when the new item equals the old one: `3d update`
+    /// passes this so a changed model file (same scene text) is applied instead
+    /// of a silent no-op.
+    #[serde(default)]
+    force: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MediaSetGenerationArguments {
+    media_id: MediaId,
+    #[serde(default)]
+    generation: Option<crate::MediaGenerationMetadata>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectAiGenerationSetArguments {
+    width: u32,
+    height: u32,
+    frame_rate: crate::RationalRate,
 }
 
 pub(super) fn deserialize_canonical_media_id<'de, D>(deserializer: D) -> Result<MediaId, D::Error>

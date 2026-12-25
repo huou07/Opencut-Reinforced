@@ -1,0 +1,98 @@
+{
+  "name": "compact-levels-scopes",
+  "harness": "or_ui",
+  "description": "The compact tool dock's Levels and Scopes buttons, on a phone-sized window. Both tools used to open a sheet reading \"Unavailable in this Developer Preview\" while the desktop rail beside the viewer drew real panels: the sheet's branch list did not name them. This asserts that Levels draws the meter (meter-tracks) and Scopes draws its histogram at 320x440, i.e. that the sheet shows the same two panels the desktop does, compacted.",
+  "viewport": {
+    "width": 320,
+    "height": 440
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "key": "home-new-project",
+      "role": "button"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Compact levels"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "mobile-editor-tool-levels"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "expect",
+      "key": "meter-tracks"
+    },
+    {
+      "op": "tree",
+      "name": "compact-levels"
+    },
+    {
+      "op": "shot",
+      "name": "compact-levels"
+    },
+    {
+      "op": "key",
+      "chord": "escape"
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "mobile-editor-tool-scopes"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect",
+      "key": "scopes-histogram"
+    },
+    {
+      "op": "tree",
+      "name": "compact-scopes"
+    },
+    {
+      "op": "shot",
+      "name": "compact-scopes"
+    }
+  ]
+}

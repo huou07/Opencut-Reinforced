@@ -1,0 +1,113 @@
+{
+  "name": "compound-preview",
+  "harness": "or_ui",
+  "description": "Places a compound clip and leaves the viewer to draw it. A compound clip pushes a frame this process DREW rather than decoded, and the canvas size for a preview that was not given a fixed size asked the first frame for a DESCRIPTOR: `a drawn frame is sized, not described` was a live `unreachable!`, so the viewer's own title bar read `PanicException(internal error: entered unreachable code: \u2026)` for a project whose first live layer is a compound clip. This drives the picker's own path and asserts the window says nothing of the kind.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "key": "home-new-project",
+      "role": "button"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Compound preview"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add sequence clip\u2026"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-name-field",
+      "budget_ms": 10000
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "sequence-name-field"
+      },
+      "value": "Shot A"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-name-create"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Place a sequence clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Shot A \u00b7 0 clip(s)"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-clip-duration-apply"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "V1, 1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "pump",
+      "ms": 3000
+    },
+    {
+      "op": "wait_label_absent",
+      "label_regex": "PanicException",
+      "budget_ms": 8000
+    },
+    {
+      "op": "tree",
+      "name": "compound-preview"
+    },
+    {
+      "op": "shot",
+      "name": "compound-preview"
+    }
+  ]
+}

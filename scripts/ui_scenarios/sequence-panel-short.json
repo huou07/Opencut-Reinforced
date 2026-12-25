@@ -1,0 +1,127 @@
+{
+  "name": "sequence-panel-short",
+  "harness": "or_ui",
+  "description": "The rail's sequence panel in a short window with a large text setting. Its header and its counts line are fixed rows above the Expanded track list, so a panel shorter than both overflows before the list is reached: measured 2026-12-07 at 1024x360 with 200 % text the rail was given 114.6 px and the column overflowed by 98.",
+  "viewport": {
+    "width": 1024,
+    "height": 360
+  },
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Rail output"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add sequence clip\u2026"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-name-field",
+      "budget_ms": 10000
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "sequence-name-field"
+      },
+      "value": "Shot A"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-name-create"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Place a sequence clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Shot A \u00b7 0 clip(s)"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-clip-duration-apply"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "V1, 1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "secondary_tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Show sequence contents"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-contents-panel",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "rail-drill-in"
+    },
+    {
+      "op": "expect",
+      "key": "sequence-contents-output"
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "sequence-contents-panel"
+      }
+    },
+    {
+      "op": "tree",
+      "name": "short-panel"
+    },
+    {
+      "op": "shot",
+      "name": "short-panel"
+    }
+  ],
+  "text_scale": 2.0
+}

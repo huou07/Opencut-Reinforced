@@ -209,7 +209,12 @@ class AgentPlanReviewDialog extends StatelessWidget {
                     ),
                     Expanded(
                       child: Text(
-                        '${labels[shot.mediaId] ?? shot.name ?? shot.mediaId} · '
+                        // The file's name, then the name the assistant used for
+                        // the shot. `shot.mediaId` is the last resort and never a
+                        // fallback: an id is an internal identifier
+                        // (docs/design/ux-invariants.md), and a review list a
+                        // person cannot map onto their own footage is not a review.
+                        '${labels[shot.mediaId] ?? shot.name ?? 'An unnamed shot'} · '
                         '${_durationLabel(shot.frameCount, plan.frameRate)}',
                         style: const TextStyle(
                           color: OrColors.text,

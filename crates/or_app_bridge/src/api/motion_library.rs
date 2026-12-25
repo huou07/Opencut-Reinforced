@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use or_core::sha256_hex;
 use serde_json::json;
 
 use or_motion::{
@@ -25,7 +26,7 @@ use or_render::{encode_png, rasterize_motion_frame_with_images};
 use crate::api::motion::{MotionMaterializationView, materialize_motion_scene};
 
 /// One declared parameter, flattened for the editor.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionAssetParameterView {
     pub id: String,
     pub label: String,
@@ -43,7 +44,7 @@ pub struct MotionAssetParameterView {
 }
 
 /// One catalogue row.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionAssetEntryView {
     pub asset_id: String,
     pub name: String,
@@ -58,7 +59,7 @@ pub struct MotionAssetEntryView {
 }
 
 /// The library listing.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionAssetLibraryView {
     pub ok: bool,
     pub code: String,
@@ -68,7 +69,7 @@ pub struct MotionAssetLibraryView {
 }
 
 /// One loaded asset.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionAssetView {
     pub ok: bool,
     pub code: String,
@@ -90,7 +91,7 @@ pub struct MotionAssetView {
 }
 
 /// A remove result.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionAssetMutationView {
     pub ok: bool,
     pub code: String,
@@ -103,7 +104,7 @@ pub struct MotionAssetMutationView {
 /// The box is a pointer target, not glyph measurement: text width is an estimate at
 /// [`or_motion::MOTION_TEXT_HIT_ADVANCE`] per character. Edits still address the node
 /// by id and are validated in Rust.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionSceneNodeView {
     pub node_id: String,
     /// `group`, `text`, `rectangle`, `ellipse`, `arrow` or `image`.
@@ -142,7 +143,7 @@ pub struct MotionSceneNodeView {
 
 /// A composed or instantiated scene, with a PNG preview of its first frame and the
 /// node boxes that preview shows.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionSceneView {
     pub ok: bool,
     pub code: String,
@@ -158,7 +159,7 @@ pub struct MotionSceneView {
 }
 
 /// A rendered still.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MotionScenePreviewView {
     pub ok: bool,
     pub code: String,
@@ -1095,7 +1096,7 @@ fn node_views(scene: &MotionScene) -> Vec<MotionSceneNodeView> {
             let strokeable = node.is_strokeable();
             MotionSceneNodeView {
                 node_id: node.node_id,
-                kind: node_kind_name(node.kind),
+                kind: or_motion::node_kind_name(node.kind).to_owned(),
                 text: node.text,
                 x: node.position.x,
                 y: node.position.y,
@@ -1122,19 +1123,6 @@ fn node_views(scene: &MotionScene) -> Vec<MotionSceneNodeView> {
             }
         })
         .collect()
-}
-
-fn node_kind_name(kind: or_motion::MotionNodeKind) -> String {
-    match kind {
-        or_motion::MotionNodeKind::Group => "group",
-        or_motion::MotionNodeKind::Text => "text",
-        or_motion::MotionNodeKind::Rectangle => "rectangle",
-        or_motion::MotionNodeKind::Ellipse => "ellipse",
-        or_motion::MotionNodeKind::Arrow => "arrow",
-        or_motion::MotionNodeKind::Image => "image",
-        or_motion::MotionNodeKind::Path => "path",
-    }
-    .to_owned()
 }
 
 fn render_preview(
@@ -1245,17 +1233,6 @@ fn write_provenance(output_path: &str, value: &serde_json::Value) {
     if let Ok(encoded) = serde_json::to_vec_pretty(value) {
         let _ = std::fs::write(format!("{output_path}.provenance.json"), encoded);
     }
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    use std::fmt::Write as _;
-    let digest = Sha256::digest(bytes);
-    let mut output = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        write!(&mut output, "{byte:02x}").expect("writing to a String cannot fail");
-    }
-    output
 }
 
 fn open_library(root: &str) -> Result<MotionLibrary, MotionLibraryError> {

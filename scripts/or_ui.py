@@ -43,8 +43,10 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -120,6 +122,36 @@ def load_scenario(path: Path) -> dict:
             f"{path}: hosts must be a non-empty list drawn from "
             + ", ".join(sorted(HARNESS_TARGETS))
         )
+    requires = payload.get("requires")
+    if requires is not None:
+        if not isinstance(requires, dict):
+            raise ScenarioError(f"{path}: requires must be an object")
+        companions = requires.get("companion", {})
+        if not isinstance(companions, dict) or any(
+            state not in COMPANION_STATES for state in companions.values()
+        ):
+            raise ScenarioError(
+                f"{path}: requires.companion maps a tool to "
+                + " or ".join(sorted(COMPANION_STATES))
+            )
+        provider = requires.get("provider")
+        if provider is not None and provider != "live":
+            raise ScenarioError(f"{path}: requires.provider is \"live\" or absent")
+        local_tts = requires.get("local_tts")
+        if local_tts is not None and local_tts is not True:
+            raise ScenarioError(f"{path}: requires.local_tts is true or absent")
+        speech = requires.get("speech", {})
+        if (
+            not isinstance(speech, dict)
+            or any(kind not in SPEECH_KINDS for kind in speech)
+            or any(state not in SPEECH_STATES for state in speech.values())
+        ):
+            raise ScenarioError(
+                f"{path}: requires.speech maps "
+                + " or ".join(SPEECH_KINDS)
+                + " to "
+                + " or ".join(sorted(SPEECH_STATES))
+            )
     for index, step in enumerate(payload["steps"]):
         if not isinstance(step, dict) or not step.get("op"):
             raise ScenarioError(f"{path}: step {index} has no op")
@@ -274,6 +306,296 @@ def require_supported_host(payload: dict, target: str) -> None:
     )
 
 
+# The two states a companion row can be in as far as a journey cares. A tool that
+# answered is `ready`; one whose folder is empty, absent, or holding a failed install
+# is `missing` (the CLI collapses `broken` into `missing` for this purpose, because a
+# journey cannot tell them apart on screen either -- both offer Setup).
+COMPANION_STATES = frozenset({"ready", "missing"})
+
+# The two states a speech row can be in. `installed` is the state the RuntimeSetupPanel
+# renders a remove control for; `absent` is the state it renders an install button for.
+# They are mutually exclusive IN THE PANEL -- `if (!ready && !_canRemoveSpeech &&
+# !engineInstalled)` guards Install, `if (_canRemoveSpeech)` guards Remove -- which is
+# why a journey that asserts one is asserting the absence of the other.
+SPEECH_STATES = frozenset({"installed", "absent"})
+
+# `speech-runtime` is the whisper engine the build spawns and `speech-model` is a
+# downloaded ggml artifact; they live in different folders and are installed by
+# different buttons, so a journey names whichever it needs.
+SPEECH_KINDS = ("speech-runtime", "speech-model")
+
+
+def speech_state(kind: str) -> str | None:
+    """Whether this machine has an installed speech runtime or a downloaded model.
+
+    Read from the two folders the app itself reads -- `speechRuntimeDirectory` and
+    `model_store_root` (`crates/or_app_bridge/src/transcription.rs:964`) -- because
+    asking the app would mean launching it before the precondition is known, which is
+    the ordering this whole mechanism exists to avoid.
+
+    `speech-runtime` counts as installed only when the app's own record of what it put
+    there exists (`.or-speech-install.json`, `_installManifest` in
+    `apps/or_app/lib/updates/resource_center.dart:364`), because that record is what the
+    Remove control needs: a runtime copied in by hand offers no Remove, and calling that
+    "installed" would refuse a journey for the wrong reason.
+
+    None means "this host cannot answer", and no caller refuses on None.
+    """
+    root = app_data_directory()
+    if root is None:
+        return None
+    if kind == "speech-runtime":
+        manifest = root / "speech-runtime" / ".or-speech-install.json"
+        return "installed" if manifest.is_file() else "absent"
+    models = root / "Models"
+    if not models.is_dir():
+        return "absent"
+    try:
+        present = any(models.glob("*.model"))
+    except OSError:
+        return None
+    return "installed" if present else "absent"
+
+
+def app_data_directory() -> Path | None:
+    """The per-user folder the app keeps its stores in, per `HostPlatform`.
+
+    Mirrors `apps/or_app/lib/support/host_platform.dart:83` rather than guessing: the
+    harness and the app must agree about where a downloaded model lives, or a
+    precondition would answer about a folder nobody reads.
+    """
+    home = Path.home()
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "Opencut Reinforced"
+    if sys.platform.startswith("win"):
+        local = os.environ.get("LOCALAPPDATA")
+        root = Path(local) if local else home / "AppData" / "Local"
+        return root / "Opencut Reinforced"
+    data = os.environ.get("XDG_DATA_HOME")
+    root = Path(data) if data else home / ".local" / "share"
+    return root / "opencut-reinforced"
+
+
+def local_tts_answer(port: int = 8000) -> bool:
+    """Whether something is listening and answering `/health` on the named port.
+
+    `voiceover-local` narrates through the local (keyless) speech server and fails at
+    step 19 waiting for `Connected` when there is none -- a message that reads as a
+    dialog defect and is a missing precondition. The stand-in is committed
+    (`scripts/fake_local_tts.py`, documented in `docs/operations/ui-harness.md`), so
+    the refusal can name the command instead of describing the symptom.
+
+    A one-second socket probe, not a retry loop: either a server is up or the journey
+    cannot start, and waiting would just move the timeout.
+    """
+    try:
+        connection = socket.create_connection(("127.0.0.1", port), timeout=1)
+    except OSError:
+        return False
+    try:
+        connection.sendall(
+            f"GET /health HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode()
+        )
+        answer = connection.recv(64)
+    except OSError:
+        return False
+    finally:
+        connection.close()
+    return b"200" in answer.split(b"\r\n", 1)[0]
+
+
+def require_local_tts(payload: dict) -> None:
+    """Refuses a journey whose local speech server is not answering."""
+    wanted = (payload.get("requires") or {}).get("local_tts")
+    if not wanted:
+        return
+    if local_tts_answer():
+        return
+    raise Blocked(
+        f"this scenario needs a local speech server answering on 127.0.0.1:{8000}, "
+        "and nothing is listening there",
+        "python3 scripts/fake_local_tts.py --port 8000 --log /tmp/fake-tts.log "
+        "# then rerun this harness",
+    )
+
+
+def require_live_provider(payload: dict) -> None:
+    """Refuses a journey whose answer comes from a live model provider.
+
+    `assistant-edit` and `assistant-motion` ask a real DeepSeek Harness session to
+    edit the project over MCP, and their last steps wait for what the MODEL said:
+    `no control labelled /.*Hello from AI.*/ appeared within 120000ms`. That is not a
+    product verdict and never can be -- `docs/operations/ui-harness.md` already says
+    "run it where a model is configured, not as a regression check", and nothing
+    enforced it, so a sweep on a host with no provider spent 120 s and reported a
+    failure beside the journeys that are verdicts.
+
+    Opt IN by name: `OR_UI_LIVE_PROVIDER=1`. Opting in is a deliberate act with a
+    bill attached, which is the right shape for a lane that reaches the network.
+    """
+    wanted = (payload.get("requires") or {}).get("provider")
+    if not wanted:
+        return
+    if os.environ.get("OR_UI_LIVE_PROVIDER") == "1":
+        return
+    raise Blocked(
+        "this scenario's answer comes from a live model provider, which no sweep can "
+        "hold constant",
+        "export OR_UI_LIVE_PROVIDER=1 and run it where a model is configured; it is "
+        "not a regression check",
+    )
+
+
+def speech_mismatch(wanted: dict[str, str], observed: dict[str, str]) -> str | None:
+    """The first speech row whose state is not what the scenario declared, in words."""
+    for kind, state in sorted(wanted.items()):
+        actual = observed.get(kind, "absent")
+        if actual != state:
+            return (
+                f"this scenario needs {kind} to be {state}, and it is {actual} "
+                f"in {app_data_directory()}"
+            )
+    return None
+
+
+def require_speech_state(payload: dict) -> None:
+    """Refuses a journey whose speech precondition this machine does not meet.
+
+    `speech-model-manager` says so in prose -- "one speech model is already downloaded,
+    so the picker offers its remove control" -- and then asserts
+    `speech-model-remove-whisper-small-multilingual`. On a host whose downloaded model is
+    Base that control does not exist, and the failure reads as a broken picker:
+    `no widget matched {key: speech-model-remove-whisper-small-multilingual}`. The panel
+    was right; the scenario asserted machine state nothing checked. `speech-runtime-install`
+    is the mirror image: it asserts `tools-speech-install` exists, which the panel only
+    draws while `!_canRemoveSpeech && !engineInstalled` -- so on this host, which has an
+    installed runtime, it fails at step 4 with
+    `no widget matched {key: tools-speech-install}`.
+
+    The `precondition` prose these journeys carried was the same unenforced declaration
+    as `requires.companion` before it was read, and the same as `hosts` before that.
+    """
+    wanted = (payload.get("requires") or {}).get("speech") or {}
+    if not wanted:
+        return
+    observed = {}
+    for kind in wanted:
+        state = speech_state(kind)
+        if state is None:
+            return
+        observed[kind] = state
+    mismatch = speech_mismatch(wanted, observed)
+    if mismatch is None:
+        return
+    declared = ", ".join(f"{kind}={wanted[kind]}" for kind in sorted(wanted))
+    raise Blocked(
+        mismatch,
+        "run this scenario on a host set up that way, or point XDG_DATA_HOME (Linux) / "
+        f"HOME (macOS) at a speech store in that state (declared: {declared})",
+    )
+
+
+def companion_states() -> dict[str, str] | None:
+    """What `or tools list --json` says about this machine, or None without a CLI.
+
+    The harness already names the built CLI to the app for the assistant journeys;
+    this reads the same answer for the catalog. It never installs anything: the
+    repo's rule is that a verification lane does not change host privileges, and
+    `npm i puppeteer-lottie` is 500 MB of host mutation.
+    """
+    for candidate in ("target/debug/or", "target/release/or"):
+        built = ROOT / candidate
+        if not built.is_file():
+            continue
+        completed = subprocess.run(
+            [str(built), "tools", "list", "--json"],
+            cwd=str(ROOT), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=120,
+        )
+        if completed.returncode != 0:
+            return None
+        try:
+            listing = json.loads(completed.stdout)
+        except json.JSONDecodeError:
+            return None
+        return {
+            str(tool.get("id")): str(tool.get("state"))
+            for tool in listing.get("tools", [])
+        }
+    return None
+
+
+def companion_mismatch(wanted: dict[str, str], observed: dict[str, str]) -> str | None:
+    """The first tool whose state is not what the scenario declared, in words."""
+    for tool, state in sorted(wanted.items()):
+        actual = observed.get(tool, "missing")
+        if actual != state:
+            return (
+                f"this scenario needs {tool} to be {state}, and it is {actual} "
+                f"in {or_companion_root()}"
+            )
+    return None
+
+
+def or_companion_root() -> str:
+    """Where the CLI keeps companions, so the refusal names a path a person can look at."""
+    return os.environ.get("OR_COMPANION_ROOT") or str(Path.home() / ".or" / "companions")
+
+
+def require_companion_state(payload: dict) -> None:
+    """Refuses a journey whose companion precondition this machine does not meet.
+
+    `companion-lottie-run` starts the Lottie renderer's job, `companion-tools-catalog`
+    and `companion-install-uninstall` assert that glTF is NOT installed. All three are
+    correct on a host set up for them and all three FAIL on a host that is not --
+    `expect not_found: no widget matched {key: companion-tool-gltf-setup}` is a true
+    statement about a machine where glTF is already there, and reads as a product
+    defect in the sweep. The `precondition` field these scenarios carried was prose
+    that nothing enforced, which is the same shape of bug as `hosts` before it was
+    checked.
+
+    A missing CLI is not a refusal: a host with no built binary already gets a
+    different, honest answer from whichever runner it reaches.
+    """
+    wanted = (payload.get("requires") or {}).get("companion") or {}
+    if not wanted:
+        return
+    observed = companion_states()
+    if observed is None:
+        return
+    mismatch = companion_mismatch(wanted, observed)
+    if mismatch is None:
+        return
+    state = ", ".join(f"{tool}={wanted[tool]}" for tool in sorted(wanted))
+    raise Blocked(
+        mismatch,
+        "run this scenario on a host set up that way, or set OR_COMPANION_ROOT to "
+        f"a folder that holds only the companions it needs (declared: {state})",
+    )
+
+
+def reset_run_stores(report_dir: Path) -> None:
+    """Removes the stores a previous run of the same scenario left behind.
+
+    Every run owns its own preset and usage folders under the report directory, so
+    a scenario can never touch the person's real ones — but the folder is the SAME
+    path on every run, and nothing cleared it. A second run therefore started with
+    the first run's state: `effect-favourites` asserts that no FAVOURITES group is
+    drawn before a star is pressed, and on the second run in a row it was, because
+    `temperature` was still starred; `effect-preset` asserts the look it saves is
+    not there yet, and on the second run it was.
+
+    Both read exactly like product defects — a group that draws itself, a look that
+    appears from nowhere — and both were reported as such by a sweep that ran every
+    scenario twice. A scenario is written to start from nothing, so the harness
+    starts it from nothing rather than trusting the last run's leftovers.
+    """
+    for name in ("presets", "usage"):
+        folder = report_dir / name
+        if folder.exists():
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def stage_fixtures(payload: dict, report_dir: Path) -> None:
     """Copy host fixtures into the report directory before the app reads them.
 
@@ -334,9 +656,50 @@ def stage_fixtures(payload: dict, report_dir: Path) -> None:
 
 
 # -- execution -------------------------------------------------------------
+def failure_reason(steps: list[dict], completed, target: str) -> str:
+    """One sentence naming the STEP that failed, or the tail of the log.
+
+    The transcript every runner already writes holds the failing step, its op and
+    its detail, and the macOS and Android runners said so. Linux and Windows did
+    not: they answered
+
+        the scenario runner exited 1:   Test failed. See exception logs above. |
+        The test description was: OR UI scenario |    | 00:08 +0 -1: (tearDownAll)
+
+    which names the harness and nothing about the app. Every sweep runs on Linux,
+    so that is the host where a person most needs the sentence -- and in practice
+    the report.json beside it already held `step 9 (expect_text) not_found no
+    visible text "Choose a file and run…"`, which is the whole answer. A runner
+    that writes the diagnosis to a file and prints a shrug costs a reader a file
+    read per failure and hides the diagnosis from anyone reading a log.
+    """
+    failing = [
+        (step.get("index", position), step) for position, step in enumerate(steps)
+        if step.get("status") != "ok"
+    ]
+    if failing:
+        index, step = failing[0]
+        detail = step.get("detail") or step.get("error") or step.get("reason") or ""
+        # The selector is named only when the step had one: a `pump`, a `shot` or
+        # a `key` names no widget, and printing `None` in its place is a word the
+        # reader has to translate. The shape stays `<op> <status>: <selector> -
+        # <detail>` because a lane asserts `step 9 (expect_text) not_found`
+        # (`scripts/test_or_ui.py`, `test_every_runner_names_the_step_that_failed`),
+        # which is the format the macOS runner has always answered.
+        selector = step.get("selector")
+        where = f"{selector} - " if selector else ""
+        return (
+            f"step {index} ({step.get('op')}) {step.get('status')}: "
+            f"{where}{detail}"
+        ).strip()
+    tail = [line for line in (completed.stdout + completed.stderr).splitlines() if line.strip()][-8:]
+    return f"the {target} runner exited {completed.returncode}: " + " | ".join(tail)
+
+
 def run_linux(payload: dict, report_dir: Path) -> int:
     require_linux_tools()
     report_dir.mkdir(parents=True, exist_ok=True)
+    reset_run_stores(report_dir)
     stage_fixtures(payload, report_dir)
     scenario_path = report_dir / "scenario.json"
     scenario_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -396,13 +759,12 @@ def run_linux(payload: dict, report_dir: Path) -> int:
             "free the named precondition (see the run log) and rerun this harness",
         )
     if completed.returncode != 0:
-        reason = (completed.stdout + completed.stderr).strip().splitlines()[-8:]
+        steps = read_transcript(artifacts, payload["name"]).get("steps", [])
         payload_out = {
             "harness": "or_ui", "target": "linux", "result": "FAIL",
-            "reason": "the scenario runner exited "
-                      f"{completed.returncode}: " + " | ".join(reason),
+            "reason": failure_reason(steps, completed, "linux"),
             "log": str(report_dir / "run.log"),
-            "steps": read_transcript(artifacts, payload["name"]).get("steps", []),
+            "steps": steps,
         }
         (report_dir / "report.json").write_text(json.dumps(payload_out, indent=2) + "\n")
         print(f"RESULT: OR_UI=FAIL ({payload['name']})")
@@ -415,6 +777,7 @@ def run_macos(payload: dict, report_dir: Path) -> int:
     """Drive the real macOS app: one integration_test run builds and launches it."""
     require_macos_tools()
     report_dir.mkdir(parents=True, exist_ok=True)
+    reset_run_stores(report_dir)
     stage_fixtures(payload, report_dir)
     scenario_path = report_dir / "scenario.json"
     scenario_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -490,21 +853,7 @@ def run_macos(payload: dict, report_dir: Path) -> int:
             passed = finish(report_dir, artifacts, payload, "macos")
             return passed
         steps = read_transcript(artifacts, payload["name"]).get("steps", [])
-        failing = [
-            (index, step) for index, step in enumerate(steps)
-            if step.get("status") != "ok"
-        ]
-        if failing:
-            index, step = failing[0]
-            detail = step.get("detail") or step.get("error") or step.get("reason") or ""
-            reason_text = (
-                f"step {index} ({step.get('op')}) {step.get('status')}: "
-                f"{step.get('selector')} - {detail}".strip()
-            )
-        else:
-            reason = [line for line in (completed.stdout + completed.stderr).splitlines()
-                      if line.strip()][-8:]
-            reason_text = "the scenario runner exited " + f"{completed.returncode}: " + " | ".join(reason)
+        reason_text = failure_reason(steps, completed, "macos")
         payload_out = {
             "harness": "or_ui", "target": "macos", "result": "FAIL",
             "reason": reason_text,
@@ -536,6 +885,7 @@ def windows_flutter() -> str | None:
 def run_windows(payload: dict, report_dir: Path) -> int:
     """Drive the real Windows app: one integration_test run builds and launches it."""
     report_dir.mkdir(parents=True, exist_ok=True)
+    reset_run_stores(report_dir)
     stage_fixtures(payload, report_dir)
     scenario_path = report_dir / "scenario.json"
     scenario_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -583,20 +933,7 @@ def run_windows(payload: dict, report_dir: Path) -> int:
         f"{completed.stdout}\n{completed.stderr}\n", encoding="utf-8")
     if completed.returncode != 0:
         steps = read_transcript(artifacts, payload["name"]).get("steps", [])
-        failing = [(index, step) for index, step in enumerate(steps)
-                   if step.get("status") != "ok"]
-        if failing:
-            index, step = failing[0]
-            detail = step.get("detail") or step.get("error") or step.get("reason") or ""
-            reason_text = (
-                f"step {index} ({step.get('op')}) {step.get('status')}: "
-                f"{step.get('selector')} - {detail}".strip()
-            )
-        else:
-            reason = [line for line in (completed.stdout + completed.stderr).splitlines()
-                      if line.strip()][-8:]
-            reason_text = ("the scenario runner exited "
-                           f"{completed.returncode}: " + " | ".join(reason))
+        reason_text = failure_reason(steps, completed, "windows")
         payload_out = {
             "harness": "or_ui", "target": "windows", "result": "FAIL",
             "reason": reason_text,
@@ -818,6 +1155,31 @@ def command_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="run a scenario file")
     run.add_argument("scenario", help="path to a scenario JSON file")
+
+    sweep = sub.add_parser(
+        "sweep",
+        help="run every shipped scenario, one at a time, and print a tally",
+        description=(
+            "Runs every scenario under scripts/ui_scenarios in one process, ONE at a "
+            "time. The native UI lock is exclusive, so two lanes started together "
+            "answer BLOCKED :: 0s — which is a queue artefact, not a product result, "
+            "and a sweep that reports it as coverage is lying. Provenance sidecars sit "
+            "in the same directory as the media they describe and are not scenarios, so "
+            "they are skipped by name. Output is one `name :: RESULT :: Ns` line per "
+            "lane, and a line already present is skipped, so an interrupted three-hour "
+            "sweep resumes instead of starting over."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sweep.add_argument("--only", action="append", default=[],
+                       help="run only lanes whose name contains this text "
+                            "(repeatable; matches the scenario file's stem)")
+    sweep.add_argument("--log", default=None,
+                       help="append the tally here as well as to stdout "
+                            "(default: <report-dir>/sweep.log)")
+    sweep.add_argument("--timeout", type=int, default=300,
+                       help="seconds one lane may take before it counts as FAIL "
+                            "(default: 300)")
     return parser
 
 
@@ -868,6 +1230,177 @@ def parse_viewport(value: str) -> tuple[int, int]:
     return width, height
 
 
+SWEEP_DIR = ROOT / "scripts/ui_scenarios"
+
+
+def sweep_scenarios() -> list[Path]:
+    """Every shipped scenario, in a stable order, sidecars excluded.
+
+    A provenance record sits beside the media it describes, so this directory
+    holds JSON that is DATA rather than a scenario. `scripts/test_or_ui.py` has
+    skipped them by name since they were introduced; a sweep that globbed
+    `*.json` reported them as `FAIL :: 0s :: ... has no steps`, which is the
+    sweep being wrong about the repository rather than the app being wrong about
+    itself.
+
+    The negative control is returned like any other lane and marked by its own
+    `negative_control` field, because a sweep has to run it and then read the
+    result the right way round: `wrong-selector` FAILS when the harness is
+    healthy.
+    """
+    return [
+        path
+        for path in sorted(SWEEP_DIR.glob("*.json"))
+        if not path.name.endswith(".orprovenance.json")
+    ]
+
+
+def is_negative_control(path: Path) -> bool:
+    """Whether a lane is supposed to fail.
+
+    `scripts/ui_scenarios/wrong-selector.json` names a control that cannot exist
+    and asserts the harness says so; a green run of it would mean the harness had
+    stopped checking. Reading the flag from the file rather than hard-coding the
+    name keeps the rule where the scenario states it.
+    """
+    try:
+        return bool(json.loads(path.read_text(encoding="utf-8")).get("negative_control"))
+    except (OSError, json.JSONDecodeError):
+        return False
+
+
+def sweep_verdict(line: str) -> str | None:
+    """The RESULT field of a tally line, or None when it is not one."""
+    parts = [field.strip() for field in line.split("::")]
+    if len(parts) < 2:
+        return None
+    return parts[1] or None
+
+
+def run_sweep(args: argparse.Namespace) -> int:
+    """Runs every lane once, one at a time, and reports a tally.
+
+    Sequential on purpose: `scripts/run_linux_ui_preflight.py` holds one
+    exclusive native lock, so two lanes started together answer
+    `BLOCKED :: another OR lane or process holds the shared native UI lock` —
+    and a sweep that counts those as coverage is reporting the queue instead of
+    the product. BLOCKED is therefore kept in its own column and never folded
+    into PASS.
+    """
+    report_dir = Path(args.report_dir)
+    if not report_dir.is_absolute():
+        report_dir = ROOT / report_dir
+    log = Path(args.log) if args.log else report_dir / "sweep.log"
+    if not log.is_absolute():
+        log = ROOT / log
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.touch()
+
+    wanted = [text for text in args.only if text]
+    lanes = [
+        path
+        for path in sweep_scenarios()
+        if not wanted or any(text in path.stem for text in wanted)
+    ]
+    if not lanes:
+        print(f"or_ui: no scenario under {SWEEP_DIR} matched {wanted or 'any name'}",
+              file=sys.stderr)
+        return 2
+
+    already = {}
+    for line in log.read_text(encoding="utf-8").splitlines():
+        verdict = sweep_verdict(line)
+        if verdict:
+            already[line.split("::")[0].strip()] = verdict
+
+    script = Path(__file__).resolve()
+    tally = {"PASS": 0, "FAIL": 0, "BLOCKED": 0, "EXPECTED_FAIL": 0, "SKIPPED": 0}
+    failures: list[str] = []
+    blocked: list[str] = []
+    for path in lanes:
+        name = path.stem
+        if already.get(name) == "PASS":
+            # Only a PASS is skipped. A full pass is hours, so re-running what
+            # already answered is how a sweep never ends — but a recorded FAIL or
+            # BLOCKED is re-measured, because FAIL may be yesterday's defect and
+            # BLOCKED was never a verdict at all: it names the queue (the shared
+            # native lock was held), and treating that as coverage is exactly the
+            # mistake this subcommand exists to stop.
+            tally["SKIPPED"] += 1
+            continue
+        started = time.monotonic()
+        try:
+            completed = subprocess.run(
+                [
+                    sys.executable, str(script),
+                    "--target", args.target,
+                    "--report-dir", str(report_dir),
+                    "--viewport", args.viewport,
+                    "run", str(path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=args.timeout,
+                check=False,
+            )
+            output = (completed.stdout + completed.stderr).strip().splitlines()
+        except subprocess.TimeoutExpired:
+            output = [f"the lane did not finish inside {args.timeout}s"]
+        elapsed = int(time.monotonic() - started)
+        last = output[-1] if output else "no output"
+        said = " ".join(output)
+        if "OR_UI=BLOCKED" in said:
+            verdict = "BLOCKED"
+            blocked.append(f"{name}: {last}")
+        elif "OR_UI=PASS" in said:
+            # The negative control passing is the harness having stopped
+            # checking, so its PASS is this sweep's FAIL and its FAIL is the
+            # result it exists to produce.
+            verdict = "FAIL" if is_negative_control(path) else "PASS"
+            if verdict == "FAIL":
+                failures.append(f"{name}: the negative control passed, so the "
+                                f"harness accepted a control the app does not have")
+        else:
+            # The negative control exists to fail at a STEP: a scenario that names a
+            # control the app does not have must report `not_found`. A run that never
+            # reached a step — the app failed to start, the runner panicked in
+            # `setUpAll`, the host had no library — is not that result, and counting it
+            # as the expected failure is a green lane on a host where nothing ran.
+            # Measured on Debian 2026-12-10: without the bundled FFmpeg on
+            # `LD_LIBRARY_PATH` the app cannot load its bridge, the runner exits 1 out
+            # of `setUpAll`, and this sweep reported the negative control as its
+            # expected failure while no scenario had executed.
+            reached_a_step = any("step " in line for line in output)
+            if is_negative_control(path) and reached_a_step:
+                verdict = "EXPECTED_FAIL"
+            else:
+                verdict = "FAIL"
+                if not reached_a_step:
+                    last = (f"the lane never reached a step, so its failure is the "
+                            f"host's rather than the control's: {last}")
+                failures.append(f"{name}: {last}")
+        tally[verdict] += 1
+        line = f"{name} :: {verdict} :: {elapsed}s :: {last}"
+        print(line, flush=True)
+        with log.open("a", encoding="utf-8") as sink:
+            sink.write(line + "\n")
+
+    total = sum(tally.values())
+    summary = (
+        f"SWEEP: {tally['PASS']} PASS, {tally['FAIL']} FAIL, "
+        f"{tally['BLOCKED']} BLOCKED, {tally['EXPECTED_FAIL']} expected-fail, "
+        f"{tally['SKIPPED']} already answered of {total} lane(s)"
+    )
+    print(summary, flush=True)
+    with log.open("a", encoding="utf-8") as sink:
+        sink.write(summary + "\n")
+    for failure in failures:
+        print(f"  FAIL {failure}", flush=True)
+    for note in blocked:
+        print(f"  BLOCKED {note}", flush=True)
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = command_parser()
     args = parser.parse_args(argv)
@@ -876,6 +1409,8 @@ def main(argv: list[str] | None = None) -> int:
     report_dir = Path(args.report_dir)
     if not report_dir.is_absolute():
         report_dir = ROOT / report_dir
+    if args.command == "sweep":
+        return run_sweep(args)
     try:
         if args.command == "run":
             payload = load_scenario(Path(args.scenario))
@@ -896,6 +1431,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"== precondition: {precondition} ==")
     try:
         require_supported_host(payload, args.target)
+        require_companion_state(payload)
+        require_speech_state(payload)
+        require_local_tts(payload)
+        require_live_provider(payload)
         if args.target == "macos":
             return run_macos(payload, report_dir)
         if args.target == "linux":

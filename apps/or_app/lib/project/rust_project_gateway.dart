@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,10 +8,39 @@ import 'package:flutter/services.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:or_viewer_texture/or_viewer_texture.dart';
 
+import 'ai_models.dart';
+import 'audio_bus_level.dart';
+import 'gif_conversion.dart';
+import 'project_diagnostics.dart';
 import 'project_gateway.dart';
 
-class RustProjectGateway implements ProjectGateway {
+class RustProjectGateway
+    implements
+        ProjectGateway,
+        ProjectPreviewScopesGateway,
+        DetachedWebSurfaceGateway,
+        ProjectSaveAsGateway,
+        ProjectAiGenerationGateway,
+        ProjectDiagnosticsGateway,
+        ProjectAiModelGateway,
+        GifConversionGateway,
+        TimelineBusLevelGateway {
   const RustProjectGateway();
+
+  /// Runs one bridge call and turns the bridge's own exception into the window's.
+  ///
+  /// `rust.ProjectBridgeError` is generated and implements `FrbException` with a
+  /// code, a message and no `toString`, so an unconverted one reaches a surface as
+  /// `Instance of 'ProjectBridgeError'` — the code and the reason both gone. Ten
+  /// methods of this gateway used to let it through while the rest converted it;
+  /// `test/bridge_error_guard_test.dart` now holds every one of them to this.
+  static Future<T> _converted<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
 
   @override
   Future<ProjectSessionHandle> createProject(String path, String name) async {
@@ -24,9 +54,121 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<void> saveProjectAs(ProjectSessionHandle session, String path) async {
+    final result = await _host(session).saveAs(destination: path);
+    if (!result.succeeded) {
+      throw ProjectGatewayException(result.errorCode, result.message);
+    }
+  }
+
+  @override
   Future<ProjectSessionHandle> openProject(String path) async {
     try {
       return _RustProjectSession(await rust.openProject(path: path));
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> startWebSurface(
+    ProjectSessionHandle session, {
+    required String host,
+    required int port,
+  }) async {
+    try {
+      return _webState(
+        await _host(session).startWebSurface(host: host, port: port),
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  /// Starts the browser surface while the window has no project open.
+  ///
+  /// The Web page must be able to create its first project itself, so the socket
+  /// is not tied to a live session. The same global runtime later receives the
+  /// project through the page's own lifecycle routes.
+  @override
+  Future<ProjectWebSurfaceState> startDetachedWebSurface({
+    required String host,
+    required int port,
+  }) async {
+    try {
+      return _webState(
+        await rust.startWebSurfaceDetached(host: host, port: port),
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> stopWebSurface(
+    ProjectSessionHandle session,
+  ) async {
+    try {
+      return _webState(await _host(session).stopWebSurface());
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> webSurfaceState(
+    ProjectSessionHandle session,
+  ) async {
+    try {
+      return _webState(await _host(session).webSurfaceState());
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  static ProjectWebSurfaceState _webState(rust.WebSurfaceState state) =>
+      ProjectWebSurfaceState(
+        running: state.running,
+        address: state.address,
+        host: state.host,
+        port: state.port,
+        connections: state.connections.toInt(),
+      );
+
+  @override
+  @override
+  Future<ProjectOtioExport> exportOtio(ProjectSessionHandle session) async {
+    try {
+      final view = await _host(session).exportOtio();
+      return ProjectOtioExport(
+        json: view.json,
+        clips: view.clips.toInt(),
+        gaps: view.gaps.toInt(),
+        complete: view.complete,
+        skipped: [
+          for (final skipped in view.skipped)
+            ProjectOtioSkipped(track: skipped.track, content: skipped.content),
+        ],
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectOtioImport> importOtio(
+    ProjectSessionHandle session,
+    String path,
+  ) async {
+    try {
+      final view = await _host(session).importOtio(path: path);
+      return ProjectOtioImport(
+        tracks: view.tracks.toInt(),
+        clips: view.clips.toInt(),
+        skipped: view.skipped.toInt(),
+        unresolved: List<String>.unmodifiable(view.unresolved),
+        mismatched: List<String>.unmodifiable(view.mismatched),
+      );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
     }
@@ -45,6 +187,18 @@ class RustProjectGateway implements ProjectGateway {
   Future<ProjectPreviewState> previewState(ProjectSessionHandle session) async {
     try {
       return _preview(await _host(session).previewState());
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectPreviewState> previewSetScopes(
+    ProjectSessionHandle session, {
+    required bool enabled,
+  }) async {
+    try {
+      return _preview(await _host(session).previewSetScopes(enabled: enabled));
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
     }
@@ -124,7 +278,9 @@ class RustProjectGateway implements ProjectGateway {
   Future<ProjectPreviewState> previewResetMeters(
     ProjectSessionHandle session,
   ) async {
-    return _preview(await _host(session).previewResetMeters());
+    return _preview(
+      await _converted(() => _host(session).previewResetMeters()),
+    );
   }
 
   @override
@@ -132,8 +288,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session, {
     ProjectLoudnessTarget target = ProjectLoudnessTarget.broadcast,
   }) async {
-    final view = await _host(session)
-        .previewLoudnessCorrection(target: target.toWire());
+    final view = await _converted(
+      () => _host(session).previewLoudnessCorrection(target: target.toWire()),
+    );
     if (view == null) return null;
     return ProjectLoudnessCorrection(
       target: target,
@@ -257,6 +414,186 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectDiagnostics> loadProjectDiagnostics(
+    ProjectSessionHandle session,
+  ) async {
+    final raw = await _converted(() => _host(session).projectDiagnosticsJson());
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'PROJECT_VALIDATE_UNREADABLE',
+        'the host did not describe the project validation result',
+      );
+    }
+    return ProjectDiagnostics.fromQueryResult(decoded);
+  }
+
+  @override
+  Future<ProjectAiModelCatalog> aiModels() async {
+    final catalog = await _converted(rust.aiModels);
+    return ProjectAiModelCatalog(
+      storeRoot: catalog.storeRoot,
+      models: [
+        for (final model in catalog.models)
+          ProjectAiModel(
+            modelId: model.modelId,
+            label: model.label,
+            task: model.task,
+            taskLabel: model.taskLabel,
+            summary: model.summary,
+            license: model.license,
+            provenance: model.provenance,
+            source: model.source,
+            sizeBytes: model.sizeBytes.toInt(),
+            sha256: model.sha256,
+            installed: model.installed,
+          ),
+      ],
+    );
+  }
+
+  @override
+  Future<ProjectAiModelActionResult> installAiModel({
+    required String modelId,
+    required String sourcePath,
+  }) async {
+    try {
+      final result = await rust.installAiModel(
+        modelId: modelId,
+        sourcePath: sourcePath,
+      );
+      return ProjectAiModelActionResult(
+        ok: result.ok,
+        modelId: result.modelId,
+        installed: result.installed,
+        code: result.code,
+        message: result.message,
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      return ProjectAiModelActionResult(
+        ok: false,
+        modelId: modelId,
+        installed: false,
+        code: error.code,
+        message: error.message,
+      );
+    }
+  }
+
+  @override
+  Future<ProjectAiModelActionResult> removeAiModel(String modelId) async {
+    try {
+      final result = await rust.removeAiModel(modelId: modelId);
+      return ProjectAiModelActionResult(
+        ok: result.ok,
+        modelId: result.modelId,
+        installed: result.installed,
+        code: result.code,
+        message: result.message,
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      return ProjectAiModelActionResult(
+        ok: false,
+        modelId: modelId,
+        installed: true,
+        code: error.code,
+        message: error.message,
+      );
+    }
+  }
+
+  @override
+  Future<ProjectAiGenerationStatus> aiGenerationSettings(
+    ProjectSessionHandle session,
+  ) async {
+    try {
+      final view = await _host(session).projectAiGenerationSettings();
+      return ProjectAiGenerationStatus(
+        stored: view.stored,
+        settings: ProjectAiGenerationSettings(
+          width: view.width,
+          height: view.height,
+          frameRateNumerator: view.frameRateNumerator,
+          frameRateDenominator: view.frameRateDenominator,
+        ),
+        generatedAssets: view.generatedAssets
+            .map(
+              (asset) => ProjectGeneratedAsset(
+                mediaId: asset.mediaId,
+                kind: asset.kind,
+                source: asset.source,
+                width: asset.width,
+                height: asset.height,
+                frameRateNumerator: asset.frameRateNumerator,
+                frameRateDenominator: asset.frameRateDenominator,
+                compatible: asset.compatible,
+                differences: asset.differences,
+                exportNeedsRegeneration: asset.exportNeedsRegeneration,
+              ),
+            )
+            .toList(),
+        exportWarning: view.exportWarning,
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectActionResult> setAiGeneration(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+  }) async => _action(
+    await _host(session).setProjectAiGeneration(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      width: width,
+      height: height,
+      frameRateNumerator: frameRateNumerator,
+      frameRateDenominator: frameRateDenominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> recordMediaGeneration(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required String kind,
+    String? source,
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int settingsWidth,
+    required int settingsHeight,
+    required int settingsFrameRateNumerator,
+    required int settingsFrameRateDenominator,
+  }) async => _action(
+    await _host(session).setMediaGeneration(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      mediaId: mediaId,
+      kind: kind,
+      source: source,
+      width: width,
+      height: height,
+      frameRateNumerator: frameRateNumerator,
+      frameRateDenominator: frameRateDenominator,
+      settingsWidth: settingsWidth,
+      settingsHeight: settingsHeight,
+      settingsFrameRateNumerator: settingsFrameRateNumerator,
+      settingsFrameRateDenominator: settingsFrameRateDenominator,
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> setTimelineMaster(
     ProjectSessionHandle session,
     ProjectReadModel current, {
@@ -312,6 +649,22 @@ class RustProjectGateway implements ProjectGateway {
       throw ProjectGatewayException(error.code, error.message);
     }
   }
+
+  /// Not drawable without a surface: the window's own viewer reads a texture.
+  ///
+  /// The desktop never asks for bytes — it binds the texture the runtime publishes — so
+  /// a call here is a caller that took the browser's path on a machine that has the
+  /// cheaper one.
+  @override
+  Future<Uint8List> previewFramePng(
+    ProjectSessionHandle session,
+    ProjectRationalTime position, {
+    int maxWidth = 1280,
+    bool cache = true,
+  }) async => throw UnsupportedError(
+    'the desktop draws its preview through a texture; a still as bytes is the '
+    'browser\'s path (docs/architecture/remote-web-shares-the-window.md)',
+  );
 
   @override
   Future<ProjectActionResult> rename(
@@ -377,6 +730,8 @@ class RustProjectGateway implements ProjectGateway {
                 formatNames: List.unmodifiable(item.formatNames),
                 duration: item.duration,
                 videoDetails: item.videoDetails,
+                hasVideoStream: item.videoDetails != null,
+                hasAudioStream: item.audioDetails != null,
                 audioDetails: item.audioDetails,
                 provenanceTool: item.provenanceTool,
                 provenanceVersion: item.provenanceVersion,
@@ -615,6 +970,15 @@ class RustProjectGateway implements ProjectGateway {
                 spillBasisPoints: settings.keySpillBasisPoints,
               )
             : null,
+        backgroundRemoval: settings.backgroundRemovalPresent
+            ? ProjectTimelineBackgroundRemoval(
+                modelId: settings.backgroundRemovalModel,
+                edgeShiftBasisPoints:
+                    settings.backgroundRemovalEdgeShiftBasisPoints,
+                featherBasisPoints:
+                    settings.backgroundRemovalFeatherBasisPoints,
+              )
+            : null,
         curveMaster: settings.curveMaster,
         curveRed: settings.curveRed,
         curveGreen: settings.curveGreen,
@@ -769,6 +1133,13 @@ class RustProjectGateway implements ProjectGateway {
             settings.chromaKey?.smoothnessBasisPoints ?? 1000,
         keySpillBasisPoints: settings.chromaKey?.spillBasisPoints ?? 5000,
         updateChromaKey: settings.updateChromaKey,
+        backgroundRemovalPresent: settings.backgroundRemoval != null,
+        backgroundRemovalModel: settings.backgroundRemoval?.modelId ?? '',
+        backgroundRemovalEdgeShiftBasisPoints:
+            settings.backgroundRemoval?.edgeShiftBasisPoints ?? 0,
+        backgroundRemovalFeatherBasisPoints:
+            settings.backgroundRemoval?.featherBasisPoints ?? 0,
+        updateBackgroundRemoval: settings.updateBackgroundRemoval,
         curveMaster: settings.curveMaster,
         curveRed: settings.curveRed,
         curveGreen: settings.curveGreen,
@@ -1244,20 +1615,6 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
-  Future<ProjectActionResult> importTimelineCaptions(
-    ProjectSessionHandle session,
-    ProjectReadModel current,
-    String path,
-  ) async => _action(
-    await _host(session).importTimelineCaptions(
-      projectId: current.projectId,
-      projectInstanceId: current.projectInstanceId,
-      expectedRevision: current.revision,
-      path: path,
-    ),
-  );
-
-  @override
   Future<ProjectActionResult> importReviewedTimelineCaptions(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -1337,7 +1694,7 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
   ) async => [
     for (final option in await _host(session).transcriptionModels())
-      _transcriptionModelOption(option),
+      _transcriptionModel(option),
   ];
 
   @override
@@ -1345,7 +1702,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String modelId,
   ) async => _transcriptionModel(
-    await _host(session).selectTranscriptionModel(modelId: modelId),
+    await _converted(
+      () => _host(session).selectTranscriptionModel(modelId: modelId),
+    ),
   );
 
   @override
@@ -1353,7 +1712,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String modelId,
   ) async => _transcriptionModel(
-    await _host(session).removeTranscriptionModel(modelId: modelId),
+    await _converted(
+      () => _host(session).removeTranscriptionModel(modelId: modelId),
+    ),
   );
 
   @override
@@ -1361,7 +1722,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String modelId,
   ) async => _modelDownload(
-    await _host(session).beginTranscriptionModelDownload(modelId: modelId),
+    await _converted(
+      () => _host(session).beginTranscriptionModelDownload(modelId: modelId),
+    ),
   );
 
   @override
@@ -1369,15 +1732,21 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String downloadId,
   ) async => _transcriptionModel(
-    await _host(session)
-        .finishTranscriptionModelDownload(downloadId: downloadId),
+    await _converted(
+      () =>
+          _host(session)
+              .finishTranscriptionModelDownload(downloadId: downloadId),
+    ),
   );
 
   @override
   Future<void> cancelTranscriptionModelDownload(
     ProjectSessionHandle session,
     String downloadId,
-  ) => _host(session).cancelTranscriptionModelDownload(downloadId: downloadId);
+  ) => _converted(
+    () =>
+        _host(session).cancelTranscriptionModelDownload(downloadId: downloadId),
+  );
 
   @override
   Future<ProjectTranscriptionJob> startTranscription(
@@ -1385,11 +1754,13 @@ class RustProjectGateway implements ProjectGateway {
     ProjectReadModel current,
     String mediaId,
   ) async => _transcriptionJob(
-    await _host(session).startTranscription(
-      projectId: current.projectId,
-      projectInstanceId: current.projectInstanceId,
-      expectedRevision: current.revision,
-      mediaId: mediaId,
+    await _converted(
+      () => _host(session).startTranscription(
+        projectId: current.projectId,
+        projectInstanceId: current.projectInstanceId,
+        expectedRevision: current.revision,
+        mediaId: mediaId,
+      ),
     ),
   );
 
@@ -1397,15 +1768,18 @@ class RustProjectGateway implements ProjectGateway {
   Future<ProjectTranscriptionJob> transcriptionJob(
     ProjectSessionHandle session,
     String jobId,
-  ) async =>
-      _transcriptionJob(await _host(session).transcriptionJob(jobId: jobId));
+  ) async => _transcriptionJob(
+    await _converted(() => _host(session).transcriptionJob(jobId: jobId)),
+  );
 
   @override
   Future<ProjectTranscriptProposal?> transcriptionProposal(
     ProjectSessionHandle session,
     String jobId,
   ) async {
-    final proposal = await _host(session).transcriptionProposal(jobId: jobId);
+    final proposal = await _converted(
+      () => _host(session).transcriptionProposal(jobId: jobId),
+    );
     if (proposal == null) return null;
     return _transcriptProposal(proposal);
   }
@@ -1414,14 +1788,15 @@ class RustProjectGateway implements ProjectGateway {
   Future<void> clearTranscriptionProposal(
     ProjectSessionHandle session,
     String jobId,
-  ) => _host(session).clearTranscriptionProposal(jobId: jobId);
+  ) =>
+      _converted(() => _host(session).clearTranscriptionProposal(jobId: jobId));
 
   @override
   Future<void> cancelTranscription(
     ProjectSessionHandle session,
     String jobId,
   ) async {
-    await _host(session).cancelTranscription(jobId: jobId);
+    await _converted(() => _host(session).cancelTranscription(jobId: jobId));
   }
 
   @override
@@ -1444,7 +1819,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String id,
   ) async {
-    final rows = await _host(session).compositionDependencies(id: id);
+    final rows = await _converted(
+      () => _host(session).compositionDependencies(id: id),
+    );
     return [
       for (final row in rows)
         ProjectCompositionDependency(
@@ -1460,7 +1837,7 @@ class RustProjectGateway implements ProjectGateway {
   Future<List<ProjectComposition>> listCompositions(
     ProjectSessionHandle session,
   ) async {
-    final rows = await _host(session).listCompositions();
+    final rows = await _converted(() => _host(session).listCompositions());
     return [
       for (final row in rows)
         ProjectComposition(
@@ -1482,13 +1859,13 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String id, {
     required bool watching,
-  }) async =>
-      await _host(session)
-          .setCompositionAutoRefresh(id: id, watching: watching);
+  }) async => await _converted(
+    () => _host(session).setCompositionAutoRefresh(id: id, watching: watching),
+  );
 
   @override
   Future<int> compositionFingerprint(ProjectSessionHandle session) async =>
-      (await _host(session).compositionFingerprint()).toInt();
+      (await _converted(() => _host(session).compositionFingerprint())).toInt();
 
   @override
   Future<ProjectExportJob> renderComposition(
@@ -1498,7 +1875,9 @@ class RustProjectGateway implements ProjectGateway {
     // The identity comes from the session's own describe(), not from a read model the
     // form happened to hold: a render is submitted to the runtime that owns the project,
     // and a stale read model would name a revision the host has already moved past.
-    final identity = _readModel(await _host(session).summary());
+    final identity = _readModel(
+      await _converted(() => _host(session).summary()),
+    );
     return _exportJob(
       await _host(session).renderComposition(
         projectId: identity.projectId,
@@ -1513,7 +1892,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String jobId,
   ) async {
-    final identity = _readModel(await _host(session).summary());
+    final identity = _readModel(
+      await _converted(() => _host(session).summary()),
+    );
     return _exportJob(
       await _host(session).compositionRenderStatus(
         projectId: identity.projectId,
@@ -1528,7 +1909,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String jobId,
   ) async {
-    final identity = _readModel(await _host(session).summary());
+    final identity = _readModel(
+      await _converted(() => _host(session).summary()),
+    );
     return _exportJob(
       await _host(session).cancelCompositionRender(
         projectId: identity.projectId,
@@ -1539,23 +1922,29 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
-  Future<ProjectCompositionRefresh> refreshComposition(
+  Future<ProjectBusResult> setTimelineBusLevel(
     ProjectSessionHandle session,
-    String id,
-  ) async {
-    final view = await _host(session).refreshComposition(id: id);
-    return ProjectCompositionRefresh(
-      id: view.id,
-      rendered: view.rendered,
-      refusal: view.refusal,
-      state: view.state,
-      output: view.output,
-      frameCount: view.frameCount.toInt(),
-      bytesWritten: view.bytesWritten.toInt(),
+    ProjectReadModel current, {
+    required String busId,
+    required int gainMillidecibels,
+    required int panBasisPoints,
+  }) async {
+    final result = await _host(session).setTimelineBusLevel(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      busId: busId,
+      gainMillidecibels: gainMillidecibels,
+      panBasisPoints: panBasisPoints,
+    );
+    return ProjectBusResult(
+      succeeded: result.succeeded,
+      errorCode: result.errorCode,
+      message: result.message,
+      busId: result.busId,
     );
   }
 
-  @override
   @override
   Future<ProjectBusResult> setTimelineBusState(
     ProjectSessionHandle session,
@@ -1741,7 +2130,7 @@ class RustProjectGateway implements ProjectGateway {
   Future<ProjectSequenceList> listProjectSequences(
     ProjectSessionHandle session,
   ) async {
-    final list = await _host(session).projectSequences();
+    final list = await _converted(() => _host(session).projectSequences());
     return ProjectSequenceList(
       projectId: list.projectId,
       projectInstanceId: list.projectInstanceId,
@@ -1796,7 +2185,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String sequenceId,
   ) async {
-    final view = await _host(session).sequenceTimeline(sequenceId: sequenceId);
+    final view = await _converted(
+      () => _host(session).sequenceTimeline(sequenceId: sequenceId),
+    );
     return ProjectSequenceTimeline(
       projectId: view.projectId,
       projectInstanceId: view.projectInstanceId,
@@ -1904,6 +2295,33 @@ class RustProjectGateway implements ProjectGateway {
       timelineDurationNumerator: timelineDuration.numerator.toInt(),
       timelineDurationDenominator: timelineDuration.denominator,
       text: text,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> insertSequenceMediaClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required String mediaId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime sourceStart,
+    required ProjectRationalTime duration,
+  }) async => _action(
+    await _host(session).insertSequenceMediaClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+      mediaId: mediaId,
+      timelineStartNumerator: timelineStart.numerator.toInt(),
+      timelineStartDenominator: timelineStart.denominator,
+      sourceStartNumerator: sourceStart.numerator.toInt(),
+      sourceStartDenominator: sourceStart.denominator,
+      durationNumerator: duration.numerator.toInt(),
+      durationDenominator: duration.denominator,
     ),
   );
 
@@ -2137,24 +2555,6 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
-  Future<ProjectActionResult> runSequenceCommand(
-    ProjectSessionHandle session,
-    ProjectReadModel current, {
-    required String sequenceId,
-    required String commandId,
-    required String arguments,
-  }) async => _action(
-    await _host(session).runSequenceCommand(
-      projectId: current.projectId,
-      projectInstanceId: current.projectInstanceId,
-      expectedRevision: current.revision,
-      sequenceId: sequenceId,
-      commandId: commandId,
-      arguments: arguments,
-    ),
-  );
-
-  @override
   Future<ProjectActionResult> moveSequenceClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {
@@ -2339,6 +2739,68 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<GifInfo> inspectGif(
+    ProjectSessionHandle session,
+    String source,
+  ) async {
+    final view = await _converted(
+      () => _host(session).inspectGif(source: source),
+    );
+    if (!view.succeeded) {
+      throw ProjectGatewayException(
+        view.errorCode.isEmpty ? 'GIF_INVALID' : view.errorCode,
+        view.message,
+      );
+    }
+    return GifInfo(
+      width: view.width,
+      height: view.height,
+      frames: view.frames,
+      durationMs: view.durationMs.toInt(),
+      loopCount: view.loopCount,
+      loopInfinite: view.loopInfinite,
+      hasTransparency: view.hasTransparency,
+      webmAlphaSupported: view.webmAlphaSupported,
+      matroskaAlphaSupported: view.matroskaAlphaSupported,
+    );
+  }
+
+  @override
+  Future<GifConversionOutcome> convertGif(
+    ProjectSessionHandle session,
+    String source,
+    GifConvertOptions options,
+  ) async {
+    final view = await _converted(
+      () => _host(session).convertGif(
+        source: source,
+        width: options.width,
+        height: options.height,
+        fps: options.fps,
+        loops: options.loops,
+        format: options.format.wireName,
+        backgroundRgb: options.backgroundRgb,
+        quality: options.quality,
+      ),
+    );
+    return GifConversionOutcome(
+      succeeded: view.succeeded,
+      errorCode: view.errorCode,
+      message: view.message,
+      destination: view.destination,
+      width: view.width,
+      height: view.height,
+      fps: view.fps,
+      frames: view.frames.toInt(),
+      durationMs: view.durationMs.toInt(),
+      plays: view.plays,
+      hasTransparency: view.hasTransparency,
+      transparencyPreserved: view.transparencyPreserved,
+      format: view.format,
+    );
+  }
+
+  @override
   Future<AudioCleanupOutcome> cleanUpAudio(
     ProjectSessionHandle session, {
     required String sourcePath,
@@ -2409,6 +2871,81 @@ class RustProjectGateway implements ProjectGateway {
       expectedRevision: current.revision,
       trackId: trackId,
       toIndex: toIndex,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> resizeTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectTimelineTrimEdge edge,
+    required ProjectRationalTime timelineTime,
+  }) async => _action(
+    await _host(session).resizeTimelineClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      clipId: clipId,
+      edge: edge == ProjectTimelineTrimEdge.start
+          ? rust.TimelineTrimEdgeView.start
+          : rust.TimelineTrimEdgeView.end,
+      timelineTimeNumerator: timelineTime.numerator.toInt(),
+      timelineTimeDenominator: timelineTime.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectTimelineClipSnapshot> getTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+  }) async {
+    try {
+      final snapshot = await _host(session).getTimelineClipSnapshot(
+        projectId: current.projectId,
+        projectInstanceId: current.projectInstanceId,
+        expectedRevision: current.revision,
+        trackId: trackId,
+        clipId: clipId,
+      );
+      return ProjectTimelineClipSnapshot(
+        contentJson: snapshot.contentJson,
+        settingsJson: snapshot.settingsJson,
+        timelineDuration: ProjectRationalTime(
+          BigInt.from(snapshot.timelineDurationNumerator),
+          snapshot.timelineDurationDenominator,
+        ),
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectActionResult> insertTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String contentJson,
+    required String settingsJson,
+  }) async => _action(
+    await _host(session).insertTimelineClipSnapshot(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      trackId: trackId,
+      clipId: clipId,
+      timelineStartNumerator: timelineStart.numerator.toInt(),
+      timelineStartDenominator: timelineStart.denominator,
+      timelineDurationNumerator: timelineDuration.numerator.toInt(),
+      timelineDurationDenominator: timelineDuration.denominator,
+      contentJson: contentJson,
+      settingsJson: settingsJson,
     ),
   );
 
@@ -2573,6 +3110,32 @@ class RustProjectGateway implements ProjectGateway {
       label: label,
     ),
   );
+
+  @override
+  Future<ProjectActionResult> detectMediaBeats(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required ProjectRationalTime timelineOffset,
+    String detector = 'beat-this',
+    double sensitivity = 50,
+    double minConfidence = 0.5,
+    bool addMarkers = true,
+  }) async {
+    final detected = await _host(session).detectBeatsForMedia(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      mediaId: mediaId,
+      detector: detector,
+      sensitivity: sensitivity,
+      minConfidence: minConfidence,
+      addMarkers: addMarkers,
+      offsetNumerator: timelineOffset.numerator.toInt(),
+      offsetDenominator: timelineOffset.denominator,
+    );
+    return _action(detected.result);
+  }
 
   @override
   Future<ProjectActionResult> moveSequenceMarker(
@@ -2764,6 +3327,60 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<Uint8List> previewScene3d(
+    ProjectSessionHandle session,
+    String sceneJson, {
+    required int timeMs,
+    int width = 640,
+    int height = 360,
+  }) => _converted(
+    () => _host(session).previewScene3D(
+      sceneJson: sceneJson,
+      timeMs: BigInt.from(timeMs),
+      width: width,
+      height: height,
+    ),
+  );
+
+  @override
+  Future<ProjectScene3dAddResult> addScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String sceneJson,
+  ) async {
+    final answer = await _converted(
+      () => _host(session).addScene3DMedia(
+        projectId: current.projectId,
+        projectInstanceId: current.projectInstanceId,
+        expectedRevision: current.revision,
+        sceneJson: sceneJson,
+      ),
+    );
+    return ProjectScene3dAddResult(
+      result: _action(answer.result),
+      mediaId: answer.mediaId,
+    );
+  }
+
+  @override
+  Future<ProjectActionResult> updateScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String sceneJson,
+  ) async => _action(
+    await _converted(
+      () => _host(session).updateScene3DMedia(
+        projectId: current.projectId,
+        projectInstanceId: current.projectInstanceId,
+        expectedRevision: current.revision,
+        mediaId: mediaId,
+        sceneJson: sceneJson,
+      ),
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> importCatalogueAsset(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -2822,6 +3439,24 @@ class RustProjectGateway implements ProjectGateway {
       expectedRevision: current.revision,
       mediaId: mediaId,
       path: source,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> relinkCatalogueAsset(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String source, {
+    required String assetId,
+  }) async => _action(
+    await _host(session).relinkMediaRecording(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      mediaId: mediaId,
+      path: source,
+      assetId: assetId,
     ),
   );
 
@@ -3027,21 +3662,6 @@ class RustProjectGateway implements ProjectGateway {
 
   static ProjectTranscriptionModel _transcriptionModel(
     rust.ProjectTranscriptionModelView value,
-  ) => ProjectTranscriptionModel(
-    modelId: value.modelId,
-    label: value.label,
-    version: value.version,
-    license: value.license,
-    language: value.language,
-    sizeBytes: value.sizeBytes,
-    source: value.source,
-    installed: value.installed,
-    providerAvailable: value.providerAvailable,
-    active: value.active,
-  );
-
-  static ProjectTranscriptionModel _transcriptionModelOption(
-    rust.ProjectTranscriptionModelOptionView value,
   ) => ProjectTranscriptionModel(
     modelId: value.modelId,
     label: value.label,
@@ -3555,9 +4175,6 @@ class RustProjectGateway implements ProjectGateway {
         _ => ProjectTimelineTransition.none,
       };
 
-  static ProjectTimelineTransitionEasing projectTransitionEasing(int code) =>
-      _projectTransitionEasing(code);
-
   static ProjectTimelineTransitionEasing _projectTransitionEasing(int code) =>
       switch (code) {
         1 => ProjectTimelineTransitionEasing.accelerating,
@@ -3682,6 +4299,25 @@ class _RustProjectSession
   }
 
   @override
+  Future<ProjectLutImport> importLut({
+    required String path,
+    String name = '',
+  }) async {
+    final imported = await host.importLut(path: path, name: name);
+    return ProjectLutImport(
+      ok: imported.ok,
+      code: imported.code,
+      message: imported.message,
+      name: imported.name,
+      size: imported.size,
+      is3d: imported.is3D,
+    );
+  }
+
+  @override
+  Future<bool> removeLut(String name) => host.removeLut(name: name);
+
+  @override
   Future<ProjectActionResult> addShader(
     ProjectSessionHandle session,
     ProjectReadModel current, {
@@ -3712,7 +4348,9 @@ class _RustProjectSession
 
   @override
   Future<List<ProjectShaderSummary>> listShaders() async {
-    final listing = await host.projectShaders();
+    final listing = await RustProjectGateway._converted(
+      () => host.projectShaders(),
+    );
     return listing.items
         .map(
           (shader) => ProjectShaderSummary(

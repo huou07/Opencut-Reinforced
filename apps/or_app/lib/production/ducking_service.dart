@@ -1,3 +1,4 @@
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 
 class DuckingResult {
@@ -51,9 +52,9 @@ class DuckingService {
     );
     if (!result.succeeded) {
       throw DuckingException(
-        result.message.isEmpty
-            ? 'The music could not be ducked under that voice track.'
-            : result.message,
+        projectErrorMessage(
+          ProjectGatewayException(result.errorCode, result.message),
+        ),
       );
     }
     return const DuckingResult(changed: true, undoSteps: 1);

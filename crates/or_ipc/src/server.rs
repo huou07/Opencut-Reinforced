@@ -3,8 +3,8 @@ use crate::protocol::{
     ApplicationSuccess, CheckpointResponse, DescribeResponse, EndpointDescriptor,
     IpcCommandDescriptor, IpcErrorCode, IpcProtocolError, IpcQueryDescriptor, IpcRequest,
     IpcResponse, IpcResponseResult, IpcSuccess, IpcTransport, MAX_DESCRIPTOR_BYTES,
-    OR_LOCAL_IPC_PROTOCOL_VERSION, SalvageResponse, SaveResponse, is_uuid_v4, read_frame,
-    write_frame,
+    OR_LOCAL_IPC_PROTOCOL_VERSION, ResolvedSaveResponse, SalvageResponse, SaveResponse, is_uuid_v4,
+    read_frame, write_frame,
 };
 use or_core::{
     ApplicationRequest, ApplicationResponse, MotionMaterializeResponse, ProjectFileSession,
@@ -47,6 +47,25 @@ pub(crate) const HANDSHAKE_READ_TIMEOUT: std::time::Duration = std::time::Durati
 /// there — and clippy treats it as an error in this repository.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const SWEEP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// How long a runtime directory with no socket at all is left alone, because it is
+/// most likely a server that has made its directory and not yet bound its socket.
+///
+/// `create_runtime_directory` runs BEFORE `UnixListener::bind`, so between those two
+/// statements the directory exists and nothing is listening. The sweep treated that
+/// as a dead server: measured 2026-12-08, `attached_captions_cli_...` answered
+/// `binding local IPC socket (50 path bytes; TMPDIR 0; system temp 4): No such file
+/// or directory (os error 2)` while other lanes started servers in parallel — the
+/// sweep had removed the directory out from under the bind. The socket-present case
+/// needs no grace: a socket that exists and does not answer is a dead server, and it
+/// is exactly what the sweep is for.
+///
+/// UNIX ONLY, for the same reason as `SWEEP_CONNECT_TIMEOUT` above: only the Unix sweep
+/// can tell "no socket yet" from "socket that refuses", so on Windows nothing reads this
+/// and clippy reports it as dead code. The Windows sweeper states its own hour directly,
+/// because there a named pipe leaves no file whose absence could mean "about to bind".
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const SWEEP_EMPTY_DIRECTORY_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How long a response write may take. A client that stops reading would
 /// otherwise block the worker on a full socket buffer.
@@ -402,6 +421,18 @@ fn endpoint_still_answers(socket: &std::path::Path) -> bool {
     probe_rx.recv_timeout(SWEEP_CONNECT_TIMEOUT).unwrap_or(true)
 }
 
+/// Whether the directory was touched more recently than `grace`.
+///
+/// An unreadable modification time answers `true`: a directory whose age cannot be
+/// established is kept, because the alternative is deleting a live session's runtime
+/// directory on a failed `stat`.
+fn younger_than(path: &std::path::Path, grace: std::time::Duration) -> bool {
+    path.metadata()
+        .and_then(|meta| meta.modified())
+        .map(|modified| modified.elapsed().map(|age| age < grace).unwrap_or(true))
+        .unwrap_or(true)
+}
+
 fn sweep_dead_runtime_directories() {
     let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
         return;
@@ -418,22 +449,23 @@ fn sweep_dead_runtime_directories() {
             continue;
         }
         let socket = path.join("s");
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let alive = endpoint_still_answers(&socket);
         // On Windows the endpoint is a named pipe, not a file in this directory, so a
         // directory here is checked by its age rather than by connecting.
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let alive = {
             let _ = &socket;
-            path.metadata()
-                .and_then(|meta| meta.modified())
-                .map(|modified| {
-                    modified
-                        .elapsed()
-                        .map(|age| age.as_secs() < 60 * 60)
-                        .unwrap_or(true)
-                })
-                .unwrap_or(true)
+            younger_than(&path, std::time::Duration::from_secs(60 * 60))
+        };
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let alive = if socket.exists() {
+            endpoint_still_answers(&socket)
+        } else {
+            // No socket at all: a server that has made its directory and not yet
+            // bound, or one that died in between. Only the second is collectable,
+            // and only once the grace has passed — see
+            // SWEEP_EMPTY_DIRECTORY_GRACE for the measurement that made this
+            // necessary.
+            younger_than(&path, SWEEP_EMPTY_DIRECTORY_GRACE)
         };
         if !alive {
             let _ = fs::remove_dir_all(&path);
@@ -527,9 +559,13 @@ fn serve(
     stopping: Arc<AtomicBool>,
 ) -> Result<(), IpcProtocolError> {
     let BoundEndpoint::Unix(listener) = bound;
-    listener
-        .set_nonblocking(true)
-        .map_err(IpcProtocolError::Io)?;
+    // A blocking `accept` sleeps until a client arrives instead of waking twice
+    // a millisecond to ask the same question. `stop` and a shutdown request wake
+    // it by connecting to the endpoint, so the loop still leaves promptly.
+    let wake_socket = listener
+        .local_addr()
+        .ok()
+        .and_then(|address| address.as_pathname().map(Path::to_path_buf));
     let connections = Arc::new(ConnectionBudget::new(MAX_CONCURRENT_CONNECTIONS));
     loop {
         if stopping.load(Ordering::SeqCst) {
@@ -537,13 +573,20 @@ fn serve(
         }
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(std::time::Duration::from_millis(2));
-                continue;
-            }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(IpcProtocolError::Io(error)),
+            Err(error) => {
+                if stopping.load(Ordering::SeqCst) {
+                    break;
+                }
+                return Err(IpcProtocolError::Io(error));
+            }
         };
+        // The wake connection exists only to end `accept`; it is not a request
+        // and must not hold a worker waiting for a handshake that never comes.
+        if stopping.load(Ordering::SeqCst) {
+            drop(stream);
+            break;
+        }
         stream
             .set_nonblocking(false)
             .map_err(IpcProtocolError::Io)?;
@@ -575,11 +618,15 @@ fn serve(
         let shared = Arc::clone(&shared);
         let auth_token = auth_token.clone();
         let worker_stopping = Arc::clone(&stopping);
+        let wake_socket = wake_socket.clone();
         thread::spawn(move || {
             let _permit = entered;
             let mut stream = stream;
             if let Ok(true) = handle_shared_connection(&mut stream, &shared, &auth_token) {
                 worker_stopping.store(true, Ordering::SeqCst);
+                if let Some(path) = wake_socket {
+                    let _ = std::os::unix::net::UnixStream::connect(path);
+                }
             }
         });
     }
@@ -786,6 +833,39 @@ fn dispatch(session: &mut ProjectFileSession, request: IpcRequest) -> (IpcRespon
                 }
             }
         }
+        IpcRequest::ResolveSave { take_live } => {
+            let outcome = if take_live {
+                session.resolve_save_take_live()
+            } else {
+                session.resolve_save_take_disk()
+            };
+            match outcome {
+                Ok(resolved) => (
+                    IpcResponseResult::Success(Box::new(IpcSuccess::ResolveSave(
+                        ResolvedSaveResponse {
+                            project_revision: session.session().project_revision(),
+                            live_revision: resolved.live_revision,
+                            disk_revision: resolved.disk_revision,
+                            live_copy: resolved.live_copy.to_string_lossy().into_owned(),
+                            disk_copy: resolved
+                                .disk_copy
+                                .map(|path| path.to_string_lossy().into_owned()),
+                            dirty: session.is_dirty(),
+                        },
+                    ))),
+                    false,
+                ),
+                Err(error) => {
+                    let detail = error.to_string();
+                    let code = if detail.contains("already exists") || detail.contains("Exists") {
+                        IpcErrorCode::DestinationExists
+                    } else {
+                        map_file_error(error.code())
+                    };
+                    (IpcResponseResult::Error(code), false)
+                }
+            }
+        }
         IpcRequest::Shutdown { discard_unsaved } => {
             if session.is_dirty() && !discard_unsaved {
                 (
@@ -901,12 +981,17 @@ fn dispatch_application_response(response: ApplicationResponse) -> IpcResponseRe
 }
 
 fn describe(session: &ProjectFileSession) -> DescribeResponse {
+    let status = session.status_snapshot();
     DescribeResponse {
         protocol_version: OR_LOCAL_IPC_PROTOCOL_VERSION,
         project_id: session.session().project_id(),
         project_instance_id: session.session().project_instance_id(),
         project_revision: session.session().project_revision(),
         dirty: session.is_dirty(),
+        saved_revision: status.saved_revision,
+        disk_revision: status.disk_revision,
+        recovery_status: status.recovery_status,
+        salvage_available: status.salvage_available,
         commands: command_catalog()
             .iter()
             .map(|descriptor| IpcCommandDescriptor {
@@ -936,6 +1021,7 @@ fn map_file_error(code: ProjectFileSessionErrorCode) -> IpcErrorCode {
     match code {
         ProjectFileSessionErrorCode::RecoveryRequired => IpcErrorCode::RecoveryRequired,
         ProjectFileSessionErrorCode::ProjectFileChanged => IpcErrorCode::ProjectFileChanged,
+        ProjectFileSessionErrorCode::SalvageRequired => IpcErrorCode::SalvageRequired,
         ProjectFileSessionErrorCode::DestinationExists => IpcErrorCode::DestinationExists,
         ProjectFileSessionErrorCode::DestinationBusy => IpcErrorCode::DestinationBusy,
         ProjectFileSessionErrorCode::StorageFailure => IpcErrorCode::StorageFailure,
@@ -1123,6 +1209,53 @@ mod tests {
             drop(server);
         }
     }
+    /// A directory with no socket yet is a server starting, not a corpse.
+    ///
+    /// The race this lane pins, measured 2026-12-08: `create_runtime_directory` runs,
+    /// the sweep of a SECOND server deletes the empty directory, and the first server's
+    /// `UnixListener::bind` then answers `ENOENT`. In a test run of the workspace that
+    /// surfaced as `attached_captions_cli_transcribes_reviews_and_imports_a_subtitle_file`
+    /// failing with `binding local IPC socket (50 path bytes; TMPDIR 0; system temp 4):
+    /// No such file or directory (os error 2)` — a lane unrelated to IPC, which is what
+    /// makes the defect expensive to diagnose.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn an_empty_runtime_directory_that_may_be_starting_is_left_alone() {
+        let id = Uuid::new_v4();
+        let starting = std::env::temp_dir().join(format!("or-ipc-{id}"));
+        struct RemoveOnDrop(PathBuf);
+        impl Drop for RemoveOnDrop {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _guard = RemoveOnDrop(starting.clone());
+        // Shaped exactly like a server's directory between mkdir and bind: the name the
+        // sweep looks for, and no `s` in it.
+        fs::create_dir_all(&starting).expect("the starting directory is made");
+
+        let project_home = or_scratch::Scratch::new("ipc-starting");
+        let path = project_home.join("project.orproj");
+        save_project_file_atomic(&path, &ProjectDocument::new("A"))
+            .expect("the project is written");
+        let session = ProjectFileSession::open(&path).expect("the session opens");
+        let server = LocalIpcServer::start_with_handlers(session, None, None, None)
+            .expect("the server starts");
+
+        assert!(
+            starting.exists(),
+            "a directory with no socket is a server that may be about to bind, so the sweep keeps it"
+        );
+        drop(server);
+    }
+
+    /// The grace is a real duration, not a zero that would make the case above a fluke.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_empty_directory_grace_is_long_enough_for_a_bind() {
+        assert!(super::SWEEP_EMPTY_DIRECTORY_GRACE >= std::time::Duration::from_secs(1));
+    }
+
     use or_core::{ProjectDocument, save_project_file_atomic};
     use std::{
         fs,

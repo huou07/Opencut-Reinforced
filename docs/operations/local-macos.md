@@ -1,6 +1,6 @@
 # Local macOS Development and Verification
 
-Last reviewed: 2026-11-25
+Last reviewed: 2026-12-04
 
 Scope: the concrete commands for this host — build, run, check, measure — and
 the traps that cost real time. Generic policy is in
@@ -17,6 +17,37 @@ cd apps/or_app && flutter analyze --no-pub && flutter test --no-pub
 ```
 
 Run the focused check first; escalate to the workspace only when useful.
+
+### A Dart binary that hangs with no error
+
+Measured 2026-12-04: every `dart` invocation on this host sat at 0.0 % CPU with a
+32 KiB resident set and never returned, so `dart format` and every Flutter lane
+waited for ever — a hang, not a failure, which is why the gate had to grow a
+per-lane bound to report it at all.
+
+```
+/opt/homebrew/share/flutter/bin/cache/dart-sdk/bin/dart --version   # never returns
+/opt/homebrew/share/flutter/bin/cache/dart-sdk/bin/xdart --version  # same bytes, same
+                                                                    # directory: works
+```
+
+The binary was a **regular file named `dart`** in that directory and carried
+`com.apple.quarantine`, so each launch waited on a Gatekeeper assessment that never
+answered. `xattr -c` on it did not help, and neither did copying a clean binary back
+over the same name; the answer that worked was to keep the bytes beside it and make
+the name a symlink:
+
+```sh
+D=/opt/homebrew/share/flutter/bin/cache/dart-sdk/bin
+cp "$D/dart" "$D/real-dart" && chmod 755 "$D/real-dart"
+rm "$D/dart" && ln -s real-dart "$D/dart"
+dart --version   # Dart SDK version: 3.13.4 (stable) ... on "macos_arm64"
+```
+
+`spctl -a -vv` on the original said `rejected (the code is valid but does not seem to
+be an app)`, `origin=Developer ID Application: FLUTTER.IO LLC (S8QB4VV633)`; the
+signature itself was valid, which is what made this look like a broken toolchain
+rather than a blocked process.
 
 ## Build and run the app
 

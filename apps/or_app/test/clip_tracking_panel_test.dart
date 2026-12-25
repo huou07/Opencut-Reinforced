@@ -188,6 +188,65 @@ void main() {
     final result = tester.widget<Text>(
       find.byKey(const ValueKey('animation-track-result')),
     );
-    expect(result.data, 'This sequence has no frame rate to sample at.');
+    // The app's own sentence, not the bridge's. The bridge says "This sequence has
+    // no frame rate to sample at." — true, in the engine's voice, and it does not say
+    // where the setting lives. Every other refusal in the window is asked of
+    // `projectErrorMessage`; this one was the exception, and it read as a log line
+    // under a button.
+    expect(result.data, contains('Set a frame rate in the sequence settings'));
+    expect(result.data, isNot(contains('to sample at')));
+  });
+
+  testWidgets('a walk the engine answers in a fragment reads as a sentence', (
+    tester,
+  ) async {
+    // `TRACKING_FAILED` carries the estimator's own Display text:
+    // `the tracked patch is too small to measure`, `the search radius leaves no part
+    // of the patch inside the frame`. That is what `ProjectClipTracking.summary`
+    // printed verbatim under the Follow button.
+    final gateway = _FakeTrackingGateway(
+      result: const ProjectClipTracking(
+        succeeded: false,
+        errorCode: 'TRACKING_FAILED',
+        message: 'the tracked patch is too small to measure',
+      ),
+    );
+    await _mount(tester, gateway);
+
+    final follow = find.byKey(const ValueKey('animation-track'));
+    await tester.ensureVisible(follow);
+    await tester.pumpAndSettle();
+    await tester.tap(follow);
+    await tester.pumpAndSettle();
+
+    final text = tester
+        .widget<Text>(find.byKey(const ValueKey('animation-track-result')))
+        .data;
+    expect(text, isNot(contains('the tracked patch is too small')));
+    expect(text, contains('Shorten the clip'));
+  });
+
+  testWidgets('a refusal the table does not know is still visible', (
+    tester,
+  ) async {
+    final gateway = _FakeTrackingGateway(
+      result: const ProjectClipTracking(
+        succeeded: false,
+        errorCode: 'TRACKING_SOMETHING_NEW',
+        message: 'the walker said something nobody has named yet',
+      ),
+    );
+    await _mount(tester, gateway);
+
+    final follow = find.byKey(const ValueKey('animation-track'));
+    await tester.ensureVisible(follow);
+    await tester.pumpAndSettle();
+    await tester.tap(follow);
+    await tester.pumpAndSettle();
+
+    final text = tester
+        .widget<Text>(find.byKey(const ValueKey('animation-track-result')))
+        .data;
+    expect(text, 'the walker said something nobody has named yet');
   });
 }

@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'project.dart';
 
-// These functions are ignored because they are not marked as `pub`: `effect_values`, `entry_view`, `failed`, `failed`, `from_usage`, `known_usage`, `preset_view`, `transition_preset_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `drawn`, `effect_values`, `entry_view`, `failed`, `failed`, `failed`, `from_pixels`, `from_usage`, `known_usage`, `lut_refusal`, `preset_view`, `refused`, `transition_preset_view`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// The catalogue, filtered by a query, a category and a target.
 ///
@@ -543,6 +543,52 @@ class PresetTermsInput {
           author == other.author &&
           origin == other.origin &&
           source == other.source;
+}
+
+/// What adding a `.cube` to the project's folder did.
+///
+/// The table's own size and kind travel back with it, because the picker that
+/// asks for the file cannot read a `.cube` and the list it reloads afterwards
+/// would otherwise say nothing about what arrived.
+class ProjectLutImportView {
+  final bool ok;
+  final String code;
+  final String message;
+
+  /// The name the table is stored under, which is what a clip references.
+  final String name;
+  final int size;
+  final bool is3D;
+
+  const ProjectLutImportView({
+    required this.ok,
+    required this.code,
+    required this.message,
+    required this.name,
+    required this.size,
+    required this.is3D,
+  });
+
+  @override
+  int get hashCode =>
+      ok.hashCode ^
+      code.hashCode ^
+      message.hashCode ^
+      name.hashCode ^
+      size.hashCode ^
+      is3D.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectLutImportView &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          code == other.code &&
+          message == other.message &&
+          name == other.name &&
+          size == other.size &&
+          is3D == other.is3D;
 }
 
 /// One table as the inspector names it.

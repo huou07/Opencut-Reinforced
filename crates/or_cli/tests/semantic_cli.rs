@@ -694,9 +694,16 @@ fn headless_media_commands_import_page_remove_and_save() {
         &project_path,
         &["--limit", "0", "--json"],
     ));
-    assert_eq!(bad_limit.status.code(), Some(3));
+    assert_eq!(bad_limit.status.code(), Some(2));
     let bad_limit: Value = serde_json::from_slice(&bad_limit.stdout).unwrap();
     assert_eq!(bad_limit["error"]["code"], "INVALID_ARGUMENTS");
+    assert_eq!(bad_limit["error"]["category"], "usage");
+    assert!(
+        bad_limit["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--limit must be 1 to")
+    );
 
     let wrong_file_option = cli(words(&[
         "media",
@@ -779,7 +786,7 @@ fn attached_media_commands_share_history_and_wait_for_explicit_save() {
     let directory = TestDirectory::new();
     let project_path = directory.project_path();
     let session = ProjectFileSession::create_new(&project_path, "Attached media").unwrap();
-    let mut host = LiveProjectHost::start(session, None).unwrap();
+    let host = LiveProjectHost::start(session, None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let source = directory.media_path("cli sample café.mkv");
     let probe_stub = directory.probe_stub();
@@ -1076,21 +1083,36 @@ fn a_session_keeps_work_it_cannot_save() {
         &["--kind", "audio", "--json"],
     ));
 
-    // Its save is refused, and so is a checkpoint: both would overwrite the other's work.
+    // Its save is refused: it would overwrite the other's work.
     let save_refusal = cli(attach_args(
         &["project", "save"],
         &second_descriptor,
         &["--json"],
     ));
     assert!(!save_refusal.status.success());
-    let checkpoint_refusal = cli(attach_args(
+    // A checkpoint over somebody else's save must not overwrite the canonical
+    // file — but it no longer loses the edit either: it writes a salvage copy
+    // beside the canonical file and reports success.
+    let checkpoint = json_success(attach_args(
         &["session", "checkpoint"],
         &second_descriptor,
         &["--json"],
-    ));
+    ))
+    .0;
+    assert_eq!(checkpoint["written"], true);
+    let recovered: Vec<_> = std::fs::read_dir(&directory.0)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.contains("recovered-r"))
+        })
+        .collect();
     assert!(
-        !checkpoint_refusal.status.success(),
-        "a checkpoint over somebody else's save would overwrite it, so it must refuse"
+        !recovered.is_empty(),
+        "the checkpoint must keep the edits as a salvage copy"
     );
 
     // A salvage writes the second session's LIVE document somewhere it names.
@@ -1127,7 +1149,7 @@ fn attached_media_import_rejects_revision_change_during_probe_without_retry() {
     let directory = TestDirectory::new();
     let project_path = directory.project_path();
     let session = ProjectFileSession::create_new(&project_path, "Before probe").unwrap();
-    let mut host = LiveProjectHost::start(session, None).unwrap();
+    let host = LiveProjectHost::start(session, None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let source = directory.media_path("sleep.mkv");
     let probe_stub = directory.probe_stub();
@@ -1211,8 +1233,13 @@ fn attached_cli_uses_live_session_and_saves_only_on_request() {
     assert_no_token(&output, &token);
     assert_eq!(summary["name"], "Attached project");
     assert_eq!(summary["query_id"], "project.summary");
+    // An attached summary adds the live session's `dirty` flag; the project
+    // state itself must match the headless read field for field.
+    assert_eq!(summary["dirty"], Value::Bool(false));
+    let mut attached = summary.clone();
+    attached.as_object_mut().unwrap().remove("dirty");
     assert_eq!(
-        without_instance_id(summary.clone()),
+        without_instance_id(attached),
         without_instance_id(headless_summary)
     );
 
@@ -1338,7 +1365,7 @@ fn attached_cli_and_direct_live_host_access_share_one_session() {
     let directory = TestDirectory::new();
     let path = directory.project_path();
     let session = ProjectFileSession::create_new(&path, "Native Project").unwrap();
-    let mut host = LiveProjectHost::start(session, None).unwrap();
+    let host = LiveProjectHost::start(session, None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let events = host.subscribe_events().unwrap();
     let initial = host.describe().unwrap();
@@ -2044,8 +2071,9 @@ fn timeline_cli_rational_parser_rejects_rounded_or_malformed_times() {
     );
     let revision_before = load_project_file(&project_path).unwrap().revision();
 
+    // Exact decimal seconds are accepted by the parser (1.5 is 3/2); the
+    // malformed forms below are what must be refused without touching the file.
     for value in [
-        "1.5",
         "1/0",
         "abc",
         "1/",
@@ -2310,7 +2338,7 @@ fn sequence_settings_cli_uses_the_shared_command_and_query_paths() {
     assert_eq!(cleared_again["command"]["changed"], false);
     assert_eq!(cleared_again["command"]["after_revision"], 2);
 
-    let mut host =
+    let host =
         LiveProjectHost::start(ProjectFileSession::open(&project_path).unwrap(), None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let attached = json_success(attach_args(
@@ -2458,7 +2486,7 @@ fn attached_advanced_timeline_cli_dispatches_shared_commands_until_explicit_save
     let directory = TestDirectory::new();
     let project_path = directory.project_path();
     create_project(&project_path, "Attached advanced timeline CLI");
-    let mut host =
+    let host =
         LiveProjectHost::start(ProjectFileSession::open(&project_path).unwrap(), None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let source = directory.media_path("cli sample café.mkv");
@@ -2560,7 +2588,7 @@ fn attached_timeline_cli_uses_the_shared_host_history_dirty_state_and_explicit_s
     let directory = TestDirectory::new();
     let project_path = directory.project_path();
     create_project(&project_path, "Attached timeline");
-    let mut host =
+    let host =
         LiveProjectHost::start(ProjectFileSession::open(&project_path).unwrap(), None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let events = host.subscribe_events().unwrap();
@@ -3844,7 +3872,7 @@ fn attached_captions_cli_transcribes_reviews_and_imports_a_subtitle_file() {
         job_id: JobId::generate(),
         media_id: Mutex::new(None),
     });
-    let mut host = LiveProjectHost::start_with_runtimes(
+    let host = LiveProjectHost::start_with_runtimes(
         ProjectFileSession::open(&project_path).unwrap(),
         None,
         None,
@@ -5148,7 +5176,9 @@ fn export_verbs_reject_missing_or_malformed_arguments() {
     let dir = std::env::temp_dir();
     let attach = dir.join("never.json");
     let video = dir.join("never.mp4");
-    let movie = dir.join("never.mov");
+    // An extension no profile claims: `.mov` is now ProRes, so a `.mov`
+    // destination without `--profile` is a format, not a missing one.
+    let odd_format = dir.join("never.avi");
     assert_cli_error(
         paths_args(
             &["export", "start"],
@@ -5187,7 +5217,7 @@ fn export_verbs_reject_missing_or_malformed_arguments() {
     assert_cli_error(
         paths_args(
             &["export", "start"],
-            &[("--attach", &attach), ("--destination", &movie)],
+            &[("--attach", &attach), ("--destination", &odd_format)],
             &["--json"],
         ),
         2,
@@ -8882,4 +8912,471 @@ fn a_sequence_can_be_filled_without_leaving_the_sequence() {
         tracks.is_empty(),
         "the root timeline must not gain the sequence's track"
     );
+
+    // And the sequence can be READ BACK. `or timeline sequences` answers a summary, so
+    // before this verb existed the only surface that could see the track and clip just
+    // placed was the window: the CLI could create, fill and never verify.
+    let (read, _) = json_success(path_args(
+        &["timeline", "sequence-timeline"],
+        "--project",
+        &path,
+        &["--id", &sequence_id, "--json"],
+    ));
+    let inner_timeline = read["sequence_timeline"]
+        .as_object()
+        .expect("the sequence's own timeline");
+    assert_eq!(
+        inner_timeline["sequence_id"].as_str(),
+        Some(sequence_id.as_str())
+    );
+    let inner_tracks = inner_timeline["tracks"]
+        .as_array()
+        .expect("the sequence's tracks");
+    assert_eq!(inner_tracks.len(), 1, "the track added inside the sequence");
+    let inner_clips = inner_tracks[0]["clips"]
+        .as_array()
+        .expect("the track's clips");
+    assert_eq!(inner_clips.len(), 1, "the clip placed inside the sequence");
+    assert_eq!(
+        inner_clips[0]["clip_id"].as_str(),
+        Some("33333333-3333-4333-8333-333333333333")
+    );
+
+    // The plain-text answer carries the same facts, because a person reading a terminal
+    // is the other caller of this verb: the track, the clip and the sequence's own rate.
+    let text = cli(path_args(
+        &["timeline", "sequence-timeline"],
+        "--project",
+        &path,
+        &["--id", &sequence_id],
+    ));
+    assert!(text.status.success());
+    let said = String::from_utf8_lossy(&text.stdout).into_owned();
+    assert!(said.contains("\"Inner\""), "the sequence's name: {said}");
+    assert!(
+        said.contains("22222222-2222-4222-8222-222222222222"),
+        "the track: {said}"
+    );
+    assert!(
+        said.contains("33333333-3333-4333-8333-333333333333"),
+        "the clip: {said}"
+    );
+
+    // The refusal for a sequence the project does not hold names the reason rather than
+    // answering an empty document.
+    assert_cli_error(
+        path_args(
+            &["timeline", "sequence-timeline"],
+            "--project",
+            &path,
+            &["--id", "99999999-9999-4999-8999-999999999999", "--json"],
+        ),
+        3,
+        "not held by the project",
+    );
+}
+
+/// A cut on a real clip, delivered by a headless host: import, insert, split,
+/// ripple-delete the tail, export, read the result back.
+///
+/// Each verb has its own lane; this one is the chain a person actually performs,
+/// so a duration that survives split but not ripple (or a delivery whose audio is
+/// longer than its picture) fails here rather than in a project. The source is the
+/// tracked 720p24 fixture, decoded by the in-process reader and encoded by the
+/// linked writer, so the whole path an edit takes is exercised.
+#[test]
+fn a_cut_on_a_real_clip_is_delivered_through_a_headless_host() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../or_media/tests/fixtures/long720_h264_aac.mp4");
+    if !fixture.is_file() {
+        eprintln!("skipping: the cut lane needs the tracked 720p fixture");
+        return;
+    }
+    let directory = TestDirectory::new();
+    let project = directory.0.join("cut.orproj");
+    let descriptor = directory.0.join("endpoint.json");
+    let destination = directory.0.join("cut.mkv");
+    create_project(&project, "A cut");
+    let json = |output: Output| -> Value {
+        assert!(
+            output.status.success(),
+            "`or` failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("one JSON result")
+    };
+
+    json(cli(path_args(
+        &["timeline", "set-frame-rate"],
+        "--project",
+        &project,
+        &["--rate", "24/1", "--json"],
+    )));
+    json(cli(path_args(
+        &["timeline", "set-canvas"],
+        "--project",
+        &project,
+        &["--width", "1280", "--height", "720", "--json"],
+    )));
+    let added = json(cli(path_args(
+        &["media", "add"],
+        "--project",
+        &project,
+        &["--source", fixture.to_str().unwrap(), "--json"],
+    )));
+    let media = added["command"]["change_set"]["changes"][0]["item"]["id"]
+        .as_str()
+        .expect("a media id")
+        .to_owned();
+    let track = json(cli(path_args(
+        &["timeline", "add-track"],
+        "--project",
+        &project,
+        &["--kind", "video", "--json"],
+    )))["command"]["change_set"]["changes"][0]["track_id"]
+        .as_str()
+        .expect("a track id")
+        .to_owned();
+    const HEAD: &str = "11111111-2222-4333-8444-555555555555";
+    const TAIL: &str = "99999999-8888-4777-8666-555555555555";
+    json(cli(path_args(
+        &["timeline", "insert-clip"],
+        "--project",
+        &project,
+        &[
+            "--track",
+            &track,
+            "--media",
+            &media,
+            "--at",
+            "0/1",
+            "--source-start",
+            "0/1",
+            "--duration",
+            "6/1",
+            "--id",
+            HEAD,
+            "--json",
+        ],
+    )));
+    json(cli(path_args(
+        &["timeline", "split-clip"],
+        "--project",
+        &project,
+        &["--clip", HEAD, "--at", "2/1", "--id", TAIL, "--json"],
+    )));
+    json(cli(path_args(
+        &["timeline", "ripple-delete-clip"],
+        "--project",
+        &project,
+        &["--clip", TAIL, "--json"],
+    )));
+    let clips = json(cli(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project,
+        &["--track", &track, "--json"],
+    )));
+    let items = clips["timeline_clip_page_v2"]["items"]
+        .as_array()
+        .expect("clip items");
+    assert_eq!(items.len(), 1, "ripple delete leaves one clip: {clips}");
+    assert_eq!(
+        items[0]["timeline_duration"]["numerator"], 2,
+        "the remaining clip is the first two seconds: {clips}"
+    );
+    assert_eq!(
+        items[0]["timeline_duration"]["denominator"], 1,
+        "and it is two whole seconds: {clips}"
+    );
+
+    let (server, _token) = start_server(&project, &descriptor);
+    let output = cli(attach_args(
+        &["export", "start"],
+        &descriptor,
+        &[
+            "--destination",
+            destination.to_str().unwrap(),
+            "--profile",
+            "matroska_ffv1_pcm_s16le",
+            "--json",
+        ],
+    ));
+    drop(server);
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    if stdout.contains("no Vulkan device") || stdout.contains("adapter") {
+        eprintln!("skipping: this host offers no Vulkan device to render with");
+        return;
+    }
+    assert!(
+        output.status.success(),
+        "the delivery failed: {stdout} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_str(&stdout).expect("one JSON export report");
+    assert_eq!(report["job"]["state"], "succeeded", "{report}");
+
+    let probed = json(cli(path_args(
+        &["media", "probe"],
+        "--file",
+        &destination,
+        &["--json"],
+    )));
+    let seconds = |time: &Value| -> f64 {
+        let numerator = time["numerator"].as_f64().unwrap_or(0.0);
+        let denominator = time["denominator"].as_f64().unwrap_or(1.0);
+        numerator / denominator
+    };
+    let duration = seconds(&probed["duration"]);
+    assert!(
+        (duration - 2.0).abs() <= 0.06,
+        "the delivery is the length of the cut, not the source: {duration} s"
+    );
+    let streams = probed["streams"].as_array().expect("streams");
+    let video = streams
+        .iter()
+        .find(|stream| stream["kind"] == "video")
+        .expect("a picture");
+    assert_eq!(video["metadata"]["codec_name"], "ffv1");
+    assert_eq!(video["metadata"]["width"], 1280);
+    assert_eq!(video["metadata"]["height"], 720);
+    assert_eq!(video["metadata"]["average_frame_rate"]["numerator"], 24);
+    let audio = streams
+        .iter()
+        .find(|stream| stream["kind"] == "audio")
+        .expect("the source's audio survives the cut");
+    assert_eq!(audio["metadata"]["codec_name"], "pcm_s16le");
+    assert_eq!(audio["metadata"]["sample_rate"], 48000);
+    // A Matroska stream carries no duration tag, so only a container that reports
+    // one per stream is measured here; the delivery's own length was already
+    // compared with the cut above.
+    if audio["metadata"]["duration"].is_object() {
+        let audio_seconds = seconds(&audio["metadata"]["duration"]);
+        assert!(
+            (audio_seconds - duration).abs() <= 0.1,
+            "the audio is the picture's length within a tenth: {audio_seconds} s against {duration} s"
+        );
+    }
+}
+
+/// A headless host delivers: `session serve` plus `export start --attach` writes a
+/// playable file with no app open.
+///
+/// This is the claim an agent depends on — it edits and delivers without a window —
+/// and it was documented as impossible for a while after it became possible. The
+/// export runs the app's own runtimes, so the lane validates the artifact by
+/// reading it back through the same probe a person's import uses, not by trusting
+/// the job's own success.
+#[test]
+fn a_headless_session_delivers_an_export() {
+    let directory = TestDirectory::new();
+    let project = directory.0.join("headless.orproj");
+    let descriptor = directory.0.join("endpoint.json");
+    let destination = directory.0.join("delivery.mkv");
+    create_project(&project, "Headless delivery");
+
+    // A title on a text track, at a small canvas and a whole-number rate: the
+    // cheapest content that still goes through the real renderer, the real text
+    // rasteriser and the real encoder.
+    let track = "9f3e1a2b-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
+    let clip = "1a2b3c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d";
+    for args in [
+        vec![
+            "timeline",
+            "set-frame-rate",
+            "--project",
+            project.to_str().unwrap(),
+            "--rate",
+            "30/1",
+            "--json",
+        ],
+        vec![
+            "timeline",
+            "set-canvas",
+            "--project",
+            project.to_str().unwrap(),
+            "--width",
+            "320",
+            "--height",
+            "180",
+            "--json",
+        ],
+        vec![
+            "timeline",
+            "add-track",
+            "--project",
+            project.to_str().unwrap(),
+            "--kind",
+            "text",
+            "--id",
+            track,
+            "--json",
+        ],
+        vec![
+            "timeline",
+            "insert-text",
+            "--project",
+            project.to_str().unwrap(),
+            "--track",
+            track,
+            "--at",
+            "0/1",
+            "--duration",
+            "1/1",
+            "--text",
+            "Headless",
+            "--id",
+            clip,
+            "--json",
+        ],
+    ] {
+        let output = cli(words(&args));
+        assert!(
+            output.status.success(),
+            "`or {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let (server, _token) = start_server(&project, &descriptor);
+    let output = cli(attach_args(
+        &["export", "start"],
+        &descriptor,
+        &[
+            "--destination",
+            destination.to_str().unwrap(),
+            "--profile",
+            "ffv1",
+            "--json",
+        ],
+    ));
+    drop(server);
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    if stdout.contains("no Vulkan device")
+        || stdout.contains("adapter")
+        || stdout.contains("EXPORT_RENDERER_UNAVAILABLE")
+    {
+        eprintln!("skipping: this host offers no Vulkan device to render with");
+        return;
+    }
+    assert!(
+        output.status.success(),
+        "a headless export failed: {stdout} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_str(&stdout).expect("one JSON export report");
+    assert_eq!(
+        report["job"]["state"], "succeeded",
+        "the job did not finish: {report}"
+    );
+    assert!(
+        fs::metadata(&destination).is_ok_and(|metadata| metadata.len() > 1024),
+        "the delivery carries frames, not just a header"
+    );
+
+    // Read the file back the way an import does, so a delivery that the encoder
+    // wrote but this build cannot open fails here instead of in a person's hands.
+    let probed = cli(path_args(
+        &["media", "probe"],
+        "--file",
+        &destination,
+        &["--json"],
+    ));
+    assert!(
+        probed.status.success(),
+        "the delivery could not be read back: {}",
+        String::from_utf8_lossy(&probed.stderr)
+    );
+    let readback: Value = serde_json::from_slice(&probed.stdout).expect("a JSON probe");
+    let formats: Vec<&str> = readback["format_names"]
+        .as_array()
+        .expect("format names")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        formats.contains(&"matroska"),
+        "the delivery is the container that was asked for: {formats:?}"
+    );
+    let codecs: Vec<String> = readback["streams"]
+        .as_array()
+        .expect("streams")
+        .iter()
+        .filter_map(|stream| stream["metadata"]["codec_name"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        codecs.iter().any(|codec| codec == "ffv1"),
+        "the picture is the profile that was asked for: {codecs:?}"
+    );
+    assert!(
+        codecs.iter().any(|codec| codec == "pcm_s16le"),
+        "the delivery carries the project's audio: {codecs:?}"
+    );
+}
+
+/// The skills installed in a folder are listed and readable from the CLI.
+///
+/// The verb exists for a caller that wants to know what is installed without
+/// walking the tree: a model choosing a skill, or a person checking what the app
+/// put in the workspace. The name of a skill is a folder name, so a path-shaped
+/// one must find nothing rather than escape the folder, and a name that is not
+/// installed must name the code and the listing command instead of blaming the
+/// arguments.
+#[test]
+fn the_installed_skills_are_listed_and_a_missing_one_is_named() {
+    let directory = TestDirectory::new();
+    let root = directory.path();
+    let skills = root.join(".agents").join("skills");
+    std::fs::create_dir_all(skills.join("or-one")).unwrap();
+    std::fs::write(
+        skills.join("or-one").join("SKILL.md"),
+        "---\nname: or-one\ndescription: \"Do one thing.\"\n---\n\n# One\n",
+    )
+    .unwrap();
+
+    let (list, _) = json_success(path_args(
+        &["workspace", "skills"],
+        "--root",
+        root,
+        &["--json"],
+    ));
+    assert_eq!(list["skill_count"], 1);
+    assert_eq!(list["skills"][0]["name"], "or-one");
+    assert_eq!(list["skills"][0]["description"], "Do one thing.");
+
+    let (one, _) = json_success(paths_args(
+        &["workspace", "skill", "--name", "or-one"],
+        &[("--root", root)],
+        &["--json"],
+    ));
+    assert!(
+        one["text"].as_str().unwrap().contains("# One"),
+        "the whole skill file is what a loader needs, got {}",
+        one["text"]
+    );
+
+    let missing = cli(paths_args(
+        &["workspace", "skill", "--name", "nope"],
+        &[("--root", root)],
+        &["--json"],
+    ));
+    assert_eq!(missing.status.code(), Some(4), "{missing:?}");
+    let refusal: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(refusal["error"]["code"], "SKILL_NOT_FOUND");
+    assert!(
+        refusal["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("or workspace skills"),
+        "a refusal has to say where the real names are: {refusal}"
+    );
+
+    let escaped = cli(paths_args(
+        &["workspace", "skill", "--name", "../../etc"],
+        &[("--root", root)],
+        &["--json"],
+    ));
+    assert_eq!(escaped.status.code(), Some(4));
 }

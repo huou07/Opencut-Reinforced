@@ -79,15 +79,18 @@
       }
     },
     {
-      "op": "expect",
-      "key": "inspector-audio-gain_db"
+      "op": "scroll_until",
+      "selector": { "key": "inspector-audio-gain_db" },
+      "scroll": "inspector-scroll",
+      "dy": -400,
+      "budget_ms": 15000
     },
     {
-      "op": "scroll",
-      "selector": {
-        "key": "inspector-scroll"
-      },
-      "dy": -420
+      "op": "scroll_until",
+      "selector": { "key": "inspector-audio-noise_reduction_db" },
+      "scroll": "inspector-scroll",
+      "dy": -400,
+      "budget_ms": 15000
     },
     {
       "op": "pump",
@@ -121,11 +124,11 @@
       "ms": 1500
     },
     {
-      "op": "scroll",
-      "selector": {
-        "key": "inspector-scroll"
-      },
-      "dy": -420
+      "op": "scroll_until",
+      "selector": { "key": "inspector-audio-noise_reduction_db" },
+      "scroll": "inspector-scroll",
+      "dy": -400,
+      "budget_ms": 15000
     },
     {
       "op": "pump",
@@ -157,11 +160,11 @@
       "ms": 800
     },
     {
-      "op": "scroll",
-      "selector": {
-        "key": "inspector-scroll"
-      },
-      "dy": -420
+      "op": "scroll_until",
+      "selector": { "key": "inspector-audio-noise_reduction_db" },
+      "scroll": "inspector-scroll",
+      "dy": -400,
+      "budget_ms": 15000
     },
     {
       "op": "pump",

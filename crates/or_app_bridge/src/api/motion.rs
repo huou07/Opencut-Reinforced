@@ -19,7 +19,7 @@ use or_render::MotionImage;
 const MAX_MOTION_OUTPUT_FRAMES: u64 = 200_000;
 
 /// What a materialisation produced, or why it produced nothing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct MotionMaterializationView {
     pub succeeded: bool,
     pub code: String,
@@ -277,6 +277,17 @@ fn materialize_parsed_scene_told(
             output,
         );
     }
+    let canvas_pixels = width.saturating_mul(height);
+    if width == 0 || height == 0 || canvas_pixels > or_render::MAX_MOTION_CANVAS_PIXELS {
+        return failure(
+            "MOTION_INVALID_CANVAS",
+            format!(
+                "A materialised scene needs a positive canvas within {} pixels; got {width}x{height}.",
+                or_render::MAX_MOTION_CANVAS_PIXELS
+            ),
+            output,
+        );
+    }
     let mut validation = validate_scene(scene);
     // A character the bundled faces lack draws nothing, so materialising it would
     // write a picture with a character missing and report success. Refused here,
@@ -370,10 +381,12 @@ fn materialize_parsed_scene_told(
     let mut encoder_failure: Option<String> = None;
     let cancelled = sink.as_ref().and_then(|told| told.cancelled);
     let total = frame_count;
-    let encoded = or_render::for_each_motion_frame_cancellable(
+    let target_canvas = or_motion::MotionCanvas { width, height };
+    let encoded = or_render::for_each_motion_frame_on_canvas_cancellable(
         scene,
         frame_rate_numerator,
         frame_rate_denominator,
+        target_canvas,
         images,
         cancelled,
         |index, frame| {
@@ -694,6 +707,76 @@ mod tests {
             view.height,
         );
         let _ = std::fs::remove_file(&output);
+    }
+
+    /// Materialises a real scene at an explicit target canvas and rate and keeps
+    /// the file at `OR_MOTION_MATERIALISE_OUTPUT` for an independent probe.
+    ///
+    /// Used for the generation benchmark: 1080p30, 1080p60 and 720p30 of the
+    /// same scene, so the frame count, duration and actual stream properties can
+    /// be read from the produced file rather than from the report.
+    #[test]
+    #[ignore = "benchmark; set OR_MOTION_MATERIALISE_SCENE and OR_MOTION_MATERIALISE_OUTPUT"]
+    fn materialises_at_project_generation_settings_for_benchmark() {
+        let path = match std::env::var("OR_MOTION_MATERIALISE_SCENE") {
+            Ok(path) => PathBuf::from(path),
+            Err(_) => {
+                println!("OR_MOTION_BENCH skipped: OR_MOTION_MATERIALISE_SCENE is unset");
+                return;
+            }
+        };
+        let output = match std::env::var("OR_MOTION_MATERIALISE_OUTPUT") {
+            Ok(path) => PathBuf::from(path),
+            Err(_) => {
+                println!("OR_MOTION_BENCH skipped: OR_MOTION_MATERIALISE_OUTPUT is unset");
+                return;
+            }
+        };
+        let rate: u32 = std::env::var("OR_MOTION_MATERIALISE_RATE")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(30);
+        let width: u32 = std::env::var("OR_MOTION_MATERIALISE_WIDTH")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(1920);
+        let height: u32 = std::env::var("OR_MOTION_MATERIALISE_HEIGHT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(1080);
+        if let Some(parent) = output.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::remove_file(&output);
+        let started = std::time::Instant::now();
+        let view = materialize_motion_scene(
+            path.display().to_string(),
+            output.display().to_string(),
+            rate,
+            1,
+            width,
+            height,
+        );
+        let elapsed = started.elapsed().as_secs_f64();
+        assert!(view.succeeded, "{}: {}", view.code, view.message);
+        let expected = (view.duration_numerator as f64 / view.duration_denominator.max(1) as f64
+            * f64::from(rate))
+        .ceil() as u64;
+        assert_eq!(
+            view.frame_count, expected,
+            "frame count follows duration × rate"
+        );
+        println!(
+            "OR_MOTION_BENCH scene={} output={} canvas={}x{} rate={}/1 frames={} seconds={elapsed:.3} fps={:.1} bytes={}",
+            path.display(),
+            output.display(),
+            view.width,
+            view.height,
+            rate,
+            view.frame_count,
+            view.frame_count as f64 / elapsed.max(f64::EPSILON),
+            view.bytes_written,
+        );
     }
 
     #[test]

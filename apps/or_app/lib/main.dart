@@ -1,7 +1,13 @@
+// Kept for the `Directory` type in the injectable seams below, not for stdio: writing
+// to a stdio stream is what a browser cannot do, and nothing here may.
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:flutter/material.dart';
-import 'package:or_app_bridge/or_app_bridge.dart' show ExternalLibrary, RustLib;
+import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
 
 import 'core_gateway.dart';
 import 'dev/pacing_recorder.dart';
@@ -9,27 +15,91 @@ import 'design/or_theme.dart';
 import 'project/project_file_picker.dart';
 import 'project/project_gateway.dart';
 import 'project/recent_projects.dart';
-import 'project/rust_project_gateway.dart';
-import 'rust_core_gateway.dart';
+import 'project/recent_projects_factory.dart';
+import 'project/project_gateway_factory.dart';
+import 'core_gateway_factory.dart';
 import 'production/delivery_memory.dart';
 import 'production/editor_settings.dart';
+import 'production/editor_settings_factory.dart';
 import 'project/export_capability.dart';
 import 'screens/workspace_panel.dart';
+import 'library/catalogue_bytes.dart';
+import 'assistant/assistant_controller.dart';
 import 'shell/app_shell.dart';
 import 'shell/session_restore.dart';
+import 'support/macos_rust_library.dart';
+import 'support/web_keyboard_inset.dart';
+
+/// Appends a crash trace where a packaged launch can be diagnosed after the
+/// process is gone. Best-effort only: a read-only temp directory must never
+/// replace the original failure.
+void _recordAppError(String kind, Object error, StackTrace stack) {
+  debugPrint('$kind: $error\n$stack');
+  if (kIsWeb) return;
+  try {
+    final file = File(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}'
+      'opencut-reinforced-errors.log',
+    );
+    file.writeAsStringSync(
+      '${DateTime.now().toIso8601String()} [$kind] $error\n$stack\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+  } catch (_) {}
+}
 
 Future<void> main() async {
+  if (kIsWeb) {
+    await _startApp();
+    return;
+  }
+  await runZonedGuarded(_startApp, (error, stack) {
+    _recordAppError('Uncaught', error, stack);
+  });
+}
+
+Future<void> _startApp() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) startWebKeyboardInsetService();
+  if (!kIsWeb) {
+    final previous = FlutterError.onError;
+    FlutterError.onError = (details) {
+      _recordAppError(
+        'FlutterError',
+        details.exception,
+        details.stack ?? StackTrace.current,
+      );
+      previous?.call(details);
+    };
+    PlatformDispatcher.instance.onError = (error, stack) {
+      _recordAppError('Platform', error, stack);
+      return false;
+    };
+  }
+  // Flutter web builds its semantics tree only after something asks for it; a
+  // browser-driven edit session needs it, or a remote operator (and any screen
+  // reader) sees painted text with no targets. Asking here is idempotent and
+  // costs nothing on desktop, where the tree is already on.
+  if (kIsWeb) {
+    SemanticsBinding.instance.ensureSemantics();
+  }
   // A bridge that refuses to start used to leave a black window: the process was
   // alive, nothing was painted, and the only clue was one stderr line. Paint the
   // reason instead, so a packaged build can be diagnosed from its own window.
   try {
-    await RustLib.init(externalLibrary: _bundledMacosRustLibrary());
+    // A browser has no core of its own; it drives the host's (see
+    // docs/architecture/remote-web-shares-the-window.md).
+    if (!kIsWeb) {
+      await RustLib.init(externalLibrary: bundledMacosRustLibrary());
+    }
   } catch (error, stack) {
-    stderr.writeln(
-      'Opencut Reinforced could not start its Rust bridge: $error',
-    );
-    stderr.writeln(stack);
+    // `debugPrint`, not `stderr`: a browser has no stdio stream, and writing to one
+    // threw `Unsupported operation: StdIOUtils._getStdioOutputStream` inside this very
+    // catch block — which turned "the bridge did not start" into an uncaught error with
+    // an empty message. Measured with scripts/run_browser_boot.sh on 2026-12-09.
+    debugPrint('Opencut Reinforced could not start its Rust bridge: $error');
+    debugPrint('$stack');
     runApp(OrStartupFailure(message: '$error'));
     return;
   }
@@ -37,12 +107,18 @@ Future<void> main() async {
   // preference must reach Rust before the first preview. Failure is not fatal:
   // automatic selection still opens a device.
   try {
-    final settings = await EditorSettingsStore().load();
-    await RustCoreGateway().setGraphicsPreference(settings.graphicsBackend);
+    final settings = await defaultEditorSettingsStore().load();
+    // A browser has no render device to open and no backend to prefer, so it is not
+    // asked: `setGraphicsPreference` describes this machine, and the page is not
+    // running on it. Asking anyway threw, and the catch below then wrote to a stdio
+    // stream a browser does not have.
+    if (!kIsWeb) {
+      await createCoreGateway().setGraphicsPreference(settings.graphicsBackend);
+    }
   } catch (error) {
-    stderr.writeln('Could not apply the graphics backend preference: $error');
+    debugPrint('Could not apply the graphics backend preference: $error');
   }
-  runApp(const OrApp(gateway: RustCoreGateway()));
+  runApp(OrApp(gateway: createCoreGateway()));
   PacingRecorder.install();
 }
 
@@ -89,18 +165,6 @@ class OrStartupFailure extends StatelessWidget {
   }
 }
 
-ExternalLibrary? _bundledMacosRustLibrary() {
-  if (!Platform.isMacOS) return null;
-  final contents = Directory(Platform.resolvedExecutable).parent.parent;
-  final path =
-      '${contents.path}${Platform.pathSeparator}'
-      'Frameworks${Platform.pathSeparator}'
-      'or_app_bridge.framework${Platform.pathSeparator}'
-      'Versions${Platform.pathSeparator}A${Platform.pathSeparator}'
-      'or_app_bridge';
-  return File(path).existsSync() ? ExternalLibrary.open(path) : null;
-}
-
 class OrApp extends StatelessWidget {
   const OrApp({
     super.key,
@@ -116,7 +180,20 @@ class OrApp extends StatelessWidget {
     this.deliveryProbe = deliveryLooksReusable,
     this.workspaceRoot,
     this.workspaceReader,
+    this.catalogueLookup = catalogueEntryForFile,
+    this.assistantController,
   });
+
+  /// The assistant the editor rail offers, when the caller owns one.
+  ///
+  /// Null means the shell builds its own, which is what the app does. A lane
+  /// passes a controller whose conversation it ended itself, because whether the
+  /// Inspector tab is offered depends on the assistant's state and a lane cannot
+  /// wait for a real harness to start.
+  final AssistantController? assistantController;
+
+  /// Asks which catalogue entry a file's bytes are. See [AppShell.catalogueLookup].
+  final Future<CatalogueMatch?> Function(String path) catalogueLookup;
 
   /// Finds the workspace folder a project belongs to. Null uses the real lookup.
   final String? Function(String projectPath)? workspaceRoot;
@@ -160,11 +237,10 @@ class OrApp extends StatelessWidget {
       theme: OrTheme.dark,
       home: AppShell(
         gateway: gateway,
-        projectGateway: projectGateway ?? const RustProjectGateway(),
+        projectGateway: projectGateway ?? createProjectGateway(),
         projectFilePicker:
             projectFilePicker ?? createDefaultProjectFilePicker(),
-        recentProjectStore:
-            recentProjectStore ?? PersistentRecentProjectStore(),
+        recentProjectStore: recentProjectStore ?? defaultRecentProjectStore(),
         audioCleanupDirectory: audioCleanupDirectory,
         editorSettingsStore: editorSettingsStore,
         exportCapabilityCache: exportCapabilityCache,
@@ -173,6 +249,14 @@ class OrApp extends StatelessWidget {
         deliveryProbe: deliveryProbe,
         workspaceRoot: workspaceRoot ?? workspaceForProjectPath,
         workspaceReader: workspaceReader ?? readWorkspaceFromBridge,
+        // A host started by hand (a headless test host, an agent run) names the
+        // project on the command line instead of depending on whatever the
+        // window last had. A browser has no environment and no core of its own.
+        initialProjectPath: kIsWeb
+            ? null
+            : Platform.environment['OR_OPEN_PROJECT'],
+        catalogueLookup: catalogueLookup,
+        assistantController: assistantController,
       ),
     );
   }

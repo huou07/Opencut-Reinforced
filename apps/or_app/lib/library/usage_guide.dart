@@ -9,36 +9,28 @@ class GuideStep {
   final String detail;
 }
 
-/// One keyboard shortcut, with the modifier written for the current host by the
-/// screen that renders it.
-class GuideShortcut {
-  const GuideShortcut(this.keys, this.action, {this.command = false});
-
-  final String keys;
-  final String action;
-
-  /// Whether [keys] use the platform command modifier (Cmd on macOS, Ctrl on
-  /// Windows and Linux). The guide renders "Cmd" or "Ctrl" accordingly.
-  final bool command;
-}
-
 class GuideSection {
   const GuideSection({
     required this.id,
     required this.title,
     required this.summary,
     required this.steps,
-    this.shortcuts = const [],
   });
 
   final String id;
   final String title;
   final String summary;
   final List<GuideStep> steps;
-  final List<GuideShortcut> shortcuts;
 }
 
 /// The in-app guide.
+///
+/// It names the next action and never copies a specification. The one table it
+/// draws — the keyboard list in the `shortcuts` section — is not written here:
+/// `lib/library/shortcut_rows.dart` holds it, and `lib/screens/library_screen.dart`
+/// renders the same rows the `?` sheet shows, with the command modifier spelled
+/// for the host. This file used to keep a second 24-row copy, and the two copies
+/// disagreed about what `[` and `]` do.
 ///
 /// It is the short path for someone opening the app for the first time: create a
 /// project, import, cut, add text, add sound, export. Depth stays in `docs/`; the
@@ -129,8 +121,9 @@ const List<GuideSection> usageGuide = [
       GuideStep(
         'Snapping and zoom',
         'Snapping aligns clip edges, the playhead and markers. Zoom with the '
-            'timeline controls or the bracket keys, and Fit shows the whole '
-            'sequence.',
+            'timeline controls, = and -, or F5 to fit the whole sequence. The '
+            'bracket keys [ and ] move five seconds, so the timeline can be '
+            'read without zooming out.',
       ),
       GuideStep(
         'Undo',
@@ -236,32 +229,12 @@ const List<GuideSection> usageGuide = [
         'One search field for every action in the app. If you do not know '
             'where a control lives, start here.',
       ),
-    ],
-    shortcuts: [
-      GuideShortcut('K', 'Command palette', command: true),
-      GuideShortcut('S', 'Save project', command: true),
-      GuideShortcut('E', 'Export', command: true),
-      GuideShortcut('Z', 'Undo', command: true),
-      GuideShortcut('Shift+Z', 'Redo', command: true),
-      GuideShortcut('I', 'Import media', command: true),
-      GuideShortcut('Shift+I', 'Import folder', command: true),
-      GuideShortcut('Shift+A', 'Assistant panel', command: true),
-      GuideShortcut('D', 'Duplicate clip', command: true),
-      GuideShortcut('B', 'Split at playhead', command: true),
-      GuideShortcut('Space', 'Play or pause'),
-      GuideShortcut('Left / Right', 'Seek one second'),
-      GuideShortcut('Shift+Left / Right', 'Step one frame'),
-      GuideShortcut('Comma / Period', 'Step one frame'),
-      GuideShortcut('[ / ]', 'Seek five seconds'),
-      GuideShortcut('= / -', 'Zoom timeline'),
-      GuideShortcut('F5', 'Fit timeline'),
-      GuideShortcut('S', 'Split at playhead'),
-      GuideShortcut('C / V', 'Blade mode on / off'),
-      GuideShortcut('M', 'Add marker'),
-      GuideShortcut('Delete', 'Delete selected clip'),
-      GuideShortcut('Shift+Delete', 'Ripple delete'),
-      GuideShortcut('1 2 3 4', 'Media / Text / Audio / Motion panel'),
-      GuideShortcut('Alt+Arrow', 'Nudge the selected clip in the frame'),
+      GuideStep(
+        'The list below is the sheet',
+        'Pressing ? opens the same chords as the list under this step. There '
+            'is one table, not two: whatever this page says is what the sheet '
+            'says, and the other way round.',
+      ),
     ],
   ),
   GuideSection(

@@ -1,0 +1,129 @@
+{
+  "name": "assistant-panel-text-300",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Assistant journey"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "editor-before"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tab-assistant"
+      }
+    },
+    {
+      "op": "tree",
+      "name": "assistant-connecting"
+    },
+    {
+      "op": "pump",
+      "ms": 15000
+    },
+    {
+      "op": "tree",
+      "name": "assistant-connect-15s"
+    },
+    {
+      "op": "wait",
+      "text": "Ask for an edit",
+      "budget_ms": 120000
+    },
+    {
+      "op": "tree",
+      "name": "assistant-ready"
+    },
+    {
+      "op": "shot",
+      "name": "assistant-ready"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-settings"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-settings-dialog"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-settings-auto-approve"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-settings-save"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "assistant-composer"
+      },
+      "value": "Use the or tools. Add a text track (kind text), insert a 3 second text clip at 1 second whose text is Hello from AI, and save the project. Do not ask questions."
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-send"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 30000
+    },
+    {
+      "op": "tree",
+      "name": "assistant-after-send"
+    },
+    {
+      "op": "shot",
+      "name": "assistant-after-send"
+    },
+    {
+      "op": "tree",
+      "name": "assistant-turn-sent"
+    }
+  ],
+  "text_scale": 3.0,
+  "description": "The assistant panel at a 300 % text setting, where its own furniture outgrew the window while every 200 % lane passed: the settings dialog's row drew `Get a harness` and `Detect paths` 162 px past its edge, the panel's header column overflowed by 89 px, and a six-line composer measured 291 px inside a 440 px panel. Measured 2026-12-08 on 320x440."
+}

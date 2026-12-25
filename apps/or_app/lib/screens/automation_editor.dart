@@ -137,16 +137,21 @@ class _AutomationEditorState extends State<AutomationEditor> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
+          // The header wraps instead of growing: this control's width is the
+          // graph's width (a `Column` would stretch it), so a row of a label, a
+          // count and a button cannot ask for more room. A `Spacer` takes what is
+          // LEFT after the two bare texts and the button, and at a 200 % text
+          // setting there is nothing left — measured 2026-12-07 at 304 px wide,
+          // `A RenderFlex overflowed by 55 pixels on the right.`
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Flexible(
-                child: Text(
-                  widget.label,
-                  style: OrType.metadata.copyWith(color: OrColors.textMuted),
-                  overflow: TextOverflow.ellipsis,
-                ),
+              Text(
+                widget.label,
+                style: OrType.metadata.copyWith(color: OrColors.textMuted),
               ),
-              const SizedBox(width: 8),
               Text(
                 widget.points.isEmpty ? 'flat' : '${widget.points.length} pts',
                 key: ValueKey('automation-count-${widget.fieldKey}'),
@@ -154,7 +159,6 @@ class _AutomationEditorState extends State<AutomationEditor> {
                   color: OrColors.textMuted,
                 ),
               ),
-              const Spacer(),
               if (widget.points.isNotEmpty)
                 TextButton(
                   key: ValueKey('automation-clear-${widget.fieldKey}'),

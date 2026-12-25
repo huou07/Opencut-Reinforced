@@ -30,3 +30,21 @@ actual key material, remove this entry before merging.
 paths = [
   '''docs/execution/automation/README\.md''',
 ]
+
+[[allowlists]]
+description = """
+False positive, verified 2026-12-13. `docs/execution/automation/V2_CONTRACT.json`
+held `"design_authority_sha": "8f41e0b5f03a9da0797ad5ddf6a65da40f447d09"`, a
+forty-character hexadecimal commit object id, in the two commits that carried the
+file (454f1597 and 5acda499). The `generic-api-key` rule matches any long hex run
+beside a key-like name, so a commit id under a `_sha` key reads as a key. Checked
+before suppressing: the file had no token, password, bearer or API field, and its
+only `_sha` value is that object id. The file is not tracked at HEAD and does not
+exist on disk, so this can only ever match history.
+
+Path-scoped rather than history-rewritten, for the same reason as the entry above.
+If the path returns with real key material, remove this entry before merging.
+"""
+paths = [
+  '''docs/execution/automation/V2_CONTRACT\.json''',
+]

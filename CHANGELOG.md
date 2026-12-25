@@ -7,6 +7,284 @@ packages (`dev-<sha>`) are debug builds produced from `main`, expire after a
 short window, and are not production installers. Nothing below is a stability
 or compatibility promise.
 
+## 2026-12-23 — 3D quality, performance, semantic validation and scene editor
+
+### Added
+
+- **Cinematic scene authoring workflow.** `or.scene3d/1` now carries an optional
+  natural-language `brief` and ordered `shots` plan (title, purpose, timing,
+  focus objects, named camera movement). New `or 3d shot-add` expands relative
+  camera directions (wide/static, tracking, dolly, orbit, crane, pan, tilt,
+  close-up) around animated subjects into ordinary camera keyframes while
+  preserving cuts; `or 3d shot-list` reports the plan, coverage and cut jumps.
+  `or 3d preview-sheet` renders per-shot storyboard frames with a labelled
+  contact sheet, and `or 3d review` renders previews and reports structured
+  quality/continuity evidence — preview luminance/contrast/clipping, focus
+  framing/coverage, shot coverage gaps, object teleports, cut object/lighting
+  jumps, camera cut deltas and optional component-manifest validation — with
+  `ok`/issues and per-shot metrics. World-pose, projection and camera-metric
+  helpers live in `or_core::scene3d_direction`; the Assistant workspace adds a
+  `cinematic-scene.md` guide covering brief → asset sourcing → composition/
+  animation → shot/camera direction → preview/review iteration → portable
+  project/export.
+- **glTF completion.** Linear-blend skinning with joint hierarchy and inverse
+  bind matrices, morph targets with animated weights, sparse accessors,
+  TEXCOORD_1, explicit/generated tangents with vertex TBN normal mapping,
+  `KHR_texture_transform`, multi-UV texture slots and point/line primitives
+  rendered through dedicated line/point pipelines.
+- **Format support and converter boundary.** FBX import through the optional
+  Blender converter (`OR_BLENDER`/PATH, `--factory-startup --disable-autoexec`,
+  cached GLB, source preserved); built-in text USDA/USDZ importer for
+  Xform/Mesh/Scope/Material/UsdPreviewSurface scenes (multiple meshes,
+  transforms, UV/normals, diffuse/normal/emissive textures, opacity); explicit
+  errors for binary USDC, compressed/USDC-only USDZ and missing Blender
+  Alembic/USD operators. OBJ now imports smoothing groups, normals per group
+  and `l`/`p` line/point primitives. Model dependency copying scans converted
+  format texture references.
+- **Geometry authoring.** `SceneGeometry::Boolean` (union/difference/
+  intersection via polygon BSP CSG), `Transform`, `Subdivide` (Loop subdivision
+  with position welding), automatic box-projected UVs, tangent generation,
+  safe fallback for self-intersecting concave bevel profiles, mesh audit and
+  repair (invalid indices, degenerate triangles, non-finite attributes, unused
+  vertex compaction), and `Group` objects.
+- **Semantic Assistant workflow.** Per-object `role` tags, the
+  `or.component-manifest/1` schema and `or 3d manifest-validate` validator
+  checking required/aesthetic parts, counts, parent/ancestor relations, measured
+  size/center/ratio/span bounds and material/texture properties with structured
+  issues; `or 3d diff --before --after` compares object/hierarchy/scene state.
+- **Renderer performance.** GPU instancing for repeated/grouped parametric
+  geometry, frustum culling in both camera and shadow light frustums, distance
+  LOD for parametric meshes, `Scene3dOptions` toggles, per-frame draw/cull/
+  instance/primitive statistics, shared identity instance layout and
+  updated benchmark lane (720p/1080p/stress, p50/p95/p99, CPU/RSS/GPU, parity
+  diffs).
+- **Scene editor UI.** The 3D panel's **Scene** tab edits live
+  `or.scene3d/1` documents: hierarchy selection, add/add-child/duplicate/delete/
+  group, transform, geometry parameters plus JSON, visibility, role, model path,
+  PBR material/alpha/double-sided/unlit/emissive/textures, source metadata,
+  environment, camera projection/FOV/keyframes, multi-angle previews, local
+  structural validation and JSON load/refresh. Assistant-created objects can be
+  selected and edited without regenerating the scene.
+- **App bridge packaging.** Adding/updating a scene from the app now prepares
+  dependencies with the same portable core path as the CLI, so model files are
+  copied/validated and relative paths stay portable.
+
+### Fixed
+
+- glTF nodes no longer lose skinning, morph targets, weights, sparse overrides,
+  secondary UVs, tangents or texture UV transforms; node transforms cancel
+  correctly for skinned meshes.
+- Skinning/morph/sparse/point-line unsupported warnings replaced by real
+  implementations; only genuinely unsupported features (Draco/meshopt, >4 skin
+  influences, TEXCOORD_2+) warn.
+- Subdivision no longer shrinks closed shapes due to duplicated primitive
+  vertices; audit topology is measured by welded positions.
+- Renderer stats/bounds account for instances and line/point primitives.
+
+### Limits
+
+- Binary USDC, compressed USDZ, USD variants/time samples/time-sampled animation
+  and non-PreviewSurface USD shading are not converted; Alembic and FBX require
+  a Blender build with the corresponding importer. Draco/meshopt, >4 skin
+  influences, TEXCOORD_2+, GPGPU batching beyond instancing and automatic LOD
+  for imported meshes remain future work. Flutter UI code was not executed on
+  this host because the Flutter SDK is unavailable here.
+
+## 2026-12-23 — 3D authoring, model interoperability and renderer fixes
+
+### Added
+
+- **Parametric 3D authoring.** `or.scene3d/1` objects now carry parametric
+  `SceneGeometry` (bevelled box, sphere, cylinder, cone, torus, capsule, lathe,
+  extrude with bevel, loft, sweep, direct indexed mesh, repeat), full PBR
+  `SceneMaterial` (alpha opaque/mask/blend, double-sided, unlit, emissive,
+  base-colour/ORM/normal/emissive textures, normal and UV scale), `children`
+  hierarchy, `visible`, linear `repeat`, orthographic cameras and asset
+  provenance metadata.
+- **Model interoperability.** Native importers for glTF/GLB (hierarchy, node
+  matrix/TRS, TRS animation, PBR materials, external/data textures, alpha,
+  double-sided, vertex colour, strip/fan), OBJ/MTL, STL and PLY (faces, vertex
+  colour and point-cloud markers); import from local path, URL or the user
+  asset library with dependency copying and URI rewriting.
+- **Assistant workflow verbs.** `or 3d object-list|add|update|remove`,
+  `material-set`, `camera-set`, `import`, `inspect-model` and `render-views`
+  with structured JSON, geometry stats, dependency diagnostics and multi-angle
+  real previews. Agent workspace guide, CLI help and authoring bundle updated.
+- **Geometry and scene tools.** Shared parametric construction, smooth
+  normals/UVs, screen-space normal mapping, sRGB/linear texture split,
+  bounds-fitted shadows, a reusable geometry stats/bounds API and benchmark and
+  showcase lanes.
+
+### Fixed
+
+- **Inverted winding and flat normals** on sphere, cylinder, cone and car glass
+  geometry; the cylinder/cone normal-midpoint bug that inverted half of every
+  ring is gone (verified by signed-volume and normal tests).
+- **Non-uniform and mirrored scale normals** now use the inverse transpose, and
+  mirrored meshes keep outward winding.
+- **glTF import was silently lossy.** Node `matrix`, external image URIs,
+  data URIs, primitive strip/fan modes, vertex colour, emissive colour/strength,
+  normal/emissive/occlusion textures, `alphaMode`, `doubleSided` and TRS
+  animation now load; previously the red-hue "recolor" heuristic corrupted
+  materials and was removed. Missing textures, buffers, models, nodes and
+  unsupported extensions (Draco, skinning bind-pose, morph targets, TEXCOORD_1,
+  sparse accessors) are reported instead of dropped quietly.
+- **Animated models were cached at one time**; scene caching now treats models
+  with animation as time-dependent and renders distinct frames.
+- **Portable projects drop model dependencies** (glTF buffers/images, OBJ
+  MTL/textures, nested model objects and scene material textures); they are now
+  copied, rewritten and packaged in the authoring bundle, and missing
+  dependencies refuse import rather than passing silently.
+- **3D preview colour pipeline** now uploads base-colour/emissive as sRGB and
+  ORM/normal/occlusion as linear, with alpha blending/masking and double-sided
+  pipelines.
+
+### Limits
+
+- Skinning is rendered in bind pose; morph targets, Draco/meshopt compression,
+  morph-weight animation, unsupported glTF extensions, OBJ smoothing groups and
+  secondary UV sets are not supported and are reported as warnings. URL import
+  needs `curl` on the host. Debug-build benchmark numbers on this host are
+  recorded in the session report (integrated Intel UHD 770, Vulkan).
+
+## 2026-12-20 — Web UI parity and canonical OR branding
+
+### Changed
+
+- **The native web client draws the Flutter shell.** The desktop editor uses a
+  tool-tab strip in the 264/320 px tool panel instead of a second icon rail, a
+  single timeline toolbar, and the Flutter side-panel widths. Below 980 px it
+  uses a 52 px vertical tool dock and 82%-height bottom sheets; below 760 px the
+  menu bar and tab strip fold into the top bar and a project-switcher sheet, and
+  non-editor pages carry a 60 px bottom navigation. Home is a dashboard again.
+- **Canonical OR branding.** Every web, PWA, Apple touch, Linux, macOS, Windows,
+  Android and Flatpak icon is generated from `assets/branding/OR-logo.png` by
+  `scripts/generate_brand_icons.py`; the web title, manifest, boot screen and
+  About dialog say OR.
+
+### Fixed
+
+- **Timeline labels no longer collide.** Marker labels are drawn only where
+  their measured width fits; marker and trim hit areas follow the touch minimum.
+- **Files upload survives a page re-render.** The upload queue is kept in page
+  state and draws into the live queue, so a finished media import no longer
+  leaves “No uploads yet” beside a file the host already received.
+
+## 2026-12-19 — Native 3D scenes, alpha matting and beat markers
+
+### Added
+
+- **Live 3D scene clips.** `or.scene3d/1` scene documents are project media
+  sources (schema 18) rendered natively by OR's wgpu renderer: PBR shading,
+  sunset sky/fog, shadow map, camera/object keyframes, road/scenery presets and
+  relative glTF/GLB models. `or 3d scaffold|validate|preview|add|update`, the 3D
+  panel, and desktop/web hosts share the same source; timeline clips re-render
+  live when the scene changes.
+- **Model-assisted background removal.** A per-clip `background_removal` setting
+  (schema 19) runs verified host models (`u2netp`, `isnet-general`) through the
+  shared ONNX Runtime and an edge-aware alpha-matte pass with colour
+  decontamination and frame cache. Existing chroma key stays separate; preview
+  and export share the same matte path.
+- **Beat detection and markers.** `or_audio::beats` adds Beat This! small0 (MIT,
+  model store installed) as the default detector and an attributed BananaV
+  low-flux comparison; `or timeline detect-beats` adds editable markers via CLI,
+  desktop and web.
+- **Motion-compensated temporal matte refinement and content-keyed cache.**
+  Background removal now warps neighbouring source-frame cutouts through a
+  coarse multi-block motion estimate and blends alpha and edge colour only where
+  mapped source luma and alpha agree, so stills and holds skip neighbour
+  inference, disocclusions keep the current frame and static frames do not
+  change. The matte cache is a 160 MiB LRU keyed by source URI, decoded-frame
+  content fingerprint, size, model/edge settings and the installed model file
+  stamp; replacing a file or reinstalling/removing a model invalidates it, and
+  preview/export remain deterministic regardless of seek order.
+- **Beat-aligned playhead snapping and cuts.** With Snap enabled, scrubbing the
+  shared desktop/web ruler or lane playhead snaps to the nearest marker within
+  the same 250 ms tolerance `timeline.snap` uses for clip moves, trims and
+  transitions, and shows marker feedback; Split at playhead can therefore cut
+  exactly on a beat while marker edits remain ordinary undoable commands.
+- **Native 3D panel editing controls.** The 3D tool's native scene panel exposes
+  model file, object position/rotation/scale, metallic/roughness, motion speed,
+  sun height/intensity, ambient light, exposure, fog and start/end camera
+  keyframe positions/FOV, with Preview real frame, Add scene, Update linked
+  scene and Reset scene; a widget test pins the generated `or.scene3d/1` JSON.
+- **Matte model removal verb.** `or matte remove --model u2netp|isnet-general`
+  deletes the installed weights from the verified host store so model
+  installation/removal can be exercised and caches invalidate through the model
+  file stamp.
+
+### Fixed
+
+- **Native 3D preview after reopen and transparent-still direct export.** Normal
+  preview program loading now registers the project folder before compiling
+  `scene3d` clips (previously only export/session loads did), so a reopened
+  project previews live 3D scenes; the NV12 full-canvas shortcut refuses
+  PNG/WebP/GIF/TIFF/BMP sources so transparent stills are composited instead of
+  flooding the frame with their RGB backdrop.
+- **Served web scene media and clip inspector facts.** A `scene3d` source
+  without a file URI now maps to `or-scene3d://` / “3D scene” instead of
+  throwing out of the web media page, `timeline.clips` pages use the richer clip
+  parser with media facts so `hasAudio`/playback/format/animation reach the
+  Inspector (making the BEATS card reachable on audio clips), and scene clips
+  keep readable labels.
+- **Audio-clip BEATS card reachable.** The detector card moved into a shared
+  Inspector section rendered by both the visual and audio editors; its detector
+  dropdown expands to fit the narrow inspector without overflowing.
+- **Linux viewer texture crash under rapid project mutations.** When no preview
+  frame was ready, `or_viewer_texture` returned `FALSE` from `copy_pixels`
+  without setting the `GError` the Flutter engine requires; the engine
+  dereferenced the null error and crashed the raster thread during fast CLI
+  edits. Every `FALSE` path now sets a `GError` and a later missing update
+  re-serves the last retained frame instead of warning or crashing.
+- **Regression repairs from the full verification gate.** The widget-test
+  gateway fake implements the new 3D/beat methods; stale Flutter expectations
+  were reconciled with the immediate recovery checkpoint, the compact project
+  menu, the tool-rail Media key, the 11 px type floor and the shared snackbar;
+  the `or 3d` CLI action table is recognized by the verb-documentation gate;
+  media-list limit and decimal-time CLI tests match the bounded-page/decimal
+  contract; `tools/ffmpeg-link-probe/Cargo.lock` was refreshed offline; missing
+  user-facing sentences were added for the new 3D/matting/web refusal codes;
+  dead public helpers, a collapsible-if/div_ceil/chunks-exact clippy sweep and
+  the capability-matrix tally (110 EXISTING_GOOD of 111) were brought into
+  sync.
+- Text/caption background boxes now use the shaped line box for their vertical
+  extent, so the backing box wraps the glyphs instead of starting under the
+  baseline (regression test added).
+
+## 2026-12-18 — Assistant workspace refresh and video-workflow fixes
+
+### Fixed
+
+- **Agent workspace guides now refresh on content change.** The bundle carries a
+  SHA-256 fingerprint and version 22; an existing installed workspace replaces its
+  framework docs/tools when either changes. The 2026-12-18 guide refresh had been
+  stuck behind an unchanged bundle version, so the Assistant lacked the new
+  `--gain-curve`, shader and transition flags.
+- **A stale or broken `or` CLI path no longer blocks the Assistant.** Packaged
+  builds probe the saved CLI with `or version --json` and fall back to the CLI
+  bundled beside the app; connection errors include the ACP `details` and stderr
+  tail instead of only “Internal error”.
+- **Desktop and served-web Assistants no longer share one project pointer.** The
+  served page writes `project.web.json`; the desktop keeps `project.json`, so a
+  web project cannot redirect desktop `tools/or --attach project.json` calls.
+- **Recovery keeps the newest revision and restores a project blocked by a
+  recovery checkpoint.** A 350 ms debounced checkpoint follows each dirty
+  revision (including CLI changes arriving through project events), requests made
+  during an in-flight checkpoint coalesce, exit flushes it, and tab restore runs
+  the interactive recovery dialog instead of silently dropping the tab.
+- **Crash diagnostics.** Flutter uncaught/binding/platform errors and Rust panics
+  (with backtrace) are appended to `opencut-reinforced-errors.log` in the temp
+  folder.
+- **Assistant panel and CLI contract.** The session/workspace/model controls sit
+  in one compact row so the transcript has usable space at 1280x720; a background
+  job tool result is labelled “Background” instead of “Done”; time arguments
+  accept decimal seconds as promised, and out-of-range page limits name their
+  allowed range.
+- **Video-production guardrails.** The desktop/web personas and workspace guides
+  require asking for missing named assets, building from real OR project data and
+  effects, and reporting absent capabilities instead of rendering a simulated OR
+  UI/editor in Canvas/Chromium.
+
 ## 2026-12-03 — 0.1.32, and the end of MIT
 
 **The repository is GPL-3.0-or-later from 2026-12-02 onward. Everything before it is

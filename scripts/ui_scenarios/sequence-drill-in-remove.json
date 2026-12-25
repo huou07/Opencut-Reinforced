@@ -1,0 +1,163 @@
+{
+  "name": "sequence-drill-in-remove",
+  "harness": "or_ui",
+  "description": "A shot made from the timeline's own picker, opened through its compound clip's menu, and removed from the panel that was reading it. Three defects met here: the picker used to need a video track a person had to add first, the drill-in used to be drawn BEHIND the Media tab so the menu item did nothing on screen, and a sequence could be removed only from a terminal. The last step is the engine's own refusal, because the clip that made the shot still draws it.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "key": "home-new-project",
+      "role": "button"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Shot cut"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add sequence clip…"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-name-field",
+      "budget_ms": 10000
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "sequence-name-field"
+      },
+      "value": "Shot A"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-name-create"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Place a sequence clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "sequence-picker"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Shot A · 0 clip(s)"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-clip-duration-apply"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "V1, 1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tree",
+      "name": "placed-shot"
+    },
+    {
+      "op": "secondary_tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Show sequence contents"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-contents-panel",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "drill-in-open"
+    },
+    {
+      "op": "expect",
+      "key": "sequence-contents-remove"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-contents-remove"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-remove-confirm",
+      "budget_ms": 10000
+    },
+    {
+      "op": "shot",
+      "name": "remove-confirm"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-remove-accept"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "still draws that sequence",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect",
+      "key": "sequence-contents-panel"
+    },
+    {
+      "op": "tree",
+      "name": "after-refused-removal"
+    },
+    {
+      "op": "shot",
+      "name": "after-refused-removal"
+    }
+  ]
+}

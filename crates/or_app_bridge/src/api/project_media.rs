@@ -433,20 +433,42 @@ impl ProjectHostHandle {
                         });
                         continue;
                     };
-                    let item = match MediaItem::new(
+                    // The credit is restated when the file this folder offered under the
+                    // missing source's own name is a DIFFERENT catalogue entry: a batch of
+                    // replacements is exactly where a person swaps one synthesised sound
+                    // for another, and inheriting the old credit would print a licence for
+                    // an asset the bytes are not. A file that is no entry keeps the credit,
+                    // because a move is not a claim that the file stopped being the same
+                    // asset (the rule `or_core::MediaItem::inheriting_asset_of` states).
+                    let restated = std::fs::read(&path)
+                        .ok()
+                        .and_then(|bytes| or_core::catalogue_entry_for_bytes(&bytes));
+                    let Ok(built) = MediaItem::new(
                         parsed,
                         prepared.source().clone(),
                         prepared.metadata().clone(),
-                    ) {
-                        Ok(item) => item,
-                        Err(_) => {
-                            skipped.push(ProjectMissingMediaSkipView {
-                                media_id,
-                                reason: "the file is not one this project can hold".to_owned(),
-                                candidates: Vec::new(),
-                            });
-                            continue;
-                        }
+                    ) else {
+                        skipped.push(ProjectMissingMediaSkipView {
+                            media_id,
+                            reason: "the file is not one this project can hold".to_owned(),
+                            candidates: Vec::new(),
+                        });
+                        continue;
+                    };
+                    let item = match restated {
+                        Some(id) => match built.with_asset_id(id) {
+                            Ok(item) => item,
+                            Err(_) => {
+                                skipped.push(ProjectMissingMediaSkipView {
+                                    media_id,
+                                    reason: "the file's catalogue entry could not be recorded"
+                                        .to_owned(),
+                                    candidates: Vec::new(),
+                                });
+                                continue;
+                            }
+                        },
+                        None => built,
                     };
                     // The revision is read HERE, between files: the previous relink
                     // moved it, and a batch that sent the revision it started with
@@ -755,12 +777,31 @@ mod credit_tests {
                 action.error_code,
                 action.message
             );
+            // Audio is copied into the project's own media folder, so the source
+            // that can go missing is that project-owned copy.
+            let suffix = format!("tone-{index}.wav");
+            let page = host
+                .list_media_page(0, 10, None)
+                .expect("the library answers");
+            let view = page
+                .items
+                .iter()
+                .find(|item| item.source_uri.ends_with(&suffix))
+                .expect("the imported media is in the library");
+            let stored = or_core::MediaSourceRef::local_file(&view.source_uri)
+                .expect("stored source uri")
+                .to_file_path()
+                .expect("stored source path");
+            assert!(
+                stored.is_file(),
+                "audio is copied into the project: {stored:?}"
+            );
             hosts.push((
-                file.file_name().unwrap().to_string_lossy().into_owned(),
-                file.to_string_lossy().into_owned(),
+                stored.file_name().unwrap().to_string_lossy().into_owned(),
+                stored.to_string_lossy().into_owned(),
             ));
         }
-        // Both files leave together, the way a moved folder takes them.
+        // Both project-owned copies leave together, the way a moved folder takes them.
         let moved = directory.root().join("moved");
         std::fs::create_dir_all(&moved).unwrap();
         for (_, path) in &hosts {
@@ -797,6 +838,235 @@ mod credit_tests {
         assert!(
             after.revision > current.revision,
             "the relinks must move the revision"
+        );
+    }
+
+    /// A folder that offers another catalogue entry under a missing source's own name
+    /// restates the credit through the BATCH door too.
+    ///
+    /// The single-file relink learned this on 2026-12-06; the batch path kept inheriting
+    /// the recorded id, so the app's "Relink Missing…" could replace all four sounds of a
+    /// project with different ones and the credits list — the list the export dialog
+    /// prints — would still name the originals. Both doors now ask the same question,
+    /// which is why the answer lives in `or_core::catalogue_entry_for_bytes`.
+    #[test]
+    fn a_batch_relink_restates_a_credit_whose_bytes_are_another_entry() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+
+        let directory = TestHostDirectory::new();
+        let host = handle_without_artifact_service(&directory);
+        let (tick, click) = two_catalogued_sounds();
+        let origin = directory.root().join("origin");
+        std::fs::create_dir_all(&origin).unwrap();
+        let tick_file = origin.join("tone.wav");
+        std::fs::write(&tick_file, tick_bytes(&tick)).unwrap();
+        let project = host.project_view().unwrap();
+        let imported = host.import_media_recording(
+            project.project_id.clone(),
+            project.project_instance_id.clone(),
+            project.revision,
+            tick_file.to_string_lossy().into_owned(),
+            Some(tick.clone()),
+        );
+        assert!(
+            imported.succeeded,
+            "the import must run: {}",
+            imported.message
+        );
+        let page = host
+            .list_media_page(0, 10, None)
+            .expect("the library answers");
+        let imported_view = page
+            .items
+            .iter()
+            .find(|item| item.source_uri.ends_with("tone.wav"))
+            .expect("the imported media is in the library");
+        let stored = or_core::MediaSourceRef::local_file(&imported_view.source_uri)
+            .expect("stored source uri")
+            .to_file_path()
+            .expect("stored source path");
+        assert!(
+            stored.is_file(),
+            "audio is copied into the project: {stored:?}"
+        );
+        let stored_name = stored.file_name().expect("stored file name").to_owned();
+
+        // The folder offers CLICK's bytes under the project copy's own name.
+        let replaced = directory.root().join("replaced");
+        std::fs::create_dir_all(&replaced).unwrap();
+        let offered = replaced.join(&stored_name);
+        std::fs::write(&offered, tick_bytes(&click)).unwrap();
+        std::fs::remove_file(&stored).unwrap();
+        let _ = std::fs::remove_file(&tick_file);
+
+        let current = host.project_view().unwrap();
+        let view = host.relink_missing_media(
+            current.project_id.clone(),
+            current.project_instance_id.clone(),
+            current.revision,
+            vec![offered.to_string_lossy().into_owned()],
+        );
+        assert!(
+            view.succeeded,
+            "the batch must run: {} {}",
+            view.error_code, view.error_message
+        );
+        assert_eq!(
+            view.relinked.len(),
+            1,
+            "one source was missing: {:?}",
+            view.skipped
+        );
+
+        // The recorded ID is the fact, not the sentence: every bundled sound states the
+        // same attribution, so a credits list cannot tell two of them apart and a lane
+        // that compared sentences would pass while the project named the wrong asset.
+        let page = host
+            .list_media_page(0, 10, None)
+            .expect("the library answers");
+        assert_eq!(
+            page.items[0].asset_id.as_deref(),
+            Some(click.as_str()),
+            "the credit must follow the bytes: the batch offered {} under the name of {}",
+            click,
+            tick
+        );
+    }
+
+    /// The bytes of a catalogue sound, rendered by this build.
+    fn tick_bytes(id: &str) -> Vec<u8> {
+        or_audio::sfx::render_wav_by_id(id).expect("a generated catalogue sound")
+    }
+
+    /// Two catalogue sounds whose bytes differ, so a lane can tell them apart.
+    fn two_catalogued_sounds() -> (String, String) {
+        let mut ids = or_core::ASSETS
+            .iter()
+            .filter(|entry| entry.kind == or_core::AssetKind::SoundEffect && entry.source.bytes > 0)
+            .map(|entry| entry.id.to_owned());
+        let first = ids.next().expect("a first generated sound");
+        let second = ids.next().expect("a second generated sound");
+        (first, second)
+    }
+
+    /// A WAV file this host can probe, written into `directory`.
+    ///
+    /// A real file rather than a hand-written `MediaItem`: the relink path probes
+    /// the replacement, so a lane that skips the probe would not exercise the code
+    /// the app calls.
+    fn write_wav(directory: &std::path::Path, name: &str, wavelength: usize) -> std::path::PathBuf {
+        std::fs::create_dir_all(directory).unwrap();
+        let file = directory.join(name);
+        let samples: Vec<i16> = (0..48_000)
+            .map(|sample| {
+                let phase =
+                    sample as f64 * 2.0 * std::f64::consts::PI * wavelength as f64 / 48_000.0;
+                (phase.sin() * 8_000.0) as i16
+            })
+            .collect();
+        let mut bytes: Vec<u8> = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        let data_len = (samples.len() * 2) as u32;
+        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&48_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&96_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&2_u16.to_le_bytes());
+        bytes.extend_from_slice(&16_u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        std::fs::write(&file, &bytes).unwrap();
+        file
+    }
+
+    /// A relink that NAMES the entry restates the credit, and one that says nothing
+    /// keeps it — through the bridge the window actually calls.
+    ///
+    /// The engine's rule is asserted in `or_core`; what this lane adds is that the
+    /// bridge's two entry points reach different rules, because the app now chooses
+    /// between them by asking the catalogue what the replacement's bytes are. A
+    /// `relink_media_recording` that dropped its `asset_id` would leave the window's
+    /// correction silently ineffective while every engine lane stayed green.
+    #[test]
+    fn a_relink_that_names_an_asset_restates_the_credit_and_one_that_does_not_keeps_it() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+
+        let directory = TestHostDirectory::new();
+        let host = handle_without_artifact_service(&directory);
+        let first = write_wav(&directory.root().join("a"), "tick.wav", 440);
+        let second = write_wav(&directory.root().join("b"), "click.wav", 660);
+        let project = host.project_view().unwrap();
+        let imported = host.import_media_recording(
+            project.project_id.clone(),
+            project.project_instance_id.clone(),
+            project.revision,
+            first.to_string_lossy().into_owned(),
+            Some(a_catalogued_sound().to_owned()),
+        );
+        assert!(
+            imported.succeeded,
+            "{} {}",
+            imported.error_code, imported.message
+        );
+        assert!(imported.view.is_some(), "the import answers the project");
+        let media_id = host
+            .list_media_page(0, 10, None)
+            .expect("the library answers")
+            .items[0]
+            .media_id
+            .clone();
+        // A sound other than the one recorded, so the two answers cannot coincide.
+        let other = or_core::ASSETS
+            .iter()
+            .find(|entry| {
+                entry.kind == AssetKind::SoundEffect
+                    && entry.source.bytes > 0
+                    && entry.id != a_catalogued_sound()
+            })
+            .map(|entry| entry.id)
+            .expect("the catalogue ships more than one sound");
+
+        // One: silence keeps the recorded credit, which is what a moved file needs.
+        let silent = host.relink_media(
+            project.project_id.clone(),
+            project.project_instance_id.clone(),
+            host.project_view().unwrap().revision,
+            media_id.clone(),
+            second.to_string_lossy().into_owned(),
+        );
+        assert!(silent.succeeded, "{} {}", silent.error_code, silent.message);
+        let kept = host
+            .list_media_page(0, 10, None)
+            .expect("the library answers");
+        assert_eq!(
+            kept.items[0].asset_id.as_deref(),
+            Some(a_catalogued_sound()),
+            "a relink that says nothing must not drop the credit a licence owes"
+        );
+
+        // Two: a stated id wins, which is how the window corrects a wrong credit.
+        let stated = host.relink_media_recording(
+            project.project_id.clone(),
+            project.project_instance_id.clone(),
+            host.project_view().unwrap().revision,
+            media_id,
+            second.to_string_lossy().into_owned(),
+            Some(other.to_owned()),
+        );
+        assert!(stated.succeeded, "{} {}", stated.error_code, stated.message);
+        let restated = host
+            .list_media_page(0, 10, None)
+            .expect("the library answers");
+        assert_eq!(
+            restated.items[0].asset_id.as_deref(),
+            Some(other),
+            "a caller that says what the bytes are is the one that knows"
         );
     }
 

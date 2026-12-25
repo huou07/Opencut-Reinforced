@@ -110,10 +110,34 @@ installed 0.1.23 app qualifies, a Homebrew `whisper-cli` usually does not.
 
 ```sh
 ssh debian
-export PATH=$HOME/.cargo/bin:$HOME/or-build/flutter/bin:$PATH
+export PATH=$HOME/.cargo/bin:$PATH
 export LD_LIBRARY_PATH=$HOME/or-build/ffmpeg-8.1.3-install/lib:$LD_LIBRARY_PATH
 cd ~/or-mission
 ```
+
+This host has three Flutter SDKs and `apps/or_app/.dart_tool/package_config.json`
+decides which one the tree was resolved against — here
+`$HOME/.local/share/flutter` (3.47.7, Dart 3.13.5), not the
+`$HOME/or-build/flutter` (3.47.5) this page used to put on `PATH`. Getting it wrong
+does not fail loudly: the native-assets hook answers
+
+```
+Can't load Kernel binary: Invalid SDK hash.
+Hook exited with a reserved exit code: 253. Only 0, 1, 2, and 255 are in use.
+Building native assets failed. See the logs for more details.
+```
+
+which reads like a broken project. `scripts/local_gate.sh` therefore re-points
+`PATH` at the SDK the package config names before the Flutter lanes, and says so:
+
+```
+== using the Flutter the tree was resolved against: /home/huou07/.local/share/flutter
+   (the one on PATH is /home/huou07/or-build/flutter, and a different SDK makes the native-assets hook fail)
+```
+
+If you switch SDKs deliberately, run `flutter pub get` afterwards rather than
+editing `PATH`; and delete `apps/or_app/.dart_tool/hooks_runner` (2.5 G here) so the
+stale hook dills are rebuilt.
 
 GPU verification:
 

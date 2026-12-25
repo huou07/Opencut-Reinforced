@@ -67,9 +67,19 @@ mod tests {
     }
 }
 
+pub mod ai_models;
 pub mod asset_library;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android"
+))]
+pub mod assistant_host;
+pub mod beats;
 pub mod effect_library;
 pub mod external_tools;
+mod gif;
 mod media_artifact_config;
 pub mod motion;
 pub mod motion_library;
@@ -82,9 +92,12 @@ mod project_media;
 pub mod project_preview;
 pub mod project_tracking;
 mod project_transcription;
+pub mod scene3d;
 pub mod timeline;
 pub mod user_asset;
 pub mod views;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub mod web_surface;
 pub mod workspace;
 pub mod workspace_session;
 pub use asset_library::*;
@@ -92,5 +105,6 @@ pub use effect_library::*;
 pub use motion::*;
 pub use motion_library::*;
 pub use project::*;
+pub use scene3d::*;
 pub use workspace::*;
 pub use workspace_session::*;

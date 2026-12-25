@@ -320,9 +320,60 @@ pub enum JobState {
     Cancelled,
 }
 
+impl JobState {
+    /// The name this state is written as, everywhere it is written.
+    ///
+    /// The scene is stored with `#[serde(rename_all = "snake_case")]`, so these
+    /// strings are the wire format, not a description of it. Four surfaces spelled
+    /// them out separately — the CLI's `export status` and its `job_state_label`,
+    /// the bridge's `job_state_name` and the bridge's transcription reply — so a
+    /// state renamed in one place would have been a job a person could not match to
+    /// the same job in another panel. `crates/or_motion`'s node kinds had the same
+    /// shape of copy (§114); this is the second one found by the same scan.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ExportGate, JobId, JobKind, JobState, export_gate, export_slot_count};
+
+    /// A state's name is the state's stored spelling.
+    ///
+    /// `JobState` is serialised with `#[serde(rename_all = "snake_case")]` and the
+    /// CLI prints the same word for the same state, so `name()` has to agree with
+    /// the wire format or a person reads `Export queued` from the CLI and
+    /// `queued`/`Queued` from a panel. Four surfaces used to spell this out for
+    /// themselves (evidence §115).
+    #[test]
+    fn every_job_state_is_named_the_way_it_is_stored() {
+        const STATES: [JobState; 5] = [
+            JobState::Queued,
+            JobState::Running,
+            JobState::Succeeded,
+            JobState::Failed,
+            JobState::Cancelled,
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for state in STATES {
+            let stored = serde_json::to_string(&state).expect("a state serialises");
+            let stored = stored.trim_matches('"');
+            assert_eq!(
+                state.name(),
+                stored,
+                "{state:?} is stored as {stored} and named {}",
+                state.name()
+            );
+            assert!(seen.insert(state.name()), "{} is named twice", state.name());
+        }
+    }
     use std::str::FromStr;
     use std::sync::Arc;
     use std::time::Duration;

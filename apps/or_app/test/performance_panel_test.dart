@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/core_gateway.dart';
 import 'package:or_app_bridge/or_app_bridge.dart';
 import 'package:or_app/production/editor_settings.dart';
+import 'package:or_app/project/project_gateway.dart' show AssetEntry;
 import 'package:or_app/updates/performance_panel.dart';
 
 void main() {
@@ -39,6 +42,44 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  // The bridge's exception is generated, has no `toString`, and prints as
+  // `Instance of 'ProjectBridgeError'` — measured in this tree with a probe. A surface
+  // that catches around a `rust.…` call and interpolates the error therefore shows a
+  // Dart type name where the reason belongs; this lane holds the panel to a sentence.
+  testWidgets(
+    'a plan the bridge refused reads as a reason, not as a type name',
+    (tester) async {
+      final refusal = Completer<EncodingPlanView>();
+      gateway.planAnswer = refusal.future;
+
+      await pumpPanel(tester);
+      expect(
+        find.byKey(const ValueKey('performance-workload-encode')),
+        findsOneWidget,
+        reason: 'the row must exist before it can report a refusal',
+      );
+
+      refusal.completeError(
+        const ProjectBridgeError(
+          code: 'INVALID_PERFORMANCE_PROFILE',
+          message: 'unknown performance profile "turbo"',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Instance of'), findsNothing);
+      expect(find.textContaining('INVALID_PERFORMANCE_PROFILE'), findsNothing);
+      expect(
+        find.textContaining('Pick Automatic, Quality or Speed'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('performance-workload-encode')),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets(
     'the panel names the machine, the plan, and no performance tiers',
@@ -239,6 +280,12 @@ class _FakeGateway implements CoreGateway {
   String? lastEncoder;
   List<String> planNotes = const [];
 
+  /// When set, the plan answers this instead of a made-up value. A refusal has to arrive
+  /// through a future the panel is already listening to: throwing inside an `async` body
+  /// that resolves before the first build lands in the test's zone as an UNCAUGHT error,
+  /// which asserts about the schedule rather than about the panel.
+  Future<EncodingPlanView>? planAnswer;
+
   @override
   Future<AppInfo> appInfo() async => const AppInfo(
     name: 'Fixture',
@@ -252,6 +299,13 @@ class _FakeGateway implements CoreGateway {
 
   @override
   Future<List<Capability>> capabilities() async => const [];
+
+  @override
+  Future<List<AssetEntry>> searchAssets({
+    String query = '',
+    String kind = '',
+    bool commercialOnly = false,
+  }) async => const [];
 
   @override
   Future<PerformanceReportView> performanceReport() async =>
@@ -310,6 +364,8 @@ class _FakeGateway implements CoreGateway {
     planCalls += 1;
     lastProfile = profile;
     lastEncoder = preferredH264Encoder;
+    final answer = planAnswer;
+    if (answer != null) return answer;
     final hardware =
         preferredH264Encoder == null ||
         preferredH264Encoder == 'h264_videotoolbox';

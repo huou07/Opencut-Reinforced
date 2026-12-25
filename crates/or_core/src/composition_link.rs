@@ -483,6 +483,17 @@ impl CompositionLink {
         self
     }
 
+    /// Replaces the parameters a refresh renders with.
+    ///
+    /// Used when the project's generation settings have moved on and a deliberate
+    /// refresh asks for a new size or rate; the link then records the parameters that
+    /// actually produced the bytes.
+    #[must_use]
+    pub fn with_render(mut self, render: CompositionRender) -> Self {
+        self.render = render;
+        self
+    }
+
     /// Asks this render to keep itself current, or stops asking.
     pub const fn with_auto_refresh(mut self, auto_refresh: bool) -> Self {
         self.auto_refresh = auto_refresh;

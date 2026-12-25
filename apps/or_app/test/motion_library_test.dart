@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app_bridge/or_app_bridge.dart';
 import 'package:or_app/design/or_theme.dart';
+import 'package:or_app/motion/motion_curve_editor.dart';
+import 'package:or_app/motion/motion_curves.dart';
 import 'package:or_app/motion/motion_insert_log.dart';
 import 'package:or_app/motion/motion_library_controller.dart';
 import 'package:or_app/motion/motion_library_models.dart';
@@ -166,6 +168,39 @@ Map<String, dynamic> _applyFakeEdit(
         'easing': edit['easing'],
       });
       scene['animations'] = animations;
+    case 'set_animation':
+      final animations = (scene['animations'] as List?) ?? <dynamic>[];
+      animations.removeWhere(
+        (animation) =>
+            (animation as Map<String, dynamic>)['node_id'] == id &&
+            animation['property'] == edit['property'],
+      );
+      if (((edit['keyframes'] as List?) ?? const []).isNotEmpty) {
+        final row = <String, dynamic>{
+          'node_id': id,
+          'property': edit['property'],
+          'keyframes': edit['keyframes'],
+          'easing': edit['easing'] ?? 'linear',
+        };
+        if (edit['easing_curve'] != null) {
+          row['easing_curve'] = edit['easing_curve'];
+        }
+        animations.add(row);
+      }
+      scene['animations'] = animations;
+    case 'set_camera':
+      if (((edit['keyframes'] as List?) ?? const []).isEmpty) {
+        scene.remove('camera');
+      } else {
+        final camera = <String, dynamic>{
+          'keyframes': edit['keyframes'],
+          'easing': edit['easing'] ?? 'linear',
+        };
+        if (edit['easing_curve'] != null) {
+          camera['easing_curve'] = edit['easing_curve'];
+        }
+        scene['camera'] = camera;
+      }
   }
   return scene;
 }
@@ -340,6 +375,7 @@ class _FakeMotionGateway implements MotionLibraryGateway {
   String? lastAppendedAsset;
   String? lastReadPath;
   final List<Map<String, dynamic>> edits = [];
+  final List<int> previewTimes = [];
   Map<String, dynamic> scene = jsonDecode(_sceneJson) as Map<String, dynamic>;
 
   /// Adds a resizable, strokeable rectangle to the fake composition so a test can
@@ -360,8 +396,16 @@ class _FakeMotionGateway implements MotionLibraryGateway {
     });
   }
 
+  /// What `library()` answers instead, when a test is about a refusal.
+  MotionAssetLibraryView? libraryRefusal;
+
+  /// What the two materialise doors answer instead, when a test is about a
+  /// render that the rasteriser or the encoder refused.
+  MotionMaterializationView? materializeRefusal;
+
   @override
   Future<MotionAssetLibraryView> library(String root) async =>
+      libraryRefusal ??
       MotionAssetLibraryView(
         ok: true,
         code: 'OK',
@@ -573,14 +617,17 @@ class _FakeMotionGateway implements MotionLibraryGateway {
     required String root,
     required String sceneJson,
     required int atMilliseconds,
-  }) async => MotionScenePreviewView(
-    ok: true,
-    code: 'OK',
-    message: '',
-    png: _png,
-    width: 1920,
-    height: 1080,
-  );
+  }) async {
+    previewTimes.add(atMilliseconds);
+    return MotionScenePreviewView(
+      ok: true,
+      code: 'OK',
+      message: '',
+      png: _png,
+      width: 1920,
+      height: 1080,
+    );
+  }
 
   @override
   Future<MotionMaterializationView> materializeScene({
@@ -593,6 +640,7 @@ class _FakeMotionGateway implements MotionLibraryGateway {
     required int height,
   }) async {
     lastMaterializedOutput = outputPath;
+    if (materializeRefusal case final refusal?) return refusal;
     return MotionMaterializationView(
       succeeded: true,
       code: 'OK',
@@ -623,6 +671,7 @@ class _FakeMotionGateway implements MotionLibraryGateway {
     required int height,
   }) async {
     lastMaterializedOutput = outputPath;
+    if (materializeRefusal case final refusal?) return refusal;
     return MotionMaterializationView(
       succeeded: true,
       code: 'OK',
@@ -673,6 +722,13 @@ class _FakeMotionGateway implements MotionLibraryGateway {
       nodes: _fakeNodes(scene),
     );
   }
+
+  @override
+  Future<MotionSceneView> readStarter({
+    required String root,
+    required String sceneJson,
+    required String path,
+  }) => readScene(root: root, path: path);
 
   @override
   Future<MotionSceneView> sceneFromAsset({
@@ -1015,6 +1071,68 @@ void main() {
     expect(find.byKey(const ValueKey('motion-insert-draft')), findsOneWidget);
   });
 
+  testWidgets('a phone at 200 % text keeps the assets below the starters', (
+    tester,
+  ) async {
+    // The starter strip is a `Wrap`. At a large text setting its four chips stack
+    // to one per row and take the whole list viewport, so the library a person
+    // just opened shows four starters and not one asset. Measured 2026-12-07 in
+    // the wide editor at 1440x900 with a 200 % text setting: the strip took
+    // 306 px of the panel's 323 px list viewport, and
+    // `scripts/ui_scenarios/motion-library.json` answered
+    // `text "mountain" never appeared within 30000ms`.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(340, 520);
+    addTearDown(tester.view.reset);
+    late MotionLibraryController controller;
+    late Directory support;
+    await tester.runAsync(() async {
+      (controller, _, support) = await buildController();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: Scaffold(
+            body: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: support.path,
+              onInsertClip: (_) async => true,
+              onNotice: (_) {},
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    // The strip is one scrolling row rather than four stacked chips.
+    expect(find.byKey(const ValueKey('motion-starter-strip')), findsOneWidget);
+    // The strip costs less than a quarter of the list's height, which is what
+    // leaves room for the library itself: four stacked chips cost more than the
+    // whole viewport.
+    expect(
+      tester.getSize(find.byKey(const ValueKey('motion-starter-strip'))).height,
+      lessThan(160),
+    );
+    // And the library's own first asset is reachable below it.
+    await tester.drag(
+      find.byKey(const ValueKey('motion-library-panel')).hitTestable().first,
+      const Offset(0, -260),
+      warnIfMissed: false,
+    );
+    await tester.pump();
+    expect(
+      find.byKey(
+        const ValueKey('motion-asset-6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('the panel browses, edits, composes and inserts', (tester) async {
     tester.view.physicalSize = const Size(900, 2400);
     tester.view.devicePixelRatio = 1;
@@ -1078,6 +1196,54 @@ void main() {
     await tester.pump(const Duration(milliseconds: 800));
     expect(inserted, 1);
     expect(gateway.lastMaterializedOutput, isNotNull);
+  });
+
+  testWidgets('a short rail keeps the panel actions under the list', (
+    tester,
+  ) async {
+    // The header is a fixed 38 px row above an Expanded list and a pinned action
+    // row, so a panel shorter than the fixed rows overflows before the list is
+    // reached. Measured 2026-12-07 in the wide editor's rail at 1024x360 with a
+    // 200 % text setting: the panel was given 114.6 px and `A RenderFlex
+    // overflowed by 34 pixels on the bottom.` from `motion_library_panel.dart:359`.
+    // The tab strip above the panel already names it, so the header is the row
+    // that goes and the actions stay.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 130);
+    addTearDown(tester.view.reset);
+    late MotionLibraryController controller;
+    late Directory support;
+    await tester.runAsync(() async {
+      (controller, _, support) = await buildController();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 264,
+            height: 114.6,
+            child: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: support.path,
+              onInsertClip: (_) async => true,
+              onNotice: (_) {},
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    // The actions are what a person came for; the header is not drawn.
+    expect(find.byKey(const ValueKey('motion-add-text')), findsOneWidget);
+    expect(find.byKey(const ValueKey('motion-add-asset')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('motion-library-import-scene')),
+      findsNothing,
+      reason: 'the header is the row that gives way',
+    );
   });
 
   testWidgets('a dragged card adds to the composition preview', (tester) async {
@@ -1194,6 +1360,52 @@ void main() {
       expect(gateway.edits.last['node_id'], 'text-1');
       expect(gateway.edits.last['property'], 'opacity');
       expect(controller.error, isNull);
+    },
+  );
+
+  test('a library refusal reads as a sentence, not as engine prose', () async {
+    // Every site in the controller preferred `view.message` and fell back to
+    // `view.code`, so a person saving a scene read prose written for a log: "the motion
+    // library catalog is invalid: …", "no asset in the library has id 0b9d2f6e-…". None
+    // of the library's own twelve codes had a sentence in the window's table, which is
+    // why there was nothing else to show.
+    final (controller, gateway, _) = await buildController();
+    gateway.libraryRefusal = const MotionAssetLibraryView(
+      ok: false,
+      code: 'MOTION_LIBRARY_INVALID_CATALOG',
+      message: 'the motion library catalog is invalid: duplicate asset id',
+      root: '',
+      entries: [],
+    );
+    await controller.refresh();
+    expect(
+      controller.error,
+      isNot(contains('catalog is invalid')),
+      reason: 'the engine writes that line for a log, not for a person',
+    );
+    expect(controller.error, contains('not one this build understands'));
+    expect(
+      controller.error,
+      isNot(contains('MOTION_LIBRARY_INVALID_CATALOG')),
+      reason: 'a wire code under a Save button names nothing a person can fix',
+    );
+  });
+
+  test(
+    'a library refusal the table does not know still shows the engine message',
+    () async {
+      // The fallback is what keeps this from hiding a refusal nobody has written a
+      // sentence for yet: an unknown code must still reach the person as something.
+      final (controller, gateway, _) = await buildController();
+      gateway.libraryRefusal = const MotionAssetLibraryView(
+        ok: false,
+        code: 'MOTION_LIBRARY_NOT_YET_NAMED',
+        message: 'the library answered something new',
+        root: '',
+        entries: [],
+      );
+      await controller.refresh();
+      expect(controller.error, 'the library answered something new');
     },
   );
 
@@ -1664,6 +1876,82 @@ void main() {
     },
   );
 
+  testWidgets('the expanded editor fits a phone at 200 % text', (tester) async {
+    // The dialog puts the canvas and a FIXED 260 px properties column side by
+    // side, and its action row was a `Row` with a `Spacer`. Measured 2026-12-07 in
+    // the real dialog at a 320 px window with a 200 % text setting: `A RenderFlex
+    // overflowed by 16 pixels on the right.` from the outer row — the properties
+    // panel drawn past the dialog's own edge — and `… by 576 pixels` from the
+    // action row inside it. Neither could be scrolled to, so a person editing a
+    // scene on a phone could not reach the properties at all.
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    late MotionLibraryController controller;
+    late Directory support;
+    await tester.runAsync(() async {
+      (controller, _, support) = await buildController();
+    });
+    await controller.select(controller.entries.first);
+    await controller.addSelectedToScene();
+    final overflows = <String>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = (details) {
+      final text = details.toString();
+      final match = RegExp(r'overflowed by ([0-9.]+) pixels[^.]*')
+          .firstMatch(text);
+      if (match == null) return;
+      final creator = text
+          .split('\n')
+          .firstWhere(
+            (line) => line.contains('file:///home/huou07/Projects/OR/apps'),
+            orElse: () => '',
+          )
+          .trim();
+      overflows.add('${match.group(0)} @ $creator');
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            height: 640,
+            child: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: support.path,
+              onInsertClip: (_) async => true,
+              onNotice: (_) {},
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('motion-scene-expand')));
+    await tester.pumpAndSettle();
+    FlutterError.onError = previous;
+    tester.takeException();
+
+    expect(overflows, isEmpty);
+    expect(find.text('Edit scene'), findsOneWidget);
+    for (final key in const [
+      'motion-editor-add-text',
+      'motion-editor-add-asset',
+      'motion-editor-select-all',
+      'motion-editor-close',
+    ]) {
+      expect(
+        find.byKey(ValueKey(key), skipOffstage: false),
+        findsOneWidget,
+        reason: '$key must survive a phone at 200 % text',
+      );
+    }
+  });
+
   testWidgets('the library bar appears for a ticked or select-all row', (
     tester,
   ) async {
@@ -2019,6 +2307,86 @@ void main() {
     expect(log.last!.outputPath, isNot(firstOutput));
     expect(log.last!.frameCount, 150);
   });
+  testWidgets('a refused render says why in words, not in a wire code', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late MotionLibraryController controller;
+    late _FakeMotionGateway gateway;
+    late Directory supportDir;
+    final notices = <String>[];
+    await tester.runAsync(() async {
+      supportDir = await Directory.systemTemp.createTemp('or-motion-refused-');
+      gateway = _FakeMotionGateway();
+      controller = MotionLibraryController(
+        gateway: gateway,
+        supportDirectory: () async => supportDir,
+      );
+      await controller.initialize();
+    });
+    addTearDown(() async {
+      controller.dispose();
+      await supportDir.delete(recursive: true);
+    });
+    await controller.select(controller.entries.first);
+    await controller.addSelectedToScene();
+    // The bridge forwards the rasteriser's refusals as
+    // `failure(error.code(), error.code().to_owned(), …)`, so the message IS the
+    // code — exactly what a person used to read under the render button.
+    gateway.materializeRefusal = MotionMaterializationView(
+      succeeded: false,
+      code: 'MOTION_INVALID_JSON',
+      message: 'MOTION_INVALID_JSON',
+      outputPath: '',
+      sceneId: '',
+      sceneName: '',
+      width: 0,
+      height: 0,
+      frameRateNumerator: 0,
+      frameRateDenominator: 0,
+      frameCount: BigInt.zero,
+      durationNumerator: 0,
+      durationDenominator: 0,
+      bytesWritten: BigInt.zero,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 340,
+            height: 2000,
+            child: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: supportDir.path,
+              onInsertClip: (_) async => true,
+              onNotice: notices.add,
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('motion-insert-draft')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    final said = notices.join(' ');
+    expect(
+      said,
+      contains('not JSON this build understands'),
+      reason:
+          'the panel says what happened, in the table the rest of the app uses',
+    );
+    expect(
+      said,
+      isNot(contains('MOTION_INVALID_JSON')),
+      reason: 'a wire code is not a sentence',
+    );
+  });
+
   testWidgets(
     'the inspector edits scene typography without a bridge regeneration',
     (tester) async {
@@ -2142,4 +2510,228 @@ void main() {
     await tester.pump();
     expect(controller.nodeCornerRadius('card'), 0);
   });
+
+  testWidgets('Enter in the scene-name field saves the scene', (tester) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late MotionLibraryController controller;
+    late Directory support;
+    await tester.runAsync(() async {
+      (controller, _, support) = await buildController();
+    });
+    await controller.select(controller.entries.first);
+    await controller.addSelectedToScene();
+    final notices = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 340,
+            height: 2000,
+            child: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: support.path,
+              onInsertClip: (_) async => true,
+              onNotice: notices.add,
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.ensureVisible(find.byKey(const ValueKey('motion-save-scene')));
+    await tester.tap(find.byKey(const ValueKey('motion-save-scene')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('motion-scene-name')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('motion-scene-name')),
+      'Entered name',
+    );
+    await tester.pump();
+    // A TextField learns about Enter from the platform's text-input action
+    // rather than from a key event in the tree; measured first, a
+    // `sendKeyEvent(enter)` never reaches `onSubmitted`.
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('motion-scene-name')),
+      findsNothing,
+      reason: 'Enter in the name field has to close the dialog',
+    );
+    expect(
+      notices.join(' '),
+      contains('Saved Entered name'),
+      reason: 'Enter has to save the scene the button would have saved',
+    );
+  });
+
+  test('curve parsing and easing mirror the scene engine', () {
+    final curves = MotionSceneCurves.parse(
+      jsonEncode({
+        'duration': {'numerator': 2000, 'denominator': 1000},
+        'animations': [
+          {
+            'node_id': 'title',
+            'property': 'opacity',
+            'easing': 'linear',
+            'easing_curve': [0.42, 0.0, 0.58, 1.0],
+            'keyframes': [
+              {
+                'at': {'numerator': 0, 'denominator': 1000},
+                'value': 0.0,
+              },
+              {
+                'at': {'numerator': 2000, 'denominator': 1000},
+                'value': 1.0,
+                'easing_curve': <double>[0.2, 0.9, 0.4, 1.0],
+              },
+            ],
+          },
+        ],
+        'camera': {
+          'easing': 'ease_out',
+          'keyframes': [
+            {
+              'at': {'numerator': 0, 'denominator': 1000},
+              'zoom': 1.0,
+            },
+            {
+              'at': {'numerator': 2000, 'denominator': 1000},
+              'zoom': 2.0,
+            },
+          ],
+        },
+      }),
+    );
+    expect(curves.durationSeconds, 2);
+    final track = curves.animations.single;
+    expect(track.effectiveCurve(0), [0.42, 0.0, 0.58, 1.0]);
+    expect(track.effectiveCurve(1), [0.2, 0.9, 0.4, 1.0]);
+    expect(
+      track.sampleAt(1),
+      closeTo(motionEaseCurve([0.42, 0.0, 0.58, 1.0], 0.5), 1e-9),
+    );
+    final camera = curves.camera!;
+    expect(camera.sampleChannel('zoom', 1), closeTo(1.75, 1e-9));
+    final moved = motionCurveWithHandle(
+      [0.42, 0.0, 0.58, 1.0],
+      0,
+      Offset(10, 20),
+      const Size(100, 100),
+    );
+    expect(moved[0], closeTo(0.1, 1e-9));
+    expect(moved[1], closeTo(1.4, 1e-9));
+  });
+
+  testWidgets(
+    'the curve editor creates a track, adds a control point and shapes handles',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      late MotionLibraryController controller;
+      late _FakeMotionGateway gateway;
+      await tester.runAsync(() async {
+        (controller, gateway, _) = await buildController();
+        await controller.select(controller.entries.first);
+        await controller.addSelectedToScene();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OrTheme.dark,
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SizedBox(
+                width: 640,
+                child: MotionCurveEditor(controller: controller),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(
+        find.byKey(const ValueKey('motion-curve-add-animation')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('motion-curve-add-confirm')));
+      await tester.pumpAndSettle();
+      expect(
+        gateway.edits.where((edit) => edit['op'] == 'set_animation'),
+        isNotEmpty,
+      );
+      final created = gateway.edits.last;
+      expect((created['keyframes'] as List).length, 2);
+
+      // Drag in the graph: pressing between keys adds a control point and moving
+      // it changes the value.
+      final graph = find.byKey(const ValueKey('motion-curve-graph'));
+      expect(graph, findsOneWidget);
+      final graphBox = tester.getRect(graph);
+      final gesture = await tester.startGesture(graphBox.center);
+      await gesture.moveTo(graphBox.center + const Offset(0, -30));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      final afterPoint = gateway.edits.last;
+      expect(afterPoint['op'], 'set_animation');
+      final afterKeys = afterPoint['keyframes'] as List;
+      expect(afterKeys.length, 3);
+      final addedValue = ((afterKeys[1] as Map)['value'] as num).toDouble();
+      expect(addedValue.abs(), lessThan(1));
+
+      // A custom cubic curve is created and its handle drag changes the curve.
+      await tester.tap(
+        find.byKey(const ValueKey('motion-curve-easing-custom')),
+      );
+      await tester.pumpAndSettle();
+      final withCurve = gateway.edits.last;
+      expect(withCurve['op'], 'set_animation');
+      final keyed = withCurve['keyframes'] as List;
+      expect((keyed[1] as Map)['easing_curve'], motionDefaultEasingCurve);
+      final handles = find.byKey(const ValueKey('motion-curve-handles'));
+      expect(handles, findsOneWidget);
+      final handleBox = tester.getRect(handles);
+      final firstHandle = Offset(
+        handleBox.left + motionDefaultEasingCurve[0] * handleBox.width,
+        handleBox.top +
+            (2 - motionDefaultEasingCurve[1]) / 3 * handleBox.height,
+      );
+      final drag = await tester.startGesture(firstHandle);
+      await drag.moveBy(const Offset(-20, -12));
+      await drag.up();
+      await tester.pumpAndSettle();
+      final curved = gateway.edits.last;
+      expect(curved['op'], 'set_animation');
+      expect(
+        ((curved['keyframes'] as List)[1] as Map)['easing_curve'].first,
+        isNot(closeTo(motionDefaultEasingCurve[0], 1e-6)),
+      );
+
+      // Choosing a named easing clears the custom curve from the UI and commit.
+      await tester.tap(
+        find.byKey(const ValueKey('motion-curve-easing-linear')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('motion-curve-handles')), findsNothing);
+      final named = gateway.edits.last;
+      expect(named['op'], 'set_animation');
+      final namedKey = (named['keyframes'] as List)[1] as Map;
+      expect(namedKey['easing'], 'linear');
+      expect(namedKey.containsKey('easing_curve'), isFalse);
+
+      // The preview scrub renders a frame at the chosen instant.
+      controller.setScenePreviewTime(2);
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump();
+      expect(gateway.previewTimes, contains(2000));
+    },
+  );
 }

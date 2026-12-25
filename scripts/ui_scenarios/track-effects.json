@@ -109,6 +109,13 @@
       "name": "effects-dialog"
     },
     {
+      "op": "scroll_until",
+      "selector": { "key": "effect-browser-entry-brightness" },
+      "scroll": "effect-browser",
+      "dy": -400,
+      "budget_ms": 15000
+    },
+    {
       "op": "tap",
       "selector": {
         "key": "effect-browser-entry-brightness"
@@ -150,7 +157,7 @@
     },
     {
       "op": "expect_file_json",
-      "path": "project.timeline.tracks.0.state.effects.0.value.amount_milli",
+      "path": "project.timeline.tracks.0.state.effects.0.parameters.amount_milli",
       "value": 100
     }
   ]

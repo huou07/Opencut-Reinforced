@@ -23,8 +23,12 @@ journey. See [operations/verification.md](../operations/verification.md).
   inspect/apply/discard, and exact-base conflict behaviour.
 - Playback, seek, scrub and frame step never mutate the project or bump the
   revision; frame stepping uses the exact project frame policy.
-- Text tokens hold ≥4.5:1 against background, raised and surface; focus ≥3:1 with
-  translucent indicators composited before measuring.
+- Text tokens hold ≥4.5:1 against background, raised and surface **and the two state
+  fills `surfaceHover` and `surfaceSelected`**, because the theme paints `hoverColor`
+  with one and twelve surfaces paint rows with the other, so the resting fills are not
+  the only place a sentence is read; focus ≥3:1 with translucent indicators composited
+  before measuring. `apps/or_app/test/color_contrast_test.dart` computes the ratios;
+  the palette's own comment is not the evidence.
 - No UI text style below 11 px; the theme carries the design type scale.
 - Trim handle hit area ≥24 px desktop / ≥44 px compact, with a restrained painted
   bar.
@@ -35,6 +39,10 @@ journey. See [operations/verification.md](../operations/verification.md).
   every provider (installed, cloud or local server) before the clip is used.
 - User-facing copy never states an internal identifier (clip id, media id,
   job id, artifact key, checkpoint path); it names the consequence instead.
+  Guarded by `apps/or_app/test/identifier_copy_test.dart`, which reads every
+  shipped source: a widget `ValueKey` is not copy and is skipped, and copy
+  addressed to an assistant (`apps/or_app/lib/library/agent_edit_plan.dart`,
+  `apps/or_app/lib/assistant/assistant_models.dart`) is the contract.
 - Copy names the device or the installation, never one operating system: no
   "this Mac" in a Windows or Linux build, no hardcoded "Starting DeepSeek
   Harness", and shortcut hints come from `shortcutLabel`/`deleteShortcutLabel`.
@@ -70,8 +78,12 @@ journey. See [operations/verification.md](../operations/verification.md).
 - The editor's right rail exposes the Assistant by default and the advanced
   Inspector as an optional second tab over one project state. The Inspector is
   hidden unless the user enables **Show inspector panel** in Settings or opens
-  it from the palette. Switching tabs is presentation only, and the assistant
-  never writes project state outside the shared command path.
+  it from the palette (`Show Inspector Panel`). A tab that is currently selected
+  is always drawn, so the rail can never hide the surface being looked at.
+  Switching tabs is presentation only, and the assistant never writes project
+  state outside the shared command path. Both halves of that sentence were dead
+  until 2026-12-08 (evidence section 122): the flag was computed and never read,
+  and the palette entry did not exist.
 - A shell shortcut never consumes a key a focused text field needs: the key map
   is split by focus, and native menu items carry no modifier-less equivalents.
 
@@ -85,7 +97,8 @@ journey. See [operations/verification.md](../operations/verification.md).
 ## Proven interaction surfaces
 
 Project create/open/save/reopen and cross-track move; import and library search;
-pointer trim/move/split/reorder, marquee select and group move with one undo;
+pointer trim/move/split/reorder, shift-click multi-select and group move with one
+undo, and empty-lane drag panning in both axes;
 blade tool; speed badge and selection-strip speed/volume (the same values remain
 in the advanced panel); copy/paste; reverse and freeze; text
 and captions; effect presets; MotionScene render-and-insert; in-app scene

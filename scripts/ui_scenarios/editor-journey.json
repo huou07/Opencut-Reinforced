@@ -74,8 +74,8 @@
       }
     },
     {
-      "op": "wait_absent",
-      "text": "fixture.wav",
+      "op": "wait_label_absent",
+      "label_regex": "fixture\\.wav",
       "budget_ms": 2000
     },
     {
@@ -98,8 +98,8 @@
       }
     },
     {
-      "op": "wait",
-      "text": "fixture.wav",
+      "op": "wait_label",
+      "label_regex": "fixture\\.wav",
       "budget_ms": 20000
     },
     {
@@ -231,12 +231,12 @@
     {
       "op": "tap",
       "selector": {
-        "key": "projects-open-project"
+        "key": "active-project-open"
       }
     },
     {
-      "op": "wait",
-      "text": "fixture.wav",
+      "op": "wait_label",
+      "label_regex": "fixture\\.wav",
       "budget_ms": 20000
     },
     {

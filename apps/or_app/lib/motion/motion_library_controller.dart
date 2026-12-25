@@ -3,9 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:or_app_bridge/or_app_bridge.dart';
+
+import '../support/rust_i64.dart';
+
 import 'package:path_provider/path_provider.dart';
 
+import '../project/project_error_message.dart';
+import '../project/project_gateway.dart';
+import 'motion_curves.dart';
 import 'motion_insert_log.dart';
 import 'motion_library_models.dart';
 import 'motion_starters.dart';
@@ -115,6 +122,13 @@ abstract class MotionLibraryGateway {
     required String path,
   });
 
+  /// Opens a bundled starter document, which a browser cannot write to disk.
+  Future<MotionSceneView> readStarter({
+    required String root,
+    required String sceneJson,
+    required String path,
+  }) => readScene(root: root, path: path);
+
   /// Reopens a scene that was saved to this library as an editable draft.
   Future<MotionSceneView> sceneFromAsset({
     required String root,
@@ -125,6 +139,13 @@ abstract class MotionLibraryGateway {
 /// The real gateway: every call is a Rust bridge function.
 class RustMotionLibraryGateway implements MotionLibraryGateway {
   const RustMotionLibraryGateway();
+
+  @override
+  Future<MotionSceneView> readStarter({
+    required String root,
+    required String sceneJson,
+    required String path,
+  }) => readScene(root: root, path: path);
 
   @override
   Future<MotionAssetLibraryView> library(String root) =>
@@ -259,7 +280,7 @@ class RustMotionLibraryGateway implements MotionLibraryGateway {
   }) => motionScenePreview(
     root: root,
     sceneJson: sceneJson,
-    atMilliseconds: atMilliseconds,
+    atMilliseconds: rustI64(atMilliseconds),
   );
 
   @override
@@ -341,12 +362,14 @@ class MotionLibraryController extends ChangeNotifier {
   MotionLibraryController({
     MotionLibraryGateway? gateway,
     Future<Directory> Function()? supportDirectory,
+    this.rootLoader,
     this.insertLog,
   }) : _gateway = gateway ?? const RustMotionLibraryGateway(),
        _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
 
   final MotionLibraryGateway _gateway;
   final Future<Directory> Function() _supportDirectory;
+  final Future<String> Function()? rootLoader;
 
   /// Records clips this controller puts on the timeline, for the panel's
   /// "on timeline" row. Optional so tests and other surfaces can omit it.
@@ -372,8 +395,25 @@ class MotionLibraryController extends ChangeNotifier {
   String? _notice;
   Timer? _previewTimer;
   Timer? _textTimer;
+  Timer? _scenePreviewTimer;
+  int _scenePreviewMilliseconds = 0;
+  int _scenePreviewGeneration = 0;
   int _appendSequence = 0;
   bool _disposed = false;
+
+  /// The active project's AI video generation settings. The project's settings
+  /// decide the target resolution and frame rate at generation time; a render
+  /// never asks for a larger/faster source and downsamples it afterwards.
+  ProjectAiGenerationSettings _generation = const ProjectAiGenerationSettings(
+    width: 1920,
+    height: 1080,
+    frameRateNumerator: 30,
+    frameRateDenominator: 1,
+  );
+
+  void setGenerationSettings(ProjectAiGenerationSettings settings) {
+    _generation = settings;
+  }
 
   /// How many scene states the draft keeps for undo. A snapshot is a scene string,
   /// a PNG reference and its node boxes, so this is bounded in memory as well as in
@@ -387,6 +427,10 @@ class MotionLibraryController extends ChangeNotifier {
   Uint8List? get assetPreview => _assetPreview;
   String? get draftSceneJson => _draftSceneJson;
   Uint8List? get draftPreview => _draftPreview;
+  int get scenePreviewMilliseconds => _scenePreviewMilliseconds;
+  double get sceneDurationSeconds =>
+      MotionSceneCurves.parse(_draftSceneJson).durationSeconds;
+  MotionSceneCurves get sceneCurves => MotionSceneCurves.parse(_draftSceneJson);
   String get search => _search;
   String? get categoryFilter => _category;
   bool get busy => _busy;
@@ -476,8 +520,13 @@ class MotionLibraryController extends ChangeNotifier {
   Future<void> initialize() async {
     if (_initialized) return;
     try {
-      final support = await _supportDirectory();
-      _root = '${support.path}${Platform.pathSeparator}motion-library';
+      final remoteRoot = rootLoader;
+      if (remoteRoot != null) {
+        _root = await remoteRoot();
+      } else {
+        final support = await _supportDirectory();
+        _root = '${support.path}${Platform.pathSeparator}motion-library';
+      }
       _initialized = true;
       await refresh();
     } catch (error) {
@@ -495,7 +544,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.library(_root);
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       } else {
         _entries = view.entries;
         _selectedAssetIds.removeWhere(
@@ -535,7 +584,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.load(_root, entry.assetId);
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return;
       }
       _selected = view;
@@ -592,7 +641,7 @@ class MotionLibraryController extends ChangeNotifier {
       );
       if (_disposed) return null;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return null;
       }
       await refresh();
@@ -639,7 +688,7 @@ class MotionLibraryController extends ChangeNotifier {
       );
       if (_disposed) return null;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return null;
       }
       await refresh();
@@ -676,7 +725,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.save(_root, jsonEncode(decoded), category);
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       } else {
         _selected = view;
         _notice = 'Category set to $category';
@@ -699,7 +748,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.remove(_root, selected.assetId);
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       } else {
         _notice = 'Removed ${selected.name}';
         clearSelection();
@@ -813,7 +862,7 @@ class MotionLibraryController extends ChangeNotifier {
       );
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return;
       }
       _draftSceneJson = view.sceneJson;
@@ -831,6 +880,8 @@ class MotionLibraryController extends ChangeNotifier {
 
   void clearScene() {
     final before = _snapshot();
+    _scenePreviewTimer?.cancel();
+    _scenePreviewMilliseconds = 0;
     _draftSceneJson = null;
     _draftPreview = null;
     _sceneNodes = const [];
@@ -839,6 +890,61 @@ class MotionLibraryController extends ChangeNotifier {
     _remember(before);
     _notify();
   }
+
+  /// Moves the composition preview to an exact moment so a curve can be judged
+  /// by the frame it produces instead of the first frame alone.
+  void setScenePreviewTime(double seconds) {
+    final upper = (sceneDurationSeconds * 1000).round() - 1;
+    final maxMs = upper < 0 ? 0 : upper;
+    final ms = (seconds * 1000).round().clamp(0, maxMs);
+    if (ms == _scenePreviewMilliseconds) return;
+    _scenePreviewMilliseconds = ms;
+    _notify();
+    _scenePreviewTimer?.cancel();
+    _scenePreviewTimer = Timer(const Duration(milliseconds: 100), () {
+      unawaited(refreshScenePreviewAtTime());
+    });
+  }
+
+  /// Re-renders the draft still at the selected moment without touching the
+  /// scene, history or project revision.
+  Future<void> refreshScenePreviewAtTime() async {
+    final sceneJson = _draftSceneJson;
+    final root = _root;
+    if (sceneJson == null || root.isEmpty || _disposed) return;
+    final generation = ++_scenePreviewGeneration;
+    final milliseconds = _scenePreviewMilliseconds;
+    try {
+      final view = await _gateway.preview(
+        root: root,
+        sceneJson: sceneJson,
+        atMilliseconds: milliseconds,
+      );
+      if (_disposed ||
+          generation != _scenePreviewGeneration ||
+          _draftSceneJson != sceneJson ||
+          milliseconds != _scenePreviewMilliseconds) {
+        return;
+      }
+      if (view.ok && view.png.isNotEmpty) {
+        _draftPreview = view.png;
+        _notify();
+      }
+    } catch (_) {
+      // A preview that could not be drawn leaves the previous still visible;
+      // the scene itself is still valid and the edit is not rolled back.
+    }
+  }
+
+  /// Replaces one animation track, including its keyframes, easing and curve.
+  Future<void> setAnimationCurve(MotionAnimationCurve curve) =>
+      _applyEdit({'op': 'set_animation', ...curve.toJson()});
+
+  /// Replaces the scene camera curve; a null camera clears it.
+  Future<void> setCameraCurve(MotionCameraCurve? camera) => _applyEdit({
+    'op': 'set_camera',
+    if (camera != null) ...camera.toJson() else 'keyframes': const [],
+  });
 
   /// Opens a `.ormotion.json` file from disk into the editable draft.
   ///
@@ -855,7 +961,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.readScene(root: _root, path: path);
       if (_disposed) return null;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return null;
       }
       _seedDraft(view, before);
@@ -881,6 +987,38 @@ class MotionLibraryController extends ChangeNotifier {
     // that request land instead of returning before the library exists.
     await initialize();
     if (_root.isEmpty) return null;
+    if (kIsWeb) {
+      _busy = true;
+      _error = null;
+      _notice = null;
+      _notify();
+      final before = _snapshot();
+      try {
+        final bundle = await rootBundle.load(starter.assetPath);
+        final sceneJson = utf8.decode(
+          bundle.buffer.asUint8List(bundle.offsetInBytes, bundle.lengthInBytes),
+        );
+        final view = await _gateway.readStarter(
+          root: _root,
+          sceneJson: sceneJson,
+          path: '',
+        );
+        if (_disposed) return null;
+        if (!view.ok) {
+          _error = _refusal(view.code, view.message);
+          return null;
+        }
+        _seedDraft(view, before);
+        _notice = 'Loaded ${starter.name}';
+        return view;
+      } catch (error) {
+        _error = 'The starter scene could not be opened: $error';
+        return null;
+      } finally {
+        _busy = false;
+        _notify();
+      }
+    }
     final String path;
     try {
       path = await installMotionStarter(starter, _root);
@@ -909,7 +1047,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.sceneFromAsset(root: _root, assetId: assetId);
       if (_disposed) return null;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return null;
       }
       _seedDraft(view, before);
@@ -924,7 +1062,20 @@ class MotionLibraryController extends ChangeNotifier {
     }
   }
 
+  /// What the panel says about a refusal the library or the scene editor answered.
+  ///
+  /// Every one of these sites used to prefer the engine's own message and fall back to
+  /// the wire code, so a person saving a scene read prose written for a log — "the
+  /// motion library catalog is invalid: …", "no asset in the library has id
+  /// 0b9d2f6e-…". The window's table is the one place a code becomes a sentence, and
+  /// its fallback IS the engine's message, so routing through it cannot hide a refusal
+  /// the table does not know.
+  String _refusal(String code, String message) =>
+      projectErrorMessage(ProjectGatewayException(code, message));
+
   void _seedDraft(MotionSceneView view, _SceneSnapshot before) {
+    _scenePreviewTimer?.cancel();
+    _scenePreviewMilliseconds = 0;
     _draftSceneJson = view.sceneJson;
     _draftPreview = view.previewPng.isEmpty ? null : view.previewPng;
     _sceneNodes = view.nodes;
@@ -1264,8 +1415,6 @@ class MotionLibraryController extends ChangeNotifier {
 
   // -- draft history ----------------------------------------------------
 
-  /// Undoes the last change to the composition draft. Project history is separate:
-  /// this never touches the project revision.
   /// Restores the previous draft state, or the next one after an undo.
   void _applySnapshot(_SceneSnapshot snapshot) {
     _draftSceneJson = snapshot.sceneJson;
@@ -1279,8 +1428,15 @@ class MotionLibraryController extends ChangeNotifier {
         ),
       );
     _notify();
+    if (_scenePreviewMilliseconds > 0) {
+      unawaited(refreshScenePreviewAtTime());
+    }
   }
 
+  /// Undoes the last change to the composition draft.
+  ///
+  /// Project history is separate: this never touches the project revision, so a
+  /// draft undo cannot take back an edit that was already applied to the project.
   void undoScene() {
     if (_undoStack.isEmpty) return;
     _redoStack.add(_snapshot());
@@ -1345,7 +1501,7 @@ class MotionLibraryController extends ChangeNotifier {
         final view = await _gateway.remove(_root, assetId);
         if (_disposed) return;
         if (!view.ok) {
-          failure ??= view.message.isEmpty ? view.code : view.message;
+          failure ??= _refusal(view.code, view.message);
           continue;
         }
         if (view.removed) removed += 1;
@@ -1414,20 +1570,11 @@ class MotionLibraryController extends ChangeNotifier {
     );
     if (_disposed) return null;
     if (!created.ok) {
-      _error = created.message.isEmpty ? created.code : created.message;
+      _error = _refusal(created.code, created.message);
       return null;
     }
     _adoptScene(created);
     return created.sceneJson;
-  }
-
-  /// Nudges every selected node by a canvas-space delta.
-  Future<void> nudgeSelectedNodes(double dx, double dy) {
-    final targets = <String, ({double x, double y})>{
-      for (final node in selectedNodes)
-        node.nodeId: (x: node.x + dx, y: node.y + dy),
-    };
-    return moveNodes(targets);
   }
 
   /// Nudges the one selected node by a canvas-space delta.
@@ -1463,6 +1610,7 @@ class MotionLibraryController extends ChangeNotifier {
     _error = null;
     _notify();
     MotionSceneView? last;
+    var changed = false;
     try {
       var current = sceneJson;
       for (final edit in edits) {
@@ -1473,7 +1621,7 @@ class MotionLibraryController extends ChangeNotifier {
         );
         if (_disposed) return;
         if (!view.ok) {
-          _error = view.message.isEmpty ? view.code : view.message;
+          _error = _refusal(view.code, view.message);
           break;
         }
         current = view.sceneJson;
@@ -1487,12 +1635,16 @@ class MotionLibraryController extends ChangeNotifier {
             ..addAll(selectNodeIds);
         }
         _remember(before);
+        changed = true;
       }
     } catch (error) {
       _error = 'The edit could not be applied: $error';
     } finally {
       _busy = false;
       _notify();
+      if (changed && _scenePreviewMilliseconds > 0) {
+        unawaited(refreshScenePreviewAtTime());
+      }
     }
   }
 
@@ -1505,25 +1657,6 @@ class MotionLibraryController extends ChangeNotifier {
     _selectedNodeIds.removeWhere(
       (id) => !_sceneNodes.any((node) => node.nodeId == id),
     );
-  }
-
-  Future<void> previewDraft({int atMilliseconds = 0}) async {
-    final sceneJson = _draftSceneJson;
-    if (sceneJson == null || _root.isEmpty) return;
-    try {
-      final view = await _gateway.preview(
-        root: _root,
-        sceneJson: sceneJson,
-        atMilliseconds: atMilliseconds,
-      );
-      if (!_disposed && view.ok) {
-        _draftPreview = view.png;
-        _notify();
-      }
-    } catch (error) {
-      _error = 'The scene preview could not be rendered: $error';
-      _notify();
-    }
   }
 
   Future<MotionAssetView?> saveSceneToLibrary({
@@ -1543,7 +1676,7 @@ class MotionLibraryController extends ChangeNotifier {
       );
       if (_disposed) return null;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return null;
       }
       _notice = 'Saved ${view.name} to the library';
@@ -1561,32 +1694,40 @@ class MotionLibraryController extends ChangeNotifier {
 
   Future<MotionMaterializationView?> materializeSelected(
     String outputPath, {
-    int width = 1920,
-    int height = 1080,
+    int? width,
+    int? height,
   }) async {
     final selected = _selected;
     if (selected == null || _root.isEmpty) return null;
+    final settings = _generation;
     return _materializeAsset(
       selected.assetId,
       jsonEncode(_values),
       outputPath,
-      width,
-      height,
+      width ?? settings.width,
+      height ?? settings.height,
+      settings.frameRateNumerator,
+      settings.frameRateDenominator,
     );
   }
 
   Future<MotionMaterializationView?> materializeDrag(
     MotionAssetDragData data,
     String outputPath, {
-    int width = 1920,
-    int height = 1080,
-  }) => _materializeAsset(
-    data.assetId,
-    data.valuesJson,
-    outputPath,
-    width,
-    height,
-  );
+    int? width,
+    int? height,
+  }) {
+    final settings = _generation;
+    return _materializeAsset(
+      data.assetId,
+      data.valuesJson,
+      outputPath,
+      width ?? settings.width,
+      height ?? settings.height,
+      settings.frameRateNumerator,
+      settings.frameRateDenominator,
+    );
+  }
 
   Future<MotionMaterializationView?> _materializeAsset(
     String assetId,
@@ -1594,6 +1735,8 @@ class MotionLibraryController extends ChangeNotifier {
     String outputPath,
     int width,
     int height,
+    int frameRateNumerator,
+    int frameRateDenominator,
   ) async {
     _busy = true;
     _error = null;
@@ -1604,13 +1747,13 @@ class MotionLibraryController extends ChangeNotifier {
         assetId: assetId,
         valuesJson: valuesJson,
         outputPath: outputPath,
-        frameRateNumerator: 30,
-        frameRateDenominator: 1,
+        frameRateNumerator: frameRateNumerator,
+        frameRateDenominator: frameRateDenominator,
         width: width,
         height: height,
       );
       if (!_disposed && !view.succeeded) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       }
       return view;
     } catch (error) {
@@ -1624,11 +1767,12 @@ class MotionLibraryController extends ChangeNotifier {
 
   Future<MotionMaterializationView?> materializeDraft(
     String outputPath, {
-    int width = 1920,
-    int height = 1080,
+    int? width,
+    int? height,
   }) async {
     final sceneJson = _draftSceneJson;
     if (sceneJson == null || _root.isEmpty) return null;
+    final settings = _generation;
     _busy = true;
     _error = null;
     _notify();
@@ -1637,13 +1781,13 @@ class MotionLibraryController extends ChangeNotifier {
         root: _root,
         sceneJson: sceneJson,
         outputPath: outputPath,
-        frameRateNumerator: 30,
-        frameRateDenominator: 1,
-        width: width,
-        height: height,
+        frameRateNumerator: settings.frameRateNumerator,
+        frameRateDenominator: settings.frameRateDenominator,
+        width: width ?? settings.width,
+        height: height ?? settings.height,
       );
       if (!_disposed && !view.succeeded) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       }
       return view;
     } catch (error) {
@@ -1682,7 +1826,7 @@ class MotionLibraryController extends ChangeNotifier {
       );
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       } else {
         _assetPreview = view.previewPng;
       }
@@ -1720,6 +1864,7 @@ class MotionLibraryController extends ChangeNotifier {
     _disposed = true;
     _previewTimer?.cancel();
     _textTimer?.cancel();
+    _scenePreviewTimer?.cancel();
     super.dispose();
   }
 }

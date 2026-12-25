@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
+import '../project/web_media_import.dart';
+import '../support/imported_media.dart';
+import '../support/timeline_labels.dart';
 import 'ducking_service.dart';
 import 'music_prompt.dart';
 import 'music_service.dart';
@@ -54,6 +58,10 @@ class _MusicDialogState extends State<MusicDialog> {
   String? _voiceTrackId;
   bool _duck = true;
   List<ProjectTimelineTrack> _audioTracks = const [];
+
+  /// `A1`, `V2` — every track the timeline has, so a label here matches the one
+  /// drawn there even when the duckable list is a subset of it.
+  Map<String, String> _labels = const {};
   bool _busy = false;
   String _stage = '';
   double? _progress;
@@ -141,6 +149,7 @@ class _MusicDialogState extends State<MusicDialog> {
   Future<void> _loadTracks() async {
     try {
       final tracks = await widget.gateway.listTimelineTracks(widget.session);
+      final labels = timelineTrackLabels(tracks.items);
       // A video track's clips carry their own soundtrack, so a talking-head
       // take is a voice the music can duck under just like a placed audio clip.
       final audio = tracks.items
@@ -154,6 +163,7 @@ class _MusicDialogState extends State<MusicDialog> {
           .toList(growable: false);
       if (!mounted) return;
       setState(() {
+        _labels = labels;
         _audioTracks = audio;
         _voiceTrackId = audio.length == 1 ? audio.single.trackId : null;
       });
@@ -170,16 +180,29 @@ class _MusicDialogState extends State<MusicDialog> {
       _progress = null;
     });
     try {
-      final directory = await _music.outputDirectory();
       final plan = _effectivePlan();
-      final bed = await _music.generate(
-        moodId: _moodId,
-        tempo: _tempo.round(),
-        seconds: _seconds.round(),
-        directory: directory,
-        seed: plan?.seed ?? 1,
-        plan: plan,
-      );
+      final MusicBed bed;
+      if (widget.gateway is WebMediaImportGateway) {
+        bed = await _music.generate(
+          moodId: _moodId,
+          tempo: _tempo.round(),
+          seconds: _seconds.round(),
+          name:
+              'bed-$_moodId-${_tempo.round()}-${DateTime.now().millisecondsSinceEpoch}.wav',
+          seed: plan?.seed ?? 1,
+          plan: plan,
+        );
+      } else {
+        final directory = await _music.outputDirectory();
+        bed = await _music.generate(
+          moodId: _moodId,
+          tempo: _tempo.round(),
+          seconds: _seconds.round(),
+          directory: directory,
+          seed: plan?.seed ?? 1,
+          plan: plan,
+        );
+      }
       if (!mounted) return;
       setState(() => _stage = 'Importing and placing the bed…');
       final applied = await _apply(bed);
@@ -190,7 +213,7 @@ class _MusicDialogState extends State<MusicDialog> {
     } on DuckingException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on ProjectGatewayException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) setState(() => _error = projectErrorMessage(error));
     } catch (error) {
       if (mounted) {
         setState(() => _error = 'The music bed could not be added: $error');
@@ -202,13 +225,28 @@ class _MusicDialogState extends State<MusicDialog> {
 
   Future<MusicApplied> _apply(MusicBed bed) async {
     var current = widget.project;
-    final imported = await widget.gateway.importMedia(
+    final ProjectActionResult imported;
+    if (bed.wavBytes case final bytes?) {
+      if (widget.gateway is! WebMediaImportGateway) {
+        throw const MusicException(
+          'This surface cannot receive the generated music bed.',
+        );
+      }
+      imported = await (widget.gateway as WebMediaImportGateway)
+          .importUploadedMedia(widget.session, current, bed.path, bytes);
+    } else {
+      imported = await widget.gateway.importMedia(
+        widget.session,
+        current,
+        bed.path,
+      );
+    }
+    current = await _advance(current, imported, 'import the music bed');
+    final media = await findImportedMedia(
+      widget.gateway,
       widget.session,
-      current,
       bed.path,
     );
-    current = await _advance(current, imported, 'import the music bed');
-    final media = await _findImportedMedia(bed.path);
     if (media == null) {
       throw const MusicException('The music bed was imported but not found.');
     }
@@ -226,7 +264,7 @@ class _MusicDialogState extends State<MusicDialog> {
       throw const MusicException('The new music track was not found.');
     }
     final trackId = audioTracks.last.trackId;
-    final durationMs = _mediaDurationMs(media, bed.durationMs);
+    final durationMs = mediaPlacementMs(media, bed.durationMs);
     final inserted = await widget.gateway.insertTimelineClip(
       widget.session,
       current,
@@ -294,45 +332,12 @@ class _MusicDialogState extends State<MusicDialog> {
   ) async {
     if (!result.succeeded) {
       throw MusicException(
-        result.message.isEmpty ? 'Could not $action.' : result.message,
+        projectErrorMessage(
+          ProjectGatewayException(result.errorCode, result.message),
+        ),
       );
     }
     return result.view ?? await widget.gateway.summary(widget.session);
-  }
-
-  Future<ProjectMediaItem?> _findImportedMedia(String path) async {
-    var page = await widget.gateway.listMediaPage(
-      widget.session,
-      offset: 0,
-      limit: 100,
-    );
-    if (page.totalCount > 100) {
-      page = await widget.gateway.listMediaPage(
-        widget.session,
-        offset: page.totalCount - 100,
-        limit: 100,
-      );
-    }
-    final expected = Uri.file(path).toString();
-    final name = path.split('/').last;
-    for (final item in page.items.reversed) {
-      if (item.sourceUri == expected ||
-          item.sourceUri.endsWith(name) ||
-          (Uri.tryParse(item.sourceUri)?.toFilePath() == path)) {
-        return item;
-      }
-    }
-    return null;
-  }
-
-  int _mediaDurationMs(ProjectMediaItem media, int measuredMs) {
-    final duration = media.firstAudioDuration ?? media.containerDuration;
-    if (duration == null || duration.denominator == 0) return measuredMs;
-    final mediaMs =
-        (duration.numerator * BigInt.from(1000)) ~/
-        BigInt.from(duration.denominator);
-    if (mediaMs <= BigInt.zero) return measuredMs;
-    return mediaMs.toInt() < measuredMs ? mediaMs.toInt() : measuredMs;
   }
 
   @override
@@ -448,6 +453,7 @@ class _MusicDialogState extends State<MusicDialog> {
               const SizedBox(height: 4),
               DropdownButtonFormField<String>(
                 key: const ValueKey('music-mood'),
+                isExpanded: true,
                 initialValue: _moodId,
                 decoration: const InputDecoration(
                   border: OutlineInputBorder(),
@@ -490,6 +496,7 @@ class _MusicDialogState extends State<MusicDialog> {
               else ...[
                 DropdownButtonFormField<String?>(
                   key: ValueKey('music-voice-track-${_voiceTrackId ?? 'none'}'),
+                  isExpanded: true,
                   initialValue: _voiceTrackId,
                   decoration: const InputDecoration(
                     border: OutlineInputBorder(),
@@ -504,8 +511,12 @@ class _MusicDialogState extends State<MusicDialog> {
                       DropdownMenuItem<String?>(
                         value: track.trackId,
                         child: Text(
+                          // The same label the timeline draws. This used to be
+                          // `track ${track.trackId.substring(0, 8)}`, which is an
+                          // internal identifier: the person picking a track to
+                          // duck under had to guess which of `3f9a1c02` was A1.
                           '${track.kind == ProjectTimelineTrackKind.video ? 'Video' : 'Audio'} '
-                          'track ${track.trackId.substring(0, 8)} '
+                          'track ${_labels[track.trackId] ?? track.kind.name} '
                           '(${track.clipCount} clips)',
                         ),
                       ),

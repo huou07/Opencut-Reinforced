@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { createOrSkillProvider, parseSkillDocument } from '../lib/provider.js'
+import { createOrSkillProvider, parseSkillDocument, publishedPath } from '../lib/provider.js'
 
 const SKILL_DIR = fileURLToPath(new URL('../skills/', import.meta.url))
 const EXPECTED_SKILLS = [
@@ -18,6 +18,7 @@ const EXPECTED_SKILLS = [
   'or-media-render',
   'or-motionscene',
   'or-release',
+  'or-rust',
   'or-ui-ux',
 ]
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -33,6 +34,29 @@ test('frontmatter parses quoted descriptions and rejects a broken file', () => {
   assert.throws(() => parseSkillDocument('no frontmatter', '/x/SKILL.md'), /frontmatter/)
   assert.throws(() => parseSkillDocument('---\nname: Bad_Name\ndescription: d\n---\n', '/x'), /invalid skill name/)
   assert.throws(() => parseSkillDocument('---\nname: ok-name\ndescription: ""\n---\n', '/x'), /description/)
+})
+
+// Windows hands back a backslash path from `join`, and this string is published as
+// the candidate's locator. The Windows gate failed here -- Debian and macOS passed --
+// with `assert.ok(candidate.locator.path.endsWith('/SKILL.md'))`, so the lane below
+// would have caught it on any host if it had asserted the separator directly.
+test('the publishing rule turns a Windows path into the one the contract states', () => {
+  // The rule itself, on any host: a real scan can never produce a backslash here, so
+  // asserting only through the scan left this bug unprovable where it was written.
+  assert.equal(publishedPath('a\\b\\SKILL.md'), 'a/b/SKILL.md')
+  assert.equal(publishedPath('/x/SKILL.md'), '/x/SKILL.md')
+  assert.equal(publishedPath('C:\\Users\\hp\\skills\\or-rust\\SKILL.md'), 'C:/Users/hp/skills/or-rust/SKILL.md')
+})
+
+test('a published skill path is spelled with forward slashes on every host', async () => {
+  const provider = makeProvider()
+  const { candidates } = await provider.list()
+  assert.ok(candidates.length > 0)
+  for (const candidate of candidates) {
+    assert.ok(!candidate.locator.path.includes('\\'), `${candidate.name} locator has a backslash`)
+    assert.ok(!candidate.resourceBase.path.includes('\\'), `${candidate.name} resource base has a backslash`)
+    assert.ok(!candidate.path.includes('\\'), `${candidate.name} path has a backslash`)
+  }
 })
 
 test('the repository skill set is complete and contract-shaped', async () => {

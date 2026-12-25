@@ -16,6 +16,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::media_helpers::ffmpeg_executable;
@@ -63,6 +64,49 @@ const NOISE_FLOOR_MARGIN_DB: i32 = 2;
 /// The percentile of window levels used as the floor estimate: the quietest tenth.
 const NOISE_FLOOR_PERCENTILE: f64 = 0.1;
 
+/// Noise reduction and floor measurement done inside the process.
+///
+/// The same inversion the probe uses: this crate must not link FFmpeg, so the
+/// algorithm lives where the media runtime does and is registered here. Once a
+/// reader is installed it is the only backend — there is no fallback to a helper,
+/// because the two share the same libraries and a fallback would turn one clear
+/// refusal into two attempts and a worse diagnostic.
+pub trait InProcessAudioCleanup: Send + Sync {
+    /// Reduces noise in `source`, writing a 16-bit PCM WAV to `destination`.
+    fn clean(
+        &self,
+        source: &Path,
+        destination: &Path,
+        noise_floor_db: i32,
+        reduction_db: u32,
+    ) -> Result<(), String>;
+
+    /// The RMS level in dBFS of every [`WINDOW_SAMPLES`]-long window of the
+    /// source, decoded to one channel at [`SAMPLE_RATE`].
+    ///
+    /// Only the windows are shared, not the floor: the percentile, the margin and
+    /// the clamp are the product's rule about what a floor means, and both
+    /// backends must answer that question identically.
+    fn window_levels(&self, source: &Path) -> Result<Vec<f64>, String>;
+}
+
+static IN_PROCESS_AUDIO_CLEANUP: OnceLock<Arc<dyn InProcessAudioCleanup>> = OnceLock::new();
+
+/// Registers the in-process clean-up. Later calls are ignored, so the first
+/// installation wins and a second cannot change the meaning of the product.
+pub fn install_in_process_audio_cleanup(reader: Arc<dyn InProcessAudioCleanup>) {
+    let _ = IN_PROCESS_AUDIO_CLEANUP.set(reader);
+}
+
+/// Whether a clean-up runs in this process rather than through a helper.
+pub fn in_process_audio_cleanup_installed() -> bool {
+    IN_PROCESS_AUDIO_CLEANUP.get().is_some()
+}
+
+fn in_process_audio_cleanup() -> Option<Arc<dyn InProcessAudioCleanup>> {
+    IN_PROCESS_AUDIO_CLEANUP.get().cloned()
+}
+
 /// A request to reduce noise in one media file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AudioCleanupRequest {
@@ -84,7 +128,18 @@ pub struct AudioCleanupResult {
     pub noise_floor_db: i32,
     pub reduction_db: u32,
     pub bytes_written: u64,
+    /// What the samples actually went through, named honestly.
+    ///
+    /// A caller reports this to a person or an agent, so it must not name a filter
+    /// chain that was not run: the in-process reducer and the helper's `afftdn`
+    /// are different programs, and the report used to say `afftdn=nf=…:nr=…` for
+    /// both.
+    pub pipeline: String,
 }
+
+/// The description of the in-process reducer, which is what runs when this build
+/// carries one.
+pub const IN_PROCESS_PIPELINE: &str = "or_media::denoise";
 
 /// Why a clean-up did not complete.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -242,6 +297,28 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         destination: staging.clone(),
         ..request.clone()
     };
+
+    if let Some(reader) = in_process_audio_cleanup() {
+        // The reader writes the staging file, never the destination, so a failure
+        // here leaves a previous good result exactly as it was — the same promise
+        // the helper path makes.
+        if reader
+            .clean(
+                &request.source,
+                &staging,
+                request.noise_floor_db,
+                request.reduction_db,
+            )
+            .is_err()
+        {
+            let _ = std::fs::remove_file(&staging);
+            return Err(AudioCleanupError::new(
+                AudioCleanupErrorCode::GenerationFailed,
+            ));
+        }
+        return publish(request, &staging, IN_PROCESS_PIPELINE);
+    }
+
     let executable = ffmpeg_executable();
     let mut child = Command::new(&executable)
         .args(audio_cleanup_arguments(&staged_request))
@@ -284,17 +361,37 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         }
     }
 
-    let bytes_written = std::fs::metadata(&staging)
+    publish(
+        request,
+        &staging,
+        &format!(
+            "afftdn=nf={}:nr={}",
+            request.noise_floor_db, request.reduction_db
+        ),
+    )
+}
+
+/// Publishes a completed staging file as the destination, or removes it.
+///
+/// Written once and used by both backends: the check that the run produced
+/// something, and the rename that only a successful run may perform, are the
+/// product's promises rather than one backend's habits.
+fn publish(
+    request: &AudioCleanupRequest,
+    staging: &Path,
+    pipeline: &str,
+) -> Result<AudioCleanupResult, AudioCleanupError> {
+    let bytes_written = std::fs::metadata(staging)
         .map(|metadata| metadata.len())
         .unwrap_or(0);
     if bytes_written == 0 {
-        let _ = std::fs::remove_file(&staging);
+        let _ = std::fs::remove_file(staging);
         return Err(AudioCleanupError::new(
             AudioCleanupErrorCode::GenerationFailed,
         ));
     }
     // Published only now, so a failure leaves the previous result exactly as it was.
-    std::fs::rename(&staging, &request.destination)
+    std::fs::rename(staging, &request.destination)
         .map_err(|_| AudioCleanupError::new(AudioCleanupErrorCode::GenerationFailed))?;
 
     Ok(AudioCleanupResult {
@@ -302,6 +399,7 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         noise_floor_db: request.noise_floor_db,
         reduction_db: request.reduction_db,
         bytes_written,
+        pipeline: pipeline.to_owned(),
     })
 }
 
@@ -426,15 +524,12 @@ pub fn window_rms_dbfs(samples: &[i16], window_len: usize) -> Vec<f64> {
         .collect()
 }
 
-pub fn measure_noise_floor_db(
-    source: &Path,
-    percentile_rank: f64,
-) -> Result<i32, AudioCleanupError> {
-    if !source.is_file() {
-        return Err(AudioCleanupError::new(
-            AudioCleanupErrorCode::InvalidArguments,
-        ));
-    }
+/// Measures the window levels by decoding the source through the helper.
+///
+/// Used only when no in-process reader is installed; the numbers it returns are
+/// the same shape the reader returns, so the floor rule above cannot tell them
+/// apart.
+fn measure_windows_with_helper(source: &Path) -> Result<Vec<f64>, AudioCleanupError> {
     let executable = ffmpeg_executable();
     let decoded = std::env::temp_dir().join(format!(
         "or-noise-floor-{}-{}.wav",
@@ -486,7 +581,24 @@ pub fn measure_noise_floor_db(
     let _ = std::fs::remove_file(&decoded);
     let samples =
         samples.ok_or_else(|| AudioCleanupError::new(AudioCleanupErrorCode::GenerationFailed))?;
-    let windows = window_rms_dbfs(&samples, WINDOW_SAMPLES);
+    Ok(window_rms_dbfs(&samples, WINDOW_SAMPLES))
+}
+
+pub fn measure_noise_floor_db(
+    source: &Path,
+    percentile_rank: f64,
+) -> Result<i32, AudioCleanupError> {
+    if !source.is_file() {
+        return Err(AudioCleanupError::new(
+            AudioCleanupErrorCode::InvalidArguments,
+        ));
+    }
+    let windows = match in_process_audio_cleanup() {
+        Some(reader) => reader
+            .window_levels(source)
+            .map_err(|_| AudioCleanupError::new(AudioCleanupErrorCode::GenerationFailed))?,
+        None => measure_windows_with_helper(source)?,
+    };
     // A recording with no measurable window is silent, which is a fact about the
     // material rather than a failed run; the caller can say so.
     if windows.is_empty() {
@@ -589,6 +701,36 @@ const AUDIO_ENCODER_NAMES: &[&str] = &[
     "mp3",
 ];
 
+/// What encoders and containers the FFmpeg this process links carries.
+///
+/// The same inversion the probe, the artifacts and the clean-up use: `or_core`
+/// must not link FFmpeg, so the inventory lives where the runtime does and is
+/// registered here. Once a reader is installed it answers instead of a spawned
+/// program, which is the only way this report can describe the build the export
+/// writer actually uses.
+pub trait InProcessExportInventory: Send + Sync {
+    /// Container names this build can write, sorted.
+    fn muxers(&self) -> Vec<String>;
+    /// Encoder names this build carries, sorted.
+    fn encoders(&self) -> Vec<String>;
+}
+
+static IN_PROCESS_EXPORT_INVENTORY: OnceLock<Arc<dyn InProcessExportInventory>> = OnceLock::new();
+
+/// Registers the in-process inventory. Later calls are ignored.
+pub fn install_in_process_export_inventory(inventory: Arc<dyn InProcessExportInventory>) {
+    let _ = IN_PROCESS_EXPORT_INVENTORY.set(inventory);
+}
+
+/// Whether an export inventory comes from this process rather than a program.
+pub fn in_process_export_inventory_installed() -> bool {
+    IN_PROCESS_EXPORT_INVENTORY.get().is_some()
+}
+
+fn in_process_export_inventory() -> Option<Arc<dyn InProcessExportInventory>> {
+    IN_PROCESS_EXPORT_INVENTORY.get().cloned()
+}
+
 /// Audits the packaged FFmpeg build by asking it.
 ///
 /// **Two spawns, not one.** These are not flags FFmpeg accumulates: each listing
@@ -601,6 +743,27 @@ const AUDIO_ENCODER_NAMES: &[&str] = &[
 /// an empty capability set, because "no muxers" and "no helper" have different
 /// fixes.
 pub fn describe_ffmpeg_build() -> Result<FfmpegBuildCapabilities, AudioCleanupError> {
+    // An explicitly named program wins, exactly as it does for the probe: a
+    // caller who set `OR_FFMPEG_PATH` is asking about THAT program. Otherwise the
+    // report describes the libraries this process links, because those are what
+    // an export runs through — asking a different program would describe a build
+    // the product cannot use.
+    if !crate::media_helpers::ffmpeg_program_named_by_environment()
+        && let Some(inventory) = in_process_export_inventory()
+    {
+        let mut muxers = inventory.muxers();
+        muxers.sort();
+        muxers.dedup();
+        let mut encoders = inventory.encoders();
+        encoders.sort();
+        encoders.dedup();
+        return Ok(FfmpegBuildCapabilities {
+            executable: std::env::current_exe().unwrap_or_default(),
+            provenance: crate::media_helpers::HelperProvenance::Linked,
+            muxers,
+            encoders,
+        });
+    }
     let executable = crate::media_helpers::ffmpeg_executable();
     let muxers = parse_helper_listing(&ask_helper(&executable, "-muxers")?, "Formats:");
     let encoders = parse_helper_listing(&ask_helper(&executable, "-encoders")?, "Encoders:");

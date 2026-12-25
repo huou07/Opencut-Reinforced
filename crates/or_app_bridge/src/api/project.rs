@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::media_artifact_config::create_media_artifact_service;
+use super::media_artifact_config::{MediaArtifactPool, create_shared_media_artifact_service};
 #[cfg(target_os = "android")]
 use crate::android_media_io::capability_for;
 use crate::api::timeline::{
@@ -14,20 +14,19 @@ use or_core::{
     ApplicationRequest, ApplicationResponse, AudioSettings, CacheArtifactKind, CaptionFileFormat,
     ClipContent, ClipId, ClipSettings, CommandEnvelope, CompositionSourceKind, CompositionState,
     CompressorSettings, EchoSettings, EffectReference, EqSettings, ExportRequest, ExportResponse,
-    FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState, KeyframeTrack, MediaArtifactEvent,
-    MediaArtifactEventState, MediaArtifactRequest, MediaArtifactRequestState, MediaArtifactService,
-    MediaId, MediaItem, MediaStreamMetadata, OperationError, OperationErrorCode,
-    ProjectFileSession, ProjectId, ProjectInstanceId, ProjectRecoveryError, ProjectRevision,
-    ProjectSession, QueryEnvelope, QueryResult, RationalRate, RationalTime, RecoveryApplyOutcome,
-    RecoveryConflictReason, RecoveryInspection, TextAlignment, TextColor, TextFormatting,
-    TextWeight, TimelineClipPageV2, TimelineClipState, TimelineMarkerPage, TimelineMarkerState,
-    TimelineSnapMovingAnchor, TimelineSnapOperation, TimelineSnapResult, TimelineSnapTargetKind,
-    TimelineTrackSummaryV2, TrackId, TrackKind, TranscriptionFailure, TranscriptionJobView,
-    TranscriptionProposalView, TranscriptionRequest, TranscriptionResponse,
-    TranscriptionSegmentView, TransitionEasing, TransitionKind, TransitionReference,
-    VisualSettings, apply_project_recovery, discard_project_recovery, encode_caption_file,
-    inspect_project_recovery, parse_caption_file, prepare_media_import,
-    prepare_media_import_with_probe,
+    FontIdentity, ImportedCaption, JobId, JobSnapshot, KeyframeTrack, MediaArtifactEvent,
+    MediaArtifactEventState, MediaArtifactRequest, MediaArtifactRequestState, MediaId, MediaItem,
+    MediaStreamMetadata, OperationError, OperationErrorCode, ProjectFileSession, ProjectId,
+    ProjectInstanceId, ProjectRecoveryError, ProjectRevision, ProjectSession, QueryEnvelope,
+    QueryResult, RationalRate, RationalTime, RecoveryApplyOutcome, RecoveryConflictReason,
+    RecoveryInspection, TextAlignment, TextColor, TextFormatting, TextWeight, TimelineClipPageV2,
+    TimelineClipState, TimelineMarkerPage, TimelineMarkerState, TimelineSnapMovingAnchor,
+    TimelineSnapOperation, TimelineSnapResult, TimelineSnapTargetKind, TimelineTrackSummaryV2,
+    TrackId, TrackKind, TranscriptionFailure, TranscriptionJobView, TranscriptionProposalView,
+    TranscriptionRequest, TranscriptionResponse, TranscriptionSegmentView, TransitionEasing,
+    TransitionKind, TransitionReference, VisualSettings, apply_project_recovery,
+    discard_project_recovery, encode_caption_file, inspect_project_recovery, parse_caption_file,
+    prepare_media_import, prepare_media_import_with_probe,
 };
 #[cfg(target_os = "android")]
 use or_core::{MediaSourceRef, prepare_media_import_from_probe};
@@ -60,9 +59,100 @@ pub struct ProjectHostHandle {
     /// bridge method cannot ask a `LiveProjectHost` for a path: the host speaks
     /// queries, and a query answers about content rather than about the filesystem.
     pub(crate) project_path: std::path::PathBuf,
-    pub(crate) media_artifact_service: Option<MediaArtifactService>,
+    pub(crate) media_artifact_service: Option<std::sync::Arc<MediaArtifactPool>>,
     pub(crate) transcription_service: Option<Arc<TranscriptionService>>,
     pub(crate) preview_runtime: Arc<PreviewRuntime>,
+    /// The embedded web surface, when this build has one and the person has used
+    /// it. A handle that never started the surface carries a stopped slot, so the
+    /// Settings row has something to read.
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    pub(crate) web_surface: std::sync::Mutex<super::web_surface::WebSurfaceSlot>,
+}
+
+/// Sigil for the one live host of a project path inside this process.
+static OPEN_PROJECTS: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, ProjectHostHandle>>> =
+    std::sync::OnceLock::new();
+
+fn project_key(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join(path)
+        }
+    })
+}
+
+/// Registers the one live host for a project so both surfaces reach the same
+/// session. The browser and the desktop tab are two views of one document, not
+/// two holders of one file: two sessions would each validate against their own
+/// stale base and the second save would silently overwrite the first.
+///
+/// Returns false and leaves the existing owner in place when another live host
+/// already owns the path — a second owner is never registered over the first.
+fn register_open_project(handle: &ProjectHostHandle) -> bool {
+    let key = project_key(&handle.project_path);
+    let Ok(mut open) = OPEN_PROJECTS
+        .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+        .lock()
+    else {
+        return false;
+    };
+    if let Some(existing) = open.get(&key)
+        && existing.host.describe().is_ok()
+    {
+        return false;
+    }
+    open.insert(key, handle.clone());
+    true
+}
+
+/// Refuses a second owner for a canonical project path inside this process.
+///
+/// The 2026-12-21 incident: two hosts (desktop + web surface) held the same
+/// path, each with its own saved base; once one saved, the other's save and
+/// autosave were refused with `PROJECT_FILE_CHANGED` for the rest of the run.
+fn owner_already_open_error(path: &Path) -> ProjectBridgeError {
+    ProjectBridgeError {
+        code: "PROJECT_ALREADY_OPEN".to_owned(),
+        message: format!(
+            "Another OR window already owns this project ({}). Close it there first, \
+             or use that window.",
+            path.display()
+        ),
+    }
+}
+
+/// The live host for this path, when this process already has one.
+///
+/// A closed or poisoned host is dropped from the registry here, so a path that
+/// was closed on one surface reopens from disk on the other instead of handing
+/// back a session that answers `SessionClosing` forever.
+pub(crate) fn shared_project_handle(path: &Path) -> Option<ProjectHostHandle> {
+    let candidate = OPEN_PROJECTS
+        .get()
+        .and_then(|registry| registry.lock().ok())
+        .and_then(|open| open.get(&project_key(path)).cloned());
+    let handle = candidate?;
+    if handle.host.describe().is_err() {
+        unregister_open_project(path);
+        return None;
+    }
+    Some(handle)
+}
+
+pub(crate) fn unregister_shared_project(path: &Path) {
+    unregister_open_project(path);
+}
+
+fn unregister_open_project(path: &Path) {
+    if let Some(registry) = OPEN_PROJECTS.get()
+        && let Ok(mut open) = registry.lock()
+    {
+        open.remove(&project_key(path));
+    }
 }
 
 /// The composition links beside one project, judged by their sources alone.
@@ -189,7 +279,7 @@ fn compositions_refresh(
     id: &str,
     media: Option<&std::collections::HashSet<String>>,
 ) -> Result<ProjectCompositionRefreshView, ProjectBridgeError> {
-    compositions_refresh_told(project_path, id, media, None)
+    compositions_refresh_told(project_path, id, media, None, None)
 }
 
 /// The same refresh, told about each frame and given a way to be stopped.
@@ -204,6 +294,7 @@ pub(crate) fn compositions_refresh_told(
     id: &str,
     media: Option<&std::collections::HashSet<String>>,
     sink: Option<crate::api::motion::MaterializationSink<'_>>,
+    generation: Option<or_core::AiVideoGenerationSettings>,
 ) -> Result<ProjectCompositionRefreshView, ProjectBridgeError> {
     let root = project_path
         .parent()
@@ -222,7 +313,25 @@ pub(crate) fn compositions_refresh_told(
             message: format!("no composition link has the id {id}"),
         })?;
     let state = status.state.wire_name().to_owned();
-    if status.state != CompositionState::Stale {
+    let link = ledger
+        .link(id)
+        .ok_or_else(|| ProjectBridgeError {
+            code: "COMPOSITION_NOT_FOUND".to_owned(),
+            message: format!("no composition link has the id {id}"),
+        })?
+        .clone();
+    let recorded_render = link.render();
+    let render = match generation {
+        Some(settings) => or_core::CompositionRender {
+            frame_rate_numerator: settings.frame_rate.numerator(),
+            frame_rate_denominator: settings.frame_rate.denominator(),
+            width: settings.width,
+            height: settings.height,
+        },
+        None => recorded_render,
+    };
+    let render_moved = render != recorded_render;
+    if status.state != CompositionState::Stale && !render_moved {
         return Ok(ProjectCompositionRefreshView {
             id: id.to_owned(),
             rendered: false,
@@ -233,16 +342,8 @@ pub(crate) fn compositions_refresh_told(
             bytes_written: 0,
         });
     }
-    let link = ledger
-        .link(id)
-        .ok_or_else(|| ProjectBridgeError {
-            code: "COMPOSITION_NOT_FOUND".to_owned(),
-            message: format!("no composition link has the id {id}"),
-        })?
-        .clone();
     let source = link.resolved_source(root);
     let output = link.resolved_output(root);
-    let render = link.render();
     let title = source
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -303,7 +404,11 @@ pub(crate) fn compositions_refresh_told(
     let dependencies = source_dependencies(&source, link.source_kind(), &bytes);
     let digest = or_core::CompositionLink::digest_of_inputs(&bytes, render, &dependencies);
     ledger
-        .record(link.with_digest(digest).with_dependencies(dependencies))
+        .record(
+            link.with_render(render)
+                .with_digest(digest)
+                .with_dependencies(dependencies),
+        )
         .map_err(|error| ProjectBridgeError {
             code: "COMPOSITION_LEDGER_UNREADABLE".to_owned(),
             message: error.message().to_owned(),
@@ -333,44 +438,31 @@ pub(crate) fn compositions_refresh_told(
 
 /// The files a source reads besides itself, read beside it.
 ///
-/// Only a SCENE names assets: a code artefact is executed as text and reads nothing, and
-/// reporting its empty list as "nothing to watch" would be true by accident rather than
-/// by design. A scene that does not parse names nothing, which is the same answer the
-/// record path gives.
+/// Which files those are is `or_motion::source_dependency_roots`' answer — the same
+/// function the CLI's `composition record` uses, so a link recorded from a button
+/// and a link recorded from a verb watch the same set.
 fn source_dependencies(
     source: &std::path::Path,
     kind: CompositionSourceKind,
     bytes: &[u8],
 ) -> Vec<or_core::CompositionDependency> {
-    let roots: Vec<String> = match kind {
-        CompositionSourceKind::Scene => match or_motion::parse_motion_scene(bytes) {
-            Ok(scene) => scene
-                .assets
-                .iter()
-                .map(|asset| asset.path.clone())
-                .collect(),
-            Err(_) => return Vec::new(),
-        },
-        // The same rule the CLI applies, through the same function: a code file's imports
-        // are dependencies whether the record came from a verb or from a button.
-        CompositionSourceKind::Code => {
-            let own = source
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_default();
-            std::iter::once(own).collect()
-        }
-    };
+    let roots = or_motion::source_dependency_roots(source, kind, bytes);
     or_core::CompositionDependency::read_transitively(source, &roots)
 }
 
 pub fn create_project(path: String, name: String) -> Result<ProjectHostHandle, ProjectBridgeError> {
+    if shared_project_handle(Path::new(&path)).is_some() {
+        return Err(owner_already_open_error(Path::new(&path)));
+    }
     let session =
         ProjectFileSession::create_new(Path::new(&path), name).map_err(project_session_error)?;
     start_project_host(session)
 }
 
 pub fn open_project(path: String) -> Result<ProjectHostHandle, ProjectBridgeError> {
+    if let Some(handle) = shared_project_handle(Path::new(&path)) {
+        return Ok(handle);
+    }
     let session = ProjectFileSession::open(Path::new(&path)).map_err(project_session_error)?;
     start_project_host(session)
 }
@@ -394,7 +486,7 @@ fn start_project_host(
     start_host(session, true)
 }
 
-fn start_host(
+pub(crate) fn start_host(
     session: ProjectFileSession,
     start_ipc: bool,
 ) -> Result<ProjectHostHandle, ProjectBridgeError> {
@@ -402,6 +494,12 @@ fn start_host(
     // Read before the session is consumed by the host: after that the path is gone,
     // and every artefact beside the project needs it.
     let project_path = session.project_path().to_path_buf();
+    // One authoritative owner per canonical project path: never build a second
+    // live host for a path this process already owns (two saved bases race and
+    // the loser is refused its save forever).
+    if shared_project_handle(&project_path).is_some() {
+        return Err(owner_already_open_error(&project_path));
+    }
     let export_handler: Arc<dyn ExportRequestHandler> = preview_runtime.clone();
     let transcription_service = TranscriptionService::new().map(Arc::new);
     let transcription_handler: Option<Arc<dyn TranscriptionRequestHandler>> =
@@ -443,13 +541,19 @@ fn start_host(
             )
         }
     };
-    Ok(ProjectHostHandle {
+    let handle = ProjectHostHandle {
         host,
         project_path,
-        media_artifact_service: create_media_artifact_service(),
+        media_artifact_service: create_shared_media_artifact_service(),
         transcription_service,
         preview_runtime,
-    })
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        web_surface: std::sync::Mutex::new(super::web_surface::WebSurfaceSlot::stopped()),
+    };
+    if !register_open_project(&handle) {
+        return Err(owner_already_open_error(&handle.project_path));
+    }
+    Ok(handle)
 }
 
 /// Bridges the runtime transcription service onto the IPC application contract.
@@ -673,11 +777,37 @@ pub(crate) fn transcription_service_failure(
     };
     TranscriptionResponse::Failure(TranscriptionFailure::new(code, error.to_string()))
 }
+impl Clone for ProjectHostHandle {
+    fn clone(&self) -> Self {
+        // A surface owns its own media cache reader only in the sense that it
+        // holds a clone of the project's one reader; sharing the pool keeps one
+        // cache store and one four-worker job queue per project rather than one
+        // set per surface.
+        Self {
+            host: self.host.clone(),
+            project_path: self.project_path.clone(),
+            media_artifact_service: self.media_artifact_service.clone(),
+            transcription_service: self.transcription_service.clone(),
+            preview_runtime: std::sync::Arc::clone(&self.preview_runtime),
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            web_surface: std::sync::Mutex::new(super::web_surface::WebSurfaceSlot::stopped()),
+        }
+    }
+}
+
 impl Drop for ProjectHostHandle {
     fn drop(&mut self) {
-        if let Some(service) = self.media_artifact_service.take() {
-            service.shutdown();
+        // The surface is a reader of this project, so it stops before the project
+        // does: a listener that outlived its session would answer every request
+        // with "the session is closing" and never say why.
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if let Ok(mut slot) = self.web_surface.lock()
+            && let Some(mut server) = slot.server.take()
+        {
+            server.stop();
         }
+        // The media artifact pool shuts down when its last clone drops; stopping
+        // it here would close the cache under the other surfaces of this project.
     }
 }
 
@@ -1627,6 +1757,28 @@ impl ProjectHostHandle {
         Ok(timeline_marker_page_view(&result, page))
     }
 
+    /// Read-only project and timeline diagnostics as the JSON query result.
+    ///
+    /// Returns the same validated `project.validate` answer the CLI and Assistant
+    /// read, so a GUI check cannot disagree with them about a missing medium or an
+    /// overlapping clip. The shape is carried as JSON to keep this small bridge
+    /// door from becoming a second copy of every diagnostic field.
+    pub fn project_diagnostics_json(&self) -> Result<String, ProjectBridgeError> {
+        let described = self.host.describe().map_err(host_error)?;
+        let request = QueryEnvelope {
+            query_id: "project.validate".to_owned(),
+            schema_version: 1,
+            project_id: described.summary.project_id,
+            project_instance_id: described.summary.project_instance_id,
+            arguments: serde_json::json!({}),
+        };
+        let result = self.query(request)?;
+        serde_json::to_string(&result).map_err(|error| ProjectBridgeError {
+            code: "DIAGNOSTICS_ENCODE_FAILED".to_owned(),
+            message: error.to_string(),
+        })
+    }
+
     /// Every shader the project holds, for the editor's picker and its source field.
     pub fn project_shaders(&self) -> Result<ProjectShaderListView, ProjectBridgeError> {
         let described = self.host.describe().map_err(host_error)?;
@@ -1712,6 +1864,188 @@ impl ProjectHostHandle {
             master_gain_millidecibels: settings.master.gain_millidecibels(),
             master_ceiling_millidecibels: settings.master.ceiling_millidecibels(),
         })
+    }
+
+    /// Reads the project-level AI video generation settings and every generated
+    /// asset's compatibility with them.
+    pub fn project_ai_generation_settings(
+        &self,
+    ) -> Result<ProjectAiGenerationView, ProjectBridgeError> {
+        let described = self.host.describe().map_err(host_error)?;
+        let result = self.query(QueryEnvelope::project_ai_generation(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+        ))?;
+        let state = result
+            .project_ai_generation
+            .ok_or_else(unexpected_response_error)?;
+        Ok(ProjectAiGenerationView {
+            project_id: result.summary.project_id.to_string(),
+            project_instance_id: result.summary.project_instance_id.to_string(),
+            project_revision: result.summary.project_revision.value(),
+            stored: state.settings.is_some(),
+            width: state.effective.width,
+            height: state.effective.height,
+            frame_rate_numerator: state.effective.frame_rate.numerator(),
+            frame_rate_denominator: state.effective.frame_rate.denominator(),
+            generated_assets: state
+                .generated_assets
+                .into_iter()
+                .map(|asset| ProjectGeneratedAssetView {
+                    media_id: asset.media_id.to_string(),
+                    kind: asset.kind.wire_name().to_owned(),
+                    source: asset.source,
+                    width: asset.width,
+                    height: asset.height,
+                    frame_rate_numerator: asset.frame_rate.numerator(),
+                    frame_rate_denominator: asset.frame_rate.denominator(),
+                    compatible: asset.compatible,
+                    differences: asset.differences,
+                    export_needs_regeneration: asset.export_needs_regeneration,
+                })
+                .collect(),
+            export_warning: state.export_warning,
+        })
+    }
+
+    /// Writes the project-level resolution and frame rate generated videos are
+    /// produced at.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_project_ai_generation(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        width: u32,
+        height: u32,
+        frame_rate_numerator: u32,
+        frame_rate_denominator: u32,
+    ) -> ProjectActionResult {
+        let rate = match RationalRate::new(frame_rate_numerator, frame_rate_denominator) {
+            Ok(rate) => rate,
+            Err(error) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                    message: error.to_string(),
+                });
+            }
+        };
+        let Some(settings) = or_core::AiVideoGenerationSettings::new(width, height, rate) else {
+            return action_error(ProjectBridgeError {
+                code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                message: format!(
+                    "generated video needs a canvas between {} and {} pixels and a rate \
+                     between 1/{} and {}/1; got {width}x{height} at {frame_rate_numerator}/{frame_rate_denominator}",
+                    or_core::MIN_AI_VIDEO_DIMENSION,
+                    or_core::MAX_AI_VIDEO_DIMENSION,
+                    or_core::MAX_AI_VIDEO_RATE_DENOMINATOR,
+                    or_core::MAX_AI_VIDEO_RATE_NUMERATOR
+                ),
+            });
+        };
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::set_project_ai_generation(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    settings,
+                )
+            },
+        )
+    }
+
+    /// Records the resolution, frame rate and generation configuration a
+    /// generated video was produced with.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_media_generation(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        media_id: String,
+        kind: String,
+        source: Option<String>,
+        width: u32,
+        height: u32,
+        frame_rate_numerator: u32,
+        frame_rate_denominator: u32,
+        settings_width: u32,
+        settings_height: u32,
+        settings_frame_rate_numerator: u32,
+        settings_frame_rate_denominator: u32,
+    ) -> ProjectActionResult {
+        let media_id = match MediaId::from_str(&media_id) {
+            Ok(id) => id,
+            Err(_) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_MEDIA_ID".to_owned(),
+                    message: format!("the media id {media_id:?} is not a valid media id"),
+                });
+            }
+        };
+        let Some(kind) = or_core::MediaGenerationKind::parse(&kind) else {
+            return action_error(ProjectBridgeError {
+                code: "INVALID_GENERATION_KIND".to_owned(),
+                message: format!("unknown generation kind {kind:?}"),
+            });
+        };
+        let rate = match RationalRate::new(frame_rate_numerator, frame_rate_denominator) {
+            Ok(rate) => rate,
+            Err(error) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                    message: error.to_string(),
+                });
+            }
+        };
+        let settings_rate = match RationalRate::new(
+            settings_frame_rate_numerator,
+            settings_frame_rate_denominator,
+        ) {
+            Ok(rate) => rate,
+            Err(error) => {
+                return action_error(ProjectBridgeError {
+                    code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                    message: error.to_string(),
+                });
+            }
+        };
+        let Some(settings) =
+            or_core::AiVideoGenerationSettings::new(settings_width, settings_height, settings_rate)
+        else {
+            return action_error(ProjectBridgeError {
+                code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                message: "the recorded generation settings are outside the supported bounds"
+                    .to_owned(),
+            });
+        };
+        let Some(generation) =
+            or_core::MediaGenerationMetadata::new(kind, source, width, height, rate, settings)
+        else {
+            return action_error(ProjectBridgeError {
+                code: "INVALID_AI_GENERATION_SETTINGS".to_owned(),
+                message: "the recorded generation metadata is outside the supported bounds"
+                    .to_owned(),
+            });
+        };
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::set_media_generation(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    media_id,
+                    Some(generation),
+                )
+            },
+        )
     }
 
     /// Writes the programme's output stage.
@@ -2047,6 +2381,37 @@ impl ProjectHostHandle {
         }
     }
 
+    /// Saves the live project, then writes an independent copy at another path.
+    ///
+    /// The live host keeps its current file; the window then opens the copy as
+    /// its own project. That is what makes Save As a normal edit target instead
+    /// of a one-way export: the original remains on disk and the copy stays
+    /// editable as a project.
+    pub fn save_as(&self, destination: String) -> ProjectActionResult {
+        let destination_path = PathBuf::from(&destination);
+        if destination_path.as_os_str().is_empty() {
+            return action_error(ProjectBridgeError {
+                code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+                message: "A Save As path is required.".to_owned(),
+            });
+        }
+        if destination_path == self.project_path {
+            return self.save();
+        }
+        if let Err(error) = self.host.save() {
+            return action_error(host_error(error));
+        }
+        match copy_project_file(&self.project_path, &destination_path) {
+            Ok(()) => ProjectActionResult {
+                succeeded: true,
+                error_code: String::new(),
+                message: format!("Project saved as {}.", destination_path.display()),
+                view: self.project_view().ok(),
+            },
+            Err(error) => action_error(error),
+        }
+    }
+
     pub fn autosave_checkpoint(&self) -> ProjectActionResult {
         match self.host.autosave_checkpoint() {
             Ok(written) => ProjectActionResult {
@@ -2325,6 +2690,7 @@ impl ProjectHostHandle {
                         view: None,
                     };
                 }
+                unregister_open_project(&self.project_path);
                 ProjectActionResult {
                     succeeded: true,
                     error_code: String::new(),
@@ -2368,67 +2734,14 @@ impl ProjectHostHandle {
         ),
         ProjectBridgeError,
     > {
-        let (project_id, project_instance_id, revision) =
-            parse_session_identity(project_id, project_instance_id, expected_revision)?;
-        let track_id = TrackId::from_str(track_id).map_err(|error| ProjectBridgeError {
-            code: "INVALID_TRACK_ID".to_owned(),
-            message: error.to_string(),
-        })?;
-        let clip_id = ClipId::from_str(clip_id).map_err(|error| ProjectBridgeError {
-            code: "INVALID_CLIP_ID".to_owned(),
-            message: error.to_string(),
-        })?;
-
-        let tracks = self.query(QueryEnvelope::timeline_tracks_v2(
+        find_timeline_clip_state_host(
+            &self.host.shared_handle(),
             project_id,
             project_instance_id,
-        ))?;
-        ensure_visual_settings_snapshot(&tracks, project_id, project_instance_id, revision)?;
-        let track = tracks
-            .timeline_tracks_v2
-            .as_ref()
-            .and_then(|items| items.iter().find(|item| item.track_id == track_id))
-            .ok_or_else(|| ProjectBridgeError {
-                code: "TIMELINE_TRACK_NOT_FOUND".to_owned(),
-                message: "The selected timeline track no longer exists.".to_owned(),
-            })?;
-        let track_kind = track.kind;
-
-        let mut offset = 0;
-        loop {
-            let result = self.query(QueryEnvelope::timeline_clips_v2(
-                project_id,
-                project_instance_id,
-                track_id,
-                offset,
-                or_core::MAX_TIMELINE_CLIP_PAGE_SIZE,
-            ))?;
-            ensure_visual_settings_snapshot(&result, project_id, project_instance_id, revision)?;
-            let page: &TimelineClipPageV2 = result
-                .timeline_clip_page_v2
-                .as_ref()
-                .ok_or_else(unexpected_response_error)?;
-            if let Some(clip) = page.items.iter().find(|item| item.clip_id == clip_id) {
-                return Ok((
-                    project_id,
-                    project_instance_id,
-                    revision,
-                    track_kind,
-                    clip.clone(),
-                ));
-            }
-            let Some(next_offset) = page.next_offset else {
-                break;
-            };
-            if next_offset <= offset {
-                return Err(timeline_query_arguments_error());
-            }
-            offset = next_offset;
-        }
-        Err(ProjectBridgeError {
-            code: "TIMELINE_CLIP_NOT_FOUND".to_owned(),
-            message: "The selected timeline clip no longer exists.".to_owned(),
-        })
+            expected_revision,
+            track_id,
+            clip_id,
+        )
     }
 
     fn command(
@@ -2482,11 +2795,335 @@ impl ProjectHostHandle {
     }
 
     pub(crate) fn query(&self, request: QueryEnvelope) -> Result<QueryResult, ProjectBridgeError> {
+        query_host(&self.host.shared_handle(), request)
+    }
+
+    /// Writes the live cut as OpenTimelineIO text, reporting what it could not carry.
+    ///
+    /// The document is the project's own; the caller decides where the text goes,
+    /// because a window saves a file and a browser downloads one.
+    pub fn export_otio(&self) -> Result<ProjectOtioExportView, ProjectBridgeError> {
+        let export = self
+            .host
+            .shared_handle()
+            .export_otio()
+            .map_err(host_error)?;
+        let complete = export.is_complete();
+        Ok(ProjectOtioExportView {
+            json: export.json,
+            clips: export.clips as u32,
+            gaps: export.gaps as u32,
+            complete,
+            skipped: export
+                .skipped
+                .into_iter()
+                .map(|skipped| ProjectOtioSkippedView {
+                    track: skipped.track,
+                    content: skipped.content.to_owned(),
+                })
+                .collect(),
+        })
+    }
+
+    /// Adds the tracks and clips an OpenTimelineIO file names to the open project.
+    ///
+    /// The same rules the CLI verb applies: every reference is resolved before a
+    /// single command runs, so a missing media file leaves no half-built timeline;
+    /// a reference this host cannot resolve is reported and its clip skipped
+    /// rather than placed against a guess. Each command goes through the host's
+    /// validated path and publishes its event, so the window and the page redraw
+    /// as the import lands.
+    pub fn import_otio(&self, path: String) -> Result<ProjectOtioImportView, ProjectBridgeError> {
+        let text = std::fs::read_to_string(&path).map_err(|error| ProjectBridgeError {
+            code: "OTIO_FILE_UNREADABLE".to_owned(),
+            message: format!("The timeline could not be read: {error}"),
+        })?;
+        let imported = or_core::import_otio(&text).map_err(|error| ProjectBridgeError {
+            code: error.code().to_owned(),
+            message: error.to_string(),
+        })?;
+
+        let existing = self.all_media_items()?;
+        let mut resolved: std::collections::HashMap<String, or_core::MediaId> =
+            std::collections::HashMap::new();
+        let mut resolved_items: std::collections::HashMap<or_core::MediaId, or_core::MediaItem> =
+            std::collections::HashMap::new();
+        let mut unresolved: Vec<String> = Vec::new();
+        for track in &imported.tracks {
+            for clip in &track.clips {
+                let Some(target) = clip.target.as_deref() else {
+                    continue;
+                };
+                if resolved.contains_key(target) {
+                    continue;
+                }
+                if let Some(item) = existing.iter().find(|item| item.source().uri() == target) {
+                    resolved.insert(target.to_owned(), item.id());
+                    continue;
+                }
+                let Some(file) = or_core::MediaSourceRef::local_file(target)
+                    .ok()
+                    .and_then(|reference| reference.to_file_path().ok())
+                    .filter(|file| file.is_file())
+                else {
+                    unresolved.push(target.to_owned());
+                    continue;
+                };
+                let item = prepare_import_source(&file.to_string_lossy()).map_err(|error| {
+                    ProjectBridgeError {
+                        code: error.code_str().to_owned(),
+                        message: error.to_string(),
+                    }
+                })?;
+                let id = self.add_media_item(item.clone())?;
+                resolved.insert(target.to_owned(), id);
+                resolved_items.insert(id, item);
+            }
+        }
+
+        let mut tracks = 0u32;
+        let mut clips = 0u32;
+        let mut skipped = 0u32;
+        let mut mismatched: Vec<String> = Vec::new();
+        for track in &imported.tracks {
+            let kind = match track.kind {
+                or_core::TrackKind::Audio => "audio",
+                _ => "video",
+            };
+            // Which of its clips can this track actually hold? A timeline can
+            // name a sound file on a Video track (or a picture on an Audio one);
+            // inserting it would fail after the media and the track had already
+            // landed, so the clips that cannot play are counted before anything
+            // is added. A track with nothing placeable is not created at all.
+            let mut placeable = 0usize;
+            for clip in &track.clips {
+                let Some(media_id) = clip
+                    .target
+                    .as_deref()
+                    .and_then(|target| resolved.get(target))
+                    .copied()
+                else {
+                    continue;
+                };
+                let fits = resolved_items
+                    .get(&media_id)
+                    .is_some_and(|item| Self::media_fits(item, track.kind));
+                if fits && !clip.duration.is_zero() {
+                    placeable += 1;
+                }
+            }
+            if placeable == 0 {
+                for clip in &track.clips {
+                    if clip.target.as_deref().is_some_and(|target| {
+                        resolved.get(target).is_some_and(|media_id| {
+                            resolved_items
+                                .get(media_id)
+                                .is_some_and(|item| !Self::media_fits(item, track.kind))
+                        })
+                    }) {
+                        let target = clip.target.clone().unwrap_or_default();
+                        if !mismatched.contains(&target) {
+                            mismatched.push(target);
+                        }
+                    }
+                    skipped += 1;
+                }
+                continue;
+            }
+            let track_id = or_core::TrackId::generate();
+            self.dispatch_named_command(
+                "timeline.track.add",
+                serde_json::json!({ "track_id": track_id, "kind": kind }),
+            )?;
+            tracks += 1;
+            for clip in &track.clips {
+                let Some(media_id) = clip
+                    .target
+                    .as_deref()
+                    .and_then(|target| resolved.get(target))
+                    .copied()
+                else {
+                    skipped += 1;
+                    continue;
+                };
+                let fits = resolved_items
+                    .get(&media_id)
+                    .is_some_and(|item| Self::media_fits(item, track.kind));
+                if !fits {
+                    let target = clip.target.clone().unwrap_or_default();
+                    if !mismatched.contains(&target) {
+                        mismatched.push(target);
+                    }
+                    skipped += 1;
+                    continue;
+                }
+                if clip.duration.is_zero() {
+                    skipped += 1;
+                    continue;
+                }
+                let settings = match track.kind {
+                    or_core::TrackKind::Audio => {
+                        or_core::ClipSettings::Audio(or_core::AudioSettings::default())
+                    }
+                    _ => or_core::ClipSettings::Visual(or_core::VisualSettings::default()),
+                };
+                let mut content = serde_json::json!({
+                    "type": "media",
+                    "media_id": media_id,
+                    "source_range": {
+                        "start": clip.source_start,
+                        "duration": clip.source_duration,
+                    },
+                });
+                if clip.source_duration != clip.duration {
+                    // A clip that does not play its source one-for-one states the
+                    // rate, exactly as the editing surface does.
+                    let numerator = u32::try_from(
+                        i128::from(clip.source_duration.numerator())
+                            * i128::from(clip.duration.denominator())
+                            / i128::from(clip.duration.numerator()).max(1),
+                    )
+                    .ok()
+                    .filter(|value| *value > 0);
+                    let denominator = clip.source_duration.denominator();
+                    if let (Some(numerator), true) = (numerator, denominator > 0) {
+                        content["playback_rate"] = serde_json::json!({ "numerator": numerator, "denominator": denominator });
+                    }
+                }
+                self.dispatch_named_command(
+                    "timeline.clip.insert_content",
+                    serde_json::json!({
+                        "clip_id": or_core::ClipId::generate(),
+                        "track_id": track_id,
+                        "timeline_start": clip.start,
+                        "timeline_duration": clip.duration,
+                        "content": content,
+                        "settings": serde_json::to_value(settings).expect("settings encode"),
+                    }),
+                )?;
+                clips += 1;
+            }
+        }
+        Ok(ProjectOtioImportView {
+            tracks,
+            clips,
+            skipped,
+            unresolved,
+            mismatched,
+        })
+    }
+
+    /// Whether a media file carries a stream the track can play.
+    ///
+    /// The timeline's own validation refuses an incompatible insert; asking the
+    /// question before the command runs is what keeps a refused clip from leaving
+    /// a track (or a library row) behind.
+    fn media_fits(item: &or_core::MediaItem, kind: or_core::TrackKind) -> bool {
+        match kind {
+            or_core::TrackKind::Audio => item
+                .metadata()
+                .streams()
+                .iter()
+                .any(|stream| matches!(stream, or_core::MediaStreamMetadata::Audio(_))),
+            or_core::TrackKind::Text | or_core::TrackKind::Caption => false,
+            or_core::TrackKind::Video => item
+                .metadata()
+                .streams()
+                .iter()
+                .any(|stream| matches!(stream, or_core::MediaStreamMetadata::Video(_))),
+        }
+    }
+
+    /// Every media item the project has, read in pages.
+    ///
+    /// An import asks "is this reference already in the library" for each clip, and
+    /// the answer must be about the whole library rather than about one page.
+    pub(crate) fn all_media_items(&self) -> Result<Vec<or_core::MediaItem>, ProjectBridgeError> {
+        let mut items = Vec::new();
+        let mut offset = 0usize;
+        loop {
+            let summary = self.host.describe().map_err(host_error)?;
+            let request = QueryEnvelope::media_list(
+                summary.summary.project_id,
+                summary.summary.project_instance_id,
+                offset,
+                100,
+                None,
+            );
+            let result = match self
+                .host
+                .handle_application_request(ApplicationRequest::Query(request))
+            {
+                Ok(ApplicationResponse::Query(result)) => result,
+                Ok(ApplicationResponse::Error(error)) => {
+                    return Err(operation_bridge_error(error));
+                }
+                Ok(_) => return Err(unexpected_response_error()),
+                Err(error) => return Err(host_error(error)),
+            };
+            let Some(page) = result.media_page else {
+                return Err(unexpected_response_error());
+            };
+            items.extend(page.items.iter().cloned());
+            match page.next_offset {
+                Some(next) => offset = next,
+                None => break,
+            }
+        }
+        Ok(items)
+    }
+
+    /// Adds one media item at the revision the host reports now.
+    fn add_media_item(
+        &self,
+        item: or_core::MediaItem,
+    ) -> Result<or_core::MediaId, ProjectBridgeError> {
+        let id = item.id();
+        let summary = self.host.describe().map_err(host_error)?.summary;
+        let envelope = CommandEnvelope::add_media(
+            summary.project_id,
+            summary.project_instance_id,
+            summary.project_revision,
+            item,
+        );
         match self
             .host
-            .handle_application_request(ApplicationRequest::Query(request))
+            .handle_application_request(ApplicationRequest::Command(envelope))
         {
-            Ok(ApplicationResponse::Query(result)) => Ok(result),
+            Ok(ApplicationResponse::Command(_) | ApplicationResponse::Transaction(_)) => Ok(id),
+            Ok(ApplicationResponse::Error(error)) => Err(operation_bridge_error(error)),
+            Ok(_) => Err(unexpected_response_error()),
+            Err(error) => Err(host_error(error)),
+        }
+    }
+
+    /// Runs one catalogued command at the revision the host reports now.
+    pub(crate) fn dispatch_named_command(
+        &self,
+        command_id: &str,
+        arguments: serde_json::Value,
+    ) -> Result<(), ProjectBridgeError> {
+        let descriptor = or_core::command_catalog()
+            .iter()
+            .find(|descriptor| descriptor.id == command_id)
+            .ok_or_else(|| ProjectBridgeError {
+                code: "UNKNOWN_COMMAND".to_owned(),
+                message: format!("{command_id} is not in the command catalog"),
+            })?;
+        let summary = self.host.describe().map_err(host_error)?.summary;
+        let envelope = CommandEnvelope {
+            command_id: command_id.to_owned(),
+            schema_version: descriptor.schema_version,
+            project_id: summary.project_id,
+            project_instance_id: summary.project_instance_id,
+            expected_project_revision: summary.project_revision,
+            arguments,
+        };
+        match self
+            .host
+            .handle_application_request(ApplicationRequest::Command(envelope))
+        {
+            Ok(ApplicationResponse::Command(_) | ApplicationResponse::Transaction(_)) => Ok(()),
             Ok(ApplicationResponse::Error(error)) => Err(operation_bridge_error(error)),
             Ok(_) => Err(unexpected_response_error()),
             Err(error) => Err(host_error(error)),
@@ -2625,6 +3262,9 @@ fn ensure_decoders_available(item: &MediaItem) -> Result<(), or_core::MediaImpor
     let Some(codec) = first_video_codec else {
         return Ok(());
     };
+    if codec == "scene3d" {
+        return Ok(());
+    }
     // Carrying a decoder is not the same as being able to decode: the pinned
     // AV1 decoder routes through VideoToolbox and fails on a Mac without AV1
     // hardware support. Prove it once here instead of admitting a clip that
@@ -2636,6 +3276,11 @@ fn ensure_decoders_available(item: &MediaItem) -> Result<(), or_core::MediaImpor
 }
 
 fn probe_import_source(source: &str) -> Result<MediaItem, or_core::MediaImportError> {
+    // The app reads metadata and draws library pictures through the FFmpeg
+    // runtime it links, so an import cannot be admitted by one FFmpeg release
+    // and then decoded by another. The call is idempotent and sits here because
+    // this is the one place every GUI import and relink passes through.
+    or_media::install_linked_runtime();
     #[cfg(target_os = "android")]
     if source.starts_with("content://") {
         let source = MediaSourceRef::android_saf_document_uri(source)
@@ -3079,16 +3724,9 @@ fn export_job_view(response: ExportResponse) -> ProjectExportJobView {
         job_id: job
             .as_ref()
             .map_or_else(String::new, |job| job.id.to_string()),
-        state: job.as_ref().map_or_else(String::new, |job| {
-            match job.state {
-                JobState::Queued => "queued",
-                JobState::Running => "running",
-                JobState::Succeeded => "succeeded",
-                JobState::Failed => "failed",
-                JobState::Cancelled => "cancelled",
-            }
-            .to_owned()
-        }),
+        state: job
+            .as_ref()
+            .map_or_else(String::new, |job| job.state.name().to_owned()),
         progress_completed: job
             .as_ref()
             .and_then(|job: &JobSnapshot| job.progress.map(|progress| progress.completed)),
@@ -3268,6 +3906,7 @@ pub fn export_capabilities() -> ExportCapabilityView {
         or_media::FfmpegExportProfile::Mp4H264Aac => "mp4_h264_aac",
         or_media::FfmpegExportProfile::WebmVp9Opus => "webm_vp9_opus",
         or_media::FfmpegExportProfile::MatroskaFfv1PcmS16le => "matroska_ffv1_pcm_s16le",
+        or_media::FfmpegExportProfile::ProresMovPcmS16le => "prores_mov_pcm_s16le",
     };
     ExportCapabilityView {
         h264_encoder: capability.h264_encoder,
@@ -3275,6 +3914,7 @@ pub fn export_capabilities() -> ExportCapabilityView {
         mp4_available: capability.mp4_available,
         webm_available: capability.webm_available,
         lossless_available: capability.lossless_available,
+        prores_available: capability.prores_available,
         preferred_profile: preferred_profile.to_owned(),
     }
 }
@@ -3578,6 +4218,20 @@ pub(crate) fn visual_settings_view(settings: &VisualSettings) -> ProjectTimeline
             .chroma_key
             .map_or(5_000, |key| key.spill_basis_points),
         update_chroma_key: false,
+        background_removal_present: settings.background_removal.is_some(),
+        background_removal_model: settings
+            .background_removal
+            .as_ref()
+            .map_or_else(String::new, |removal| removal.model_id.clone()),
+        background_removal_edge_shift_basis_points: settings
+            .background_removal
+            .as_ref()
+            .map_or(0, |removal| removal.edge_shift_basis_points),
+        background_removal_feather_basis_points: settings
+            .background_removal
+            .as_ref()
+            .map_or(0, |removal| removal.feather_basis_points),
+        update_background_removal: false,
         corner_pin_present: settings.corner_pin.is_some(),
         corner_pin_top_left_x_basis_points: pin.map_or(0, |pin| pin.top_left.x_basis_points),
         corner_pin_top_left_y_basis_points: pin.map_or(0, |pin| pin.top_left.y_basis_points),
@@ -3848,7 +4502,15 @@ pub(crate) fn effect_entries_view(
 /// `effect_kind_code` and `effect_from_view` must agree about it: this constant,
 /// the match arms and the append loop above are one table in three places, and a
 /// kind that appears in one but not the others is a control that writes nothing.
-const LAST_EFFECT_KIND: u8 = 24;
+///
+/// `pub(crate)` rather than private because the lane that drives a stated effect
+/// through `apply_visual_settings` lives in the sibling module
+/// (`crates/or_app_bridge/src/api/project_clip_settings.rs`) and iterated `1..=20`
+/// while this constant was 24: kinds 21-24 (glitch, edge detect, sketch, vhs) had
+/// arms there that no iteration could reach, so the arm a person meets — Apply
+/// answers success and the clip is unchanged — was untested for four kinds. A
+/// range spelled from the constant cannot drift from it again.
+pub(crate) const LAST_EFFECT_KIND: u8 = 24;
 
 /// The stable code for an effect kind, used by the bridge to decide which one a
 /// caller is updating. Never renumber: a saved view carries these.
@@ -4235,7 +4897,140 @@ pub(crate) fn time_from_view(time: RationalTimeView) -> Result<RationalTime, Pro
     })
 }
 
-fn ensure_visual_settings_snapshot(
+/// The clip a caller names, with its track's kind, from whichever host holds it.
+pub(crate) fn find_timeline_clip_state_host(
+    host: &or_ipc::SharedProjectHost,
+    project_id: &str,
+    project_instance_id: &str,
+    expected_revision: u64,
+    track_id: &str,
+    clip_id: &str,
+) -> Result<
+    (
+        ProjectId,
+        ProjectInstanceId,
+        ProjectRevision,
+        TrackKind,
+        TimelineClipState,
+    ),
+    ProjectBridgeError,
+> {
+    let (project_id, project_instance_id, revision) =
+        parse_session_identity(project_id, project_instance_id, expected_revision)?;
+    let track_id = TrackId::from_str(track_id).map_err(|error| ProjectBridgeError {
+        code: "INVALID_TRACK_ID".to_owned(),
+        message: error.to_string(),
+    })?;
+    let clip_id = ClipId::from_str(clip_id).map_err(|error| ProjectBridgeError {
+        code: "INVALID_CLIP_ID".to_owned(),
+        message: error.to_string(),
+    })?;
+
+    let tracks = query_host(
+        host,
+        QueryEnvelope::timeline_tracks_v2(project_id, project_instance_id),
+    )?;
+    ensure_visual_settings_snapshot(&tracks, project_id, project_instance_id, revision)?;
+    let track = tracks
+        .timeline_tracks_v2
+        .as_ref()
+        .and_then(|items| items.iter().find(|item| item.track_id == track_id))
+        .ok_or_else(|| ProjectBridgeError {
+            code: "TIMELINE_TRACK_NOT_FOUND".to_owned(),
+            message: "The selected timeline track no longer exists.".to_owned(),
+        })?;
+    let track_kind = track.kind;
+
+    let mut offset = 0;
+    loop {
+        let result = query_host(
+            host,
+            QueryEnvelope::timeline_clips_v2(
+                project_id,
+                project_instance_id,
+                track_id,
+                offset,
+                or_core::MAX_TIMELINE_CLIP_PAGE_SIZE,
+            ),
+        )?;
+        ensure_visual_settings_snapshot(&result, project_id, project_instance_id, revision)?;
+        let page: &TimelineClipPageV2 = result
+            .timeline_clip_page_v2
+            .as_ref()
+            .ok_or_else(unexpected_response_error)?;
+        if let Some(clip) = page.items.iter().find(|item| item.clip_id == clip_id) {
+            return Ok((
+                project_id,
+                project_instance_id,
+                revision,
+                track_kind,
+                clip.clone(),
+            ));
+        }
+        let Some(next_offset) = page.next_offset else {
+            break;
+        };
+        if next_offset <= offset {
+            return Err(timeline_query_arguments_error());
+        }
+        offset = next_offset;
+    }
+    Err(ProjectBridgeError {
+        code: "TIMELINE_CLIP_NOT_FOUND".to_owned(),
+        message: "The selected timeline clip no longer exists.".to_owned(),
+    })
+}
+
+/// One media item by id, from whichever host holds it.
+pub(crate) fn media_item_host(
+    host: &or_ipc::SharedProjectHost,
+    media_id: or_core::MediaId,
+) -> Result<or_core::MediaItem, ProjectBridgeError> {
+    let summary = host.describe().map_err(host_error)?.summary;
+    let request =
+        QueryEnvelope::media_get(summary.project_id, summary.project_instance_id, media_id);
+    match query_host(host, request) {
+        Ok(result) => result
+            .media_item
+            .map(|item| *item)
+            .ok_or_else(unexpected_response_error),
+        Err(error) => Err(error),
+    }
+}
+
+/// The visual clip a caller names, from whichever host holds it.
+pub(crate) fn find_visual_clip_host(
+    host: &or_ipc::SharedProjectHost,
+    project_id: &str,
+    project_instance_id: &str,
+    expected_revision: u64,
+    track_id: &str,
+    clip_id: &str,
+) -> Result<
+    (
+        ProjectId,
+        ProjectInstanceId,
+        ProjectRevision,
+        TimelineClipState,
+    ),
+    ProjectBridgeError,
+> {
+    let (project_id, project_instance_id, revision, track_kind, clip) =
+        find_timeline_clip_state_host(
+            host,
+            project_id,
+            project_instance_id,
+            expected_revision,
+            track_id,
+            clip_id,
+        )?;
+    if !track_kind.is_visual() {
+        return Err(unsupported_visual_settings());
+    }
+    Ok((project_id, project_instance_id, revision, clip))
+}
+
+pub(crate) fn ensure_visual_settings_snapshot(
     result: &QueryResult,
     project_id: ProjectId,
     project_instance_id: ProjectInstanceId,
@@ -4459,6 +5254,79 @@ fn action_operation_error(error: OperationError) -> ProjectActionResult {
     }
 }
 
+/// Writes a project file copy atomically, without touching the live session.
+///
+/// A Save As that stops halfway must not leave a half-written project at the
+/// destination: the destination is replaced only after the temp copy is
+/// complete. The temp file lives beside the destination so the rename is local
+/// to one filesystem.
+pub(crate) fn copy_project_file(
+    source: &Path,
+    destination: &Path,
+) -> Result<(), ProjectBridgeError> {
+    if !destination.is_absolute() {
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!(
+                "the Save As location {} is not an absolute path",
+                destination.display()
+            ),
+        });
+    }
+    let Some(parent) = destination.parent() else {
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!(
+                "the Save As location {} has no parent directory",
+                destination.display()
+            ),
+        });
+    };
+    if !parent.is_dir() {
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!("the Save As folder {} does not exist", parent.display()),
+        });
+    }
+    if destination.is_dir() {
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!(
+                "the Save As location {} is a folder, not a project file",
+                destination.display()
+            ),
+        });
+    }
+    let Some(file_name) = destination.file_name() else {
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!(
+                "the Save As location {} has no file name",
+                destination.display()
+            ),
+        });
+    };
+    static NEXT_SAVE_AS_TEMP: AtomicU64 = AtomicU64::new(0);
+    let temp = parent.join(format!(
+        ".{}.save-as-{}-{}.tmp",
+        file_name.to_string_lossy(),
+        std::process::id(),
+        NEXT_SAVE_AS_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = fs::copy(source, &temp).and_then(|_| fs::rename(&temp, destination));
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!(
+                "the project could not be saved as {}: {error}",
+                destination.display()
+            ),
+        });
+    }
+    Ok(())
+}
+
 pub(crate) fn action_error(error: ProjectBridgeError) -> ProjectActionResult {
     ProjectActionResult {
         succeeded: false,
@@ -4505,7 +5373,7 @@ pub(crate) fn host_error(error: LiveProjectHostError) -> ProjectBridgeError {
     }
 }
 
-fn operation_error_code(code: OperationErrorCode) -> &'static str {
+pub(crate) fn operation_error_code(code: OperationErrorCode) -> &'static str {
     match code {
         OperationErrorCode::UnknownCommand => "UNKNOWN_COMMAND",
         OperationErrorCode::UnsupportedCommandSchema => "UNSUPPORTED_COMMAND_SCHEMA",
@@ -4527,6 +5395,7 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         OperationErrorCode::MediaSourceAlreadyExists => "MEDIA_SOURCE_ALREADY_EXISTS",
         OperationErrorCode::MediaNotFound => "MEDIA_NOT_FOUND",
         OperationErrorCode::MediaInUse => "MEDIA_IN_USE",
+        OperationErrorCode::MediaStorageFailure => "MEDIA_STORAGE_FAILURE",
         OperationErrorCode::TimelineTrackIdAlreadyExists => "TIMELINE_TRACK_ID_ALREADY_EXISTS",
         OperationErrorCode::TimelineTrackNotFound => "TIMELINE_TRACK_NOT_FOUND",
         OperationErrorCode::TimelineBusNotFound => "TIMELINE_BUS_NOT_FOUND",
@@ -4551,6 +5420,15 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         OperationErrorCode::TimelineClipStartInvalid => "TIMELINE_CLIP_START_INVALID",
         OperationErrorCode::TimelineClipDurationInvalid => "TIMELINE_CLIP_DURATION_INVALID",
         OperationErrorCode::TimelineSplitPointOutsideClip => "TIMELINE_SPLIT_POINT_OUTSIDE_CLIP",
+        OperationErrorCode::TimelineSlideNeedsBothNeighbours => {
+            "TIMELINE_SLIDE_NEEDS_BOTH_NEIGHBOURS"
+        }
+        OperationErrorCode::TimelineSlideNeighboursMustTouch => {
+            "TIMELINE_SLIDE_NEIGHBOURS_MUST_TOUCH"
+        }
+        OperationErrorCode::TimelineSlideWouldEmptyNeighbour => {
+            "TIMELINE_SLIDE_WOULD_EMPTY_NEIGHBOUR"
+        }
         OperationErrorCode::TimelineSourceRangeOutsideMedia => {
             "TIMELINE_SOURCE_RANGE_OUTSIDE_MEDIA"
         }
@@ -4568,6 +5446,9 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         }
         OperationErrorCode::ShaderNotFound => "SHADER_NOT_FOUND",
         OperationErrorCode::ShaderInUse => "SHADER_IN_USE",
+        OperationErrorCode::PortableDataInvalid => "PORTABLE_DATA_INVALID",
+        OperationErrorCode::AuthoringSourceNotFound => "AUTHORING_SOURCE_NOT_FOUND",
+        OperationErrorCode::AssistantSessionNotFound => "ASSISTANT_SESSION_NOT_FOUND",
     }
 }
 
@@ -4690,34 +5571,40 @@ pub(super) mod tests {
         TranscriptionResponse,
     };
     use or_ipc::{ExportRequestHandler, LiveProjectHost, TranscriptionRequestHandler};
+    use std::path::Path;
     use std::sync::Arc;
 
-    pub(crate) struct TestHostDirectory(PathBuf);
+    pub(crate) struct TestHostDirectory(or_scratch::Scratch);
 
     impl TestHostDirectory {
-        pub(crate) fn root(&self) -> &PathBuf {
-            &self.0
+        pub(crate) fn root(&self) -> &Path {
+            self.0.path()
         }
 
+        /// A directory no other lane holds.
+        ///
+        /// This used to be `temp_dir()/or-bridge-test-<pid>-<nanos>` plus
+        /// `create_dir_all`. Both halves were wrong in the same direction: macOS
+        /// resolves `SystemTime::now()` coarsely enough that two lanes running in
+        /// parallel threads read the SAME nanosecond, and `create_dir_all` then
+        /// succeeds on a directory the other lane already owns — so the second
+        /// `create_new` answered
+        ///
+        ///     ProjectFileSessionError { code: DestinationExists, detail: "a file
+        ///     already exists at the new project location" }
+        ///
+        /// on a directory that looked freshly made. It was the only red lane in the
+        /// macOS gate at `88204811` (`358 passed; 1 failed`), and it moved between
+        /// runs because the collision is a race. `or_scratch::Scratch` names its
+        /// directories from a process-wide counter as well as the clock, and removes
+        /// them on the way out including when a lane panics, which is why this is a
+        /// reuse rather than a second copy of the same idea.
         pub(crate) fn new() -> Self {
-            let unique = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let path = std::env::temp_dir()
-                .join(format!("or-bridge-test-{}-{unique}", std::process::id()));
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
+            Self(or_scratch::Scratch::new("bridge-host"))
         }
 
         fn project(&self) -> PathBuf {
-            self.0.join("unused.orproj")
-        }
-    }
-
-    impl Drop for TestHostDirectory {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            self.root().join("unused.orproj")
         }
     }
 
@@ -4810,6 +5697,8 @@ pub(super) mod tests {
             media_artifact_service: None,
             transcription_service: None,
             preview_runtime: Arc::new(PreviewRuntime::new()),
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            web_surface: std::sync::Mutex::new(crate::api::web_surface::WebSurfaceSlot::stopped()),
         }
     }
 
@@ -5078,9 +5967,19 @@ pub(super) mod tests {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_ai_generation: None,
+            portable: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
+            saved_revision: None,
+            disk_revision: None,
+            recovery_status: None,
+            salvage_available: None,
+            timeline_problems: None,
+            timeline_clip: None,
+            project_validate: None,
+            timeline_overview: None,
         };
         let clip_id = ClipId::generate();
         let text_clip_id = ClipId::generate();
@@ -5217,9 +6116,19 @@ pub(super) mod tests {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_ai_generation: None,
+            portable: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
+            saved_revision: None,
+            disk_revision: None,
+            recovery_status: None,
+            salvage_available: None,
+            timeline_problems: None,
+            timeline_clip: None,
+            project_validate: None,
+            timeline_overview: None,
         };
         let marker_id = MarkerId::generate();
         let marker_page = TimelineMarkerPage {
@@ -5275,9 +6184,19 @@ pub(super) mod tests {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_ai_generation: None,
+            portable: None,
             project_sequences: None,
             sequence_timeline: None,
             project_shaders: None,
+            saved_revision: None,
+            disk_revision: None,
+            recovery_status: None,
+            salvage_available: None,
+            timeline_problems: None,
+            timeline_clip: None,
+            project_validate: None,
+            timeline_overview: None,
         };
         let snap = TimelineSnapResult {
             raw_target_time: RationalTime::new(5, 2).unwrap(),
@@ -6625,6 +7544,8 @@ mod composition_view_tests {
             media_artifact_service: None,
             transcription_service: None,
             preview_runtime: Arc::new(PreviewRuntime::new()),
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            web_surface: std::sync::Mutex::new(crate::api::web_surface::WebSurfaceSlot::stopped()),
         };
         let rows = handle.list_compositions().expect("the row");
         assert_eq!(
@@ -6920,5 +7841,49 @@ mod export_destination_reach_tests {
             "the refusal must name the profiles this build has: {}",
             response.message
         );
+    }
+}
+/// One query against a host handle, by whichever owner holds it.
+///
+/// `SharedProjectHost` is what the embedded surface holds and `LiveProjectHost`
+/// is what the window holds; both speak the same application contract, so the
+/// answer is one function rather than two that could disagree.
+pub(crate) fn query_host(
+    host: &or_ipc::SharedProjectHost,
+    request: QueryEnvelope,
+) -> Result<QueryResult, ProjectBridgeError> {
+    match host.application(ApplicationRequest::Query(request)) {
+        Ok(ApplicationResponse::Query(result)) => Ok(result),
+        Ok(ApplicationResponse::Error(error)) => Err(operation_bridge_error(error)),
+        Ok(_) => Err(unexpected_response_error()),
+        Err(error) => Err(host_error(error)),
+    }
+}
+
+/// One command against a host handle, answered as the window's action result.
+///
+/// A tracking walk writes through this door so a tracked clip is a normal edit:
+/// it dirties the project, it bumps the revision, and the same undo reverses it.
+pub(crate) fn dispatch_command_host(
+    host: &or_ipc::SharedProjectHost,
+    envelope: CommandEnvelope,
+) -> ProjectActionResult {
+    match host.application(ApplicationRequest::Command(envelope)) {
+        Ok(ApplicationResponse::Command(_) | ApplicationResponse::Transaction(_)) => {
+            ProjectActionResult {
+                succeeded: true,
+                error_code: String::new(),
+                message: String::new(),
+                view: None,
+            }
+        }
+        Ok(ApplicationResponse::Error(error)) => action_operation_error(error),
+        Ok(_) => ProjectActionResult {
+            succeeded: false,
+            error_code: "UNEXPECTED_RESPONSE".to_owned(),
+            message: "The project host returned an unexpected response.".to_owned(),
+            view: None,
+        },
+        Err(error) => action_error(host_error(error)),
     }
 }

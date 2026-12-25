@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../support/editable_focus.dart';
+
 /// A command activator that accepts either the control or the meta modifier.
 ///
 /// The same command is "Ctrl+K" on Linux and Windows and "Cmd+K" on macOS,
@@ -42,6 +44,10 @@ class SaveProjectIntent extends Intent {
   const SaveProjectIntent();
 }
 
+class SaveProjectAsIntent extends Intent {
+  const SaveProjectAsIntent();
+}
+
 class UndoProjectIntent extends Intent {
   const UndoProjectIntent();
 }
@@ -76,23 +82,7 @@ class SeekPreviewIntent extends Intent {
 ///
 /// EditableText's focus node is attached to a descendant Focus widget, so the
 /// primary focus context is not itself an EditableText.
-bool orTextFieldHasFocus() {
-  // `primaryFocus` can still point at the node of a field that was just torn
-  // down: the node keeps its context after the widget is unmounted, but it no
-  // longer holds focus. Treating that as "a field owns the keyboard" made the
-  // shell swallow Cmd+S (and every editing verb) after a dialog closed, with no
-  // feedback at all, until the next genuine focus change.
-  final node = FocusManager.instance.primaryFocus;
-  if (node == null || !node.hasFocus) return false;
-  final context = node.context;
-  if (context == null) return false;
-
-  final widget = context.widget;
-  return widget is EditableText ||
-      widget is SelectableText ||
-      context.findAncestorWidgetOfExactType<EditableText>() != null ||
-      context.findAncestorWidgetOfExactType<SelectableText>() != null;
-}
+bool orTextFieldHasFocus() => orEditableHasFocus();
 
 /// Timeline view and edit commands. Like the transport these are
 /// presentation-only: none of them mutates canonical project state.
@@ -209,4 +199,22 @@ class ImportMediaIntent extends Intent {
 /// Import every media file in a chosen folder (⌘⇧I).
 class ImportFolderIntent extends Intent {
   const ImportFolderIntent();
+}
+
+/// Starts a new project (⌘N). The menu bar has printed this chord since the
+/// menu existed, and nothing bound it: a menu shortcut label is a picture, not
+/// a binding, so the entry only ever responded to a pointer.
+class NewProjectIntent extends Intent {
+  const NewProjectIntent();
+}
+
+/// Opens the project picker (⌘O), for the same reason.
+class OpenProjectIntent extends Intent {
+  const OpenProjectIntent();
+}
+
+/// Opens Settings (⌘,). The menu bar offers it and the shortcut sheet did not
+/// list it, so the chord was undiscoverable in both directions.
+class OpenSettingsIntent extends Intent {
+  const OpenSettingsIntent();
 }

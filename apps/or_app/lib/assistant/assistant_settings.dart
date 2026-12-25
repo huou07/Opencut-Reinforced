@@ -1,24 +1,117 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:path_provider/path_provider.dart';
 
+import '../support/atomic_file.dart';
 import '../support/host_platform.dart';
+import '../support/file_name.dart';
+
+/// OR's Assistant permission policy, shared by every ACP harness the desktop
+/// and the web host launch: the agent runs with the filesystem and process
+/// permissions of the OR application user, and OR itself answers ACP
+/// permission requests with an allow option. There is no per-harness policy.
+const bool assistantFullAccess = true;
+
+/// The policy name reported to the UI and `/api/assistant/status`.
+const String assistantPermissionMode = 'danger-full-access';
 
 /// Which ACP harness the assistant starts. `auto` prefers DSH and falls back
 /// to any other installed ACP-capable command; the others are explicit.
-enum AssistantHarnessKind { auto, dsh, claudeCode, codex, opencode, custom }
+enum AssistantHarnessKind {
+  auto,
+  dsh,
+  commandCode,
+  claudeCode,
+  codex,
+  opencode,
+  antigravity,
+  pi,
+  custom,
+}
 
 extension AssistantHarnessKindLabel on AssistantHarnessKind {
   String get label => switch (this) {
     AssistantHarnessKind.auto => 'Auto-detect',
     AssistantHarnessKind.dsh => 'DeepSeek Harness',
-    AssistantHarnessKind.claudeCode => 'Claude Code (ACP)',
-    AssistantHarnessKind.codex => 'Codex (ACP)',
-    AssistantHarnessKind.opencode => 'OpenCode (ACP)',
+    AssistantHarnessKind.commandCode => 'Command Code',
+    AssistantHarnessKind.claudeCode => 'Claude Code',
+    AssistantHarnessKind.codex => 'Codex',
+    AssistantHarnessKind.opencode => 'OpenCode',
+    AssistantHarnessKind.antigravity => 'Antigravity',
+    AssistantHarnessKind.pi => 'Pi',
     AssistantHarnessKind.custom => 'Custom ACP command',
   };
+
+  /// The host's spelling in `/api/assistant/connect` and status.
+  ///
+  /// The page sends this so a browser can pick the harness the person chose
+  /// instead of accepting the host's detection order.
+  String? get wireName => switch (this) {
+    AssistantHarnessKind.dsh => 'dsh',
+    AssistantHarnessKind.commandCode => 'command-code',
+    AssistantHarnessKind.claudeCode => 'claude-code',
+    AssistantHarnessKind.codex => 'codex',
+    AssistantHarnessKind.opencode => 'opencode',
+    AssistantHarnessKind.antigravity => 'antigravity',
+    AssistantHarnessKind.pi => 'pi',
+    AssistantHarnessKind.auto => null,
+    AssistantHarnessKind.custom => 'custom',
+  };
 }
+
+/// Reads the host's persisted harness preference.
+///
+/// The host stores the wire spelling (`command-code`, `claude-code`, ...), and
+/// older or hand-edited files may carry the enum spelling (`commandCode`).
+/// Unknown values fall back to [AssistantHarnessKind.auto] for display without
+/// rewriting the file, so a newer harness name is never silently erased.
+AssistantHarnessKind assistantHarnessKindFromPreference(Object? raw) {
+  final value = raw is String ? raw.trim() : '';
+  if (value.isEmpty) return AssistantHarnessKind.auto;
+  for (final kind in AssistantHarnessKind.values) {
+    if (kind.name == value || kind.wireName == value) return kind;
+  }
+  return switch (value) {
+    'deepseek-harness' || 'deepseek' => AssistantHarnessKind.dsh,
+    'cmd' => AssistantHarnessKind.commandCode,
+    _ => AssistantHarnessKind.auto,
+  };
+}
+
+/// Where a person goes to install the harness they chose.
+///
+/// Four surfaces told a person where to download an ACP harness: the assistant
+/// settings dialog's own button, and the two resource panels' "install the
+/// assistant" links, which each carried their own copy of the DeepSeek Harness
+/// address. A URL is not a rule the compiler checks, so the copies could drift
+/// apart without anything noticing — and one of them was the only place a person
+/// installing the harness the app itself prefers would look.
+String harnessDownloadUrl(AssistantHarnessKind kind) => switch (kind) {
+  AssistantHarnessKind.claudeCode => 'https://claude.com/claude-code',
+  AssistantHarnessKind.codex => 'https://github.com/openai/codex',
+  AssistantHarnessKind.opencode => 'https://opencode.ai',
+  AssistantHarnessKind.commandCode => 'https://commandcode.ai',
+  AssistantHarnessKind.antigravity =>
+    'https://antigravity.google/product/antigravity-cli/',
+  AssistantHarnessKind.pi => 'https://github.com/earendil-works/pi',
+  AssistantHarnessKind.auto ||
+  AssistantHarnessKind.dsh ||
+  AssistantHarnessKind.custom =>
+    'https://github.com/deepseek-ai/deepseek-harness',
+};
+
+/// The address the resource panels offer for "install the assistant".
+///
+/// Named rather than only reachable through [harnessDownloadUrl] because those
+/// two panels offer the assistant as a whole, not one harness kind, and they
+/// mean the app's preferred one.
+const String defaultAssistantInstallUrl =
+    'https://github.com/deepseek-ai/deepseek-harness';
 
 /// Which directory the harness session starts in.
 enum AssistantWorkspaceMode {
@@ -126,6 +219,36 @@ class AssistantSettings {
     );
   }
 
+  /// Builds the browser's view of the assistant settings from the host's
+  /// `/api/assistant/status` answer.
+  ///
+  /// The host owns the harness and workspace preference file in web mode, so a
+  /// reload has to start from the persisted values rather than a fresh default
+  /// that Auto-detect could overwrite.
+  static AssistantSettings fromRemoteStatus(Map<String, Object?> status) {
+    final rawMode = status['workspace_mode'];
+    final workspaceMode = AssistantWorkspaceMode.values.firstWhere(
+      (mode) => mode.name == rawMode,
+      orElse: () => AssistantWorkspaceMode.agent,
+    );
+    final workspacePath = status['workspace_path'];
+    final preferred = status.containsKey('preferred_harness')
+        ? status['preferred_harness']
+        : status['selected_harness'];
+    final harnessPath = status['preferred_harness_path'];
+    return AssistantSettings(
+      harnessKind: assistantHarnessKindFromPreference(preferred),
+      harnessPath: harnessPath is String
+          ? harnessPath
+          : (status['harness_path'] is String
+                ? status['harness_path'] as String
+                : ''),
+      workspaceMode: workspaceMode,
+      workspacePath: workspacePath is String ? workspacePath : '',
+      autoApprove: true,
+    );
+  }
+
   /// Reads the stored mode. Settings written before modes existed keep a custom
   /// folder when they had one, and otherwise adopt the agent workspace default.
   static AssistantWorkspaceMode _workspaceMode(
@@ -158,24 +281,66 @@ class AssistantSettingsStore {
   AssistantSettings _lastLoaded = const AssistantSettings();
   Future<void> _writeChain = Future.value();
 
+  /// Only a real native app shares the Rust core's host preference file;
+  /// widget tests and the browser keep their own stores.
+  bool get _hostConfigAvailable =>
+      !kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST');
+
   Future<File> _file() async => File(
     '${(await _supportDirectory()).path}${Platform.pathSeparator}'
     'assistant${Platform.pathSeparator}settings.v1.json',
   );
 
+  Future<void> _writeHostHarness(AssistantSettings settings) async {
+    final kind = settings.harnessKind == AssistantHarnessKind.custom
+        ? 'custom'
+        : (settings.harnessKind.wireName ?? 'auto');
+    await rust.setAssistantHostHarness(kind: kind, path: settings.harnessPath);
+  }
+
+  Future<AssistantSettings> _loadHostHarness(AssistantSettings local) async {
+    try {
+      final raw = await rust.assistantHostPreferences();
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return local;
+      final rawKind = decoded['harness_kind'];
+      final rawPath = decoded['harness_path'];
+      final hostKind = rawKind is String ? rawKind.trim() : '';
+      final hostPath = rawPath is String ? rawPath.trim() : '';
+      if (hostKind.isNotEmpty || hostPath.isNotEmpty) {
+        return local.copyWith(
+          harnessKind: assistantHarnessKindFromPreference(hostKind),
+          harnessPath: hostPath,
+        );
+      }
+      // First run after the host preference store exists: migrate the desktop
+      // choice before any Auto-detect path can overwrite it.
+      if (local.harnessKind != AssistantHarnessKind.auto ||
+          local.harnessPath.isNotEmpty) {
+        await _writeHostHarness(local);
+      }
+      return local;
+    } catch (_) {
+      return local;
+    }
+  }
+
   Future<AssistantSettings> load() async {
     final file = await _file();
-    if (!await file.exists() || await file.length() > 64 * 1024) {
-      _lastLoaded = const AssistantSettings();
-      return _lastLoaded;
+    var loaded = const AssistantSettings();
+    if (await file.exists() && await file.length() <= 64 * 1024) {
+      try {
+        loaded = AssistantSettings.fromJson(
+          jsonDecode(await file.readAsString()),
+        );
+      } catch (_) {
+        loaded = const AssistantSettings();
+      }
     }
-    try {
-      _lastLoaded = AssistantSettings.fromJson(
-        jsonDecode(await file.readAsString()),
-      );
-    } catch (_) {
-      _lastLoaded = const AssistantSettings();
+    if (_hostConfigAvailable) {
+      loaded = await _loadHostHarness(loaded);
     }
+    _lastLoaded = loaded;
     return _lastLoaded;
   }
 
@@ -199,8 +364,15 @@ class AssistantSettingsStore {
     _lastLoaded = settings;
     final next = _writeChain.then((_) async {
       final file = await _file();
-      await file.parent.create(recursive: true);
-      await file.writeAsString(jsonEncode(settings.toJson()));
+      await writeJsonAtomically(file, settings.toJson());
+      if (_hostConfigAvailable) {
+        try {
+          await _writeHostHarness(settings);
+        } catch (_) {
+          // The local settings file still holds the choice; a host write
+          // failure must not lose the dialog's save.
+        }
+      }
     });
     _writeChain = next.catchError((Object _) {});
     return next;
@@ -275,12 +447,17 @@ Future<HarnessLaunch?> resolveHarnessLaunch({
   final wanted = settings.harnessKind == AssistantHarnessKind.auto
       ? <AssistantHarnessKind>[
           AssistantHarnessKind.dsh,
+          AssistantHarnessKind.commandCode,
           AssistantHarnessKind.claudeCode,
           AssistantHarnessKind.codex,
           AssistantHarnessKind.opencode,
+          AssistantHarnessKind.antigravity,
+          AssistantHarnessKind.pi,
         ]
       : <AssistantHarnessKind>[settings.harnessKind];
   for (final kind in wanted) {
+    // `cmd` is the Windows shell, not Command Code's adapter.
+    if (kind == AssistantHarnessKind.commandCode && host.isWindows) continue;
     final path = host.findExecutable(
       harnessExecutableName(kind),
       extraDirectories: directories,
@@ -294,9 +471,12 @@ Future<HarnessLaunch?> resolveHarnessLaunch({
 /// kinds that are not a fixed executable.
 String harnessExecutableName(AssistantHarnessKind kind) => switch (kind) {
   AssistantHarnessKind.dsh => 'dsh',
+  AssistantHarnessKind.commandCode => 'cmd',
   AssistantHarnessKind.claudeCode => 'claude-code-acp',
   AssistantHarnessKind.codex => 'codex-acp',
   AssistantHarnessKind.opencode => 'opencode',
+  AssistantHarnessKind.antigravity => 'agy',
+  AssistantHarnessKind.pi => 'pi-acp',
   AssistantHarnessKind.auto || AssistantHarnessKind.custom => '',
 };
 
@@ -311,7 +491,10 @@ String harnessBaseCommandName(AssistantHarnessKind kind) => switch (kind) {
   AssistantHarnessKind.claudeCode => 'claude',
   AssistantHarnessKind.codex => 'codex',
   AssistantHarnessKind.opencode => 'opencode',
+  AssistantHarnessKind.antigravity => 'agy',
+  AssistantHarnessKind.pi => 'pi',
   AssistantHarnessKind.dsh => 'dsh',
+  AssistantHarnessKind.commandCode => 'cmd',
   AssistantHarnessKind.auto || AssistantHarnessKind.custom => '',
 };
 
@@ -336,9 +519,12 @@ AssistantHarnessKind? harnessKindForExecutable(String executable) {
       .replaceFirst(RegExp(r'\.(exe|cmd|bat|com)$'), '');
   return switch (name) {
     'dsh' => AssistantHarnessKind.dsh,
+    'cmd' => AssistantHarnessKind.commandCode,
     'claude-code-acp' => AssistantHarnessKind.claudeCode,
     'codex-acp' => AssistantHarnessKind.codex,
     'opencode' => AssistantHarnessKind.opencode,
+    'agy' => AssistantHarnessKind.antigravity,
+    'pi-acp' => AssistantHarnessKind.pi,
     _ => null,
   };
 }
@@ -371,6 +557,7 @@ List<String> _harnessDirectories(HostPlatform host) {
     if (home.isNotEmpty) host.join(home, '.volta', 'bin'),
     if (home.isNotEmpty) host.join(home, '.npm-global', 'bin'),
     if (home.isNotEmpty) host.join(home, '.opencode', 'bin'),
+    if (home.isNotEmpty) host.join(home, '.pi', 'agent', 'bin'),
     if (home.isNotEmpty) host.join(home, '.claude', 'local'),
     if (home.isNotEmpty) host.join(home, '.codex', 'bin'),
     if (host.isWindows && appData.isNotEmpty) host.join(appData, 'npm'),
@@ -394,10 +581,13 @@ HarnessLaunch _launchFor(
   executable: executable,
   arguments: switch (kind) {
     AssistantHarnessKind.dsh => ['--profile', 'acp', '--patch', patchPath],
-    AssistantHarnessKind.opencode => ['acp'],
+    AssistantHarnessKind.opencode ||
+    AssistantHarnessKind.commandCode ||
+    AssistantHarnessKind.antigravity => ['acp'],
     AssistantHarnessKind.auto ||
     AssistantHarnessKind.claudeCode ||
     AssistantHarnessKind.codex ||
+    AssistantHarnessKind.pi ||
     AssistantHarnessKind.custom => const [],
   },
   kind: kind,
@@ -418,13 +608,45 @@ Future<String?> resolveHarnessPath({
   return launch?.executable;
 }
 
-/// Locates the `or` CLI: the assistant's project surface and MCP bridge.
+/// Runs `<path> version --json` and returns the failure, or null when the
+/// binary starts and answers as the `or` CLI.
+///
+/// A file existing at a saved path is not the same as a runnable CLI: a debug
+/// binary can lose its shared libraries, and an old build can outlive the
+/// package that replaced it.
+Future<String?> probeOrCli(String path) async {
+  if (kIsWeb) return 'the CLI cannot run in a browser';
+  try {
+    final result = await Process.run(
+      path,
+      const ['version', '--json'],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    ).timeout(const Duration(seconds: 3));
+    if (result.exitCode != 0) {
+      final stderr = (result.stderr as String? ?? '').trim();
+      return stderr.isNotEmpty ? stderr : 'exit code ${result.exitCode}';
+    }
+    final decoded = jsonDecode(result.stdout as String? ?? '');
+    if (decoded is! Map || decoded['version'] is! String) {
+      return 'the CLI did not answer with a version object';
+    }
+    return null;
+  } on TimeoutException {
+    return 'timed out while asking for its version';
+  } catch (error) {
+    return '$error';
+  }
+}
+
+/// Locates the `or` CLI: the assistant's project surface in every ACP harness.
 Future<String?> resolveOrCliPath({
   required AssistantSettings settings,
   Map<String, String>? environment,
   Directory? currentDirectory,
   String? executablePath,
   HostPlatform? platform,
+  Future<String?> Function(String path)? probeCli,
 }) async {
   final host =
       platform ??
@@ -432,22 +654,54 @@ Future<String?> resolveOrCliPath({
         environment: environment,
         executablePath: executablePath,
       );
-  if (settings.orCliPath.isNotEmpty) {
+  final probe = probeCli ?? probeOrCli;
+
+  // A packaged OR bundle ships the CLI beside its executable. It is the build
+  // that belongs to this app, so it wins over a saved path or a checkout's
+  // target/debug/or. A saved path or OR_CLI_PATH still wins when it actually
+  // runs, so a developer can keep pointing at a rebuild.
+  final bundled = [
+    host.resolveExecutable(host.join(host.executableDirectory.path, 'or')),
+    if (host.isMacOS)
+      host.resolveExecutable(
+        '/Applications/Opencut Reinforced.app/Contents/MacOS/or',
+      ),
+  ].whereType<String>().firstOrNull;
+
+  Future<String?> runnableStored() async {
+    if (settings.orCliPath.isEmpty) return null;
     final stored = host.resolveExecutable(settings.orCliPath);
-    if (stored != null) return stored;
-    // A stored path outlives the build it named: the app was moved, replaced by
-    // a new version or uninstalled. Returning null here would disable the
-    // assistant for good with no way back but the settings dialog, so a stale
-    // path falls through to the same detection a fresh install uses.
+    if (stored == null) return null;
+    if (await probe(stored) != null) return null;
+    return stored;
   }
+
   // A developer override, mirroring `OR_FFMPEG_PATH`: an unpackaged run has no
   // packaged CLI beside the executable, and walking up from the working
   // directory only works when the app was started from inside the checkout.
-  final override = (environment ?? Platform.environment)['OR_CLI_PATH'];
-  if (override != null && override.trim().isNotEmpty) {
+  // A browser has no process environment, and `Platform.environment` throws
+  // there; the page also has no local CLI to resolve, so the empty map is the
+  // truth rather than a fallback.
+  final override =
+      (environment ??
+      (kIsWeb
+          ? const <String, String>{}
+          : Platform.environment))['OR_CLI_PATH'];
+
+  Future<String?> runnableOverride() async {
+    if (override == null || override.trim().isEmpty) return null;
     final resolved = host.resolveExecutable(override);
-    if (resolved != null) return resolved;
+    if (resolved == null) return null;
+    if (await probe(resolved) != null) return null;
+    return resolved;
   }
+
+  final stored = await runnableStored();
+  if (stored != null) return stored;
+  final fromEnvironment = await runnableOverride();
+  if (fromEnvironment != null) return fromEnvironment;
+  if (bundled != null) return bundled;
+
   final executable = executablePath ?? host.executablePath;
   final starts = <Directory>[
     (currentDirectory ?? Directory.current).absolute,
@@ -469,18 +723,6 @@ Future<String?> resolveOrCliPath({
       if (parent.path == directory.path) break;
       directory = parent;
     }
-  }
-  // A packaged OR bundle ships the CLI beside its executable, so the assistant
-  // keeps working after the app is moved out of the checkout.
-  final bundled = host.resolveExecutable(
-    host.join(host.executableDirectory.path, 'or'),
-  );
-  if (bundled != null) return bundled;
-  if (host.isMacOS) {
-    final application = host.resolveExecutable(
-      '/Applications/Opencut Reinforced.app/Contents/MacOS/or',
-    );
-    if (application != null) return application;
   }
   return host.findExecutable('or');
 }
@@ -517,9 +759,14 @@ Future<HarnessOverlay?> findHarnessOverlay({
       .cast<Directory>()
       .toList();
   candidates.sort((a, b) {
-    final aDesktop = _basename(a.path) == 'desktop' ? 0 : 1;
-    final bDesktop = _basename(b.path) == 'desktop' ? 0 : 1;
-    if (aDesktop != bDesktop) return aDesktop - bDesktop;
+    int priority(String path) => switch (fileNameOf(path)) {
+      'desktop' => 0,
+      'web' => 1,
+      'headless' => 2,
+      _ => 3,
+    };
+    final byPriority = priority(a.path).compareTo(priority(b.path));
+    if (byPriority != 0) return byPriority;
     return a.path.compareTo(b.path);
   });
   for (final directory in candidates) {
@@ -531,21 +778,26 @@ Future<HarnessOverlay?> findHarnessOverlay({
     final block = _yamlEntry(text, 'llm-pi-ai');
     if (block == null) continue;
     final defaults = _yamlEntry(text, 'agent-default-model');
-    final provider = _yamlValue(defaults, 'provider') ?? '';
+    var provider = _yamlValue(defaults, 'provider') ?? '';
     final model = _yamlValue(defaults, 'model') ?? '';
     if (provider.isEmpty || model.isEmpty) continue;
+    // The web profile names the ACP adapter plugin (`acp-command-code`) in its
+    // default model, but the `acp` profile OR boots does not load that plugin.
+    // Its own llm-pi-ai layer registers the underlying `commandcode` provider,
+    // which serves the same models, so translate the name the same way the web
+    // host's overlay does.
+    if (provider == 'acp-command-code' && block.contains('commandcode:')) {
+      provider = 'commandcode';
+    }
     return HarnessOverlay(
       patchBlock: block.trimRight(),
       provider: provider,
       model: model,
-      profile: _basename(directory.path),
+      profile: fileNameOf(directory.path),
     );
   }
   return null;
 }
-
-String _basename(String path) =>
-    path.split(RegExp(r'[\\/]')).where((part) => part.isNotEmpty).last;
 
 /// Returns the top-level patch entry with this id, verbatim.
 String? _yamlEntry(String text, String id) {
@@ -620,23 +872,27 @@ The open project is "$projectName". The session workspace is $workspace.
 
 The workspace AGENTS.md is the routing index for this session. Read the one guide that matches the current task; do not preload every guide.
 
-Read and change the project with the or CLI in this workspace, not with the MCP tools. The CLI is the default project surface: `tools/or <verb> --attach project.json --json`. project.json is the app-written session pointer, and the CLI follows it to the running app on every call, so the app and the CLI always share one project and one history. Run every command from the workspace root. The running application owns the project; never edit a .orproj file or the project directory directly.
-
-The MCP surface is deliberately three tools, because a tool that only re-wraps a CLI verb is a second description of one behaviour:
-- mcp__or__project_status: the project's name, ids, revision, dirty flag and file path in one read.
-- mcp__or__timeline_overview: every track with its clips and the markers in one read, so orienting yourself does not take one call per track.
-- mcp__or__run_cli: any `or` verb, with `args` as the argument list (no binary name, no --attach, no --json — those are added).
-Every edit is a CLI verb reached through tools/or, or through run_cli when tools/or cannot attach. There is no separate MCP tool for inserting a clip, setting a canvas or starting an export: those verbs are the contract.
+Read and change the project with the or CLI in this workspace. The CLI is the one project surface for every ACP harness connected to OR: `tools/or <verb> --attach project.json --json`. project.json is the app-written session pointer, and the CLI follows it to the running app on every call, so the app and the CLI always share one project and one history. Run every command from the workspace root. Do not spawn sub-agents or send prompts or messages to other models. Use only the model selected for this session. The running application owns the project; never edit a .orproj file or the project directory directly.
 
 Work in this order:
-1. Read state first, adding `--attach project.json --json` to each call: `tools/or project summary`, `tools/or timeline tracks|settings|markers`, and `tools/or timeline clips --track TRACK_ID` or `tools/or media list` for ids, durations and exact times. Use only the ids and times those calls return.
+1. Read state first, adding `--attach project.json --json` to each call: `tools/or project summary` (includes the dirty flag and save/recovery state), `tools/or timeline overview` (every track with its clips and markers in one read), `tools/or timeline problems`, `tools/or project validate`, or `tools/or media list` for ids, durations and exact times. Use only the ids and times those calls return. Helper scripts in the workspace: `node tools/inspect.mjs`, `node tools/validate.mjs`, `node tools/batch.mjs --plan plan.json`, `node tools/export-prep.mjs`, `node tools/preview.mjs`.
 2. Make the smallest edit the user asked for with `tools/or media add`, `tools/or timeline add-track|insert-clip|insert-text|move-clip|trim-clip|split-clip|delete-clip|ripple-delete-clip|set-frame-rate|add-marker`, or `tools/or history undo|redo`. `tools/or commands` and `tools/or queries` list the exact verbs and their flags.
 3. Times accept exact NUM/DEN seconds or decimal seconds ("2.5"). insert-clip requires --source-start and --duration; take the duration from media list.
 4. Verify the result with a CLI read, then save once with `tools/or project save --attach project.json --json` unless the user asked to review first. An attached edit is live but unsaved until that call.
 5. For an illustration or motion graphic, write a scene in the workspace, validate it with `tools/or motion validate --file ... --json`, read its composition with `tools/or motion layout --file ... --at 1/2 --json` (node boxes at an exact time — do not ask for a screenshot), then publish it with `tools/or motion publish --attach project.json --scene PATH --json` (absolute path).
 6. For a script, narration, captions or background music, read docs/script-and-voice.md and use tools/voiceover.mjs, tools/music.mjs, tools/or captions transcribe or tools/or timeline import-captions. Narration and generated music are offline; transcription reuses the model installed from the app's Generate Captions action. The narration voice is the default the user saved in Settings → Narration, then the first installed Vietnamese voice: omit `--voice` unless the user names a voice, and never assume one voice name exists on this machine.
 
-Never claim a change you did not make. If a tool fails, report the error and the next concrete step. Keep replies short: say what changed, on which track, at what time.''';
+Never claim a change you did not make. If a tool fails, report the error and the next concrete step. Keep replies short: say what changed, on which track, at what time.
+
+Production guardrails:
+- A named track, image or video the brief requires must exist in the project library or a path the user gave. If it is missing, stop and ask the user for it; do not substitute generated music or programmatic art without consent, and do not scan the whole home folder.
+- Build every shot from real OR project data: media clips, text/caption clips, MotionScene publish, timeline effects/keyframes/chroma/mask/blend/transitions, audio automation and export. Never render a Canvas/Chromium movie that depicts the OR UI, terminal, assistant, timeline or editor capabilities as if they were real actions.
+- New native creative tools exist in this build and are reached through the same CLI:
+  - Live 3D scenes: `tools/or 3d scaffold --preset sunset-drive --output scenes/scene.or3d [--car-model PATH.glb]`, then `3d validate`, `3d preview --file SCENE --out preview.png --time-ms N`, and `3d add|update --attach project.json --file SCENE` (writes a live scene clip, no baked video substitute).
+  - Background removal / alpha matting: `tools/or timeline set-clip-visual --clip CLIP --background-removal u2netp|isnet-general [--bg-edge-shift N] [--bg-feather N]` (or `--background-removal none`); `tools/or matte models` reports whether the host has the models installed. Do not substitute a chroma key or feathered mask and call it background removal.
+  - Beat detection: `tools/or timeline detect-beats --media MEDIA_ID [--detector beat-this|bananav] [--min-confidence N]` analyses on the host and adds ordinary markers; `tools/or beats models` reports the Beat This! model. Use the markers for beat-synced cuts/transitions.
+- If a capability the brief asks for is still missing from this build, the host has not installed a needed model, or a tool fails, report the exact gap/code and the next concrete step instead of faking it. Never simulate an OR capability in an external render.
+- If read_image or the model cannot read images, say you cannot verify visuals and use structural/CLI checks; never claim visual approval.''';
 
 String _yamlScalar(String value) {
   if (RegExp(r'^[A-Za-z0-9_.\-/]+$').hasMatch(value)) return value;

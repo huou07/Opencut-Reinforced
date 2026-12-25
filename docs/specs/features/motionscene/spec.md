@@ -1,7 +1,7 @@
 # Specification — MotionScene
 
 Status: READY
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-22
 
 Scope: the `.ormotion.json` document, its validation and evaluation, the raster
 path from a scene to a still or a video file, and the bounds that keep an
@@ -146,6 +146,31 @@ exported — with no executable payload and no model call.
   ordinary validated commands.
 - **R18** The four bundled starters validate in CI and are copied into the motion
   library on every use, so an app update ships corrected starter content.
+
+- **R-AIG1** Each project MAY persist project-level AI video generation settings
+  (`width`, `height`, exact rational `frame_rate`) in `.orproj`; old projects open
+  unchanged with the effective default 1920×1080 at 30/1 fps. The settings are
+  independent of sequence export resolution/FPS and preview resolution/FPS, and
+  changing one group MUST NOT overwrite another.
+- **R-AIG2** Generation MUST apply the target size and rate from the first frame:
+  the evaluator scales the scene's resolved geometry directly to the target canvas
+  (no high-resolution render followed by downscale), and frame `i` is evaluated at
+  the exact rational instant `i / rate` (no 60 fps loop sampled/thinned to 30 fps,
+  no update-count dependence). Duration, motion velocity, keyframes and animation
+  consistency are preserved across rates. Preset resolutions are 144p, 360p,
+  720p, 1080p, 1440p and custom 16–4096 px; preset rates are 24, 25, 30, 48, 50,
+  60 and arbitrary bounded rationals; aspect ratio is preserved for landscape,
+  portrait and custom sizes.
+- **R-AIG3** A generated media item MAY carry `generation` metadata recording its
+  kind/source, actual width/height/frame_rate and the settings snapshot used.
+  Changing project settings MUST NOT auto-regenerate any asset; the project query
+  reports which assets differ (resolution and/or frame rate) and a deliberate
+  regenerate is required. A failed render MUST leave the old asset in place, and
+  no timeline, media link or keyframe is lost.
+- **R-AIG4** When the sequence export frame rate is higher than a generated
+  asset's recorded frame rate, the project status and the export surface MUST
+  warn that the generated source needs regeneration for motion at the higher
+  rate rather than silently repeating frames.
 
 ## Data model and invariants
 
@@ -522,6 +547,16 @@ set from the other.
   with any other: `motion_scene_new` opened a FIXED `or-motion-empty` folder, so two
   requests at once wrote into one directory.
 
+- **R-ONE-KIND-NAME** A motion node kind MUST be written with one name, and that
+  name MUST be the one the scene file stores. Measured 2026-12-08:
+  `crates/or_motion/src/lib.rs:1051` and
+  `crates/or_app_bridge/src/api/motion_library.rs:1127` each held the same seven-arm
+  match, while the stored spelling comes from
+  `#[serde(rename_all = "snake_case")]` — so a kind added to one copy would have
+  been drawn by whatever the other said. `node_kind_name` is now `pub` in
+  `or_motion` and the bridge calls it, and a lane serialises every kind and requires
+  the hand-written name to match.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -562,6 +597,8 @@ set from the other.
 | R28b | `crates/or_core/src/composition_link.rs::tests::a_second_source_cannot_take_a_media_items_row_without_saying_so` | unit |
 | R23 | `crates/or_motion/src/lib.rs::{a_path_with_drawn_geometry_is_valid, a_path_node_without_geometry_is_refused, a_path_that_starts_without_a_move_is_refused, a_path_coordinate_outside_the_bound_is_refused, a_path_holding_too_many_segments_is_refused, a_size_on_a_path_is_refused_because_it_would_be_ignored, geometry_on_a_non_path_node_is_refused, a_paths_bounds_include_its_control_points, an_empty_path_has_no_bounds, a_version_four_scene_still_parses_and_validates}`, `crates/or_motion/src/edit.rs::{a_paths_editor_box_sits_on_its_own_geometry, a_path_offers_an_outline_but_not_a_resize_handle}`. Limits: `MAX_MOTION_PATH_SEGMENTS` 4096, `MAX_MOTION_PATH_COORDINATE` 100000, `MAX_SVG_BYTES` 4 MiB, `MAX_SVG_CANVAS_EDGE` 8192. Schema 5; versions 1–4 parse unchanged | unit |
 | AC15 | `crates/or_cli/tests/semantic_cli.rs::motion_publish_refreshes_a_render_whose_source_moved` (one lane through the whole verb: refusal before, render, `current` after, stale again after a second edit, the sweep's skip with its reason, and the empty sweep's message). **Proven red four ways**: not re-recording (`left: String("stale") right: String("current")`), rendering a current link (`refreshing a current render must be refused`), sweeping only the stale links (`left: Some(0) right: Some(1)`), and no message on an empty sweep (`and it says so: {"refreshed":[],"skipped":[…]}`) | cli |
+| R-AIG1..4 | `crates/or_core/src/application/tests/ai_generation.rs::{ai_generation_settings_round_trip_through_command_query_history_and_file, a_never_configured_project_reports_the_legacy_defaults_without_writing_a_key, generated_media_records_its_actual_shape_and_identifies_what_became_outdated, a_matching_generated_asset_is_current_and_export_needs_no_warning, two_projects_keep_independent_ai_generation_settings}`, `crates/or_core/src/ai_generation.rs::tests::{presets_keep_landscape_and_portrait_shapes, an_asset_names_the_settings_that_moved}`, `crates/or_render/tests/motion_target_canvas.rs::{a_scene_draws_directly_at_its_target_canvas_instead_of_downscaling, thirty_fps_renders_thirty_exact_instants_and_matches_sixty_fps_at_even_frames, a_rational_rate_is_evaluated_at_exact_frame_times}` | unit, integration |
+| R-ONE-KIND-NAME | `crates/or_motion/src/lib.rs::tests::every_node_kind_is_reported_the_way_it_is_stored` — every kind serialises to the string `node_kind_name` answers, and the seven names are distinct. **Proven red** by shortening one arm: `left: "rect" / right: "rectangle"` | Rust unit |
 
 Recorded test gaps: no per-version golden-frame comparison is automated beyond
 parse-and-validate; byte-identity across thread counts is asserted by the raster

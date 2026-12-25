@@ -1,19 +1,28 @@
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../support/host_platform.dart';
+import '../widgets/or_widgets.dart';
 import 'assistant_controller.dart';
+import 'assistant_models.dart';
 import 'assistant_settings.dart';
+import 'assistant_workspace_dialog.dart';
 
 Future<void> showAssistantSettingsDialog({
   required BuildContext context,
   required AssistantController controller,
 }) async {
+  // The stored harness must be loaded before the selector renders and before
+  // detection runs, otherwise Auto-detect can read a default and overwrite the
+  // person's saved choice.
+  if (!controller.settingsReady) await controller.initialize();
+  if (!context.mounted) return;
   await showDialog<void>(
     context: context,
     builder: (context) => AssistantSettingsDialog(controller: controller),
@@ -49,9 +58,19 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   late AssistantWorkspaceMode _workspaceMode =
       widget.controller.settings.workspaceMode;
   late bool _autoApprove = widget.controller.settings.autoApprove;
-  late String _reasoning = widget.controller.settings.reasoningValue;
+  late String _reasoning = () {
+    final selected = widget.controller.selectedReasoning;
+    if (selected.isNotEmpty &&
+        widget.controller.reasoningChoices.any(
+          (choice) => choice.value == selected,
+        )) {
+      return selected;
+    }
+    return widget.controller.settings.reasoningValue;
+  }();
   String _detection = '';
   bool _detecting = false;
+  String? _saveError;
 
   @override
   void initState() {
@@ -70,15 +89,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   }
 
   Future<void> _downloadHarness() async {
-    final url = switch (_harnessKind) {
-      AssistantHarnessKind.claudeCode => 'https://claude.com/claude-code',
-      AssistantHarnessKind.codex => 'https://github.com/openai/codex',
-      AssistantHarnessKind.opencode => 'https://opencode.ai',
-      AssistantHarnessKind.dsh ||
-      AssistantHarnessKind.auto ||
-      AssistantHarnessKind.custom =>
-        'https://github.com/deepseek-ai/deepseek-harness',
-    };
+    final url = harnessDownloadUrl(_harnessKind);
     try {
       await HostPlatform.current().openExternal(url);
     } catch (_) {
@@ -89,6 +100,39 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
 
   Future<void> _detect() async {
     if (_detecting) return;
+    if (kIsWeb) {
+      setState(() => _detecting = true);
+      try {
+        final status = await widget.controller.detectRemoteAssistant();
+        final raw = status['harnesses'];
+        final found = <String>[];
+        if (raw is List) {
+          for (final item in raw) {
+            if (item is! Map || item['available'] != true) continue;
+            final label = item['label'] ?? item['kind'] ?? 'harness';
+            final path = item['path'];
+            found.add(
+              path is String && path.isNotEmpty ? '$label at $path' : '$label',
+            );
+          }
+        }
+        if (!mounted) return;
+        setState(() {
+          _detecting = false;
+          _detection = found.isEmpty
+              ? 'The host found no ACP harness. Install one where the host '
+                    'runs, or choose a custom command there.'
+              : 'The host can start: ${found.join('; ')}.';
+        });
+      } catch (error) {
+        if (!mounted) return;
+        setState(() {
+          _detecting = false;
+          _detection = 'The host could not be asked for its harnesses: $error';
+        });
+      }
+      return;
+    }
     setState(() => _detecting = true);
     final current = widget.controller.settings;
     // Detect for the harness the dropdown is showing, not for the preferred
@@ -104,11 +148,12 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
     setState(() {
       _detecting = false;
       if (launch != null) {
-        _harness.text = launch.executable;
         if (_harnessKind == AssistantHarnessKind.auto) {
-          _harnessKind = launch.kind;
+          _detection = 'Found ${launch.kind.label}. Auto-detect will use it.';
+        } else {
+          _harness.text = launch.executable;
+          _detection = 'Found ${launch.kind.label}.';
         }
-        _detection = 'Found ${launch.kind.label}.';
       } else if (_harnessKind == AssistantHarnessKind.auto) {
         _detection = 'No ACP harness was found. Set the executable below.';
       } else {
@@ -140,12 +185,31 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
     AssistantHarnessKind.claudeCode =>
       '; install the adapter with npm i -g @zed-industries/claude-code-acp',
     AssistantHarnessKind.opencode => '; install it from opencode.ai',
+    AssistantHarnessKind.commandCode => '; install it from commandcode.ai',
+    AssistantHarnessKind.antigravity => '; install it with curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    AssistantHarnessKind.pi =>
+      '; install Pi and its ACP adapter with npm i -g pi-acp',
     AssistantHarnessKind.dsh ||
     AssistantHarnessKind.auto ||
     AssistantHarnessKind.custom => '',
   };
 
   Future<void> _pickWorkspace() async {
+    if (kIsWeb) {
+      final initial = _workspace.text.trim();
+      final chosen = await showHostWorkspaceFolderDialog(
+        context: context,
+        initialPath: initial.isEmpty || initial == 'the host workspace'
+            ? widget.controller.workspace
+            : initial,
+      );
+      if (chosen == null || chosen.isEmpty) return;
+      setState(() {
+        _workspaceMode = AssistantWorkspaceMode.custom;
+        _workspace.text = chosen;
+      });
+      return;
+    }
     final path = await getDirectoryPath(
       confirmButtonText: 'Use workspace',
       initialDirectory: _workspace.text,
@@ -158,6 +222,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   }
 
   Future<void> _save() async {
+    setState(() => _saveError = null);
     final customPath = _workspace.text.trim();
     final mode =
         _workspaceMode == AssistantWorkspaceMode.custom && customPath.isEmpty
@@ -166,7 +231,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
     // Applied to what the file holds now: this dialog does not own the model,
     // the reasoning effort or the harness the runtime panel pins, so it states
     // only the fields on screen.
-    await widget.controller.updateSettings(
+    final saved = await widget.controller.updateSettings(
       (current) => current.copyWith(
         harnessKind: _harnessKind,
         harnessPath: _harness.text.trim(),
@@ -177,10 +242,32 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
         autoApprove: _autoApprove,
       ),
     );
-    if (mounted) Navigator.of(context).pop();
+    if (!mounted) return;
+    if (!saved) {
+      setState(
+        () => _saveError =
+            widget.controller.errorMessage ??
+            'The settings could not be saved.',
+      );
+      return;
+    }
+    Navigator.of(context).pop();
   }
 
   String _workspaceDescription() {
+    if (kIsWeb) {
+      return switch (_workspaceMode) {
+        AssistantWorkspaceMode.agent =>
+          "The host's installed agent workspace with AGENTS.md, guides, "
+              'skills and tools.',
+        AssistantWorkspaceMode.project =>
+          'The host folder containing the open project.',
+        AssistantWorkspaceMode.custom =>
+          _workspace.text.trim().isEmpty
+              ? 'Enter a folder path on the host.'
+              : _workspace.text.trim(),
+      };
+    }
     switch (_workspaceMode) {
       case AssistantWorkspaceMode.agent:
         final path = widget.controller.agentWorkspacePath;
@@ -214,10 +301,11 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
-                'The assistant runs an ACP harness locally — DSH, Claude Code, '
-                'Codex, OpenCode or your own command — and edits the open '
-                'project through its command path. It never receives provider '
-                'credentials from this app.',
+                'The assistant runs an ACP harness locally — DSH, Command Code, '
+                'Claude Code, Codex, OpenCode, Antigravity, Pi or your own '
+                'command — and edits '
+                'the open project through its command path. It never receives '
+                'provider credentials from this app.',
                 style: TextStyle(
                   color: OrColors.textMuted,
                   fontSize: OrType.tinySize,
@@ -236,7 +324,15 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 ),
                 items: [
                   for (final kind in AssistantHarnessKind.values)
-                    DropdownMenuItem(value: kind, child: Text(kind.label)),
+                    DropdownMenuItem(
+                      value: kind,
+                      enabled: !kIsWeb || kind != AssistantHarnessKind.custom,
+                      child: Text(
+                        kIsWeb && kind == AssistantHarnessKind.custom
+                            ? 'Custom ACP command (desktop only)'
+                            : kind.label,
+                      ),
+                    ),
                 ],
                 onChanged: (value) {
                   if (value == null) return;
@@ -255,7 +351,10 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 keyName: 'assistant-settings-harness',
                 label: 'Harness executable',
                 controller: _harness,
-                hint: 'Found automatically when empty',
+                hint: kIsWeb
+                    ? 'Resolved on the host — edit on desktop'
+                    : 'Found automatically when empty',
+                enabled: !kIsWeb,
               ),
               if (_detection.isNotEmpty) ...[
                 const SizedBox(height: OrSpacing.x1),
@@ -273,7 +372,10 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 keyName: 'assistant-settings-or-cli',
                 label: 'or CLI',
                 controller: _orCli,
-                hint: 'Auto-detected from the checkout or PATH',
+                hint: kIsWeb
+                    ? 'Resolved on the host — edit on desktop'
+                    : 'Auto-detected from the checkout or PATH',
+                enabled: !kIsWeb,
               ),
               const SizedBox(height: OrSpacing.x3),
               DropdownButtonFormField<AssistantWorkspaceMode>(
@@ -329,7 +431,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 ],
               ),
               const SizedBox(height: OrSpacing.x3),
-              if (reasoning.length > 1)
+              if (reasoning.isNotEmpty)
                 DropdownButtonFormField<String>(
                   key: const ValueKey('assistant-settings-reasoning'),
                   initialValue:
@@ -355,7 +457,20 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                   onChanged: (value) =>
                       setState(() => _reasoning = value ?? ''),
                 ),
-              if (reasoning.length > 1) const SizedBox(height: OrSpacing.x2),
+              if (reasoning.isNotEmpty) const SizedBox(height: OrSpacing.x2),
+              if (reasoning.isEmpty &&
+                  widget.controller.state == AssistantConnectionState.ready)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: OrSpacing.x2),
+                  child: Text(
+                    'The selected model does not advertise reasoning levels.',
+                    key: ValueKey('assistant-settings-reasoning-unavailable'),
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                    ),
+                  ),
+                ),
               SwitchListTile(
                 key: const ValueKey('assistant-settings-auto-approve'),
                 contentPadding: EdgeInsets.zero,
@@ -379,28 +494,48 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 ),
               ),
               const SizedBox(height: OrSpacing.x2),
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Changes to the workspace start a new conversation.',
-                      style: TextStyle(
-                        color: OrColors.textMuted,
-                        fontSize: OrType.tinySize,
-                      ),
+              // The shared words-beside-actions shape, not a Row: at the
+              // largest text setting the two button labels grow and the Row
+              // drew them 162 px past the dialog's own edge (measured 2026-12-08
+              // on a 1440x900 window at 3.0, from this line). The actions drop
+              // below the sentence instead of either being clipped.
+              OrWordsWithAction(
+                words: const Text(
+                  'Changes to the workspace start a new conversation.',
+                  style: TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+                action: Wrap(
+                  spacing: OrSpacing.x1,
+                  runSpacing: OrSpacing.x1,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: _downloadHarness,
+                      child: const Text('Get a harness'),
                     ),
-                  ),
-                  TextButton(
-                    onPressed: _downloadHarness,
-                    child: const Text('Get a harness'),
-                  ),
-                  TextButton(
-                    key: const ValueKey('assistant-settings-detect'),
-                    onPressed: _detecting ? null : _detect,
-                    child: Text(_detecting ? 'Detecting…' : 'Detect paths'),
-                  ),
-                ],
+                    TextButton(
+                      key: const ValueKey('assistant-settings-detect'),
+                      onPressed: _detecting ? null : _detect,
+                      child: Text(_detecting ? 'Detecting…' : 'Detect paths'),
+                    ),
+                  ],
+                ),
+                gap: OrSpacing.x2,
               ),
+              if (_saveError != null) ...[
+                const SizedBox(height: OrSpacing.x2),
+                Text(
+                  _saveError!,
+                  key: const ValueKey('assistant-settings-save-error'),
+                  style: const TextStyle(
+                    color: OrColors.danger,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -424,10 +559,12 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
     required String label,
     required TextEditingController controller,
     required String hint,
+    bool enabled = true,
   }) {
     return TextField(
       key: ValueKey(keyName),
       controller: controller,
+      enabled: enabled,
       style: const TextStyle(
         color: OrColors.text,
         fontSize: OrType.metadataSize,

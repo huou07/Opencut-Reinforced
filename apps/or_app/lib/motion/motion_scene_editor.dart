@@ -10,6 +10,7 @@ import '../screens/media_decode.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import 'motion_curve_editor.dart';
 import 'motion_library_controller.dart';
 
 /// The palette the motion surfaces offer. A closed list rather than a picker so a
@@ -57,6 +58,7 @@ class ObjectDragDetector extends StatelessWidget {
     required this.onEnd,
     required this.child,
     this.onTap,
+    this.onDoubleTap,
   });
 
   /// Called with the pointer's global position when the drag begins, so a rotate
@@ -69,6 +71,9 @@ class ObjectDragDetector extends StatelessWidget {
   /// once the pointer passes the hit slop, so a plain click needs its own
   /// recognizer or it would do nothing at all.
   final VoidCallback? onTap;
+
+  /// A double click on the object; used by text nodes to open the text editor.
+  final VoidCallback? onDoubleTap;
 
   final Widget child;
 
@@ -93,13 +98,74 @@ class ObjectDragDetector extends StatelessWidget {
               };
             }),
       },
-      child: onTap == null
-          ? child
-          : GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onTap,
-              child: child,
-            ),
+      child: _DoubleTapListener(
+        onDoubleTap: onDoubleTap,
+        child: onTap == null
+            ? child
+            : GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                child: child,
+              ),
+      ),
+    );
+  }
+}
+
+/// Reports a double click without delaying the single click the object also
+/// needs. A Flutter double-tap recognizer holds the first tap for its timeout;
+/// selecting an object must happen on the press itself, so the second quick
+/// release is recognised beside the immediate tap.
+class _DoubleTapListener extends StatefulWidget {
+  const _DoubleTapListener({required this.onDoubleTap, required this.child});
+
+  final VoidCallback? onDoubleTap;
+  final Widget child;
+
+  @override
+  State<_DoubleTapListener> createState() => _DoubleTapListenerState();
+}
+
+class _DoubleTapListenerState extends State<_DoubleTapListener> {
+  Offset? _down;
+  DateTime? _lastTapAt;
+  Offset? _lastTapPosition;
+
+  void _down_(PointerDownEvent event) {
+    if (event.buttons & kPrimaryButton == 0) return;
+    _down = event.position;
+  }
+
+  void _up(PointerUpEvent event) {
+    final down = _down;
+    _down = null;
+    if (down == null || (down - event.position).distance > kTouchSlop) return;
+    final now = DateTime.now();
+    final lastAt = _lastTapAt;
+    final lastPosition = _lastTapPosition;
+    final doubleTap =
+        lastAt != null &&
+        lastPosition != null &&
+        now.difference(lastAt) <= const Duration(milliseconds: 350) &&
+        (lastPosition - event.position).distance <= kTouchSlop * 2;
+    if (doubleTap) {
+      _lastTapAt = null;
+      _lastTapPosition = null;
+      widget.onDoubleTap?.call();
+    } else {
+      _lastTapAt = now;
+      _lastTapPosition = event.position;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.onDoubleTap == null) return widget.child;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _down_,
+      onPointerUp: _up,
+      child: widget.child,
     );
   }
 }
@@ -315,6 +381,9 @@ class _MotionSceneCanvasState extends State<MotionSceneCanvas> {
               onUpdate: (delta) => setState(() => _dragDelta += delta),
               onEnd: _moveEnd,
               onTap: () => _selectOnTap(node),
+              onDoubleTap: node.kind == 'text'
+                  ? () => unawaited(_editNodeText(node))
+                  : null,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: selected
@@ -339,6 +408,49 @@ class _MotionSceneCanvasState extends State<MotionSceneCanvas> {
       controller.toggleNodeSelection(node.nodeId);
     } else {
       controller.selectNode(node.nodeId);
+    }
+  }
+
+  /// Opens the text editor for a text object, reusing the controller's own
+  /// `setNodeText` path rather than a second text system.
+  Future<void> _editNodeText(MotionSceneNodeView node) async {
+    if (node.kind != 'text') return;
+    controller.selectNode(node.nodeId);
+    final field = TextEditingController(text: node.text);
+    try {
+      final edited = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Edit text'),
+          content: TextField(
+            key: ValueKey('${widget.scope}-node-text-dialog-field'),
+            controller: field,
+            autofocus: true,
+            minLines: 1,
+            maxLines: 4,
+            onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+            decoration: const InputDecoration(labelText: 'Text'),
+          ),
+          actions: [
+            TextButton(
+              key: ValueKey('${widget.scope}-node-text-dialog-cancel'),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: ValueKey('${widget.scope}-node-text-dialog-save'),
+              onPressed: () => Navigator.of(dialogContext).pop(field.text),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      );
+      if (edited != null) {
+        unawaited(controller.setNodeText(node.nodeId, edited));
+      }
+    } finally {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      field.dispose();
     }
   }
 
@@ -1268,35 +1380,40 @@ class _MotionSceneInspectorState extends State<MotionSceneInspector> {
   Widget _outlineButton(String name, Color? color, {bool selected = false}) {
     return Padding(
       padding: const EdgeInsets.only(right: OrSpacing.x1),
-      child: GestureDetector(
-        key: ValueKey('${widget.scope}-node-outline-$name'),
-        onTap: () {
-          if (color == null) {
-            unawaited(controller.clearSelectionStroke());
-            return;
-          }
-          unawaited(
-            controller.setSelectionStroke(
-              red: (color.r * 255).round(),
-              green: (color.g * 255).round(),
-              blue: (color.b * 255).round(),
+      child: Semantics(
+        label: 'Draw the outline of this layer in $name',
+        selected: selected,
+        button: true,
+        child: GestureDetector(
+          key: ValueKey('${widget.scope}-node-outline-$name'),
+          onTap: () {
+            if (color == null) {
+              unawaited(controller.clearSelectionStroke());
+              return;
+            }
+            unawaited(
+              controller.setSelectionStroke(
+                red: (color.r * 255).round(),
+                green: (color.g * 255).round(),
+                blue: (color.b * 255).round(),
+              ),
+            );
+          },
+          child: Container(
+            width: 18,
+            height: 18,
+            decoration: BoxDecoration(
+              color: color ?? OrColors.background,
+              borderRadius: BorderRadius.circular(OrRadii.small),
+              border: Border.all(
+                color: selected ? OrColors.selection : OrColors.border,
+                width: selected ? 2 : 1,
+              ),
             ),
-          );
-        },
-        child: Container(
-          width: 18,
-          height: 18,
-          decoration: BoxDecoration(
-            color: color ?? OrColors.background,
-            borderRadius: BorderRadius.circular(OrRadii.small),
-            border: Border.all(
-              color: selected ? OrColors.selection : OrColors.border,
-              width: selected ? 2 : 1,
-            ),
+            child: color == null
+                ? const Icon(Icons.block, size: 10, color: OrColors.textMuted)
+                : null,
           ),
-          child: color == null
-              ? const Icon(Icons.block, size: 10, color: OrColors.textMuted)
-              : null,
         ),
       ),
     );
@@ -1328,6 +1445,54 @@ class _MotionSceneInspectorState extends State<MotionSceneInspector> {
   }
 
   Widget _positionRow(MotionSceneNodeView node) {
+    final facts = Row(
+      children: [
+        const Text(
+          'Position',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+        const SizedBox(width: OrSpacing.x2),
+        Expanded(
+          child: Text(
+            '${node.x.round()}, ${node.y.round()}',
+            style: const TextStyle(
+              color: OrColors.text,
+              fontSize: OrType.tinySize,
+            ),
+          ),
+        ),
+      ],
+    );
+    final nudges = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _nudgeButton(node, 'left', Icons.chevron_left, -8, 0),
+        _nudgeButton(node, 'up', Icons.expand_less, 0, -8),
+        _nudgeButton(node, 'down', Icons.expand_more, 0, 8),
+        _nudgeButton(node, 'right', Icons.chevron_right, 8, 0),
+      ],
+    );
+    // Four nudge buttons are four tap targets whatever the text scale, and a tap
+    // target cannot shrink; the label and the numbers beside them can. Measured
+    // 2026-12-08 at `text_scale: 3.0` through
+    // `scripts/ui_scenarios/motion-scene-import.json`: `A RenderFlex overflowed
+    // by 6.5 pixels on the right` from this row (`motion_scene_editor.dart:1336`).
+    // The values keep the full width on their own line and the nudge cluster
+    // takes the second, which is the same shape `motion_library_panel.dart` uses
+    // for its two scene actions.
+    if (MediaQuery.textScalerOf(context).scale(1) >= 2.0) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          facts,
+          Align(alignment: Alignment.centerRight, child: nudges),
+        ],
+      );
+    }
     return Row(
       children: [
         const Text(
@@ -1347,10 +1512,7 @@ class _MotionSceneInspectorState extends State<MotionSceneInspector> {
             ),
           ),
         ),
-        _nudgeButton(node, 'left', Icons.chevron_left, -8, 0),
-        _nudgeButton(node, 'up', Icons.expand_less, 0, -8),
-        _nudgeButton(node, 'down', Icons.expand_more, 0, 8),
-        _nudgeButton(node, 'right', Icons.chevron_right, 8, 0),
+        nudges,
       ],
     );
   }
@@ -1443,15 +1605,19 @@ class MotionSceneLayerList extends StatelessWidget {
           ),
           child: Row(
             children: [
-              InkWell(
-                key: ValueKey('$scope-layer-check-${node.nodeId}'),
-                onTap: () => controller.toggleNodeSelection(node.nodeId),
-                child: Icon(
-                  selected
-                      ? Icons.check_box_outlined
-                      : Icons.check_box_outline_blank,
-                  size: 14,
-                  color: selected ? OrColors.selection : OrColors.textMuted,
+              Semantics(
+                label: 'Select this layer',
+                selected: selected,
+                child: InkWell(
+                  key: ValueKey('$scope-layer-check-${node.nodeId}'),
+                  onTap: () => controller.toggleNodeSelection(node.nodeId),
+                  child: Icon(
+                    selected
+                        ? Icons.check_box_outlined
+                        : Icons.check_box_outline_blank,
+                    size: 14,
+                    color: selected ? OrColors.selection : OrColors.textMuted,
+                  ),
                 ),
               ),
               const SizedBox(width: OrSpacing.x1),
@@ -1688,99 +1854,132 @@ class _MotionSceneEditorDialogState extends State<_MotionSceneEditorDialog> {
                       OrSpacing.x4,
                       OrSpacing.x4,
                     ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              MotionSceneCanvas(
-                                controller: controller,
-                                maxHeight: 520,
-                                scope: 'motion-editor',
-                              ),
-                              const SizedBox(height: OrSpacing.x2),
-                              Row(
-                                children: [
-                                  OutlinedButton.icon(
-                                    key: const ValueKey(
-                                      'motion-editor-add-text',
-                                    ),
-                                    onPressed: controller.busy
-                                        ? null
-                                        : () => unawaited(
-                                            controller.addTextNode(),
-                                          ),
-                                    icon: const Icon(Icons.title, size: 16),
-                                    label: const Text('Add text'),
-                                  ),
-                                  const SizedBox(width: OrSpacing.x2),
-                                  OutlinedButton.icon(
-                                    key: const ValueKey(
-                                      'motion-editor-add-asset',
-                                    ),
-                                    onPressed: controller.busy
-                                        ? null
-                                        : () => unawaited(
-                                            showAddAssetSheet(
-                                              context,
-                                              controller,
-                                            ),
-                                          ),
-                                    icon: const Icon(
-                                      Icons.add_photo_alternate_outlined,
-                                      size: 16,
-                                    ),
-                                    label: const Text('Add from library'),
-                                  ),
-                                  const Spacer(),
-                                  IconButton(
-                                    key: const ValueKey(
-                                      'motion-editor-select-all',
-                                    ),
-                                    iconSize: 18,
-                                    tooltip: 'Select every object',
-                                    onPressed: controller.sceneNodes.isEmpty
-                                        ? null
-                                        : controller.selectAllNodes,
-                                    icon: const Icon(Icons.select_all),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: OrSpacing.x3),
-                        SizedBox(
-                          width: 260,
-                          child: SingleChildScrollView(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                    // The canvas and the 260 px inspector sit side by side when
+                    // the window can hold both, and stack when it cannot.
+                    //
+                    // Measured 2026-12-07 in the real dialog at a 320 px window
+                    // with a 200 % text setting: `A RenderFlex overflowed by 16
+                    // pixels on the right.` The inspector column is a FIXED 260 px
+                    // — a scene's layers and properties are unreadable narrower —
+                    // so the pair simply does not fit a phone and the dialog drew
+                    // its properties panel past its own edge, where nothing could
+                    // scroll to it.
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final side = constraints.maxWidth < 720;
+                        final canvas = Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            MotionSceneCanvas(
+                              controller: controller,
+                              maxHeight: 520,
+                              scope: 'motion-editor',
+                            ),
+                            const SizedBox(height: OrSpacing.x2),
+                            // A `Wrap`, not a `Row` with a `Spacer`: two labelled
+                            // buttons and a select-all do not fit the dialog at a
+                            // phone width with a large text setting, and a `Row`
+                            // drew them 576 px past the edge rather than dropping
+                            // one to the next line (measured 2026-12-07 at 320 px
+                            // with a 200 % text setting).
+                            Wrap(
+                              spacing: OrSpacing.x2,
+                              runSpacing: OrSpacing.x1,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                MotionSceneInspector(
-                                  controller: controller,
-                                  scope: 'motion-editor',
+                                OutlinedButton.icon(
+                                  key: const ValueKey('motion-editor-add-text'),
+                                  onPressed: controller.busy
+                                      ? null
+                                      : () =>
+                                            unawaited(controller.addTextNode()),
+                                  icon: const Icon(Icons.title, size: 16),
+                                  label: const Text('Add text'),
                                 ),
-                                const Divider(height: OrSpacing.x4),
-                                Text(
-                                  'Layers (${controller.sceneNodes.length})',
-                                  style: const TextStyle(
-                                    color: OrColors.textMuted,
-                                    fontSize: OrType.tinySize,
+                                OutlinedButton.icon(
+                                  key: const ValueKey(
+                                    'motion-editor-add-asset',
                                   ),
+                                  onPressed: controller.busy
+                                      ? null
+                                      : () => unawaited(
+                                          showAddAssetSheet(
+                                            context,
+                                            controller,
+                                          ),
+                                        ),
+                                  icon: const Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Add from library'),
                                 ),
-                                const SizedBox(height: OrSpacing.x1),
-                                MotionSceneLayerList(
-                                  controller: controller,
-                                  maxRows: 24,
-                                  scope: 'motion-editor',
+                                IconButton(
+                                  key: const ValueKey(
+                                    'motion-editor-select-all',
+                                  ),
+                                  iconSize: 18,
+                                  tooltip: 'Select every object',
+                                  onPressed: controller.sceneNodes.isEmpty
+                                      ? null
+                                      : controller.selectAllNodes,
+                                  icon: const Icon(Icons.select_all),
                                 ),
                               ],
                             ),
-                          ),
-                        ),
-                      ],
+                            const SizedBox(height: OrSpacing.x3),
+                            MotionCurveEditor(controller: controller),
+                          ],
+                        );
+                        final properties = Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            MotionSceneInspector(
+                              controller: controller,
+                              scope: 'motion-editor',
+                            ),
+                            const Divider(height: OrSpacing.x4),
+                            Text(
+                              'Layers (${controller.sceneNodes.length})',
+                              style: const TextStyle(
+                                color: OrColors.textMuted,
+                                fontSize: OrType.tinySize,
+                              ),
+                            ),
+                            const SizedBox(height: OrSpacing.x1),
+                            MotionSceneLayerList(
+                              controller: controller,
+                              maxRows: 24,
+                              scope: 'motion-editor',
+                            ),
+                          ],
+                        );
+                        if (side) {
+                          return SingleChildScrollView(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                canvas,
+                                const SizedBox(height: OrSpacing.x3),
+                                properties,
+                              ],
+                            ),
+                          );
+                        }
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: SingleChildScrollView(child: canvas),
+                            ),
+                            const SizedBox(width: OrSpacing.x3),
+                            SizedBox(
+                              width: 260,
+                              child: SingleChildScrollView(child: properties),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ),

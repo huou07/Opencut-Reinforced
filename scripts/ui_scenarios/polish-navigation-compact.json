@@ -1,0 +1,254 @@
+{
+  "name": "polish-navigation-compact",
+  "harness": "or_ui",
+  "description": "Portrait polish pass: the tab manager is present with no and one project; Home and Settings return to the same editor state without closing; only Close Project closes the project.",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-tabs-open"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "project-tabs-open"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-tabs-sheet"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "project-tabs-sheet-close"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Compact polish"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-tabs-open"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "compact-editor"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "project-tabs-open"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-tabs-sheet"
+      }
+    },
+    {
+      "op": "expect_text",
+      "text": "Active"
+    },
+    {
+      "op": "shot",
+      "name": "compact-tabs-sheet"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "project-tabs-sheet-close"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-actions"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Home"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "workspace-project-name"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "compact-home-active"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "active-project-card"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "active-project-open"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "workspace-project-name"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-actions"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Settings"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "settings-section-advanced"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "settings-section-advanced"
+      }
+    },
+    {
+      "op": "expect_text",
+      "text": "Back to Editor"
+    },
+    {
+      "op": "shot",
+      "name": "compact-settings-return"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "settings-open-editor-preview"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "workspace-project-name"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "compact-editor-returned"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-actions"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Close project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Unsaved project changes",
+      "budget_ms": 8000
+    },
+    {
+      "op": "shot",
+      "name": "close-save-dialog"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "label": "Save",
+        "role": "button",
+        "within": {
+          "type": "AlertDialog"
+        }
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "project-tabs-open"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-tabs-sheet-empty"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "compact-home-closed"
+    }
+  ]
+}

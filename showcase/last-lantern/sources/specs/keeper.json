@@ -1,0 +1,449 @@
+{
+  "id": "keeper",
+  "kind": "group",
+  "transform": { "position": [0, 1.34, -6.8], "rotation": [0, 0, 0], "scale": [0.94, 0.94, 0.94] },
+  "animation": { "keyframes": [
+    { "at_ms": 0, "position": [0, 1.34, -6.8], "rotation": [0, 0, 0], "easing": "linear" },
+    { "at_ms": 900, "position": [0, 1.36, -6.31], "rotation": [0, 0, 0], "easing": "linear" },
+    { "at_ms": 1800, "position": [0, 1.34, -5.82], "rotation": [0, 0, 0], "easing": "linear" },
+    { "at_ms": 2700, "position": [0, 1.36, -5.33], "rotation": [0, 0, 0], "easing": "linear" },
+    { "at_ms": 3600, "position": [0, 1.34, -4.85], "rotation": [0, 0, 0], "easing": "linear" },
+    { "at_ms": 4500, "position": [0, 1.36, -4.36], "rotation": [0, 0, 0], "easing": "linear" },
+    { "at_ms": 5400, "position": [0, 1.34, -3.87], "rotation": [0, 0, 0], "easing": "linear" },
+    { "at_ms": 6300, "position": [0, 1.36, -3.38], "rotation": [0, 0, 0], "easing": "linear" },
+    { "at_ms": 7200, "position": [0, 1.34, -2.9], "rotation": [0, 0, 0], "easing": "ease_out" },
+    { "at_ms": 8000, "position": [0, 1.34, -2.8], "rotation": [0, 0, 0], "easing": "linear" },
+    { "at_ms": 12000, "position": [0, 1.34, -2.8], "rotation": [0, 0, 0], "easing": "linear" },
+    { "at_ms": 14500, "position": [-0.15, 1.34, -2.0], "rotation": [0, -10, 0], "easing": "linear" },
+    { "at_ms": 16500, "position": [-0.85, 1.36, 0.2], "rotation": [0, -55, 0], "easing": "linear" },
+    { "at_ms": 18500, "position": [-1.45, 1.34, 1.0], "rotation": [0, -78, 0], "easing": "linear" },
+    { "at_ms": 19800, "position": [-1.72, 1.34, 1.38], "rotation": [0, -78, 0], "easing": "ease_out" },
+    { "at_ms": 21500, "position": [-1.78, 1.34, 1.48], "rotation": [0, -78, 0], "easing": "linear" },
+    { "at_ms": 24000, "position": [-1.78, 1.34, 1.48], "rotation": [0, -78, 0], "easing": "linear" }
+  ] },
+  "children": [
+    {
+      "id": "keeper_pelvis",
+      "kind": "group",
+      "transform": { "position": [0, 0.92, 0] },
+      "children": [
+        {
+          "id": "keeper_hips",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [0.38, 0.22, 0.24], "bevel": 0.04 },
+          "transform": { "position": [0, 0, 0] },
+          "material": { "base_color": [0.045, 0.065, 0.115], "roughness": 0.85 }
+        },
+        {
+          "id": "keeper_hip_L",
+          "kind": "group",
+          "transform": { "position": [-0.14, -0.06, 0] },
+          "animation": { "keyframes": [
+            { "at_ms": 0, "rotation": [-24, 0, 0], "easing": "linear" },
+            { "at_ms": 900, "rotation": [24, 0, 0], "easing": "linear" },
+            { "at_ms": 1800, "rotation": [-24, 0, 0], "easing": "linear" },
+            { "at_ms": 2700, "rotation": [24, 0, 0], "easing": "linear" },
+            { "at_ms": 3600, "rotation": [-24, 0, 0], "easing": "linear" },
+            { "at_ms": 4500, "rotation": [24, 0, 0], "easing": "linear" },
+            { "at_ms": 5400, "rotation": [-24, 0, 0], "easing": "linear" },
+            { "at_ms": 6300, "rotation": [24, 0, 0], "easing": "linear" },
+            { "at_ms": 7200, "rotation": [0, 0, 0], "easing": "linear" },
+            { "at_ms": 12000, "rotation": [0, 0, 0], "easing": "linear" },
+            { "at_ms": 13000, "rotation": [-20, 0, 0], "easing": "linear" },
+            { "at_ms": 14200, "rotation": [20, 0, 0], "easing": "linear" },
+            { "at_ms": 15400, "rotation": [-20, 0, 0], "easing": "linear" },
+            { "at_ms": 16600, "rotation": [20, 0, 0], "easing": "linear" },
+            { "at_ms": 17800, "rotation": [-20, 0, 0], "easing": "linear" },
+            { "at_ms": 19000, "rotation": [20, 0, 0], "easing": "linear" },
+            { "at_ms": 19800, "rotation": [0, 0, 0], "easing": "linear" },
+            { "at_ms": 24000, "rotation": [0, 0, 0], "easing": "linear" }
+          ] },
+          "children": [
+            {
+              "id": "keeper_thigh_L",
+              "kind": "cylinder",
+              "geometry": { "type": "cylinder", "radius": 0.075, "height": 0.42, "segments": 14 },
+              "transform": { "position": [0, -0.21, 0] },
+              "material": { "base_color": [0.055, 0.075, 0.13], "roughness": 0.85 }
+            },
+            {
+              "id": "keeper_knee_L",
+              "kind": "group",
+              "transform": { "position": [0, -0.42, 0] },
+              "animation": { "keyframes": [
+                { "at_ms": 0, "rotation": [12, 0, 0], "easing": "linear" },
+                { "at_ms": 900, "rotation": [22, 0, 0], "easing": "linear" },
+                { "at_ms": 1800, "rotation": [6, 0, 0], "easing": "linear" },
+                { "at_ms": 2700, "rotation": [18, 0, 0], "easing": "linear" },
+                { "at_ms": 3600, "rotation": [12, 0, 0], "easing": "linear" },
+                { "at_ms": 4500, "rotation": [22, 0, 0], "easing": "linear" },
+                { "at_ms": 5400, "rotation": [6, 0, 0], "easing": "linear" },
+                { "at_ms": 6300, "rotation": [18, 0, 0], "easing": "linear" },
+                { "at_ms": 7200, "rotation": [4, 0, 0], "easing": "linear" },
+                { "at_ms": 12000, "rotation": [4, 0, 0], "easing": "linear" },
+                { "at_ms": 13000, "rotation": [18, 0, 0], "easing": "linear" },
+                { "at_ms": 14200, "rotation": [18, 0, 0], "easing": "linear" },
+                { "at_ms": 15400, "rotation": [6, 0, 0], "easing": "linear" },
+                { "at_ms": 16600, "rotation": [20, 0, 0], "easing": "linear" },
+                { "at_ms": 17800, "rotation": [12, 0, 0], "easing": "linear" },
+                { "at_ms": 19000, "rotation": [24, 0, 0], "easing": "linear" },
+                { "at_ms": 19800, "rotation": [4, 0, 0], "easing": "linear" },
+                { "at_ms": 24000, "rotation": [4, 0, 0], "easing": "linear" }
+              ] },
+              "children": [
+                {
+                  "id": "keeper_shin_L",
+                  "kind": "cylinder",
+                  "geometry": { "type": "cylinder", "radius": 0.062, "height": 0.40, "segments": 14 },
+                  "transform": { "position": [0, -0.20, 0] },
+                  "material": { "base_color": [0.045, 0.06, 0.105], "roughness": 0.85 }
+                },
+                {
+                  "id": "keeper_foot_L",
+                  "kind": "box",
+                  "geometry": { "type": "box", "size": [0.16, 0.09, 0.28], "bevel": 0.03 },
+                  "transform": { "position": [0, -0.4, 0.07] },
+                  "material": { "base_color": [0.075, 0.05, 0.032], "roughness": 0.8 }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "keeper_hip_R",
+          "kind": "group",
+          "transform": { "position": [0.14, -0.06, 0] },
+          "animation": { "keyframes": [
+            { "at_ms": 0, "rotation": [24, 0, 0], "easing": "linear" },
+            { "at_ms": 900, "rotation": [-24, 0, 0], "easing": "linear" },
+            { "at_ms": 1800, "rotation": [24, 0, 0], "easing": "linear" },
+            { "at_ms": 2700, "rotation": [-24, 0, 0], "easing": "linear" },
+            { "at_ms": 3600, "rotation": [24, 0, 0], "easing": "linear" },
+            { "at_ms": 4500, "rotation": [-24, 0, 0], "easing": "linear" },
+            { "at_ms": 5400, "rotation": [24, 0, 0], "easing": "linear" },
+            { "at_ms": 6300, "rotation": [-24, 0, 0], "easing": "linear" },
+            { "at_ms": 7200, "rotation": [0, 0, 0], "easing": "linear" },
+            { "at_ms": 12000, "rotation": [0, 0, 0], "easing": "linear" },
+            { "at_ms": 13000, "rotation": [20, 0, 0], "easing": "linear" },
+            { "at_ms": 14200, "rotation": [-20, 0, 0], "easing": "linear" },
+            { "at_ms": 15400, "rotation": [20, 0, 0], "easing": "linear" },
+            { "at_ms": 16600, "rotation": [-20, 0, 0], "easing": "linear" },
+            { "at_ms": 17800, "rotation": [20, 0, 0], "easing": "linear" },
+            { "at_ms": 19000, "rotation": [-20, 0, 0], "easing": "linear" },
+            { "at_ms": 19800, "rotation": [0, 0, 0], "easing": "linear" },
+            { "at_ms": 24000, "rotation": [0, 0, 0], "easing": "linear" }
+          ] },
+          "children": [
+            {
+              "id": "keeper_thigh_R",
+              "kind": "cylinder",
+              "geometry": { "type": "cylinder", "radius": 0.075, "height": 0.42, "segments": 14 },
+              "transform": { "position": [0, -0.21, 0] },
+              "material": { "base_color": [0.055, 0.075, 0.13], "roughness": 0.85 }
+            },
+            {
+              "id": "keeper_knee_R",
+              "kind": "group",
+              "transform": { "position": [0, -0.42, 0] },
+              "animation": { "keyframes": [
+                { "at_ms": 0, "rotation": [18, 0, 0], "easing": "linear" },
+                { "at_ms": 900, "rotation": [6, 0, 0], "easing": "linear" },
+                { "at_ms": 1800, "rotation": [22, 0, 0], "easing": "linear" },
+                { "at_ms": 2700, "rotation": [6, 0, 0], "easing": "linear" },
+                { "at_ms": 3600, "rotation": [18, 0, 0], "easing": "linear" },
+                { "at_ms": 4500, "rotation": [6, 0, 0], "easing": "linear" },
+                { "at_ms": 5400, "rotation": [22, 0, 0], "easing": "linear" },
+                { "at_ms": 6300, "rotation": [6, 0, 0], "easing": "linear" },
+                { "at_ms": 7200, "rotation": [4, 0, 0], "easing": "linear" },
+                { "at_ms": 12000, "rotation": [4, 0, 0], "easing": "linear" },
+                { "at_ms": 13000, "rotation": [20, 0, 0], "easing": "linear" },
+                { "at_ms": 14200, "rotation": [12, 0, 0], "easing": "linear" },
+                { "at_ms": 15400, "rotation": [22, 0, 0], "easing": "linear" },
+                { "at_ms": 16600, "rotation": [6, 0, 0], "easing": "linear" },
+                { "at_ms": 17800, "rotation": [20, 0, 0], "easing": "linear" },
+                { "at_ms": 19000, "rotation": [10, 0, 0], "easing": "linear" },
+                { "at_ms": 19800, "rotation": [4, 0, 0], "easing": "linear" },
+                { "at_ms": 24000, "rotation": [4, 0, 0], "easing": "linear" }
+              ] },
+              "children": [
+                {
+                  "id": "keeper_shin_R",
+                  "kind": "cylinder",
+                  "geometry": { "type": "cylinder", "radius": 0.062, "height": 0.40, "segments": 14 },
+                  "transform": { "position": [0, -0.20, 0] },
+                  "material": { "base_color": [0.045, 0.06, 0.105], "roughness": 0.85 }
+                },
+                {
+                  "id": "keeper_foot_R",
+                  "kind": "box",
+                  "geometry": { "type": "box", "size": [0.16, 0.09, 0.28], "bevel": 0.03 },
+                  "transform": { "position": [0, -0.4, 0.07] },
+                  "material": { "base_color": [0.075, 0.05, 0.032], "roughness": 0.8 }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keeper_torso",
+      "kind": "group",
+      "transform": { "position": [0, 0.98, 0] },
+      "children": [
+        {
+          "id": "keeper_chest",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [0.44, 0.50, 0.26], "bevel": 0.06 },
+          "transform": { "position": [0, 0.27, 0] },
+          "material": { "base_color": [0.58, 0.31, 0.085], "roughness": 0.78 }
+        },
+        {
+          "id": "keeper_belt",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [0.46, 0.065, 0.28], "bevel": 0.02 },
+          "transform": { "position": [0, 0.06, 0] },
+          "material": { "base_color": [0.085, 0.055, 0.035], "roughness": 0.7 }
+        },
+        {
+          "id": "keeper_scarf",
+          "kind": "box",
+          "geometry": { "type": "box", "size": [0.36, 0.11, 0.29], "bevel": 0.04 },
+          "transform": { "position": [0, 0.47, 0] },
+          "material": { "base_color": [0.46, 0.10, 0.075], "roughness": 0.85 }
+        },
+        {
+          "id": "keeper_neck",
+          "kind": "group",
+          "transform": { "position": [0, 0.54, 0] },
+          "children": [
+            {
+              "id": "keeper_neck_mesh",
+              "kind": "cylinder",
+              "geometry": { "type": "cylinder", "radius": 0.06, "height": 0.12, "segments": 12 },
+              "transform": { "position": [0, 0.06, 0] },
+              "material": { "base_color": [0.62, 0.42, 0.30], "roughness": 0.8 }
+            },
+            {
+              "id": "keeper_head",
+              "kind": "group",
+              "transform": { "position": [0, 0.12, 0] },
+              "animation": { "keyframes": [
+                { "at_ms": 0, "rotation": [0, 0, 0], "easing": "linear" },
+                { "at_ms": 15500, "rotation": [0, 0, 0], "easing": "linear" },
+                { "at_ms": 17000, "rotation": [0, -12, 0], "easing": "linear" },
+                { "at_ms": 18500, "rotation": [0, -10, 0], "easing": "linear" },
+                { "at_ms": 24000, "rotation": [0, -10, 0], "easing": "linear" }
+              ] },
+              "children": [
+                {
+                  "id": "keeper_head_mesh",
+                  "kind": "sphere",
+                  "geometry": { "type": "sphere", "radius": 0.165, "rings": 16, "sectors": 20 },
+                  "transform": { "position": [0, 0.14, 0], "scale": [0.94, 1.06, 0.96] },
+                  "material": { "base_color": [0.62, 0.42, 0.30], "roughness": 0.82 }
+                },
+                {
+                  "id": "keeper_hat",
+                  "kind": "cylinder",
+                  "geometry": { "type": "cylinder", "radius": 0.185, "height": 0.15, "segments": 18 },
+                  "transform": { "position": [0, 0.31, 0] },
+                  "material": { "base_color": [0.42, 0.085, 0.065], "roughness": 0.9 }
+                },
+                {
+                  "id": "keeper_hat_top",
+                  "kind": "sphere",
+                  "geometry": { "type": "sphere", "radius": 0.065, "rings": 10, "sectors": 12 },
+                  "transform": { "position": [0, 0.4, 0] },
+                  "material": { "base_color": [0.46, 0.095, 0.07], "roughness": 0.9 }
+                },
+                {
+                  "id": "keeper_eye_L",
+                  "kind": "sphere",
+                  "geometry": { "type": "sphere", "radius": 0.022, "rings": 8, "sectors": 10 },
+                  "transform": { "position": [-0.06, 0.17, 0.15] },
+                  "material": { "base_color": [0.025, 0.025, 0.03], "unlit": true }
+                },
+                {
+                  "id": "keeper_eye_R",
+                  "kind": "sphere",
+                  "geometry": { "type": "sphere", "radius": 0.022, "rings": 8, "sectors": 10 },
+                  "transform": { "position": [0.06, 0.17, 0.15] },
+                  "material": { "base_color": [0.025, 0.025, 0.03], "unlit": true }
+                },
+                {
+                  "id": "keeper_nose",
+                  "kind": "sphere",
+                  "geometry": { "type": "sphere", "radius": 0.028, "rings": 8, "sectors": 10 },
+                  "transform": { "position": [0, 0.115, 0.17] },
+                  "material": { "base_color": [0.58, 0.37, 0.26], "roughness": 0.85 }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "keeper_shoulder_L",
+          "kind": "group",
+          "transform": { "position": [-0.27, 0.43, 0] },
+          "animation": { "keyframes": [
+            { "at_ms": 0, "rotation": [16, 0, -6], "easing": "linear" },
+            { "at_ms": 900, "rotation": [-16, 0, -6], "easing": "linear" },
+            { "at_ms": 1800, "rotation": [16, 0, -6], "easing": "linear" },
+            { "at_ms": 2700, "rotation": [-16, 0, -6], "easing": "linear" },
+            { "at_ms": 3600, "rotation": [16, 0, -6], "easing": "linear" },
+            { "at_ms": 4500, "rotation": [-16, 0, -6], "easing": "linear" },
+            { "at_ms": 5400, "rotation": [16, 0, -6], "easing": "linear" },
+            { "at_ms": 6300, "rotation": [-16, 0, -6], "easing": "linear" },
+            { "at_ms": 7200, "rotation": [0, 0, -6], "easing": "linear" },
+            { "at_ms": 12000, "rotation": [0, 0, -6], "easing": "linear" },
+            { "at_ms": 13000, "rotation": [14, 0, -6], "easing": "linear" },
+            { "at_ms": 14200, "rotation": [-14, 0, -6], "easing": "linear" },
+            { "at_ms": 15400, "rotation": [14, 0, -6], "easing": "linear" },
+            { "at_ms": 16500, "rotation": [0, 0, -8], "easing": "linear" },
+            { "at_ms": 17200, "rotation": [-10, 0, -104], "easing": "ease_out" },
+            { "at_ms": 17800, "rotation": [-10, 0, -88], "easing": "linear" },
+            { "at_ms": 18400, "rotation": [-10, 0, -114], "easing": "linear" },
+            { "at_ms": 19000, "rotation": [-10, 0, -88], "easing": "linear" },
+            { "at_ms": 19600, "rotation": [-10, 0, -114], "easing": "linear" },
+            { "at_ms": 20200, "rotation": [-10, 0, -88], "easing": "linear" },
+            { "at_ms": 20800, "rotation": [-10, 0, -114], "easing": "linear" },
+            { "at_ms": 21400, "rotation": [-10, 0, -88], "easing": "linear" },
+            { "at_ms": 22000, "rotation": [-10, 0, -112], "easing": "linear" },
+            { "at_ms": 22600, "rotation": [-10, 0, -90], "easing": "linear" },
+            { "at_ms": 23200, "rotation": [-10, 0, -108], "easing": "linear" },
+            { "at_ms": 24000, "rotation": [-10, 0, -96], "easing": "linear" }
+          ] },
+          "children": [
+            {
+              "id": "keeper_upper_arm_L",
+              "kind": "cylinder",
+              "geometry": { "type": "cylinder", "radius": 0.07, "height": 0.34, "segments": 14 },
+              "transform": { "position": [0, -0.17, 0] },
+              "material": { "base_color": [0.56, 0.30, 0.08], "roughness": 0.78 }
+            },
+            {
+              "id": "keeper_elbow_L",
+              "kind": "group",
+              "transform": { "position": [0, -0.34, 0] },
+              "animation": { "keyframes": [
+                { "at_ms": 0, "rotation": [-12, 0, 0], "easing": "linear" },
+                { "at_ms": 7200, "rotation": [-12, 0, 0], "easing": "linear" },
+                { "at_ms": 12000, "rotation": [-12, 0, 0], "easing": "linear" },
+                { "at_ms": 13000, "rotation": [-15, 0, 0], "easing": "linear" },
+                { "at_ms": 14200, "rotation": [-10, 0, 0], "easing": "linear" },
+                { "at_ms": 15400, "rotation": [-15, 0, 0], "easing": "linear" },
+                { "at_ms": 16500, "rotation": [-18, 0, 0], "easing": "linear" },
+                { "at_ms": 17200, "rotation": [-25, 0, 0], "easing": "linear" },
+                { "at_ms": 17800, "rotation": [-55, 0, 0], "easing": "linear" },
+                { "at_ms": 18400, "rotation": [-15, 0, 0], "easing": "linear" },
+                { "at_ms": 19000, "rotation": [-55, 0, 0], "easing": "linear" },
+                { "at_ms": 19600, "rotation": [-15, 0, 0], "easing": "linear" },
+                { "at_ms": 20200, "rotation": [-55, 0, 0], "easing": "linear" },
+                { "at_ms": 20800, "rotation": [-15, 0, 0], "easing": "linear" },
+                { "at_ms": 21400, "rotation": [-55, 0, 0], "easing": "linear" },
+                { "at_ms": 22000, "rotation": [-18, 0, 0], "easing": "linear" },
+                { "at_ms": 22600, "rotation": [-50, 0, 0], "easing": "linear" },
+                { "at_ms": 23200, "rotation": [-22, 0, 0], "easing": "linear" },
+                { "at_ms": 24000, "rotation": [-40, 0, 0], "easing": "linear" }
+              ] },
+              "children": [
+                {
+                  "id": "keeper_forearm_L",
+                  "kind": "cylinder",
+                  "geometry": { "type": "cylinder", "radius": 0.06, "height": 0.32, "segments": 14 },
+                  "transform": { "position": [0, -0.16, 0] },
+                  "material": { "base_color": [0.54, 0.29, 0.08], "roughness": 0.78 }
+                },
+                {
+                  "id": "keeper_hand_L",
+                  "kind": "sphere",
+                  "geometry": { "type": "sphere", "radius": 0.075, "rings": 10, "sectors": 12 },
+                  "transform": { "position": [0, -0.34, 0] },
+                  "material": { "base_color": [0.62, 0.42, 0.30], "roughness": 0.82 }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "keeper_shoulder_R",
+          "kind": "group",
+          "transform": { "position": [0.27, 0.43, 0] },
+          "animation": { "keyframes": [
+            { "at_ms": 0, "rotation": [-20, 0, 10], "easing": "linear" },
+            { "at_ms": 900, "rotation": [-30, 0, 10], "easing": "linear" },
+            { "at_ms": 1800, "rotation": [-20, 0, 10], "easing": "linear" },
+            { "at_ms": 2700, "rotation": [-30, 0, 10], "easing": "linear" },
+            { "at_ms": 3600, "rotation": [-20, 0, 10], "easing": "linear" },
+            { "at_ms": 4500, "rotation": [-30, 0, 10], "easing": "linear" },
+            { "at_ms": 5400, "rotation": [-20, 0, 10], "easing": "linear" },
+            { "at_ms": 6300, "rotation": [-30, 0, 10], "easing": "linear" },
+            { "at_ms": 7200, "rotation": [-26, 0, 12], "easing": "linear" },
+            { "at_ms": 8000, "rotation": [-38, 0, 14], "easing": "linear" },
+            { "at_ms": 9000, "rotation": [-68, 0, 18], "easing": "linear" },
+            { "at_ms": 9700, "rotation": [-82, 0, 22], "easing": "ease_out" },
+            { "at_ms": 12000, "rotation": [-82, 0, 22], "easing": "linear" },
+            { "at_ms": 13000, "rotation": [-76, 0, 22], "easing": "linear" },
+            { "at_ms": 14200, "rotation": [-84, 0, 22], "easing": "linear" },
+            { "at_ms": 15400, "rotation": [-76, 0, 22], "easing": "linear" },
+            { "at_ms": 16500, "rotation": [-80, 0, 26], "easing": "linear" },
+            { "at_ms": 17500, "rotation": [-70, 0, 30], "easing": "linear" },
+            { "at_ms": 24000, "rotation": [-70, 0, 30], "easing": "linear" }
+          ] },
+          "children": [
+            {
+              "id": "keeper_upper_arm_R",
+              "kind": "cylinder",
+              "geometry": { "type": "cylinder", "radius": 0.07, "height": 0.34, "segments": 14 },
+              "transform": { "position": [0, -0.17, 0] },
+              "material": { "base_color": [0.56, 0.30, 0.08], "roughness": 0.78 }
+            },
+            {
+              "id": "keeper_elbow_R",
+              "kind": "group",
+              "transform": { "position": [0, -0.34, 0] },
+              "animation": { "keyframes": [
+                { "at_ms": 0, "rotation": [-46, 0, 0], "easing": "linear" },
+                { "at_ms": 7200, "rotation": [-48, 0, 0], "easing": "linear" },
+                { "at_ms": 8000, "rotation": [-55, 0, 0], "easing": "linear" },
+                { "at_ms": 9000, "rotation": [-66, 0, 0], "easing": "linear" },
+                { "at_ms": 9700, "rotation": [-78, 0, 0], "easing": "linear" },
+                { "at_ms": 12000, "rotation": [-78, 0, 0], "easing": "linear" },
+                { "at_ms": 13000, "rotation": [-72, 0, 0], "easing": "linear" },
+                { "at_ms": 14200, "rotation": [-80, 0, 0], "easing": "linear" },
+                { "at_ms": 15400, "rotation": [-72, 0, 0], "easing": "linear" },
+                { "at_ms": 16500, "rotation": [-70, 0, 0], "easing": "linear" },
+                { "at_ms": 17500, "rotation": [-62, 0, 0], "easing": "linear" },
+                { "at_ms": 24000, "rotation": [-62, 0, 0], "easing": "linear" }
+              ] },
+              "children": [
+                {
+                  "id": "keeper_forearm_R",
+                  "kind": "cylinder",
+                  "geometry": { "type": "cylinder", "radius": 0.06, "height": 0.32, "segments": 14 },
+                  "transform": { "position": [0, -0.16, 0] },
+                  "material": { "base_color": [0.54, 0.29, 0.08], "roughness": 0.78 }
+                },
+                {
+                  "id": "keeper_hand_R",
+                  "kind": "group",
+                  "transform": { "position": [0, -0.34, 0] },
+                  "children": [
+                    {
+                      "id": "keeper_hand_R_mesh",
+                      "kind": "sphere",
+                      "geometry": { "type": "sphere", "radius": 0.075, "rings": 10, "sectors": 12 },
+                      "transform": { "position": [0, -0.02, 0] },
+                      "material": { "base_color": [0.62, 0.42, 0.30], "roughness": 0.82 }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

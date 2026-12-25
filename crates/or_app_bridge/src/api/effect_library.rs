@@ -19,6 +19,35 @@ pub struct ProjectLutView {
     pub is_3d: bool,
 }
 
+/// What adding a `.cube` to the project's folder did.
+///
+/// The table's own size and kind travel back with it, because the picker that
+/// asks for the file cannot read a `.cube` and the list it reloads afterwards
+/// would otherwise say nothing about what arrived.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectLutImportView {
+    pub ok: bool,
+    pub code: String,
+    pub message: String,
+    /// The name the table is stored under, which is what a clip references.
+    pub name: String,
+    pub size: u32,
+    pub is_3d: bool,
+}
+
+impl ProjectLutImportView {
+    fn failed(code: &str, message: &str) -> Self {
+        Self {
+            ok: false,
+            code: code.to_owned(),
+            message: message.to_owned(),
+            name: String::new(),
+            size: 0,
+            is_3d: false,
+        }
+    }
+}
+
 /// One catalogue entry as the browser needs it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EffectCatalogEntryView {
@@ -73,6 +102,82 @@ pub struct EffectPreviewView {
     pub height: u32,
 }
 
+impl EffectPreviewView {
+    /// A picture, given the size of the frame that was actually drawn.
+    ///
+    /// The size is a parameter rather than the view's own because one caller draws
+    /// bigger than it was asked to: a transition over a clip is rendered at the
+    /// CLIP's aspect inside the requested box, and reporting the box would name a
+    /// size no pixel came from.
+    pub(crate) fn drawn(width: u32, height: u32, png: Vec<u8>) -> Self {
+        Self {
+            ok: true,
+            code: String::new(),
+            message: String::new(),
+            png,
+            width,
+            height,
+        }
+    }
+
+    /// A picture that could not be made, with the reason a caller can act on.
+    pub(crate) fn refused(
+        width: u32,
+        height: u32,
+        code: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            ok: false,
+            code: code.into(),
+            message: message.into(),
+            png: Vec::new(),
+            width,
+            height,
+        }
+    }
+
+    /// The same two answers, from the pixels a renderer handed back.
+    ///
+    /// Every preview in this module and in `project_preview` ends this way: a
+    /// renderer either produced pixels or an error, and pixels still have to
+    /// encode. It is one function because the previous shape was sixteen struct
+    /// literals across two files, and they had already drifted: the effect swatch
+    /// wrote `format!("{error}")` and the transition wrote `format!("{error:?}")`
+    /// for the SAME renderer failure, so one surface said
+    /// `no usable wgpu adapter: …` and the other said
+    /// `AdapterUnavailable { message: "…" }`. Nothing read either string, which is
+    /// why nobody noticed — a diagnostic nothing displays is still a diagnostic
+    /// that should not depend on which button asked. Display wins for the RENDER
+    /// error because `RenderError` implements it for a person; the ENCODE error
+    /// keeps Debug because `MotionRasterError` has no Display to prefer.
+    ///
+    /// `failure_code` is the code a RENDERER failure travels under, kept per
+    /// surface (`EFFECT_PREVIEW_FAILED`, `TRANSITION_PREVIEW_FAILED`) because it
+    /// says which picture a caller asked for. Encoding carries the renderer's own
+    /// code, as it always did: consolidation changes the shape, never the wire.
+    pub(crate) fn from_pixels(
+        width: u32,
+        height: u32,
+        failure_code: &str,
+        pixels: Result<Vec<u8>, or_render::RenderError>,
+    ) -> Self {
+        let pixels = match pixels {
+            Ok(pixels) => pixels,
+            Err(error) => {
+                return Self::refused(width, height, failure_code, format!("{error}"));
+            }
+        };
+        match or_render::encode_png(width, height, &pixels) {
+            Ok(png) => Self::drawn(width, height, png),
+            // Debug, not Display: `encode_png` fails with `MotionRasterError`, which has a
+            // code and two variants and no Display. It is also the shape every caller had,
+            // so this line is the one part of the consolidation that changes nothing.
+            Err(error) => Self::refused(width, height, error.code(), format!("{error:?}")),
+        }
+    }
+}
+
 /// The catalogue, filtered by a query, a category and a target.
 ///
 /// Every filter is optional: an empty query and `None` filters mean "everything",
@@ -121,43 +226,19 @@ pub fn preview_transition(
     let width = width.clamp(16, 512);
     let height = height.clamp(16, 512);
     let Some(kind) = or_core::TransitionKind::parse(&kind) else {
-        return EffectPreviewView {
-            ok: false,
-            code: "TRANSITION_NOT_FOUND".to_owned(),
-            message: format!("no transition is named {kind}"),
-            png: Vec::new(),
+        return EffectPreviewView::refused(
             width,
             height,
-        };
+            "TRANSITION_NOT_FOUND",
+            format!("no transition is named {kind}"),
+        );
     };
-    match or_render::transition_preview(kind, progress_basis_points, width, height) {
-        Ok(pixels) => match or_render::encode_png(width, height, &pixels) {
-            Ok(png) => EffectPreviewView {
-                ok: true,
-                code: String::new(),
-                message: String::new(),
-                png,
-                width,
-                height,
-            },
-            Err(error) => EffectPreviewView {
-                ok: false,
-                code: error.code().to_owned(),
-                message: format!("{error:?}"),
-                png: Vec::new(),
-                width,
-                height,
-            },
-        },
-        Err(error) => EffectPreviewView {
-            ok: false,
-            code: "TRANSITION_PREVIEW_FAILED".to_owned(),
-            message: format!("{error:?}"),
-            png: Vec::new(),
-            width,
-            height,
-        },
-    }
+    EffectPreviewView::from_pixels(
+        width,
+        height,
+        "TRANSITION_PREVIEW_FAILED",
+        or_render::transition_preview(kind, progress_basis_points, width, height),
+    )
 }
 
 /// A swatch for one entry, drawn by the renderer.
@@ -169,43 +250,19 @@ pub fn preview_effect(id: String, width: u32, height: u32) -> EffectPreviewView 
     let width = width.clamp(16, 512);
     let height = height.clamp(16, 512);
     let Some(entry) = or_core::catalog_entry(&id) else {
-        return EffectPreviewView {
-            ok: false,
-            code: "EFFECT_NOT_FOUND".to_owned(),
-            message: format!("no catalogue entry is named {id}"),
-            png: Vec::new(),
+        return EffectPreviewView::refused(
             width,
             height,
-        };
+            "EFFECT_NOT_FOUND",
+            format!("no catalogue entry is named {id}"),
+        );
     };
-    match or_render::effect_preview(&entry, width, height) {
-        Ok(pixels) => match or_render::encode_png(width, height, &pixels) {
-            Ok(png) => EffectPreviewView {
-                ok: true,
-                code: String::new(),
-                message: String::new(),
-                png,
-                width,
-                height,
-            },
-            Err(error) => EffectPreviewView {
-                ok: false,
-                code: error.code().to_owned(),
-                message: format!("{error:?}"),
-                png: Vec::new(),
-                width,
-                height,
-            },
-        },
-        Err(error) => EffectPreviewView {
-            ok: false,
-            code: "EFFECT_PREVIEW_FAILED".to_owned(),
-            message: format!("{error}"),
-            png: Vec::new(),
-            width,
-            height,
-        },
-    }
+    EffectPreviewView::from_pixels(
+        width,
+        height,
+        "EFFECT_PREVIEW_FAILED",
+        or_render::effect_preview(&entry, width, height),
+    )
 }
 
 fn entry_view(entry: EffectCatalogEntry) -> EffectCatalogEntryView {
@@ -502,6 +559,43 @@ mod tests {
         assert!(missing.png.is_empty());
     }
 
+    /// A renderer failure reads the same from every preview surface.
+    ///
+    /// The three previews used to format this string themselves, and they had
+    /// already disagreed: the effect swatch used Display and the transition used
+    /// Debug, so one surface said `no usable wgpu adapter: …` and the other
+    /// `AdapterUnavailable { message: "…" }` for the same failure. Pinned here
+    /// because it is the half of the consolidation no screenshot can show — a
+    /// broken swatch is silently skipped by the panel, so nobody would ever read
+    /// the string that had drifted.
+    #[test]
+    fn a_renderer_failure_is_written_for_a_person_on_every_surface() {
+        let failed = EffectPreviewView::from_pixels(
+            96,
+            54,
+            "EFFECT_PREVIEW_FAILED",
+            Err(or_render::RenderError::NoCompiledBackend),
+        );
+        assert!(!failed.ok);
+        assert_eq!(failed.code, "EFFECT_PREVIEW_FAILED");
+        assert_eq!(
+            failed.message, "no wgpu backend is compiled for this target",
+            "the Display sentence, not the Debug struct"
+        );
+        assert!(failed.png.is_empty());
+        assert_eq!((failed.width, failed.height), (96, 54));
+
+        // The ENCODE half keeps the code the encoder reported rather than the
+        // surface's failure code: a caller that cannot encode has a different
+        // problem from one whose renderer is missing.
+        let unencodable =
+            EffectPreviewView::from_pixels(96, 54, "EFFECT_PREVIEW_FAILED", Ok(vec![0u8; 8]));
+        assert!(!unencodable.ok);
+        assert_eq!(unencodable.code, "MOTION_INVALID_CANVAS");
+        assert!(!unencodable.message.is_empty());
+        assert!(unencodable.png.is_empty());
+    }
+
     /// The progress a caller asked for is the progress that was drawn.
     ///
     /// Without this, a bridge that dropped its argument would still return a
@@ -787,6 +881,20 @@ pub(crate) fn effect_values(
             radius_milli,
         } => (Some(i32::from(amount_milli)), Some(radius_milli), None),
         or_core::EffectReference::Posterize { levels } => (None, None, Some(levels)),
+    }
+}
+
+/// A library refusal's own code and sentence.
+///
+/// A `.cube` that does not parse is the case this exists for: the library wraps
+/// the parser's error, and reporting the wrapper would answer `LUT_INVALID` for a
+/// file missing its header, one whose values are not numbers and one declaring
+/// both a 1D and a 3D size — three different mistakes with three different
+/// sentences. The parser's code is the one a person can act on.
+fn lut_refusal(error: &or_core::LutLibraryError) -> (&'static str, String) {
+    match error {
+        or_core::LutLibraryError::Invalid(inner) => (inner.code(), inner.message().to_owned()),
+        other => (other.code(), other.message()),
     }
 }
 
@@ -1410,6 +1518,105 @@ impl ProjectHostHandle {
             })
             .collect()
     }
+
+    /// Stores a `.cube` file in the project's own table folder.
+    ///
+    /// The path is read HERE rather than handed to the engine as bytes: an
+    /// eight-megabyte cap is about the FILE, so the size is asked of the
+    /// filesystem before the text is loaded, and the text is what the library
+    /// parses — so the folder can never hold a file this build would refuse to
+    /// apply.
+    ///
+    /// An empty `name` takes the file's own stem, which is the name the table
+    /// already has everywhere else and the rule `or lut import` applies. A name
+    /// is what a clip stores, so a caller that typed one keeps it.
+    pub fn import_lut(&self, path: String, name: String) -> ProjectLutImportView {
+        let Some(project_path) = self.host.project_path() else {
+            return ProjectLutImportView::failed(
+                or_core::LutLibraryError::Storage.code(),
+                "This project has no file on disk yet, so it has no lookup-table folder to write.",
+            );
+        };
+        let file = std::path::Path::new(&path);
+        let name = if name.trim().is_empty() {
+            match file
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+            {
+                Some(stem) => stem,
+                None => {
+                    return ProjectLutImportView::failed(
+                        or_core::LutLibraryError::InvalidName.code(),
+                        "That file has no name to store a table under.",
+                    );
+                }
+            }
+        } else {
+            name
+        };
+        let metadata = match std::fs::metadata(file) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                return ProjectLutImportView::failed(
+                    or_core::LutLibraryError::Storage.code(),
+                    "That .cube file could not be read.",
+                );
+            }
+        };
+        if metadata.len() > or_core::MAX_LUT_FILE_BYTES {
+            let library = or_core::LutLibrary::beside_project(&project_path);
+            return ProjectLutImportView::failed(
+                or_core::LutLibraryError::TooLarge.code(),
+                &format!(
+                    "A .cube larger than 8 MB is not a table this build reads, so nothing was \
+                     added to {}.",
+                    library.root().display()
+                ),
+            );
+        }
+        let text = match std::fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(_) => {
+                return ProjectLutImportView::failed(
+                    or_core::LutLibraryError::Invalid(or_core::LutError::NoHeader).code(),
+                    "That file is not text, so it cannot be a .cube table.",
+                );
+            }
+        };
+        let library = or_core::LutLibrary::beside_project(&project_path);
+        if let Err(error) = library.import(&name, &text) {
+            let (code, message) = lut_refusal(&error);
+            return ProjectLutImportView::failed(code, &message);
+        }
+        match library.load(&name) {
+            Ok(lut) => ProjectLutImportView {
+                ok: true,
+                code: String::new(),
+                message: format!("Added {name}"),
+                name,
+                size: lut.size() as u32,
+                is_3d: lut.is_3d(),
+            },
+            Err(error) => {
+                let (code, message) = lut_refusal(&error);
+                ProjectLutImportView::failed(code, &message)
+            }
+        }
+    }
+
+    /// Removes a table from the project's folder. Answers whether one was there.
+    ///
+    /// A clip that names the table keeps its reference: the renderer already
+    /// reports a name it cannot resolve, and rewriting a person's grade because
+    /// they tidied a folder would be the app editing their project behind them.
+    pub fn remove_lut(&self, name: String) -> bool {
+        let Some(project_path) = self.host.project_path() else {
+            return false;
+        };
+        or_core::LutLibrary::beside_project(&project_path)
+            .remove(&name)
+            .unwrap_or(false)
+    }
 }
 
 #[cfg(test)]
@@ -1494,5 +1701,179 @@ mod track_stack_tests {
         // A known name with a missing required value is also nothing.
         assert!(EffectReference::from_wire_values("gaussian_blur", None, None, None).is_none());
         let _ = entry("brightness", Some(1), false);
+    }
+}
+
+#[cfg(test)]
+mod lut_import_tests {
+    use super::{ProjectHostHandle, ProjectLutImportView};
+    use crate::preview::PreviewRuntime;
+    use or_core::ProjectFileSession;
+    use or_ipc::LiveProjectHost;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    const WARM_FILM: &str = "LUT_1D_SIZE 3\n0.0 0.0 0.05\n0.5 0.45 0.4\n1.0 1.0 0.9\n";
+
+    struct Scratch {
+        directory: or_scratch::Scratch,
+        project: PathBuf,
+    }
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let directory = or_scratch::Scratch::new(&format!("lut-import-{name}"));
+            let project = directory.join("tables.orproj");
+            ProjectFileSession::create_new(project.clone(), "Tables").expect("a new project");
+            Self { directory, project }
+        }
+
+        fn write(&self, name: &str, text: &str) -> String {
+            let path = self.directory.join(name);
+            std::fs::write(&path, text).expect("a written file");
+            path.display().to_string()
+        }
+
+        fn host(&self) -> ProjectHostHandle {
+            ProjectHostHandle {
+                host: LiveProjectHost::in_process_with_runtimes(
+                    ProjectFileSession::open(self.project.clone()).expect("the project opens"),
+                    None,
+                    None,
+                    None,
+                ),
+                project_path: self.project.clone(),
+                media_artifact_service: None,
+                transcription_service: None,
+                preview_runtime: Arc::new(PreviewRuntime::new()),
+                #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+                web_surface: std::sync::Mutex::new(
+                    crate::api::web_surface::WebSurfaceSlot::stopped(),
+                ),
+            }
+        }
+
+        fn folder(&self) -> PathBuf {
+            or_core::LutLibrary::beside_project(&self.project)
+                .root()
+                .to_path_buf()
+        }
+    }
+
+    /// Adding a picked `.cube` stores it under the file's own name, and the list
+    /// the inspector reloads afterwards is the authority on what arrived.
+    ///
+    /// This is the round trip the panel performs: pick a file, import, reload the
+    /// dropdown. A table written but not listed would leave a person unable to
+    /// pick the file they just chose.
+    #[test]
+    fn a_picked_cube_is_stored_under_its_own_name_and_listed() {
+        let scratch = Scratch::new("named");
+        let host = scratch.host();
+        let source = scratch.write("warm-film.cube", WARM_FILM);
+
+        let imported: ProjectLutImportView = host.import_lut(source, String::new());
+        assert!(imported.ok, "the table was refused: {}", imported.message);
+        assert_eq!(
+            imported.name, "warm-film",
+            "the stem is the name a clip stores"
+        );
+        assert_eq!(imported.size, 3);
+        assert!(!imported.is_3d);
+        assert!(
+            scratch.folder().join("warm-film.cube").is_file(),
+            "the table was not written into {}",
+            scratch.folder().display()
+        );
+        let listed: Vec<String> = host.list_luts().into_iter().map(|lut| lut.name).collect();
+        assert_eq!(listed, vec!["warm-film".to_owned()]);
+    }
+
+    /// A name a person typed is the name the clip will carry.
+    #[test]
+    fn a_stated_name_is_the_name_it_is_stored_under() {
+        let scratch = Scratch::new("stated");
+        let host = scratch.host();
+        let source = scratch.write("anything.cube", WARM_FILM);
+
+        let imported = host.import_lut(source, "House Warm".to_owned());
+        assert!(imported.ok, "the table was refused: {}", imported.message);
+        assert_eq!(imported.name, "House Warm");
+        assert!(scratch.folder().join("House Warm.cube").is_file());
+    }
+
+    /// A file that is not a table this build reads is refused BY NAME, and the
+    /// folder is left as it was: `import` parses before it writes, so a refusal
+    /// here is what keeps an unreadable `.cube` out of a project.
+    #[test]
+    fn a_cube_that_does_not_parse_is_refused_and_writes_nothing() {
+        let scratch = Scratch::new("invalid");
+        let host = scratch.host();
+        let source = scratch.write("broken.cube", "0.0 0.0 0.0\n");
+
+        let imported = host.import_lut(source, String::new());
+        assert!(!imported.ok);
+        assert_eq!(imported.code, "LUT_NO_HEADER");
+        assert_eq!(
+            imported.message,
+            "A .cube file needs a LUT_1D_SIZE or LUT_3D_SIZE line before its values."
+        );
+        assert!(
+            host.list_luts().is_empty(),
+            "a refused table must not appear in the folder"
+        );
+    }
+
+    /// An eight-megabyte cap is about the file, so it is answered from the
+    /// filesystem rather than after loading the text.
+    #[test]
+    fn a_file_past_the_cap_is_refused_before_it_is_read() {
+        let scratch = Scratch::new("too-large");
+        let host = scratch.host();
+        let path = scratch.directory.join("huge.cube");
+        std::fs::write(&path, WARM_FILM).expect("a table");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("the file opens");
+        file.set_len(or_core::MAX_LUT_FILE_BYTES + 1)
+            .expect("the file is grown");
+
+        let imported = host.import_lut(path.display().to_string(), String::new());
+        assert!(!imported.ok);
+        assert_eq!(imported.code, "LUT_TOO_LARGE");
+        assert!(
+            imported.message.contains("not a table this build reads"),
+            "the refusal has to say why: {}",
+            imported.message
+        );
+        assert!(host.list_luts().is_empty());
+    }
+
+    /// Removing a table answers whether one was there, and asking twice is not
+    /// an error: the second answer is simply `false`.
+    #[test]
+    fn removing_a_table_says_whether_one_was_there() {
+        let scratch = Scratch::new("remove");
+        let host = scratch.host();
+        let source = scratch.write("warm-film.cube", WARM_FILM);
+        assert!(host.import_lut(source, String::new()).ok);
+
+        assert!(host.remove_lut("warm-film".to_owned()));
+        assert!(host.list_luts().is_empty());
+        assert!(!host.remove_lut("warm-film".to_owned()));
+    }
+
+    /// The root the refusal names is the folder beside the project, so a person
+    /// can open it.
+    #[test]
+    fn the_folder_is_the_one_beside_the_project() {
+        let scratch = Scratch::new("folder");
+        let folder = scratch.folder();
+        let root: &Path = Path::new(&folder);
+        assert_eq!(
+            root.file_name().and_then(|name| name.to_str()),
+            Some(".tables.or-luts")
+        );
     }
 }

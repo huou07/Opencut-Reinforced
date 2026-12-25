@@ -605,12 +605,7 @@ fn plan_digest(
             hasher.update((*index as u64).to_le_bytes());
         }
     }
-    let bytes = hasher.finalize();
-    use std::fmt::Write;
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
+    crate::hex_lower(&hasher.finalize())
 }
 
 /// Kept for symmetry with [`RenderSnapshot`], and so a caller holding only a

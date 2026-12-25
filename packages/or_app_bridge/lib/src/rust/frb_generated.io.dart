@@ -4,7 +4,10 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api.dart';
+import 'api/ai_models.dart';
 import 'api/asset_library.dart';
+import 'api/assistant_host.dart';
+import 'api/beats.dart';
 import 'api/effect_library.dart';
 import 'api/external_tools.dart';
 import 'api/motion.dart';
@@ -13,9 +16,11 @@ import 'api/performance.dart';
 import 'api/project.dart';
 import 'api/project_animation.dart';
 import 'api/project_tracking.dart';
+import 'api/scene3d.dart';
 import 'api/timeline.dart';
 import 'api/user_asset.dart';
 import 'api/views.dart';
+import 'api/web_surface.dart';
 import 'api/workspace.dart';
 import 'api/workspace_session.dart';
 
@@ -36,11 +41,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_EncodedContentPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContentPtr;
+
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_EncodedFramePtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFramePtr;
+
+  CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_ProjectHostHandlePtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandlePtr;
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  EncodedContent
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+    dynamic raw,
+  );
+
+  @protected
+  EncodedFrame
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+    dynamic raw,
+  );
 
   @protected
   ProjectHostHandle
@@ -61,10 +86,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  EncodedContent
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+    dynamic raw,
+  );
+
+  @protected
+  EncodedFrame
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+    dynamic raw,
+  );
+
+  @protected
   ProjectHostHandle
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
     dynamic raw,
   );
+
+  @protected
+  Object? dco_decode_SerdeJsonValue(dynamic raw);
 
   @protected
   RustStreamSink<MediaArtifactEventView>
@@ -76,6 +116,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String dco_decode_String(dynamic raw);
+
+  @protected
+  AiModelActionResult dco_decode_ai_model_action_result(dynamic raw);
+
+  @protected
+  AiModelCatalogView dco_decode_ai_model_catalog_view(dynamic raw);
+
+  @protected
+  AiModelInfoView dco_decode_ai_model_info_view(dynamic raw);
 
   @protected
   AppInfo dco_decode_app_info(dynamic raw);
@@ -93,6 +142,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  AiModelActionResult dco_decode_box_autoadd_ai_model_action_result(
+    dynamic raw,
+  );
+
+  @protected
   AssetBytesView dco_decode_box_autoadd_asset_bytes_view(dynamic raw);
 
   @protected
@@ -103,6 +157,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  CatalogueMatchView dco_decode_box_autoadd_catalogue_match_view(dynamic raw);
 
   @protected
   DeliveryReceiptView dco_decode_box_autoadd_delivery_receipt_view(dynamic raw);
@@ -215,6 +272,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CaptionFileFormatView dco_decode_caption_file_format_view(dynamic raw);
 
   @protected
+  CatalogueMatchView dco_decode_catalogue_match_view(dynamic raw);
+
+  @protected
   CompanionRunView dco_decode_companion_run_view(dynamic raw);
 
   @protected
@@ -272,6 +332,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FontIdentityView dco_decode_font_identity_view(dynamic raw);
 
   @protected
+  FrameEncodeCache dco_decode_frame_encode_cache(dynamic raw);
+
+  @protected
+  GifConversionView dco_decode_gif_conversion_view(dynamic raw);
+
+  @protected
+  GifInfoView dco_decode_gif_info_view(dynamic raw);
+
+  @protected
   HealthStatus dco_decode_health_status(dynamic raw);
 
   @protected
@@ -284,7 +353,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  List<EncodedContent>
+  dco_decode_list_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+    dynamic raw,
+  );
+
+  @protected
+  List<EncodedFrame>
+  dco_decode_list_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+    dynamic raw,
+  );
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AiModelInfoView> dco_decode_list_ai_model_info_view(dynamic raw);
 
   @protected
   List<AssetEntryView> dco_decode_list_asset_entry_view(dynamic raw);
@@ -382,6 +466,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectGeneratedAssetView> dco_decode_list_project_generated_asset_view(
+    dynamic raw,
+  );
+
+  @protected
   List<ProjectKeyframeView> dco_decode_list_project_keyframe_view(dynamic raw);
 
   @protected
@@ -395,6 +484,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   List<ProjectMissingMediaSkipView>
   dco_decode_list_project_missing_media_skip_view(dynamic raw);
+
+  @protected
+  List<ProjectOtioSkippedView> dco_decode_list_project_otio_skipped_view(
+    dynamic raw,
+  );
 
   @protected
   List<ProjectSequenceTrackView> dco_decode_list_project_sequence_track_view(
@@ -427,8 +521,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_list_project_transcript_segment_view(dynamic raw);
 
   @protected
-  List<ProjectTranscriptionModelOptionView>
-  dco_decode_list_project_transcription_model_option_view(dynamic raw);
+  List<ProjectTranscriptionModelView>
+  dco_decode_list_project_transcription_model_view(dynamic raw);
 
   @protected
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
@@ -534,6 +628,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  CatalogueMatchView? dco_decode_opt_box_autoadd_catalogue_match_view(
+    dynamic raw,
+  );
 
   @protected
   DeliveryReceiptView? dco_decode_opt_box_autoadd_delivery_receipt_view(
@@ -648,7 +747,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectActionResult dco_decode_project_action_result(dynamic raw);
 
   @protected
+  ProjectAiGenerationView dco_decode_project_ai_generation_view(dynamic raw);
+
+  @protected
   ProjectAudioBusView dco_decode_project_audio_bus_view(dynamic raw);
+
+  @protected
+  ProjectBeatDetectionResult dco_decode_project_beat_detection_result(
+    dynamic raw,
+  );
 
   @protected
   ProjectBridgeError dco_decode_project_bridge_error(dynamic raw);
@@ -685,6 +792,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectExportJobView dco_decode_project_export_job_view(dynamic raw);
 
   @protected
+  ProjectGeneratedAssetView dco_decode_project_generated_asset_view(
+    dynamic raw,
+  );
+
+  @protected
   ProjectHostEventView dco_decode_project_host_event_view(dynamic raw);
 
   @protected
@@ -694,6 +806,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectLoudnessCorrectionView dco_decode_project_loudness_correction_view(
     dynamic raw,
   );
+
+  @protected
+  ProjectLutImportView dco_decode_project_lut_import_view(dynamic raw);
 
   @protected
   ProjectLutView dco_decode_project_lut_view(dynamic raw);
@@ -716,6 +831,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectModelDownloadView dco_decode_project_model_download_view(dynamic raw);
+
+  @protected
+  ProjectOtioExportView dco_decode_project_otio_export_view(dynamic raw);
+
+  @protected
+  ProjectOtioImportView dco_decode_project_otio_import_view(dynamic raw);
+
+  @protected
+  ProjectOtioSkippedView dco_decode_project_otio_skipped_view(dynamic raw);
 
   @protected
   ProjectPreviewPreparationView dco_decode_project_preview_preparation_view(
@@ -766,6 +890,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectTimelineClipPageView dco_decode_project_timeline_clip_page_view(
     dynamic raw,
   );
+
+  @protected
+  ProjectTimelineClipSnapshotView
+  dco_decode_project_timeline_clip_snapshot_view(dynamic raw);
 
   @protected
   ProjectTimelineClipView dco_decode_project_timeline_clip_view(dynamic raw);
@@ -820,10 +948,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ProjectTranscriptionModelOptionView
-  dco_decode_project_transcription_model_option_view(dynamic raw);
-
-  @protected
   ProjectTranscriptionModelView dco_decode_project_transcription_model_view(
     dynamic raw,
   );
@@ -854,6 +978,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RememberedTab dco_decode_remembered_tab(dynamic raw);
+
+  @protected
+  Scene3dMediaResult dco_decode_scene_3_d_media_result(dynamic raw);
 
   @protected
   SequenceCanvasView dco_decode_sequence_canvas_view(dynamic raw);
@@ -933,6 +1060,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt dco_decode_usize(dynamic raw);
 
   @protected
+  WebSurfaceState dco_decode_web_surface_state(dynamic raw);
+
+  @protected
   WorkspaceFindingView dco_decode_workspace_finding_view(dynamic raw);
 
   @protected
@@ -946,6 +1076,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  EncodedContent
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EncodedFrame
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ProjectHostHandle
@@ -966,10 +1108,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  EncodedContent
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EncodedFrame
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectHostHandle
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Object? sse_decode_SerdeJsonValue(SseDeserializer deserializer);
 
   @protected
   RustStreamSink<MediaArtifactEventView>
@@ -987,6 +1144,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AiModelActionResult sse_decode_ai_model_action_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AiModelCatalogView sse_decode_ai_model_catalog_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AiModelInfoView sse_decode_ai_model_info_view(SseDeserializer deserializer);
+
+  @protected
   AppInfo sse_decode_app_info(SseDeserializer deserializer);
 
   @protected
@@ -1000,6 +1170,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AiModelActionResult sse_decode_box_autoadd_ai_model_action_result(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AssetBytesView sse_decode_box_autoadd_asset_bytes_view(
@@ -1016,6 +1191,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  CatalogueMatchView sse_decode_box_autoadd_catalogue_match_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DeliveryReceiptView sse_decode_box_autoadd_delivery_receipt_view(
@@ -1160,6 +1340,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CatalogueMatchView sse_decode_catalogue_match_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CompanionRunView sse_decode_companion_run_view(SseDeserializer deserializer);
 
   @protected
@@ -1235,6 +1420,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FontIdentityView sse_decode_font_identity_view(SseDeserializer deserializer);
 
   @protected
+  FrameEncodeCache sse_decode_frame_encode_cache(SseDeserializer deserializer);
+
+  @protected
+  GifConversionView sse_decode_gif_conversion_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GifInfoView sse_decode_gif_info_view(SseDeserializer deserializer);
+
+  @protected
   HealthStatus sse_decode_health_status(SseDeserializer deserializer);
 
   @protected
@@ -1247,7 +1443,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  List<EncodedContent>
+  sse_decode_list_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EncodedFrame>
+  sse_decode_list_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AiModelInfoView> sse_decode_list_ai_model_info_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<AssetEntryView> sse_decode_list_asset_entry_view(
@@ -1365,6 +1578,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectGeneratedAssetView> sse_decode_list_project_generated_asset_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectKeyframeView> sse_decode_list_project_keyframe_view(
     SseDeserializer deserializer,
   );
@@ -1382,6 +1600,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   List<ProjectMissingMediaSkipView>
   sse_decode_list_project_missing_media_skip_view(SseDeserializer deserializer);
+
+  @protected
+  List<ProjectOtioSkippedView> sse_decode_list_project_otio_skipped_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<ProjectSequenceTrackView> sse_decode_list_project_sequence_track_view(
@@ -1418,8 +1641,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_list_project_transcript_segment_view(SseDeserializer deserializer);
 
   @protected
-  List<ProjectTranscriptionModelOptionView>
-  sse_decode_list_project_transcription_model_option_view(
+  List<ProjectTranscriptionModelView>
+  sse_decode_list_project_transcription_model_view(
     SseDeserializer deserializer,
   );
 
@@ -1569,6 +1792,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CatalogueMatchView? sse_decode_opt_box_autoadd_catalogue_match_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DeliveryReceiptView? sse_decode_opt_box_autoadd_delivery_receipt_view(
     SseDeserializer deserializer,
   );
@@ -1711,7 +1939,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectAiGenerationView sse_decode_project_ai_generation_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectAudioBusView sse_decode_project_audio_bus_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectBeatDetectionResult sse_decode_project_beat_detection_result(
     SseDeserializer deserializer,
   );
 
@@ -1762,6 +2000,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectGeneratedAssetView sse_decode_project_generated_asset_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectHostEventView sse_decode_project_host_event_view(
     SseDeserializer deserializer,
   );
@@ -1773,6 +2016,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectLoudnessCorrectionView sse_decode_project_loudness_correction_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectLutImportView sse_decode_project_lut_import_view(
     SseDeserializer deserializer,
   );
 
@@ -1801,6 +2049,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectModelDownloadView sse_decode_project_model_download_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectOtioExportView sse_decode_project_otio_export_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectOtioImportView sse_decode_project_otio_import_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectOtioSkippedView sse_decode_project_otio_skipped_view(
     SseDeserializer deserializer,
   );
 
@@ -1869,6 +2132,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectTimelineClipSnapshotView
+  sse_decode_project_timeline_clip_snapshot_view(SseDeserializer deserializer);
+
+  @protected
   ProjectTimelineClipView sse_decode_project_timeline_clip_view(
     SseDeserializer deserializer,
   );
@@ -1931,12 +2198,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ProjectTranscriptionModelOptionView
-  sse_decode_project_transcription_model_option_view(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   ProjectTranscriptionModelView sse_decode_project_transcription_model_view(
     SseDeserializer deserializer,
   );
@@ -1973,6 +2234,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RememberedTab sse_decode_remembered_tab(SseDeserializer deserializer);
+
+  @protected
+  Scene3dMediaResult sse_decode_scene_3_d_media_result(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SequenceCanvasView sse_decode_sequence_canvas_view(
@@ -2070,6 +2336,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
+  WebSurfaceState sse_decode_web_surface_state(SseDeserializer deserializer);
+
+  @protected
   WorkspaceFindingView sse_decode_workspace_finding_view(
     SseDeserializer deserializer,
   );
@@ -2090,6 +2359,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+    EncodedContent self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+    EncodedFrame self,
     SseSerializer serializer,
   );
 
@@ -2116,10 +2399,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+    EncodedContent self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+    EncodedFrame self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
     ProjectHostHandle self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_SerdeJsonValue(Object? self, SseSerializer serializer);
 
   @protected
   void sse_encode_StreamSink_media_artifact_event_view_Sse(
@@ -2135,6 +2435,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ai_model_action_result(
+    AiModelActionResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ai_model_catalog_view(
+    AiModelCatalogView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ai_model_info_view(
+    AiModelInfoView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_app_info(AppInfo self, SseSerializer serializer);
@@ -2158,6 +2476,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_ai_model_action_result(
+    AiModelActionResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_asset_bytes_view(
     AssetBytesView self,
     SseSerializer serializer,
@@ -2177,6 +2501,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_catalogue_match_view(
+    CatalogueMatchView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_delivery_receipt_view(
@@ -2341,6 +2671,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_catalogue_match_view(
+    CatalogueMatchView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_companion_run_view(
     CompanionRunView self,
     SseSerializer serializer,
@@ -2449,6 +2785,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_frame_encode_cache(
+    FrameEncodeCache self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_gif_conversion_view(
+    GifConversionView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_gif_info_view(GifInfoView self, SseSerializer serializer);
+
+  @protected
   void sse_encode_health_status(HealthStatus self, SseSerializer serializer);
 
   @protected
@@ -2461,7 +2812,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void
+  sse_encode_list_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+    List<EncodedContent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_list_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+    List<EncodedFrame> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_ai_model_info_view(
+    List<AiModelInfoView> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_asset_entry_view(
@@ -2617,6 +2988,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_generated_asset_view(
+    List<ProjectGeneratedAssetView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_keyframe_view(
     List<ProjectKeyframeView> self,
     SseSerializer serializer,
@@ -2637,6 +3014,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_project_missing_media_skip_view(
     List<ProjectMissingMediaSkipView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_project_otio_skipped_view(
+    List<ProjectOtioSkippedView> self,
     SseSerializer serializer,
   );
 
@@ -2683,8 +3066,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_project_transcription_model_option_view(
-    List<ProjectTranscriptionModelOptionView> self,
+  void sse_encode_list_project_transcription_model_view(
+    List<ProjectTranscriptionModelView> self,
     SseSerializer serializer,
   );
 
@@ -2866,6 +3249,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_catalogue_match_view(
+    CatalogueMatchView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_delivery_receipt_view(
     DeliveryReceiptView? self,
     SseSerializer serializer,
@@ -3031,8 +3420,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_project_ai_generation_view(
+    ProjectAiGenerationView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_project_audio_bus_view(
     ProjectAudioBusView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_beat_detection_result(
+    ProjectBeatDetectionResult self,
     SseSerializer serializer,
   );
 
@@ -3097,6 +3498,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_project_generated_asset_view(
+    ProjectGeneratedAssetView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_project_host_event_view(
     ProjectHostEventView self,
     SseSerializer serializer,
@@ -3111,6 +3518,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_loudness_correction_view(
     ProjectLoudnessCorrectionView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_lut_import_view(
+    ProjectLutImportView self,
     SseSerializer serializer,
   );
 
@@ -3147,6 +3560,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_model_download_view(
     ProjectModelDownloadView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_otio_export_view(
+    ProjectOtioExportView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_otio_import_view(
+    ProjectOtioImportView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_otio_skipped_view(
+    ProjectOtioSkippedView self,
     SseSerializer serializer,
   );
 
@@ -3229,6 +3660,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_project_timeline_clip_snapshot_view(
+    ProjectTimelineClipSnapshotView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_project_timeline_clip_view(
     ProjectTimelineClipView self,
     SseSerializer serializer,
@@ -3301,12 +3738,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_project_transcription_model_option_view(
-    ProjectTranscriptionModelOptionView self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_project_transcription_model_view(
     ProjectTranscriptionModelView self,
     SseSerializer serializer,
@@ -3359,6 +3790,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_remembered_tab(RememberedTab self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_scene_3_d_media_result(
+    Scene3dMediaResult self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_sequence_canvas_view(
@@ -3478,6 +3915,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_usize(BigInt self, SseSerializer serializer);
 
   @protected
+  void sse_encode_web_surface_state(
+    WebSurfaceState self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_workspace_finding_view(
     WorkspaceFindingView self,
     SseSerializer serializer,
@@ -3512,6 +3955,74 @@ class RustLibWire implements BaseWire {
   /// The symbols are looked up in [dynamicLibrary].
   RustLibWire(ffi.DynamicLibrary dynamicLibrary)
     : _lookup = dynamicLibrary.lookup;
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContentPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_or_app_bridge_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContentPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContentPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_or_app_bridge_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContent =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedContentPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFramePtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_or_app_bridge_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFramePtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFramePtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_or_app_bridge_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFrame =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEncodedFramePtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 
   void
   rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(

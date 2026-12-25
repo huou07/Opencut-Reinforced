@@ -1,7 +1,7 @@
 # Specification — Installed agent workspace
 
 Status: READY
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-22
 
 Scope: the workspace the assistant opens by default — its index, guides, skills and
 tools, how the app installs and versions it, how it binds to the open project, and
@@ -62,7 +62,7 @@ could corrupt a project file.
 - **R9** The workspace never holds canonical project state. `project.json` carries
   `descriptor_path`, `app_support_path` and `motion_library_path`; `--attach
   project.json` follows the descriptor on every call, and the assistant session
-  pointer is what `or mcp` reads.
+  pointer is what the `tools/or` CLI reads.
 - **R10** No secret is written into the workspace; the pointer carries paths, never
   the auth token.
 - **R11** Every project edit has a validated CLI verb. Microphone recording, cloud
@@ -96,6 +96,10 @@ could corrupt a project file.
   user-invocable workspace command list.
 - **R16** No rendered production content and no container metadata ship in the
   bundle.
+- **R17** The index MUST route every new session to `docs/project-context.md`,
+  and that guide MUST require reading the project Agent Context before editing,
+  then querying bundled sources or project sessions when relevant. It is the one
+  guide for the portable bundle, source write/extract and session import.
 
 ## Data model and invariants
 
@@ -171,6 +175,17 @@ could corrupt a project file.
   and `or effects` omitted `transitions` while both verbs dispatched. A noun that
   prints no help block of its own, and a nested noun with no scoped help, are
   OUTSIDE the check and MUST be named as such rather than silently skipped.
+- **AC11a** A word `or` does not take at all MUST be refused in one screen, naming
+  the word, the verb that was meant, and the words `or` DOES take. The list MUST be
+  derived from the usage block the CLI already carries (`bootstrap_words()`), never
+  restated beside it, because a second list is the defect this project has paid for
+  twice. The refusal MUST stay small (under 1 000 bytes): the shipped answer to
+  `or projet` was 18 831 bytes, because it appended the whole 18 806-byte usage
+  block after one line. A word after a verb MUST be called an argument and a flag
+  before one MUST be called an option, since calling both a command sends a person
+  looking in the wrong place. The check MUST ask the binary whether every word its
+  refusal lists is a verb that answers `--help`, so the list cannot advertise a word
+  the CLI does not have.
 - **AC11b** Every nested sub-action MUST refuse an option it does not take, proven
   by one unknown flag per sub-action through the shipped binary: a sub-action that
   answers anything but `unknown option: --bogus-flag-probe` is parsing nothing. The
@@ -216,6 +231,31 @@ could corrupt a project file.
   rather than model the functions that write them — the export table's first extractor
   modelled its shapes and missed half the codes.
 
+- **AC11c** Every command id `or commands --json` publishes MUST answer
+  `--help` with the usage line of the verb that implements it. An id is what the
+  catalog hands to a planner, an MCP client and the agent guides; an identifier the
+  program gives away that answers `no help for …` one command later is the same
+  defect as printing a group path and refusing it. Where the id and the verb cannot
+  be derived from each other by spelling — they collide on a word, or share none —
+  the pairing MUST be written down once beside the usage block, and a lane MUST
+  fail when the catalog gains an id with no pairing or a pairing names a verb with
+  no line. Measured 2026-12-08: all forty-one ids were refused while their verbs
+  worked — and so were all eleven ids `or queries --json` publishes, on the reading
+  half of the same catalog. A query id is what a planner or an MCP client is handed,
+  so the pairing table MUST cover both catalogs, and a lane MUST fail when either
+  catalog gains an id with no pairing or a pairing names an id the catalog dropped.
+
+  **An id MUST also be INVOCABLE, not merely documentable.** Measured 2026-12-08, one
+  step after the help half was fixed: `or timeline.clip.insert …` answered
+  `unknown command: timeline.clip.insert` while `or timeline insert-clip …` ran, so the
+  identifier a planner was handed was refused the moment it was used. The CLI MUST
+  rewrite a whole first argument that is a published id into the verb path that
+  implements it, through the SAME pairing table `--help` reads (so an id cannot be
+  invocable and undescribed, or described and inert), and MUST leave everything else
+  alone: a verb path already spelled correctly is untouched, and a word that merely
+  contains a dot (`version.1`) is still refused as an unknown command. A lane MUST run
+  every id from both catalogs and fail on `unknown command`.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -228,6 +268,11 @@ could corrupt a project file.
 | AC9 | `tooling/or-agent-workspace/test/bundle.test.mjs::the scaffold writes a scene the V1 envelope accepts`; `tools.test.mjs` music/voiceover cases | node |
 | AC10 | `tooling/or-agent-workspace/test/bundle.test.mjs::{no rendered production content ships in the bundle, no hidden container metadata leaks into the bundle}` | node |
 | AC11 | `crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface` and `::every_noun_help_and_refusal_name_the_same_surface` — parse each noun's `--help`, assert every documented verb answers its own scoped help, and assert the refusal names every one, over `project`, `media`, `motion`, `workspace`, `export`, `assets`, `effects` and `composition`. **Proven red four ways**: the shipped constant missing four verbs reports `a refusal must name the whole surface; it omits ["loudness-target", "plan", "add-keyframe", "clear-animation"]`; a help line renamed to a verb that does not dispatch reports `["render-plan"]`; narrowing the project refusal reports `or project's refusal must name the whole surface; it omits ["audit", "receipt"]`; narrowing the effects one reports `["transitions"]` | cli |
+| AC11a | `crates/or_cli/tests/commands.rs::a_mistyped_word_is_refused_with_the_words_or_takes` — parses the bootstrap words out of `or --help` (floor 20), runs `or <word> --help` for every one, then four typos, then separates an argument from an option. **Proven red twice, on the two halves independently**: restoring `answer.push_str(&format!("\n\n{}", usage()))` reports `a one-word typo cost 18859 bytes; the usage block is 18 830: unknown command: projet`; forcing `closest_word` to `None` reports the `did you mean` assertion at `crates/or_cli/tests/commands.rs:225` | cli |
+| AC11c (invocable) | `crates/or_cli/tests/commands.rs::every_catalog_id_is_invocable_without_being_translated_by_hand` — runs all fifty-two ids from both catalogs through the shipped binary and fails on `unknown command` or an empty success, then proves a dotted non-id is still refused and that five ids dispatch to their real verb. **Proven red** by removing the rewrite: `these catalog ids are published but not invocable: ["project.rename", "history.undo", …, "project.shaders"]` (all fifty-two) | cli |
+| AC11c (reading half) | `crates/or_cli/tests/commands.rs::every_query_id_answers_help_with_the_line_its_verb_prints` — the same shape over the eleven ids `or queries --json` publishes, plus five named shapes a derivation cannot survive (`project.summary` shares a word with four writing verbs, `media.list` with `tools list`, `timeline.sequence.settings`/`project.sequences`/`project.sequence.timeline` name a noun the block spells `timeline`). **Proven red** by renaming one pairing to `timeline.snapx` in `crates/or_cli/src/main.rs`: `query timeline.snap was refused: no help for `or timeline.snap`` | cli |
+| AC11c (pairing cannot drift) | `crates/or_cli/tests/commands.rs::both_catalog_pairing_tables_describe_the_catalogs_they_serve` — reads `CATALOG_VERBS` and `QUERY_VERBS` out of `crates/or_cli/src/main.rs` and compares each to its catalog through the binary, both directions. **Proven red** by the same rename: `QUERY_VERBS must name exactly the ids its catalog publishes`. It takes every QUOTED string and the even ones, because one entry is laid out over three lines — matching `("` skipped `timeline.sequence.set_frame_rate` and the lane failed on its own parser first | cli |
+| AC11c | `crates/or_cli/tests/commands.rs::every_catalog_id_answers_help_with_the_line_its_verb_prints` — reads the catalog through the binary, asserts forty-one ids, then per id: exit 0, a line starting `  or `, no whole-block sentinel, and every `  or ` line naming the same verb; plus five named shapes a derivation cannot survive (`media.add` collides, `shader.add` shares no word, `timeline.clip.delete` two verbs, `timeline.sequences.command` and `timeline.clip.update` none). **Proven red** by deleting the translation line: `project.rename was refused: no help for `or project.rename`` | cli |
 | AC11b | `crates/or_cli/tests/commands.rs::every_nested_reading_verb_refuses_an_option_it_does_not_take` — one unknown flag per sub-action of all four nested groups, through the shipped binary. **Proven red twice**: with the guards removed it reports `or effects presets list ignores an option it does not take` AND `or effects transitions list ignores an option it does not take`; with either guard restored alone only the other is named | cli |
 | AC12 | `crates/or_cli/tests/commands.rs::every_flag_a_timeline_usage_line_prints_is_a_flag_that_verb_accepts` and `::every_flag_a_timeline_verb_accepts_is_a_flag_its_usage_line_prints` — for all 48 timeline verbs, parse the usage line's flag names and probe each one alone through the binary; the second lane runs the pairs in parallel (53 s serial, 4 s at eight workers). **Proven red three ways**: the shipped text reported `or timeline tracks documents --offset and refuses it` (plus `--limit`, and `roll-clip --edge`/`--to`); a flag added back to the `tracks` line reports `documents --limit and refuses it`; the three flags `set-clip-visual` accepted but never printed report `accepts --bypass and never prints it` (plus `--clear-effects`, `--preset`) | cli |
 | AC15 | `apps/or_app/test/project_error_message_test.dart::every timeline refusal a command can return reads as a sentence`, a table over the twenty codes `operation_error_code` emits for a timeline or media command, asserting both the sentence and that the engine's fragment did not win. **Proven red**: dropping the twenty clauses gives `Expected: contains 'it is locked' / Actual: 'the engine fragment'` — `TIMELINE_TRACK_LOCKED must read as a sentence a person can act on` | Dart unit |

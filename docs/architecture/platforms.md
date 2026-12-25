@@ -51,7 +51,7 @@ Android rules that must hold:
 - App bundles carry their matching FFmpeg shared libraries and licence notices,
   plus packaged-first helper executables.
 - macOS: the Developer Preview runs unsandboxed because the in-editor assistant
-  starts the local DeepSeek Harness and its `or mcp` bridge; App Sandbox cannot
+  starts the local DeepSeek Harness and the shared workspace `tools/or` CLI; App Sandbox cannot
   grant process launching plus the harness's home-directory credentials. The
   private IPC runtime directory stays owner-only and the code still binds only
   a Unix-domain socket. Reintroducing the sandbox needs a separately installed

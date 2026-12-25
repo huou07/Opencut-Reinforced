@@ -13,7 +13,10 @@ void main() {
     timelineDuration: ProjectRationalTime(BigInt.from(3), 1),
   );
 
-  Widget harness(ValueChanged<ProjectTextFormatting> onCommit) => MaterialApp(
+  Widget harness(
+    ValueChanged<ProjectTimelineVisualSettings> onCommit, {
+    VoidCallback? onEditText,
+  }) => MaterialApp(
     home: Scaffold(
       body: Center(
         child: SizedBox(
@@ -24,7 +27,9 @@ void main() {
               ViewerCaptionOverlay(
                 canvasSize: const Size(1920, 1080),
                 clip: caption(),
+                settings: ProjectTimelineVisualSettings.identity,
                 onCommit: onCommit,
+                onEditText: onEditText,
               ),
             ],
           ),
@@ -33,10 +38,10 @@ void main() {
     ),
   );
 
-  testWidgets('dragging the caption writes an offset and commits once', (
+  testWidgets('dragging the caption moves its clip transform and commits once', (
     tester,
   ) async {
-    final committed = <ProjectTextFormatting>[];
+    final committed = <ProjectTimelineVisualSettings>[];
     await tester.pumpWidget(harness(committed.add));
     await tester.drag(
       find.byKey(const ValueKey('viewer-caption-move')),
@@ -44,21 +49,56 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(committed, hasLength(1));
-    expect(committed.single.offsetXBasisPoints, closeTo(1000, 2));
-    expect(committed.single.offsetYBasisPoints, closeTo(667, 2));
+    // 80 px of 800 is +100 milli-canvas; positive y is down, 40 of 600 is +66.
+    expect(committed.single.xMilliCanvas, closeTo(100, 1));
+    expect(committed.single.yMilliCanvas, closeTo(67, 1));
   });
 
-  testWidgets('dragging the corner handle writes a larger font size', (
+  testWidgets('dragging the corner handle scales the text clip', (
     tester,
   ) async {
-    final committed = <ProjectTextFormatting>[];
+    final committed = <ProjectTimelineVisualSettings>[];
     await tester.pumpWidget(harness(committed.add));
     await tester.drag(
       find.byKey(const ValueKey('viewer-caption-resize')),
-      const Offset(20, 20),
+      const Offset(30, 30),
     );
     await tester.pumpAndSettle();
     expect(committed, hasLength(1));
-    expect(committed.single.sizeMilliPoints, greaterThan(48000));
+    expect(committed.single.scaleXMilli, greaterThan(1000));
+    expect(committed.single.scaleYMilli, greaterThan(1000));
+  });
+
+  testWidgets('dragging the rotate handle turns the text clip', (tester) async {
+    final committed = <ProjectTimelineVisualSettings>[];
+    await tester.pumpWidget(harness(committed.add));
+    await tester.drag(
+      find.byKey(const ValueKey('viewer-caption-handle-rotate')),
+      const Offset(40, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(committed, hasLength(1));
+    expect(committed.single.rotationMilliDegrees, isNot(0));
+  });
+
+  testWidgets('double clicking the caption asks to edit its text', (
+    tester,
+  ) async {
+    var edits = 0;
+    final committed = <ProjectTimelineVisualSettings>[];
+    await tester.pumpWidget(
+      harness(committed.add, onEditText: () => edits += 1),
+    );
+    final target = find.byKey(const ValueKey('viewer-caption-move'));
+    await tester.tap(target);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    expect(edits, 1);
+    expect(
+      committed,
+      isEmpty,
+      reason: 'a double click is not a transform edit',
+    );
   });
 }

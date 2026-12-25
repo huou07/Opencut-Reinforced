@@ -1,0 +1,25 @@
+{
+  "name": "Fixture",
+  "project_id": "685f764c-fbf2-412b-bd0e-dec46848b302",
+  "project_instance_id": "9b006e2c-19eb-42f5-84af-f0cd265d1925",
+  "project_revision": 6,
+  "query_id": "timeline.sequence.settings",
+  "schema_version": 1,
+  "timeline_sequence_settings": {
+    "buses": [],
+    "master": {
+      "ceiling_millidecibels": -100
+    },
+    "sequence_canvas": {
+      "height": 1080,
+      "width": 1920
+    },
+    "sequence_frame_rate": {
+      "denominator": 1,
+      "numerator": 24
+    },
+    "shutter": {
+      "fraction_basis_points": 0
+    }
+  }
+}

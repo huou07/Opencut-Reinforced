@@ -48,10 +48,12 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('export-capability-mkv')), findsOneWidget);
-    // Five rows: MP4, WebM, Matroska, the audio-only WAV and the PNG sequence.
-    // The stem needs only a PCM encoder, which every packaged build carries, and
-    // a sequence needs no encoder at all, so both are Ready on a host where a
-    // video profile might not be.
+    // Six rows: MP4, WebM, Matroska, ProRes, the audio-only WAV and the PNG
+    // sequence. This build's capability says nothing about ProRes, so it is the
+    // sixth row but not one of the five Ready ones. The stem needs only a PCM
+    // encoder, which every packaged build carries, and a sequence needs no
+    // encoder at all, so both are Ready on a host where a video profile might
+    // not be.
     expect(find.byKey(const ValueKey('export-capability-wav')), findsOneWidget);
     expect(find.text('Ready'), findsNWidgets(5));
     expect(
@@ -74,9 +76,11 @@ void main() {
       ),
     );
 
-    expect(find.text('Unavailable'), findsOneWidget);
-    // WebM, Matroska, WAV and the PNG sequence: only MP4 is missing on this
-    // build, and a sequence asks no encoder of the build at all.
+    // MP4 and ProRes are both missing on this build: the capability object
+    // below names neither.
+    expect(find.text('Unavailable'), findsNWidgets(2));
+    // WebM, Matroska, WAV and the PNG sequence: only those two are missing,
+    // and a sequence asks no encoder of the build at all.
     expect(find.text('Ready'), findsNWidgets(4));
     expect(
       find.byKey(const ValueKey('export-capability-caveat')),

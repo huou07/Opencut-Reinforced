@@ -1,0 +1,92 @@
+{
+  "name": "import-otio",
+  "harness": "or_ui",
+  "description": "A window imports an OpenTimelineIO file: the timeline it names lands as real tracks and clips, the video it references is added to the library, and Ctrl+S writes both to the project file.",
+  "viewport": "1280x800",
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "OTIO import"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Timeline",
+      "budget_ms": 30000
+    },
+    {
+      "op": "key",
+      "chord": "ctrl+k"
+    },
+    {
+      "op": "pump",
+      "ms": 500
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "command-palette-query"
+      },
+      "value": "import timeline"
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "shot",
+      "name": "palette-import-timeline"
+    },
+    {
+      "op": "key",
+      "chord": "enter"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Imported 1 track and 1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "tiny_h264_aac\\.mp4",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "imported-timeline"
+    },
+    {
+      "op": "key",
+      "chord": "ctrl+s"
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.tracks.0.clips.0.content.type",
+      "value": "media"
+    }
+  ],
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/tiny_h264_aac.mp4"
+  ]
+}

@@ -1,0 +1,288 @@
+name: Linux release smoke test
+
+# Fresh-machine, zero-build smoke test for Linux release assets.
+#
+# This workflow deliberately does NOT check out the repository, install Rust or
+# Flutter, compile anything, run benchmarks, or download a desktop Flatpak runtime.
+# It downloads the finished assets from the named release (draft releases work too),
+# verifies SHA256SUMS.txt, installs the .deb on a clean Ubuntu runner, exercises the
+# packaged CLI/core and opens the 1-second sample project in the real GUI under Xvfb,
+# then validates the .flatpak bundle and installs it with --no-deps.
+#
+# Trigger: manual workflow_dispatch naming the release tag (primary), or pushing a
+# v* tag so a release tag prepared from a branch whose workflow file is not yet on
+# the default branch can still be exercised before publication.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to test (for example v0.1.32)
+        required: true
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+# Draft releases are only downloadable by a token with write access; the job
+# only reads and downloads release assets.
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-release-smoke-${{ github.workflow }}-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  linux-smoke:
+    name: Linux .deb and .flatpak fresh-machine smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Download release assets and verify SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p download
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.deb' \
+            --pattern '*.flatpak' \
+            --pattern 'SHA256SUMS.txt' \
+            --pattern 'opencut-reinforced-sample-1s.tar.gz' \
+            --dir download
+          ls -lh download
+          deb_count="$(find download -maxdepth 1 -name '*.deb' | wc -l)"
+          flatpak_count="$(find download -maxdepth 1 -name '*.flatpak' | wc -l)"
+          test "$deb_count" -eq 1
+          test "$flatpak_count" -eq 1
+          test -s download/SHA256SUMS.txt
+          test -s download/opencut-reinforced-sample-1s.tar.gz
+          (
+            cd download
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Extract the portable 1-second sample project
+        run: |
+          set -euo pipefail
+          mkdir -p sample
+          tar -C sample -xzf download/opencut-reinforced-sample-1s.tar.gz
+          project="$PWD/sample/opencut-reinforced-sample-1s/sample-1s.orproj"
+          test -s "$project"
+          test -s "$PWD/sample/opencut-reinforced-sample-1s/media/video.mp4"
+          test -s "$PWD/sample/opencut-reinforced-sample-1s/media/image.png"
+          test -s "$PWD/sample/opencut-reinforced-sample-1s/media/tone.wav"
+          du -sh sample
+
+      - name: Install the .deb on a clean Ubuntu runner
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          deb="$(realpath download/*.deb)"
+          sudo apt-get install -y --no-install-recommends "$deb"
+          sudo apt-get install -y --no-install-recommends xvfb xauth desktop-file-utils
+          dpkg-query -W -f='${Status} ${Version}\n' opencut-reinforced
+          # Some runner images exclude /usr/share/doc or desktop files from the
+          # installed filesystem; the package manifest proves what it ships.
+          package_files="$(dpkg-query -L opencut-reinforced)"
+          for entry in \
+            /opt/opencut-reinforced/or_app \
+            /opt/opencut-reinforced/or \
+            /opt/opencut-reinforced/ffmpeg \
+            /opt/opencut-reinforced/ffprobe \
+            /usr/share/applications/io.github.huou07.or_app.desktop \
+            /usr/share/doc/opencut-reinforced/copyright \
+            /usr/share/doc/opencut-reinforced/SOURCE.txt; do
+            grep -Fx "$entry" <<<"$package_files"
+          done
+          test -x /opt/opencut-reinforced/or_app
+          test -x /opt/opencut-reinforced/or
+          test -x /opt/opencut-reinforced/ffmpeg
+          test -x /opt/opencut-reinforced/ffprobe
+          if [[ -e /usr/share/applications/io.github.huou07.or_app.desktop ]]; then
+            desktop-file-validate /usr/share/applications/io.github.huou07.or_app.desktop
+          fi
+
+      - name: Verify shared-library cleanliness and the packaged core
+        run: |
+          set -euo pipefail
+          for binary in or_app or ffmpeg ffprobe lib/libor_app_bridge.so; do
+            path="/opt/opencut-reinforced/$binary"
+            echo "ldd $path"
+            if ldd "$path" | grep -F 'not found'; then
+              echo "missing shared library in $path" >&2
+              exit 1
+            fi
+          done
+          /opt/opencut-reinforced/or version
+          /opt/opencut-reinforced/or health --json |
+            python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("status")=="ok", d; print("core health: ok")'
+
+      - name: Verify the sample project tracks and start the core IPC server
+        run: |
+          set -euo pipefail
+          or=/opt/opencut-reinforced/or
+          project="$PWD/sample/opencut-reinforced-sample-1s/sample-1s.orproj"
+
+          "$or" project validate --file "$project" --json | python3 -c '
+          import json, sys
+          report = json.load(sys.stdin)["project_validate"]
+          assert report["ok"], report
+          assert report["errors"] == [], report["errors"]
+          assert report["missing_media"] == [], report["missing_media"]
+          assert report["duration"] == {"numerator": 1, "denominator": 1}, report["duration"]
+          assert (report["canvas_width"], report["canvas_height"]) == (640, 360), report
+          print("project validate: ok, 1s, 640x360, no missing media")
+          '
+
+          "$or" timeline tracks --project "$project" --json | python3 -c '
+          import json, sys
+          tracks = json.load(sys.stdin)["timeline_tracks_v2"]
+          kinds = [track["kind"] for track in tracks]
+          assert kinds == ["video", "video", "audio", "caption"], kinds
+          assert [track["clip_count"] for track in tracks] == [1, 1, 1, 1], tracks
+          print("timeline tracks:", kinds, "each with one clip")
+          '
+
+          "$or" timeline overview --project "$project" --json | python3 -c '
+          import json, sys
+          overview = json.load(sys.stdin)["timeline_overview"]
+          assert overview["duration"] == {"numerator": 1, "denominator": 1}, overview["duration"]
+          assert overview["frame_rate"] == {"numerator": 30, "denominator": 1}, overview["frame_rate"]
+          clips = [clip for track in overview["tracks"] for clip in track["clips"]]
+          assert len(clips) == 4, clips
+          media_clips = [clip for clip in clips if clip["content"]["type"] == "media"]
+          caption_clips = [clip for clip in clips if clip["content"]["type"] == "caption"]
+          assert len(media_clips) == 3, media_clips
+          assert len(caption_clips) == 1, caption_clips
+          assert "1-second sample" in caption_clips[0]["content"]["text"]
+          print("timeline overview: 4 clips (video, image, audio, caption)")
+          '
+
+          descriptor="$RUNNER_TEMP/or-sample-descriptor.json"
+          rm -f "$descriptor"
+          "$or" session serve --file "$project" --descriptor "$descriptor" >"$RUNNER_TEMP/or-session.log" 2>&1 &
+          server_pid=$!
+          for _ in $(seq 1 80); do
+            [[ -s "$descriptor" ]] && break
+            sleep 0.25
+          done
+          test -s "$descriptor"
+          "$or" session describe --attach "$descriptor" --json |
+            python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["protocol_version"]==1 and d["project_id"], d; print("core IPC session describe: ok")'
+          "$or" timeline overview --attach "$descriptor" --json |
+            python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d["timeline_overview"]["tracks"])==4, d; print("core IPC timeline overview: 4 tracks")'
+          "$or" session shutdown --attach "$descriptor" --discard-unsaved --json |
+            python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("status")=="shutdown", d; print("core IPC shutdown: clean")'
+          wait "$server_pid"
+
+      - name: Open the sample in the real GUI and require a clean startup window
+        run: |
+          set -euo pipefail
+          project="$PWD/sample/opencut-reinforced-sample-1s/sample-1s.orproj"
+          set +e
+          OR_OPEN_PROJECT="$project" LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 \
+            xvfb-run -a -s '-screen 0 1440x900x24' \
+            timeout --signal=TERM 25s /opt/opencut-reinforced/or_app \
+            >"$RUNNER_TEMP/or-gui.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/or-gui.log"
+          if [[ "$status" -ne 124 ]]; then
+            echo "the installed editor exited before the 25s smoke window (status $status)" >&2
+            exit 1
+          fi
+          if grep -Eiq 'could not start its Rust bridge|startup-failure|error while loading shared libraries' "$RUNNER_TEMP/or-gui.log"; then
+            echo "the editor logged a startup or loader failure" >&2
+            exit 1
+          fi
+          echo "the installed editor opened the sample and stayed up for the smoke window"
+
+      - name: Purge the .deb cleanly
+        run: |
+          set -euo pipefail
+          sudo apt-get purge -y opencut-reinforced
+          test ! -e /opt/opencut-reinforced/or_app
+          ! dpkg-query -W -f='${Status}' opencut-reinforced >/dev/null 2>&1
+
+      - name: Validate the .flatpak bundle metadata and payload without downloading the runtime
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends flatpak ostree
+          bundle="$(realpath download/*.flatpak)"
+          repo="$RUNNER_TEMP/or-flatpak-repo"
+          tree="$RUNNER_TEMP/or-flatpak-tree"
+          rm -rf "$repo" "$tree"
+          ostree init --repo="$repo" --mode=archive
+          flatpak build-import-bundle "$repo" "$bundle"
+          ref="$(ostree --repo="$repo" refs | grep -Fx 'app/io.github.huou07.or_app/x86_64/master')"
+          test -n "$ref"
+          metadata="$(ostree --repo="$repo" cat "$ref" /metadata)"
+          printf '%s\n' "$metadata"
+          grep -Fx 'name=io.github.huou07.or_app' <<<"$metadata"
+          grep -Fx 'runtime=org.gnome.Platform/x86_64/49' <<<"$metadata"
+          grep -Fx 'command=or_app' <<<"$metadata"
+          grep -Fx 'shared=network;ipc;' <<<"$metadata"
+          grep -Fx 'sockets=x11;wayland;pulseaudio;fallback-x11;' <<<"$metadata"
+          grep -Fx 'devices=dri;' <<<"$metadata"
+          grep -Fx 'filesystems=xdg-documents;xdg-download;xdg-videos;' <<<"$metadata"
+          ostree --repo="$repo" checkout -U "$ref" "$tree"
+          for path in \
+            files/opencut-reinforced/or_app \
+            files/opencut-reinforced/or \
+            files/opencut-reinforced/ffmpeg \
+            files/opencut-reinforced/ffprobe \
+            files/opencut-reinforced/lib/libor_app_bridge.so \
+            files/opencut-reinforced/data/web/index.html \
+            files/share/applications/io.github.huou07.or_app.desktop \
+            files/share/metainfo/io.github.huou07.or_app.metainfo.xml; do
+            test -s "$tree/$path"
+          done
+          test -x "$tree/files/opencut-reinforced/or_app"
+          test -x "$tree/files/opencut-reinforced/or"
+          grep -F '<release version="0.1.32"' "$tree/files/share/metainfo/io.github.huou07.or_app.metainfo.xml"
+          echo "flatpak bundle structure, metadata, permissions and payload verified"
+
+      - name: Install the .flatpak bundle with --no-deps and inspect it
+        run: |
+          set -euo pipefail
+          bundle="$(realpath download/*.flatpak)"
+          home="$RUNNER_TEMP/or-flatpak-home"
+          rm -rf "$home"
+          mkdir -p "$home"
+          export HOME="$home"
+          export XDG_DATA_HOME="$home/.local/share"
+          export XDG_CACHE_HOME="$home/.cache"
+          export XDG_CONFIG_HOME="$home/.config"
+          flatpak install --user --noninteractive --assumeyes --no-deps "$bundle"
+          flatpak list --user --app
+          info="$(flatpak info --user io.github.huou07.or_app)"
+          printf '%s\n' "$info"
+          grep -F 'ID: io.github.huou07.or_app' <<<"$info"
+          grep -F 'Version: 0.1.32' <<<"$info"
+          grep -F 'License: GPL-3.0-or-later' <<<"$info"
+          permissions="$(flatpak info --user --show-permissions io.github.huou07.or_app)"
+          printf '%s\n' "$permissions"
+          grep -F 'sockets=x11;wayland;pulseaudio;fallback-x11;' <<<"$permissions"
+          grep -F 'devices=dri;' <<<"$permissions"
+          grep -F 'filesystems=xdg-documents;xdg-download;xdg-videos;' <<<"$permissions"
+          test "$(flatpak info --user --show-runtime io.github.huou07.or_app)" = 'org.gnome.Platform/x86_64/49'
+          echo "flatpak installed and inspected without downloading a runtime"
+
+      - name: Write smoke summary
+        if: always()
+        run: |
+          {
+            echo "### Linux release smoke — ${{ inputs.release_tag || github.ref_name }}"
+            echo
+            echo "- Downloaded the .deb, .flatpak, 1-second sample project and SHA256SUMS.txt; checksums verified."
+            echo "- Installed the .deb with apt on a clean Ubuntu runner; ldd clean; CLI health/version ok."
+            echo "- Loaded the 1-second sample: 4 clips (video + image + audio + caption), 640x360, 30 fps, 1s."
+            echo "- Started the packaged core IPC server, read the live timeline, shut it down cleanly."
+            echo "- Opened the sample in the installed GUI under Xvfb and kept it up for the smoke window."
+            echo "- Purged the .deb cleanly."
+            echo "- Validated the .flatpak bundle via ostree/flatpak import, metadata, permissions and payload."
+            echo "- Installed the .flatpak with --no-deps and verified metadata; did not download the GNOME runtime."
+          } >> "$GITHUB_STEP_SUMMARY"

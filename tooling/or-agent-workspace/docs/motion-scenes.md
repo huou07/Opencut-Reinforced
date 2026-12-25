@@ -133,7 +133,7 @@ gradient angle changes between the light and dark halves of a scene.
 ```json
 {
   "format": "opencut-reinforced-motion-scene",
-  "schema_version": 4,
+  "schema_version": 7,
   "scene_id": "<UUIDv4>",
   "name": "...",
   "duration": {"numerator": 4, "denominator": 1},
@@ -163,7 +163,8 @@ reads as noise. Keys carry `pan_x`/`pan_y`, `zoom` (0.25–4) and
 `rotation_degrees`; they are interpolated like node animations and applied to
 every resolved instruction, so preview, layout and materialisation agree.
 
-Node kinds: `group`, `text`, `rectangle`, `ellipse`, `arrow`, `image`.
+Node kinds: `group`, `text`, `rectangle`, `ellipse`, `arrow`, `image`, `path`
+(a typed vector path of straight, quadratic or cubic segments in canvas pixels).
 
 - Text needs `text`; optional `position`, `font_size`, `fill`, `spans`
   (byte-offset highlight runs), and the typography set: `font` (`inter` |
@@ -187,7 +188,8 @@ Node kinds: `group`, `text`, `rectangle`, `ellipse`, `arrow`, `image`.
 - Animated properties are `translation_x`, `translation_y`, `scale`, `rotation`,
   `opacity`, `width`, `height`. Keyframes are ascending, inside `[0, duration]`,
   and each node animates a property once. Easings: `linear`, `ease_in`,
-  `ease_out`, `ease_in_out`.
+  `ease_out`, `ease_in_out`, `ease_out_back`, `ease_out_bounce`, or a keyframe /
+  animation `easing_curve: [p1x, p1y, p2x, p2y]`.
 
 To change the title, a colour, a size or the typography, edit the node's fields and
 re-materialise.

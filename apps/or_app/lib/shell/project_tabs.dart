@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../project/project_gateway.dart';
@@ -153,6 +155,11 @@ class ProjectTabs {
 
   static const ProjectTabs empty = ProjectTabs();
 
+  /// Bounds shared with the Rust workspace session model, so the strip cannot
+  /// accept a group that fails to persist and disappears on the next launch.
+  static const int maxGroups = 32;
+  static const int maxGroupNameBytes = 48;
+
   bool get isEmpty => tabs.isEmpty;
   bool get isNotEmpty => tabs.isNotEmpty;
 
@@ -291,7 +298,11 @@ class ProjectTabs {
   /// identifies a group, and two people sharing a workspace may both have an "Episode".
   ProjectTabs createGroup(String name) {
     final trimmed = name.trim();
-    if (trimmed.isEmpty) return this;
+    if (trimmed.isEmpty ||
+        utf8.encode(trimmed).length > maxGroupNameBytes ||
+        groups.length >= maxGroups) {
+      return this;
+    }
     var suffix = 1;
     var id = 'group-${_slug(trimmed)}';
     while (groups.any((group) => group.id == id)) {
@@ -329,7 +340,9 @@ class ProjectTabs {
   /// Renames a group, keeping every tab that points at it.
   ProjectTabs renameGroup(String id, String name) {
     final trimmed = name.trim();
-    if (trimmed.isEmpty) return this;
+    if (trimmed.isEmpty || utf8.encode(trimmed).length > maxGroupNameBytes) {
+      return this;
+    }
     return ProjectTabs(
       tabs: tabs,
       activeId: activeId,
@@ -367,7 +380,14 @@ class ProjectTabs {
           ? tab.copyWith(clearGroup: true)
           : tab.copyWith(groupId: groupId),
     );
-    return updated;
+    if (groupId == null) return updated;
+    final moving = updated.tabFor(id);
+    if (moving == null) return updated;
+    final rest = [...updated.tabs]..removeWhere((tab) => tab.id == id);
+    final lastMember = rest.lastIndexWhere((tab) => tab.groupId == groupId);
+    if (lastMember < 0) return updated;
+    rest.insert(lastMember + 1, moving);
+    return ProjectTabs(tabs: rest, activeId: activeId, groups: groups);
   }
 
   /// What the strip draws, in order: a heading for each run of grouped tabs, then
@@ -379,15 +399,21 @@ class ProjectTabs {
   /// lane, not by the model's.
   List<ProjectTabStripEntry> get stripEntries {
     final entries = <ProjectTabStripEntry>[];
-    String? previousGroupId;
+    final emitted = <String>{};
     for (final tab in tabs) {
       final group = _groupOf(tab);
-      if (group != null && group.id != previousGroupId) {
+      if (group != null && emitted.add(group.id)) {
         entries.add(ProjectTabStripEntry.heading(group));
       }
-      previousGroupId = group?.id;
       if (tab.id == activeId || group == null || !group.collapsed) {
         entries.add(ProjectTabStripEntry.tab(tab));
+      }
+    }
+    // An empty group is still a label the person made; drawing its heading keeps
+    // rename/delete reachable instead of leaving an invisible entity behind.
+    for (final group in groups) {
+      if (emitted.add(group.id)) {
+        entries.add(ProjectTabStripEntry.heading(group));
       }
     }
     return entries;

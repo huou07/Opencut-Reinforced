@@ -15,7 +15,7 @@ scene clip.
 | Motion tool panel | Browse/search/filter the library, import a PNG cutout, adjust parameters, set the category, delete, add to the composition, add to the timeline, save the composition to the library |
 | Composition canvas | Select (click, shift-click, marquee), drag, resize, rotate, retitle, recolour, outline, resize text, nudge, add text, add a library object, delete, and undo/redo the draft — inline or in the expanded editor |
 | Timeline | Accepts a dragged asset card and places the materialised clip where it was released, or at the end of the first unlocked video track when the gesture named no lane |
-| `or mcp` | `motion_asset_list`, `motion_asset_insert` for the assistant — the fallback the CLI cannot replace |
+| `or mcp` | `project_status`, `timeline_overview` and `run_cli` for the assistant — the CLI is the motion asset surface |
 | `or motion asset` | `validate`, `save`, `list`, `instantiate`, `insert`, `remove`, `import`; every verb takes `--library`, and `insert` renders and places a library asset in the open project |
 | `or motion publish` | save a scene as an asset, render it, import it and insert it in one call |
 

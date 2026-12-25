@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../support/atomic_file.dart';
+
 import 'voiceover_service.dart';
 
 /// The narration preferences shared by the app and the installed agent tools.
@@ -280,10 +282,7 @@ class NarrationSettingsStore {
     }
     final write = _pending.then((_) async {
       final file = await settingsFile();
-      await file.parent.create(recursive: true);
-      final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(jsonEncode(settings.toJson()));
-      await temporary.rename(file.path);
+      await writeJsonAtomically(file, settings.toJson());
     });
     // A failed write must not poison the next one; the caller still sees it.
     _pending = write.catchError((_) {});

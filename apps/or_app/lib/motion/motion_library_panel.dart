@@ -3,18 +3,27 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:or_app_bridge/or_app_bridge.dart';
 
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import 'motion_insert.dart';
+import 'motion_render_failure.dart';
 import '../widgets/or_widgets.dart';
 import 'motion_insert_log.dart';
 import 'motion_library_controller.dart';
 import 'motion_library_models.dart';
 import 'motion_scene_editor.dart';
 import 'motion_starters.dart';
+
+/// The last segment of a host path, without asking dart:io for its separator.
+String motionBaseName(String path) {
+  final parts = path.split(RegExp(r'[\\/]'));
+  return parts.isEmpty ? path : parts.last;
+}
 
 const List<String> motionAssetCategories = [
   'background',
@@ -33,6 +42,14 @@ const List<String> motionAssetCategories = [
 
 /// The Motion tool panel: browse the asset library, adjust an asset, compose a
 /// scene and drag an asset onto the timeline.
+/// The largest text scale the Motion panel's pinned bottom block can honour.
+///
+/// The block is two rows and four tap targets that must stay visible -- it holds
+/// the insert action and the way to re-render -- so it cannot buy room by
+/// scrolling. At 300 % its own rows painted over each other and over the panel's
+/// bottom edge; at 200 % they fit, which is the widest setting the lanes exercise.
+const double _pinnedRowMaxTextScale = 2.0;
+
 class MotionLibraryPanel extends StatefulWidget {
   const MotionLibraryPanel({
     super.key,
@@ -101,7 +118,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     }
     final path = await pick();
     if (path == null || path.isEmpty) return;
-    final name = path.split(Platform.pathSeparator).last;
+    final name = motionBaseName(path);
     final asset = await controller.importImage(
       path,
       name: name.replaceAll(RegExp(r'\.png$'), ''),
@@ -128,7 +145,14 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     }
     final path = await pick();
     if (path == null || path.isEmpty) return;
-    final separator = Platform.pathSeparator;
+    if (kIsWeb) {
+      widget.onNotice(
+        'A browser cannot list the folder around a frame. Import a single image '
+        'here, or open the project on the host to import a sequence.',
+      );
+      return;
+    }
+    final separator = path.contains('\\') ? '\\' : '/';
     final folder = path.split(separator)..removeLast();
     final name = folder.isEmpty ? path : folder.last;
     // Behaviour is routed through a top-level function so a lane can test the derivation
@@ -167,13 +191,6 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     );
   }
 
-  /// The pattern and count implied by a chosen frame, or null when the name carries no
-  /// digits to count with.
-  ///
-  /// The digits are found rather than assumed: `frame-0007.png` is the seventh frame of
-  /// `frame-%04d.png`, and a camera that wrote `shot_7.png` names the same kind of thing
-  /// with a different width.
-
   /// Opens an untrusted `.ormotion.json` file into the editable canvas.
   Future<void> _importScene() async {
     final pick = widget.pickScene;
@@ -206,18 +223,28 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     await showMotionSceneEditor(context, controller);
   }
 
-  String? _outputPath(String label) {
-    final directory = widget.outputDirectory;
-    if (directory == null || directory.isEmpty) return null;
-    final safe = label.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-');
-    return '$directory${Platform.pathSeparator}motion-$safe-'
-        '${DateTime.now().millisecondsSinceEpoch}.mkv';
-  }
+  /// The sentence a refused render deserves.
+  ///
+  /// The bridge forwards four rasteriser and encoder refusals as
+  /// `failure(error.code(), error.code().to_owned(), …)`
+  /// (`crates/or_app_bridge/src/api/motion.rs`), so `view.message` IS the wire
+  /// code for them: this panel used to print `MOTION_INVALID_JSON` where the
+  /// materialise dialog already prints the table's sentence. When no view came
+  /// back at all the controller's own error is the only thing there is.
+  String _refusal(MotionMaterializationView? view) => motionRenderFailure(
+    view?.code,
+    view?.message,
+    fallback: controller.error ?? motionRenderFallback,
+  );
+
+  /// The path one render goes to (the rule lives in `motionOutputPath`).
+  String? _outputPath(String label) =>
+      motionOutputPath(widget.outputDirectory, label);
 
   Future<void> _insert({required bool draft}) async {
     final output = _outputPath(draft ? 'scene' : 'asset');
     if (output == null) {
-      widget.onNotice('Open a project before adding a motion clip.');
+      widget.onNotice(motionNeedsProject);
       return;
     }
     setState(() => _working = true);
@@ -227,12 +254,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           : await controller.materializeSelected(output);
       if (!mounted) return;
       if (view == null || !view.succeeded) {
-        final message = view?.message ?? '';
-        widget.onNotice(
-          message.isNotEmpty
-              ? message
-              : (controller.error ?? 'The motion clip could not be rendered.'),
-        );
+        widget.onNotice(_refusal(view));
         return;
       }
       final added = await widget.onInsertClip(view.outputPath);
@@ -243,11 +265,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           draft ? MotionInsertSource.draft : MotionInsertSource.asset,
         );
       }
-      widget.onNotice(
-        added
-            ? 'Motion clip added to the timeline.'
-            : 'The rendered clip could not be inserted.',
-      );
+      widget.onNotice(motionInsertSentence(added: added));
     } finally {
       if (mounted) setState(() => _working = false);
     }
@@ -259,7 +277,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     if (record == null || !record.rerenderable) return;
     final output = _outputPath('again');
     if (output == null) {
-      widget.onNotice('Open a project before adding a motion clip.');
+      widget.onNotice(motionNeedsProject);
       return;
     }
     setState(() => _working = true);
@@ -269,10 +287,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           : await controller.materializeDraft(output);
       if (!mounted) return;
       if (view == null || !view.succeeded) {
-        widget.onNotice(
-          view?.message ??
-              (controller.error ?? 'The motion clip could not be rendered.'),
-        );
+        widget.onNotice(_refusal(view));
         return;
       }
       final added = await widget.onInsertClip(view.outputPath);
@@ -302,6 +317,10 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
 
   Future<String?> _askSceneName() async {
     final field = TextEditingController(text: 'Composition');
+    // One place decides what "Save" means, so Enter in the name field and a
+    // click on the button cannot drift apart.
+    void save(BuildContext dialogContext) =>
+        Navigator.of(dialogContext).pop(field.text.trim());
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
@@ -311,6 +330,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           key: const ValueKey('motion-scene-name'),
           controller: field,
           autofocus: true,
+          onSubmitted: (_) => save(context),
           decoration: const InputDecoration(labelText: 'Name'),
         ),
         actions: [
@@ -320,12 +340,18 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           ),
           FilledButton(
             key: const ValueKey('motion-scene-save-confirm'),
-            onPressed: () => Navigator.of(context).pop(field.text.trim()),
+            onPressed: () => save(context),
             child: const Text('Save'),
           ),
         ],
       ),
     );
+    // The route is still animating out when this returns, and its field keeps
+    // painting for the length of that animation: disposing the controller here
+    // threw `A TextEditingController was used after being disposed` on EVERY
+    // save, which no lane could see because nothing had ever opened this
+    // dialog. `editor_timeline_actions.dart` waits for the same reason.
+    await Future<void>.delayed(const Duration(milliseconds: 250));
     field.dispose();
     return name == null || name.isEmpty ? null : name;
   }
@@ -345,10 +371,17 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           // makes those rows taller. Shares cannot overflow; the editor scrolls
           // inside its share and the insert action never scrolls away.
           final editing = math.min(320.0, constraints.maxHeight * 0.55);
+          // The header is a fixed 38 px row above an Expanded list and a pinned
+          // action row, so a panel shorter than the fixed rows overflows before
+          // the list is reached: measured 2026-12-07 at 1024x360 with a 200 %
+          // text setting the rail gave this panel 114.6 px and the column
+          // overflowed by 34 px. The tab strip above already names the panel, so
+          // the header is the row that goes; the actions stay.
+          final roomy = constraints.maxHeight >= 160;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _header(),
+              if (roomy) _header(),
               if (controller.busy || _working)
                 const LinearProgressIndicator(minHeight: 2),
               // Messages live above the list, not inside it: an error that scrolls
@@ -366,6 +399,11 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
               Expanded(
                 flex: 3,
                 child: ListView(
+                  // Keyed so a lane can scroll the library itself: at a large
+                  // text setting the starters, the search field and the category
+                  // chips are taller than the list viewport, and the assets a
+                  // person came for are below them.
+                  key: const ValueKey('motion-library-scroll'),
                   padding: const EdgeInsets.fromLTRB(
                     OrSpacing.x3,
                     OrSpacing.x2,
@@ -410,15 +448,35 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
                     ),
                   ),
                 ),
-              _renderRow(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  OrSpacing.x3,
-                  OrSpacing.x1,
-                  OrSpacing.x3,
-                  OrSpacing.x2,
+              // The pinned bottom is two rows of labels and four tap targets, and
+              // it cannot scroll: it holds the insert action, which is the way out
+              // of the panel. So it takes a text scale it can honour instead of
+              // one it cannot. Measured 2026-12-08 at `text_scale: 3.0` in a 320 px
+              // rail, panel height 397.8: `A RenderFlex overflowed by 22 pixels on
+              // the right` from this block's own Row (`motion_library_panel.dart:462`)
+              // and `A RenderFlex overflowed by 18 pixels on the bottom` from the
+              // panel's Column. The same trade, for the same reason, as the
+              // timeline's track header (`_trackHeaderMaxTextScale` in
+              // `apps/or_app/lib/screens/editor_timeline_panel.dart`): the 200 %
+              // lanes are the widest setting this block is drawn at, and they pass.
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: _pinnedRowMaxTextScale,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _renderRow(),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        OrSpacing.x3,
+                        OrSpacing.x1,
+                        OrSpacing.x3,
+                        OrSpacing.x2,
+                      ),
+                      child: _sceneActions(),
+                    ),
+                  ],
                 ),
-                child: _sceneActions(),
               ),
             ],
           );
@@ -621,9 +679,18 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
               ),
             ),
           ),
-          InkWell(
-            onTap: controller.clearMessages,
-            child: const Icon(Icons.close, size: 14, color: OrColors.textMuted),
+          // Named from the outside, because the glyph is the whole control: a
+          // bare cross announces a button with no name to a screen reader.
+          Tooltip(
+            message: 'Dismiss the message',
+            child: InkWell(
+              onTap: controller.clearMessages,
+              child: const Icon(
+                Icons.close,
+                size: 14,
+                color: OrColors.textMuted,
+              ),
+            ),
           ),
         ],
       ),
@@ -670,15 +737,19 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           padding: const EdgeInsets.all(OrSpacing.x2),
           child: Row(
             children: [
-              InkWell(
-                key: ValueKey('motion-asset-select-${entry.assetId}'),
-                onTap: () => controller.toggleAssetSelection(entry.assetId),
-                child: Icon(
-                  marked
-                      ? Icons.check_box_outlined
-                      : Icons.check_box_outline_blank,
-                  size: 16,
-                  color: marked ? OrColors.selection : OrColors.textMuted,
+              Semantics(
+                label: 'Select this scene for a group action',
+                selected: marked,
+                child: InkWell(
+                  key: ValueKey('motion-asset-select-${entry.assetId}'),
+                  onTap: () => controller.toggleAssetSelection(entry.assetId),
+                  child: Icon(
+                    marked
+                        ? Icons.check_box_outlined
+                        : Icons.check_box_outline_blank,
+                    size: 16,
+                    color: marked ? OrColors.selection : OrColors.textMuted,
+                  ),
                 ),
               ),
               const SizedBox(width: OrSpacing.x1),
@@ -861,7 +932,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
   }
 
   Widget _thumbnail(String path, double width, double height) {
-    if (path.isEmpty || !File(path).existsSync()) {
+    if (path.isEmpty || kIsWeb || !File(path).existsSync()) {
       return Container(
         width: width,
         height: height,
@@ -1201,6 +1272,14 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
               icon: const Icon(Icons.open_in_full),
             ),
             IconButton(
+              key: const ValueKey('motion-scene-curves'),
+              iconSize: 16,
+              tooltip: 'Edit animation and camera curves',
+              onPressed: () =>
+                  unawaited(showMotionSceneEditor(context, controller)),
+              icon: const Icon(Icons.show_chart),
+            ),
+            IconButton(
               key: const ValueKey('motion-scene-clear'),
               iconSize: 16,
               tooltip: 'Clear scene',
@@ -1256,30 +1335,23 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           },
         ),
         const SizedBox(height: OrSpacing.x2),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                key: const ValueKey('motion-add-text'),
-                onPressed: controller.busy
-                    ? null
-                    : () => unawaited(controller.addTextNode()),
-                icon: const Icon(Icons.title, size: 16),
-                label: const Text('Add text'),
-              ),
-            ),
-            const SizedBox(width: OrSpacing.x2),
-            Expanded(
-              child: OutlinedButton.icon(
-                key: const ValueKey('motion-add-asset'),
-                onPressed: controller.busy
-                    ? null
-                    : () => unawaited(showAddAssetSheet(context, controller)),
-                icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
-                label: const Text('Add asset'),
-              ),
-            ),
-          ],
+        _buttonPair(
+          OutlinedButton.icon(
+            key: const ValueKey('motion-add-text'),
+            onPressed: controller.busy
+                ? null
+                : () => unawaited(controller.addTextNode()),
+            icon: const Icon(Icons.title, size: 16),
+            label: const Text('Add text', textAlign: TextAlign.center),
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('motion-add-asset'),
+            onPressed: controller.busy
+                ? null
+                : () => unawaited(showAddAssetSheet(context, controller)),
+            icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+            label: const Text('Add asset', textAlign: TextAlign.center),
+          ),
         ),
         const SizedBox(height: OrSpacing.x2),
         MotionSceneInspector(controller: controller, compact: true),
@@ -1298,6 +1370,17 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     // library's own rows out of the viewport; as chips they stay visible without
     // competing with the assets a user came for. The summary hangs off the
     // tooltip so the names alone stay scannable.
+    //
+    // A `Wrap` only stays a strip while the text fits the width. Measured
+    // 2026-12-07 with a 200 % text setting on 1440x900: the four chips wrapped to
+    // one per row and the strip took 306 px of the panel's 323 px list viewport,
+    // so the library the person had just opened showed four starters and not one
+    // asset — `scripts/ui_scenarios/motion-library.json` could not reach its
+    // first asset at that scale at all (`text "mountain" never appeared
+    // within 30000ms`). At a large scale the same chips are laid out in ONE row
+    // that scrolls sideways: the starters stay reachable, and the assets below
+    // them stay on screen.
+    final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
     return Container(
       padding: const EdgeInsets.all(OrSpacing.x2),
       decoration: BoxDecoration(
@@ -1317,48 +1400,65 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
             ),
           ),
           const SizedBox(height: OrSpacing.x1),
-          Wrap(
-            spacing: OrSpacing.x1,
-            runSpacing: OrSpacing.x1,
-            children: [
-              for (final starter in motionStarters)
-                Tooltip(
-                  message: starter.summary,
-                  child: InkWell(
-                    key: ValueKey('motion-starter-${starter.id}'),
-                    borderRadius: BorderRadius.circular(OrRadii.control),
-                    onTap: controller.busy
-                        ? null
-                        : () => unawaited(_loadStarter(starter)),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: OrSpacing.x2,
-                        vertical: OrSpacing.x1,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.movie_creation_outlined,
-                            size: 14,
-                            color: OrColors.textSecondary,
-                          ),
+          largeText
+              ? SingleChildScrollView(
+                  key: const ValueKey('motion-starter-strip'),
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final starter in motionStarters) ...[
+                        _starterChip(starter),
+                        if (starter != motionStarters.last)
                           const SizedBox(width: OrSpacing.x1),
-                          Text(
-                            starter.name,
-                            style: TextStyle(
-                              color: OrColors.text,
-                              fontSize: OrType.bodySize,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                      ],
+                    ],
                   ),
+                )
+              : Wrap(
+                  spacing: OrSpacing.x1,
+                  runSpacing: OrSpacing.x1,
+                  children: [
+                    for (final starter in motionStarters) _starterChip(starter),
+                  ],
                 ),
+        ],
+      ),
+    );
+  }
+
+  /// One starter, as the chip both layouts above draw.
+  Widget _starterChip(MotionStarter starter) {
+    return Tooltip(
+      message: starter.summary,
+      child: InkWell(
+        key: ValueKey('motion-starter-${starter.id}'),
+        borderRadius: BorderRadius.circular(OrRadii.control),
+        onTap: controller.busy ? null : () => unawaited(_loadStarter(starter)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: OrSpacing.x2,
+            vertical: OrSpacing.x1,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.movie_creation_outlined,
+                size: 14,
+                color: OrColors.textSecondary,
+              ),
+              const SizedBox(width: OrSpacing.x1),
+              Text(
+                starter.name,
+                style: TextStyle(
+                  color: OrColors.text,
+                  fontSize: OrType.bodySize,
+                ),
+              ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1375,36 +1475,60 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     widget.onNotice('${starter.name} is ready to add to the timeline.');
   }
 
+  /// Two half-width buttons, or two full-width ones when the text no longer fits
+  /// in a half.
+  ///
+  /// An `OutlinedButton.icon`'s label cannot shrink below its own glyphs, so at a
+  /// large text setting the two labels paint over each other and the tap lands on
+  /// the neighbour. Measured 2026-12-08 at `text_scale: 3.0` in a 320 px rail: a
+  /// tap on `motion-add-text` was refused with `not_hittable … covered by
+  /// TextSpan -> RenderParagraph -> RenderPositionedBox`, i.e. the other button's
+  /// label. Centring the labels was not enough; the row has to become a column.
+  Widget _buttonPair(Widget first, Widget second) {
+    final stacked = MediaQuery.textScalerOf(context).scale(1) >= 2.0;
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          first,
+          const SizedBox(height: OrSpacing.x1),
+          second,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: first),
+        const SizedBox(width: OrSpacing.x2),
+        Expanded(child: second),
+      ],
+    );
+  }
+
   Widget _sceneActions() {
     if (!controller.hasDraft) {
       // No composition yet: the first gesture starts one. The starters are
       // content, so they scroll with the library above this pinned row: stacked
       // here they made the panel taller than a 320x418.8 rail on Linux, where
       // the starter descriptions wrap to two lines, and the column overflowed.
-      return Row(
-        children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              key: const ValueKey('motion-add-text'),
-              onPressed: controller.busy
-                  ? null
-                  : () => unawaited(controller.addTextNode()),
-              icon: const Icon(Icons.title, size: 16),
-              label: const Text('Add text'),
-            ),
-          ),
-          const SizedBox(width: OrSpacing.x2),
-          Expanded(
-            child: OutlinedButton.icon(
-              key: const ValueKey('motion-add-asset'),
-              onPressed: controller.busy
-                  ? null
-                  : () => unawaited(showAddAssetSheet(context, controller)),
-              icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
-              label: const Text('Add asset'),
-            ),
-          ),
-        ],
+      return _buttonPair(
+        OutlinedButton.icon(
+          key: const ValueKey('motion-add-text'),
+          onPressed: controller.busy
+              ? null
+              : () => unawaited(controller.addTextNode()),
+          icon: const Icon(Icons.title, size: 16),
+          label: const Text('Add text', textAlign: TextAlign.center),
+        ),
+        OutlinedButton.icon(
+          key: const ValueKey('motion-add-asset'),
+          onPressed: controller.busy
+              ? null
+              : () => unawaited(showAddAssetSheet(context, controller)),
+          icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+          label: const Text('Add asset', textAlign: TextAlign.center),
+        ),
       );
     }
     return Row(

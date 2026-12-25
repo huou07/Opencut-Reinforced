@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 41] = [
+pub(super) const COMMANDS: [CommandDescriptor; 49] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -60,6 +60,48 @@ pub(super) const COMMANDS: [CommandDescriptor; 41] = [
     },
     CommandDescriptor {
         id: MEDIA_RELINK_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: MEDIA_SET_GENERATION_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_AI_GENERATION_SET_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_AGENT_CONTEXT_NOTES_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_AGENT_CONTEXT_REFRESH_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_ASSISTANT_SESSION_UPSERT_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_ASSISTANT_SESSION_REMOVE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: PROJECT_AUTHORING_SOURCE_WRITE_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
         allowed_in_transaction: false,
@@ -132,6 +174,12 @@ pub(super) const COMMANDS: [CommandDescriptor; 41] = [
     },
     CommandDescriptor {
         id: TIMELINE_CLIP_TRIM_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_CLIP_RESIZE_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
         allowed_in_transaction: false,
@@ -276,7 +324,7 @@ pub(super) const COMMANDS: [CommandDescriptor; 41] = [
     },
 ];
 
-pub(super) const QUERIES: [QueryDescriptor; 11] = [
+pub(super) const QUERIES: [QueryDescriptor; 21] = [
     QueryDescriptor {
         id: PROJECT_SUMMARY_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -310,6 +358,30 @@ pub(super) const QUERIES: [QueryDescriptor; 11] = [
         schema_version: OPERATION_SCHEMA_VERSION,
     },
     QueryDescriptor {
+        id: PROJECT_AI_GENERATION_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_AGENT_CONTEXT_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_AUTHORING_BUNDLE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_AUTHORING_SOURCE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_ASSISTANT_SESSIONS_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_BUNDLE_VERIFY_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
         id: PROJECT_SEQUENCES_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
     },
@@ -319,6 +391,22 @@ pub(super) const QUERIES: [QueryDescriptor; 11] = [
     },
     QueryDescriptor {
         id: PROJECT_SHADERS_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: TIMELINE_PROBLEMS_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: TIMELINE_CLIP_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_VALIDATE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: TIMELINE_OVERVIEW_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
     },
 ];
@@ -407,6 +495,108 @@ impl CommandEnvelope {
             project_instance_id,
             expected_project_revision,
             arguments: serde_json::json!({ "item": item }),
+        }
+    }
+
+    /// Records the resolution, frame rate and generation configuration a
+    /// generated video was produced with, or clears the record.
+    pub fn set_media_generation(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        media_id: MediaId,
+        generation: Option<crate::MediaGenerationMetadata>,
+    ) -> Self {
+        Self {
+            command_id: MEDIA_SET_GENERATION_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "media_id": media_id,
+                "generation": generation,
+            }),
+        }
+    }
+
+    pub fn set_agent_context_notes(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        mode: &str,
+        text: Option<&str>,
+    ) -> Self {
+        Self {
+            command_id: PROJECT_AGENT_CONTEXT_NOTES_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "mode": mode,
+                "text": text,
+            }),
+        }
+    }
+
+    pub fn upsert_assistant_session(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        session: crate::ProjectAssistantSession,
+    ) -> Self {
+        Self {
+            command_id: PROJECT_ASSISTANT_SESSION_UPSERT_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "session": session }),
+        }
+    }
+
+    pub fn write_authoring_source(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        source_id: Option<&str>,
+        path: Option<&str>,
+        bytes_base64: String,
+    ) -> Self {
+        Self {
+            command_id: PROJECT_AUTHORING_SOURCE_WRITE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "source_id": source_id,
+                "path": path,
+                "content_base64": bytes_base64,
+            }),
+        }
+    }
+
+    /// Sets the project-level resolution and frame rate generated videos are
+    /// produced at.
+    pub fn set_project_ai_generation(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        settings: crate::AiVideoGenerationSettings,
+    ) -> Self {
+        Self {
+            command_id: PROJECT_AI_GENERATION_SET_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "width": settings.width,
+                "height": settings.height,
+                "frame_rate": settings.frame_rate,
+            }),
         }
     }
 
@@ -615,6 +805,33 @@ impl CommandEnvelope {
                 "timeline_duration": timeline_duration,
                 "content": content,
                 "settings": settings,
+            }),
+        }
+    }
+
+    /// Resizes one clip's timeline interval by moving one edge.
+    ///
+    /// The command carries the edge and its new timeline time; the core derives
+    /// the new duration, keeps the opposite edge fixed, and adjusts a media
+    /// clip's playback rate so its source span stays whole.
+    pub fn resize_timeline_clip(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        clip_id: ClipId,
+        edge: TimelineTrimEdge,
+        timeline_time: RationalTime,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_CLIP_RESIZE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "clip_id": clip_id,
+                "edge": edge,
+                "timeline_time": timeline_time,
             }),
         }
     }
@@ -1455,6 +1672,50 @@ impl QueryEnvelope {
             arguments: serde_json::json!({}),
         }
     }
+
+    pub fn project_ai_generation(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_AI_GENERATION_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({}),
+        }
+    }
+
+    pub fn project_agent_context(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_AGENT_CONTEXT_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({}),
+        }
+    }
+
+    pub fn project_assistant_sessions(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        session_id: Option<&str>,
+        query: Option<&str>,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_ASSISTANT_SESSIONS_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({
+                "session_id": session_id,
+                "query": query,
+            }),
+        }
+    }
 }
 
 /// Serializable application representation of one canonical timeline clip.
@@ -1745,6 +2006,17 @@ pub enum ProjectChange {
         before: crate::ShutterInterval,
         after: crate::ShutterInterval,
     },
+    /// The project-level generated-video settings changed.
+    ProjectAiGenerationChanged {
+        before: Option<crate::AiVideoGenerationSettings>,
+        after: Option<crate::AiVideoGenerationSettings>,
+    },
+    /// The portable agent context, authoring source bundle or Assistant
+    /// session archive changed. `scope` names which surface caused the edit.
+    PortableDataChanged {
+        scope: String,
+        summary: String,
+    },
     TimelineMasterChanged {
         before: crate::MasterBus,
         after: crate::MasterBus,
@@ -1957,6 +2229,21 @@ pub struct ChangeSet {
     pub(super) changes: Vec<ProjectChange>,
     #[serde(skip)]
     pub(super) ripple_history_guard: Option<RippleHistoryGuard>,
+    #[serde(skip)]
+    pub(super) portable_history: Option<PortableHistoryDelta>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct PortableHistoryState {
+    pub(super) agent_context: Option<crate::ProjectAgentContext>,
+    pub(super) authoring_bundle: Option<crate::AuthoringBundle>,
+    pub(super) assistant_sessions: Vec<crate::ProjectAssistantSession>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct PortableHistoryDelta {
+    pub(super) before: PortableHistoryState,
+    pub(super) after: PortableHistoryState,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1985,6 +2272,7 @@ impl ChangeSet {
                     after: after.to_owned(),
                 }],
                 ripple_history_guard: None,
+                portable_history: None,
             }
         }
     }
@@ -2037,6 +2325,44 @@ impl ChangeSet {
             return Ok(Self::default());
         }
         Self::try_single(ProjectChange::TimelineShutterChanged { before, after })
+    }
+
+    pub(super) fn project_ai_generation_changed(
+        before: Option<crate::AiVideoGenerationSettings>,
+        after: Option<crate::AiVideoGenerationSettings>,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::ProjectAiGenerationChanged { before, after })
+    }
+
+    pub(super) fn portable_data_changed(
+        scope: &str,
+        summary: String,
+        before: PortableHistoryState,
+        after: PortableHistoryState,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        let mut change_set = Self::try_single(ProjectChange::PortableDataChanged {
+            scope: scope.to_owned(),
+            summary,
+        })?;
+        change_set.portable_history = Some(PortableHistoryDelta { before, after });
+        Ok(change_set)
+    }
+
+    pub(super) fn portable_changed_summary(scope: &str, summary: &str) -> Self {
+        Self {
+            changes: vec![ProjectChange::PortableDataChanged {
+                scope: scope.to_owned(),
+                summary: summary.to_owned(),
+            }],
+            ripple_history_guard: None,
+            portable_history: None,
+        }
     }
 
     pub(super) fn timeline_buses_changed(
@@ -2181,6 +2507,44 @@ impl ChangeSet {
                 Ok((
                     StagedHistoryChange::SetShutter(target),
                     Self::timeline_shutter_changed(current, target)?,
+                ))
+            }
+            ProjectChange::ProjectAiGenerationChanged { before, after } => {
+                let (expected, target) = if reverse {
+                    (*after, *before)
+                } else {
+                    (*before, *after)
+                };
+                let current = project.ai_generation_settings();
+                if current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                Ok((
+                    StagedHistoryChange::SetAiGeneration(target),
+                    Self::project_ai_generation_changed(current, target)?,
+                ))
+            }
+            ProjectChange::PortableDataChanged { scope, summary } => {
+                let delta = self
+                    .portable_history
+                    .as_ref()
+                    .ok_or_else(|| OperationError::new(OperationErrorCode::HistoryConflict))?;
+                let (expected, target) = if reverse {
+                    (&delta.after, &delta.before)
+                } else {
+                    (&delta.before, &delta.after)
+                };
+                let current = PortableHistoryState {
+                    agent_context: project.agent_context().cloned(),
+                    authoring_bundle: project.authoring_bundle().cloned(),
+                    assistant_sessions: project.assistant_sessions().to_vec(),
+                };
+                if &current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                Ok((
+                    StagedHistoryChange::SetPortableState(target.clone()),
+                    Self::portable_changed_summary(scope, summary),
                 ))
             }
             ProjectChange::TimelineBusesChanged { before, after } => {
@@ -2566,6 +2930,7 @@ impl ChangeSet {
         Ok(Self {
             changes,
             ripple_history_guard: None,
+            portable_history: None,
         })
     }
 
@@ -2573,6 +2938,7 @@ impl ChangeSet {
         Self {
             changes: vec![ProjectChange::MediaAdded { item, index }],
             ripple_history_guard: None,
+            portable_history: None,
         }
     }
 
@@ -2580,6 +2946,7 @@ impl ChangeSet {
         Self {
             changes: vec![ProjectChange::MediaRemoved { item, index }],
             ripple_history_guard: None,
+            portable_history: None,
         }
     }
 
@@ -2604,6 +2971,8 @@ pub(super) enum StagedHistoryChange {
     SetSequenceFrameRate(Option<RationalRate>),
     SetSequenceCanvas(Option<SequenceCanvas>),
     SetShutter(crate::ShutterInterval),
+    SetAiGeneration(Option<crate::AiVideoGenerationSettings>),
+    SetPortableState(PortableHistoryState),
     SetMaster(crate::MasterBus),
     SetBuses(Vec<crate::AudioBus>),
     SetSequences(Vec<crate::HeldSequence>),
@@ -2735,7 +3104,7 @@ pub struct QueryResult {
     #[serde(flatten)]
     pub summary: ProjectSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub media_page: Option<MediaListPage>,
+    pub media_page: Option<Box<MediaListPage>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_item: Option<Box<MediaItem>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2753,11 +3122,100 @@ pub struct QueryResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline_sequence_settings: Option<Box<TimelineSequenceSettings>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_ai_generation: Option<Box<crate::AiGenerationState>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portable: Option<Box<PortableQueryResult>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_sequences: Option<Vec<SequenceSummary>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sequence_timeline: Option<Box<SequenceTimelineView>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_shaders: Option<Vec<ShaderSummary>>,
+    /// File-backed status for `project.summary` (filled by the file session only):
+    /// the disk revision, the recovery sidecar's state and whether a salvage copy
+    /// of blocked edits exists. Absent for an in-memory session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salvage_available: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_problems: Option<Box<TimelineProblems>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_clip: Option<Box<TimelineClipView>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_validate: Option<Box<ProjectValidateResult>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_overview: Option<Box<TimelineOverview>>,
+}
+
+/// Portable project context, authoring bundle, source and session query answers.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortableQueryResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_context: Option<crate::ProjectAgentContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_in_sync: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<crate::AuthoringBundleSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authoring_source: Option<crate::AuthoringSourceContent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_sessions: Option<AssistantSessionsView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_verification: Option<crate::BundleVerification>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssistantSessionSummaryView {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<u64>,
+    pub entry_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_items: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_media_ids: Vec<MediaId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_source_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_clip_ids: Vec<ClipId>,
+}
+
+impl From<&crate::ProjectAssistantSession> for AssistantSessionSummaryView {
+    fn from(session: &crate::ProjectAssistantSession) -> Self {
+        Self {
+            id: session.id.clone(),
+            title: session.title.clone(),
+            created_at: session.created_at,
+            updated_at: session.updated_at,
+            entry_count: session.entries.len() as u32,
+            open_items: crate::portable::assistant_session_open_items(session),
+            related_media_ids: session.related_media_ids.clone(),
+            related_source_ids: session.related_source_ids.clone(),
+            related_clip_ids: session.related_clip_ids.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssistantSessionsView {
+    pub total: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub summaries: Vec<AssistantSessionSummaryView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<crate::ProjectAssistantSession>,
 }
 
 /// One shader a project holds, with its source.
@@ -2912,6 +3370,98 @@ pub struct TimelineClipPageV2 {
     pub next_offset: Option<usize>,
 }
 
+/// Arguments of the `timeline.clip` query: one clip by id.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineClipQueryArguments {
+    pub clip_id: ClipId,
+}
+
+/// One diagnostic from `timeline.problems` or `project.validate`.
+///
+/// `level` separates a real defect from a note: a missing media reference or a
+/// same-track overlap is an `error`; a clip outside the canvas is a `warning`;
+/// a gap, a cross-track overlap or a layered/transition relationship is `info`
+/// only — intentional overlap and layering are never reported as defects.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineProblem {
+    pub level: String,
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_id: Option<TrackId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip_id: Option<ClipId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<RationalTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<TimeRange>,
+    pub message: String,
+}
+
+/// The answer to `timeline.overview`: every track with its clips, the sequence
+/// settings and the markers, in one read (no per-track paging).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineOverview {
+    pub frame_rate: Option<RationalRate>,
+    pub canvas_width: Option<u32>,
+    pub canvas_height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shutter: Option<crate::ShutterInterval>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<RationalTime>,
+    pub tracks: Vec<TimelineTrackOverview>,
+    pub markers: Vec<TimelineMarkerState>,
+}
+
+/// One track and all of its clips in `timeline.overview`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineTrackOverview {
+    pub track_id: TrackId,
+    pub kind: TrackKind,
+    pub state: TrackState,
+    pub clips: Vec<TimelineClipState>,
+}
+
+/// The answer to `timeline.problems`: grouped by severity, never mixed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineProblems {
+    pub errors: Vec<TimelineProblem>,
+    pub warnings: Vec<TimelineProblem>,
+    pub info: Vec<TimelineProblem>,
+}
+
+/// The answer to `project.validate`: read-only, no change to the project.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectValidateResult {
+    pub ok: bool,
+    pub errors: Vec<TimelineProblem>,
+    pub warnings: Vec<TimelineProblem>,
+    pub info: Vec<TimelineProblem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<RationalTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canvas_width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canvas_height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<RationalRate>,
+    pub missing_media: Vec<MediaId>,
+}
+
+/// The answer to `timeline.clip`: one clip's full state (start, duration,
+/// transform, keyframes, transitions, effects) without a track page.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineClipView {
+    pub track_id: TrackId,
+    pub clip: TimelineClipState,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimelineMarkerPage {
@@ -2990,6 +3540,8 @@ pub enum OperationErrorCode {
     MediaSourceAlreadyExists,
     MediaNotFound,
     MediaInUse,
+    /// Project-owned audio could not be copied into the project's `media/` folder.
+    MediaStorageFailure,
     TimelineTrackIdAlreadyExists,
     TimelineTrackNotFound,
     /// A bus a track names is not in the project, or a bus set would leave a
@@ -3052,6 +3604,20 @@ pub enum OperationErrorCode {
     /// number was a position within the clip rather than an absolute time — found by running
     /// `timeline split-clip --at 9/1` on a two-second clip.
     TimelineSplitPointOutsideClip,
+    /// A slide borrows from both neighbours, so a clip at either end of its track
+    /// has nothing to slide against.
+    ///
+    /// Its own code because the shared "operation arguments are invalid" sent a
+    /// person looking at their `--delta`, which was the one argument that was
+    /// right: found by running `timeline slide-clip` on a clip with a neighbour
+    /// on one side only.
+    TimelineSlideNeedsBothNeighbours,
+    /// A slide moves the clip and lets its neighbours follow, so both must touch it
+    /// exactly; a gap or an overlap on either side has nothing to borrow.
+    TimelineSlideNeighboursMustTouch,
+    /// A slide of this much would leave a neighbour with no time left, so the
+    /// amount is wrong rather than the clip.
+    TimelineSlideWouldEmptyNeighbour,
     /// A marker needs words, within `MAX_TIMELINE_MARKER_LABEL_BYTES`.
     TimelineMarkerLabelInvalid,
     /// A clip asks for more of its source than the source has.
@@ -3061,6 +3627,12 @@ pub enum OperationErrorCode {
     /// recording is refused, correctly, with a sentence that described none of the four numbers
     /// involved. Found by building a 2000-clip project against a half-second fixture.
     TimelineSourceRangeOutsideMedia,
+    /// Portable context, bundle or session validation failed.
+    PortableDataInvalid,
+    /// A named authoring source is not in the bundle.
+    AuthoringSourceNotFound,
+    /// A named project Assistant session is not stored.
+    AssistantSessionNotFound,
     /// No voice clip on the selected track overlaps the music clip.
     TimelineNothingToDuck,
     /// A compound clip names a sequence the document does not hold.
@@ -3144,6 +3716,9 @@ impl fmt::Display for OperationError {
             OperationErrorCode::MediaInUse => {
                 "media item is referenced by one or more timeline clips"
             }
+            OperationErrorCode::MediaStorageFailure => {
+                "project-owned audio could not be stored in the project folder"
+            }
             OperationErrorCode::TimelineTrackIdAlreadyExists => {
                 "timeline track ID already exists in the project"
             }
@@ -3222,8 +3797,26 @@ impl fmt::Display for OperationError {
             OperationErrorCode::TimelineSplitPointOutsideClip => {
                 "a split has to land inside the clip, after its start and before its end"
             }
+            OperationErrorCode::TimelineSlideNeedsBothNeighbours => {
+                "a slide needs a clip on both sides of the clip it moves"
+            }
+            OperationErrorCode::TimelineSlideNeighboursMustTouch => {
+                "a slide needs both neighbours to touch that clip exactly"
+            }
+            OperationErrorCode::TimelineSlideWouldEmptyNeighbour => {
+                "that slide would leave a neighbour with no duration"
+            }
             OperationErrorCode::TimelineSourceRangeOutsideMedia => {
                 "a clip cannot use more of its source than the source has"
+            }
+            OperationErrorCode::PortableDataInvalid => {
+                "the project's portable authoring data is invalid"
+            }
+            OperationErrorCode::AuthoringSourceNotFound => {
+                "no authoring source with that id or path is stored in the project"
+            }
+            OperationErrorCode::AssistantSessionNotFound => {
+                "no project Assistant session with that id is stored"
             }
         };
 
@@ -3400,6 +3993,16 @@ pub enum ExportProfile {
     WebmVp9Opus,
     /// Broadly compatible MP4 output using H.264 video and AAC audio.
     Mp4H264Aac,
+    /// Apple ProRes in a QuickTime (`.mov`) container, with PCM audio.
+    ///
+    /// The profile an editing house asks for when the file goes to another
+    /// editor or a grade: intra-only frames, fast to seek, and a codec every
+    /// NLE opens. The encoder is Apple's reference `prores` in FFmpeg (LGPL
+    /// build), ten-bit 4:2:2, so the picture is not converted to a YUV 4:2:0
+    /// delivery format on the way out. Audio is uncompressed PCM because that
+    /// is what a `.mov` handoff carries; a lossy track would be a second
+    /// generation before the other editor even starts.
+    ProresMovPcmS16le,
     /// Audio only: one WAV of uncompressed 48 kHz stereo 16-bit PCM.
     ///
     /// A stem, not a video with its picture dropped. Nothing renders a frame,
@@ -3421,6 +4024,24 @@ impl ExportProfile {
     /// `#[serde(rename_all = "snake_case")]`, so a hand-written table beside it would be a
     /// second spelling of five words that already have one — and a record naming a
     /// profile this build does not spell is a record no later export can compare against.
+    /// A profile from the name a person or a surface writes, or `None`.
+    ///
+    /// Every spelling here is one a caller already sends: the app's dialog, the CLI and the
+    /// page all name a profile in words, and the aliases live in one table so a name added
+    /// for one caller is a name the others accept. `None` for a name nobody publishes —
+    /// the caller can then say which names exist instead of guessing a default.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim() {
+            "mp4" | "mp4_h264_aac" => Some(Self::Mp4H264Aac),
+            "webm" | "webm_vp9_opus" => Some(Self::WebmVp9Opus),
+            "ffv1" | "mkv" | "matroska_ffv1_pcm_s16le" => Some(Self::MatroskaFfv1PcmS16le),
+            "prores" | "mov" | "prores_mov_pcm_s16le" => Some(Self::ProresMovPcmS16le),
+            "wav" | "wav_pcm_s16le" | "audio" => Some(Self::WavPcmS16le),
+            "png" | "png_sequence" | "sequence" => Some(Self::PngSequence),
+            _ => None,
+        }
+    }
+
     pub fn wire_name(self) -> String {
         match serde_json::to_value(self) {
             Ok(serde_json::Value::String(name)) => name,
@@ -3444,11 +4065,6 @@ impl ExportProfile {
     /// path would publish a half-sequence.
     pub const fn writes_directory(self) -> bool {
         matches!(self, Self::PngSequence)
-    }
-
-    /// Whether this profile carries the timeline's audio.
-    pub const fn carries_audio(self) -> bool {
-        !matches!(self, Self::PngSequence)
     }
 
     /// Whether this profile's encoder keeps the picture's alpha channel.
@@ -3479,6 +4095,7 @@ impl ExportProfile {
             Self::MatroskaFfv1PcmS16le => "mkv",
             Self::WebmVp9Opus => "webm",
             Self::Mp4H264Aac => "mp4",
+            Self::ProresMovPcmS16le => "mov",
             Self::WavPcmS16le => "wav",
             Self::PngSequence => "png",
         }
@@ -3503,6 +4120,16 @@ pub enum ExportQuality {
 }
 
 impl ExportQuality {
+    /// A quality from the name a caller writes. Anything unrecognised is the quality
+    /// preference: a stale spelling should give a slower, better file rather than a faster,
+    /// worse one the person did not ask for.
+    pub fn parse(name: &str) -> Self {
+        match name.trim() {
+            "speed" => Self::Speed,
+            _ => Self::Quality,
+        }
+    }
+
     /// How this quality is spelled on the wire, derived from serde for the same reason
     /// [`ExportProfile::wire_name`] is.
     pub fn wire_name(self) -> String {

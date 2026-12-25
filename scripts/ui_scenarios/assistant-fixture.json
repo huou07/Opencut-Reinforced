@@ -1,0 +1,377 @@
+{
+  "name": "assistant-fixture",
+  "harness": "or_ui",
+  "assistant_fixture": "fake_acp",
+  "description": "Local ACP harness GUI pass: full long/similar model names and provider/id, model-dependent reasoning options, exact backend config writes, cumulative input/output/total token usage with per-turn details, and separate usage/config per session.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Assistant fixture"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tab-assistant"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Ask for an edit",
+      "budget_ms": 60000
+    },
+    {
+      "op": "wait",
+      "text": "DeepSeek V4.1 Flash",
+      "budget_ms": 10000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "ID: deepseek-v4\\.1-flash",
+      "budget_ms": 10000
+    },
+    {
+      "op": "shot",
+      "name": "assistant-ready"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-model"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-choice-dialog"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "DeepSeek V4.1 Pro",
+      "budget_ms": 10000
+    },
+    {
+      "op": "expect_text",
+      "text": "DeepSeek V4.1 Flash Extended Preview 2026"
+    },
+    {
+      "op": "shot",
+      "name": "model-picker"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "DeepSeek V4.1 Pro"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "DeepSeek V4.1 Pro",
+      "budget_ms": 10000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "ID: deepseek-v4\\.1-pro",
+      "budget_ms": 10000
+    },
+    {
+      "op": "wait",
+      "text": "Low",
+      "budget_ms": 10000
+    },
+    {
+      "op": "shot",
+      "name": "model-selected"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-reasoning"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-choice-dialog"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "High",
+      "budget_ms": 10000
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "text": "Medium"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "reasoning-picker"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "High"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "High",
+      "budget_ms": 10000
+    },
+    {
+      "op": "shot",
+      "name": "reasoning-selected"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "assistant-composer"
+      },
+      "value": "first prompt"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-send"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "READY",
+      "budget_ms": 20000
+    },
+    {
+      "op": "wait",
+      "text": "Input 100 \u00b7 Output 20 \u00b7 Total 120",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "first-turn-usage"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-composer"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "assistant-composer"
+      },
+      "value": "second prompt"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-send"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Input 160 \u00b7 Output 35 \u00b7 Total 195",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "second-turn-usage"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-usage"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-usage-dialog"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Input tokens",
+      "budget_ms": 10000
+    },
+    {
+      "op": "expect_text",
+      "text": "160"
+    },
+    {
+      "op": "expect_text",
+      "text": "35"
+    },
+    {
+      "op": "expect_text",
+      "text": "195"
+    },
+    {
+      "op": "expect_text",
+      "text": "Reasoning tokens"
+    },
+    {
+      "op": "expect_text",
+      "text": "Cached read tokens"
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-usage-turn-1"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-usage-turn-2"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "usage-dialog"
+    },
+    {
+      "op": "tree",
+      "name": "usage-dialog"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-usage-close"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-session-selector"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-sessions-sheet"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-session-new"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Ask for an edit",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-composer"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "assistant-composer"
+      },
+      "value": "other session"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-send"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Input 100 \u00b7 Output 20 \u00b7 Total 120",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "second-session-usage"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-session-selector"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "assistant-sessions-sheet"
+      }
+    },
+    {
+      "op": "expect_text",
+      "text": "Input 160 \u00b7 Output 35 \u00b7 Total 195"
+    },
+    {
+      "op": "expect_text",
+      "text": "Input 100 \u00b7 Output 20 \u00b7 Total 120"
+    },
+    {
+      "op": "shot",
+      "name": "sessions-usage"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "assistant-session-row-fake-session-1"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "DeepSeek V4.1 Pro",
+      "budget_ms": 10000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "ID: deepseek-v4\\.1-pro",
+      "budget_ms": 10000
+    },
+    {
+      "op": "wait",
+      "text": "High",
+      "budget_ms": 10000
+    },
+    {
+      "op": "shot",
+      "name": "restored-session"
+    }
+  ]
+}

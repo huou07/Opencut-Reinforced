@@ -1,0 +1,331 @@
+{
+  "name": "timeline-pan",
+  "harness": "or_ui",
+  "description": "Dragging empty timeline lane space pans the time viewport and the track list in both axes without changing zoom or clip selection. Mouse and touch drags share the same pointer path.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/tiny_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Timeline pan"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-add-video"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "V1",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "media-import"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "tiny_h264",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 10000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "V1",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Add video track",
+      "budget_ms": 5000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add video track"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add video track"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add video track"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add video track"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add video track"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add video track"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add video track"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "V8",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-zoom-in"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-zoom-in"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-zoom-in"
+      }
+    },
+    {
+      "op": "expect_text",
+      "text": "195%"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      },
+      "allow_multiple": true
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "timeline-selection-label"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "before-pan"
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key_regex": "^timeline-pan-.*$"
+      },
+      "allow_multiple": true,
+      "from": "topLeft",
+      "from_dx": 650,
+      "from_dy": 26,
+      "dx": -320,
+      "dy": 0,
+      "steps": 12
+    },
+    {
+      "op": "expect_text",
+      "text": "195%"
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "timeline-selection-label"
+      }
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "timeline-marquee-band"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "after-horizontal-pan"
+    },
+    {
+      "op": "tree",
+      "name": "after-horizontal-pan"
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key_regex": "^timeline-pan-.*$"
+      },
+      "allow_multiple": true,
+      "from": "topLeft",
+      "from_dx": 650,
+      "from_dy": 26,
+      "dx": 0,
+      "dy": -40,
+      "steps": 8
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "timeline-selection-label"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "after-vertical-pan"
+    },
+    {
+      "op": "drag",
+      "selector": {
+        "key_regex": "^timeline-pan-.*$"
+      },
+      "allow_multiple": true,
+      "from": "topLeft",
+      "from_dx": 650,
+      "from_dy": 50,
+      "dx": -240,
+      "dy": -40,
+      "steps": 12
+    },
+    {
+      "op": "expect_text",
+      "text": "195%"
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "timeline-selection-label"
+      }
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "timeline-marquee-band"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "after-diagonal-pan"
+    },
+    {
+      "op": "tree",
+      "name": "after-diagonal-pan"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_absent",
+      "text": "Unsaved",
+      "budget_ms": 15000
+    }
+  ]
+}

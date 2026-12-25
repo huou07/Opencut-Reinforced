@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
@@ -21,18 +22,39 @@ import '../library/edit_styles.dart';
 import '../library/project_templates.dart';
 import '../library/sound_library.dart';
 import '../library/asset_bytes_write.dart';
+import '../library/catalogue_bytes.dart';
 import '../production/speech_model_choice.dart';
 import '../library/text_presets.dart';
 import '../design/or_spacing.dart';
 import '../production/editor_settings.dart';
+import '../production/editor_settings_factory.dart';
 import '../updates/system_check.dart';
 import '../project/export_capability.dart';
 import '../project/export_profile.dart';
+import '../support/byte_size.dart';
+import '../support/file_name.dart';
+import '../support/timeline_labels.dart';
+import '../support/browser_download_stub.dart'
+    if (dart.library.js_interop) '../support/browser_download_web.dart';
+import '../support/browser_file_picker_stub.dart'
+    if (dart.library.js_interop) '../support/browser_file_picker_web.dart';
+import '../support/page_follow_stub.dart'
+    if (dart.library.js_interop) '../support/page_follow_web.dart';
 import '../support/host_platform.dart';
+import '../support/uuid_v4.dart';
 import '../project/project_file_picker.dart';
 import '../project/recent_projects.dart';
 import '../project/duplicate_route.dart';
 import '../project/project_gateway.dart';
+import '../project/remote_project_gateway.dart';
+import 'host_project_dialog.dart';
+import 'host_project_path_dialog.dart';
+import '../project/web_files.dart';
+import '../project/web_media_import.dart';
+import '../project/audio_bus_level.dart';
+import '../project/gif_conversion.dart';
+import '../screens/gif_convert_dialog.dart';
+import '../project/web_upload.dart';
 import '../project/source_path.dart';
 import '../project/timeline_clip_clipboard.dart';
 import '../screens/sequence_contents_panel.dart';
@@ -52,12 +74,15 @@ import '../production/welcome_store.dart';
 import '../screens/creative_direction_editor_dialog.dart';
 import '../screens/edit_style_plan_dialog.dart';
 import '../screens/editor_shell_preview_screen.dart';
+import '../screens/editor_timeline_dialogs.dart';
 import '../library/template_previews.dart';
 import '../screens/library_screen.dart';
 import '../screens/home_screen.dart';
 import '../screens/projects_screen.dart';
 import '../screens/workspace_panel.dart';
 import '../screens/settings_screen.dart';
+import '../screens/web_download_dialog.dart';
+import '../screens/web_files_screen.dart';
 import '../assistant/assistant_controller.dart';
 import '../widgets/or_widgets.dart';
 import 'app_navigation.dart';
@@ -65,6 +90,7 @@ import 'job_center.dart';
 import 'project_tab_strip.dart';
 import 'project_tabs.dart';
 import 'session_restore.dart';
+import 'session_store_factory.dart';
 import 'platform_menus.dart';
 import 'or_shortcuts.dart';
 import 'app_top_bar.dart';
@@ -72,12 +98,15 @@ import '../screens/agent_plan_dialog.dart';
 import 'command_palette.dart';
 import 'shortcut_sheet.dart';
 import 'autosave_controller.dart';
+import '../project/project_diagnostics.dart';
 import '../project/project_error_message.dart';
 import '../project/timeline_drop.dart';
 import 'project_recovery.dart';
 import 'project_recovery_dialogs.dart';
 import 'export_dialog_parts.dart';
 import 'export_flow.dart';
+import 'export_queue.dart';
+import 'batch_export_dialog.dart';
 import 'caption_import_dialog.dart';
 import 'speech_model_messages.dart';
 import 'motion_materialize_dialog.dart';
@@ -135,6 +164,7 @@ class AppShell extends StatefulWidget {
     this.soundLibraryDirectory,
     this.welcomeStore,
     this.assistantController,
+    this.initialProjectPath,
     this.editorSettingsStore,
     this.exportCapabilityCache,
     this.templatePreviews,
@@ -143,7 +173,16 @@ class AppShell extends StatefulWidget {
     this.deliveryProbe = deliveryLooksReusable,
     this.workspaceRoot = workspaceForProjectPath,
     this.workspaceReader = readWorkspaceFromBridge,
+    this.catalogueLookup = catalogueEntryForFile,
   });
+
+  /// Asks which catalogue entry a file's own bytes are.
+  ///
+  /// Injected for the same reason as [workspaceReader]: a widget lane describes a
+  /// replacement without writing the bytes of a bundled sound to disk, and a build
+  /// whose catalogue cannot be read answers null from here rather than at every
+  /// caller. Production passes the real lookup, which hashes the file.
+  final Future<CatalogueMatch?> Function(String path) catalogueLookup;
 
   /// Reads a workspace folder. Injected so a widget lane can describe a series
   /// without a real bridge, and so the shell keeps one place that knows the bridge.
@@ -179,6 +218,14 @@ class AppShell extends StatefulWidget {
 
   /// Injectable so widget tests never spawn a harness process.
   final AssistantController? assistantController;
+
+  /// A project to open when this window starts, named by the launcher.
+  ///
+  /// The remembered session is not consulted when this is set: an explicit path
+  /// is a statement about what this launch is for (a host someone starts by
+  /// hand, an agent run, a test harness), and honouring it must not depend on
+  /// what the window last had open.
+  final String? initialProjectPath;
 
   /// Editor preferences, shared by the export dialog and the editor. Injectable
   /// so a test decides the mode instead of reading the user's real file.
@@ -217,7 +264,18 @@ class AppShell extends StatefulWidget {
 /// so an action that merely no-ops is not enough.
 const Map<ShortcutActivator, Intent> _alwaysShortcuts = {
   OrCommandActivator(LogicalKeyboardKey.keyK): OpenCommandPaletteIntent(),
+  // The menu bar has printed ⌘N, ⌘O and ⌘, since it existed, and a menu
+  // shortcut label is a picture rather than a binding (Flutter says so in
+  // `MenuAnchor`: shortcuts are not handled automatically), so none of the
+  // three chords did anything and the sheet's "Ctrl/⌘ N" was a promise the
+  // app did not keep. They belong here, beside K, S and E: a command chord a
+  // text field would never receive.
+  OrCommandActivator(LogicalKeyboardKey.keyN): NewProjectIntent(),
+  OrCommandActivator(LogicalKeyboardKey.keyO): OpenProjectIntent(),
+  OrCommandActivator(LogicalKeyboardKey.comma): OpenSettingsIntent(),
   OrCommandActivator(LogicalKeyboardKey.keyS): SaveProjectIntent(),
+  OrCommandActivator(LogicalKeyboardKey.keyS, shift: true):
+      SaveProjectAsIntent(),
   OrCommandActivator(LogicalKeyboardKey.keyE): ExportProjectIntent(),
   OrCommandActivator(LogicalKeyboardKey.keyA, shift: true):
       ShowAssistantIntent(),
@@ -244,7 +302,12 @@ const Map<ShortcutActivator, Intent> _editingShortcuts = {
   SingleActivator(LogicalKeyboardKey.minus): ZoomTimelineIntent(0.8),
   SingleActivator(LogicalKeyboardKey.numpadSubtract): ZoomTimelineIntent(0.8),
   SingleActivator(LogicalKeyboardKey.f5): FitTimelineIntent(),
+  // Both forms, because the sheet prints "Ctrl/⌘ ⇧ I" and the guide prints
+  // "Shift+I": the bare form is the one that always worked, and a command form
+  // a person is told to press must also work rather than leave the chord dead.
   SingleActivator(LogicalKeyboardKey.keyI, shift: true): ImportFolderIntent(),
+  OrCommandActivator(LogicalKeyboardKey.keyI, shift: true):
+      ImportFolderIntent(),
   OrCommandActivator(LogicalKeyboardKey.keyD): DuplicateTimelineClipIntent(),
   SingleActivator(LogicalKeyboardKey.delete): DeleteTimelineClipIntent(),
   SingleActivator(LogicalKeyboardKey.backspace): DeleteTimelineClipIntent(),
@@ -328,6 +391,19 @@ Map<ShortcutActivator, Intent> orShellShortcuts({
   return shortcuts;
 }
 
+/// Keeps the shell's global shortcuts away from focused text fields and IME
+/// composition even if the focus-change rebuild has not landed yet.
+class _GuardedShellShortcutManager extends ShortcutManager {
+  @override
+  KeyEventResult handleKeypress(BuildContext context, KeyEvent event) {
+    if (event.logicalKey == LogicalKeyboardKey.process) {
+      return KeyEventResult.ignored;
+    }
+    if (orTextFieldHasFocus()) return KeyEventResult.ignored;
+    return super.handleKeypress(context, event);
+  }
+}
+
 class _AppShellState extends State<AppShell> {
   late final AssistantController _assistant =
       widget.assistantController ?? AssistantController();
@@ -345,13 +421,17 @@ class _AppShellState extends State<AppShell> {
   HostFacts? _hostFacts;
   ExportCapability? _capability;
   late final EditorSettingsStore _editorSettingsStore =
-      widget.editorSettingsStore ?? EditorSettingsStore();
+      widget.editorSettingsStore ?? defaultEditorSettingsStore();
   late final ExportCapabilityCache _exportCapability =
       widget.exportCapabilityCache ?? ExportCapabilityCache();
   late final TemplatePreviews _templatePreviews =
       widget.templatePreviews ?? MotionTemplatePreviews();
   ProjectSessionHandle? _activeSession;
   ProjectReadModel? _activeProject;
+
+  /// The last code-to-video request the dialog submitted, so the imported media
+  /// item can record which source produced it.
+  MotionMaterializeRequest? _lastMotionRequest;
 
   /// The open projects, in the order the person arranged them.
   ///
@@ -388,13 +468,24 @@ class _AppShellState extends State<AppShell> {
   /// still has a place, and it is the one the file said.
   final Map<String, ProjectRationalTime?> _rememberedPlayheads = {};
 
+  /// Each tab's own timeline zoom and scroll.
+  ///
+  /// The live panel only exists for the tab in front, so a switch has to read
+  /// the outgoing view and put the incoming one back or two tabs trade a
+  /// timeline position neither person chose.
+  final Map<String, ({double zoom, double scrollPixels})> _timelineViews = {};
+
+  /// Each tab's selected clip, kept across switches so one project never shows
+  /// another project's selection.
+  final Map<String, String> _selectedClipsByPath = {};
+
   /// Where the tab row is kept between launches.
   ///
   /// The injected store when a test supplies one, else the real one. A restore that
   /// cannot read its file simply finds nothing, which is the first launch and not a
   /// failure: a window must open even when its convenience index is unreadable.
   SessionStore get _sessionStore =>
-      widget.sessionStore ?? PersistentSessionStore();
+      widget.sessionStore ?? defaultSessionStore();
 
   /// Set once a restore has STARTED, so it is attempted once.
   bool _sessionRestoreAttempted = false;
@@ -406,6 +497,20 @@ class _AppShellState extends State<AppShell> {
   /// that window would write the empty row over the one being read. The distinction
   /// is the whole guard, and a lane holds it down by holding the store's load open.
   bool _sessionRestored = false;
+
+  /// Set while a desktop write of the workspace tab row is in flight, so the
+  /// shared-workspace watcher never reads the pre-write canonical row and moves
+  /// the window backwards.
+  bool _sessionWriteInFlight = false;
+  DateTime? _lastSessionWriteAt;
+  Timer? _workspaceSyncTimer;
+  bool _workspaceSyncing = false;
+  String _recentProjectsSignature = '';
+  HostFilesClient? _webFilesClient;
+  WebUploadController? _webUploads;
+  StreamSubscription<Map<String, Object?>>? _webWorkspaceSubscription;
+  Timer? _webWorkspaceDebounce;
+  bool _webWorkspaceSyncing = false;
 
   /// Reopens the row the window had when it last closed.
   ///
@@ -456,8 +561,11 @@ class _AppShellState extends State<AppShell> {
         _workspaceFindings = const [];
         _workspaceLoading = false;
         // Reading a workspace is a convenience beside the editor, so a broken one
-        // reports itself without costing the project that opened it.
-        _workspaceError = 'Workspace: $error';
+        // reports itself without costing the project that opened it. It goes through
+        // the translator because the reader answers `Result<_, ProjectBridgeError>`:
+        // interpolating the thrown error printed `Instance of 'ProjectBridgeError'`
+        // and nothing else, losing the code and the message together.
+        _workspaceError = 'Series: ${failureSentence(error)}';
       });
     }
   }
@@ -470,7 +578,9 @@ class _AppShellState extends State<AppShell> {
   Future<void> _openWorkspaceProject(WorkspaceProjectItem item) async {
     final tree = _workspaceTree;
     if (tree == null) return;
-    final separator = Platform.pathSeparator;
+    final separator = tree.root.contains('\\') && !tree.root.contains('/')
+        ? '\\'
+        : '/';
     final path =
         '${tree.root}$separator${item.path.replaceAll('/', separator)}';
     if (path == _activeProjectPath) {
@@ -478,6 +588,52 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     await _openProjectPath(path);
+  }
+
+  /// Settles a pending recovery checkpoint the way the launcher asked.
+  ///
+  /// A host someone starts by hand — a headless test host, an agent run — has
+  /// nobody to answer the recovery dialog, and that dialog used to be able to
+  /// hold the launch (and therefore the browser surface) shut indefinitely.
+  /// `OR_RECOVERY=apply` takes the checkpoint, `OR_RECOVERY=discard` throws it
+  /// away; unset or any other value leaves the question to the person, which is
+  /// the only right answer when someone is there to answer it.
+  Future<void> _settleLaunchRecovery(String path) async {
+    if (kIsWeb) return;
+    final policy = Platform.environment['OR_RECOVERY']?.toLowerCase();
+    if (policy != 'apply' && policy != 'discard') return;
+    final ProjectRecoveryInspection inspection = await widget.projectGateway
+        .inspectRecovery(path);
+    if (inspection.kind != ProjectRecoveryKind.candidate) return;
+    if (policy == 'apply') {
+      await widget.projectGateway.applyRecovery(path);
+    } else {
+      await widget.projectGateway.discardRecovery(path);
+    }
+  }
+
+  /// Opens the project the launcher named, if the window was started with one.
+  Future<void> _openInitialProject() async {
+    final path = widget.initialProjectPath;
+    if (path == null || path.isEmpty) return;
+    try {
+      await _settleLaunchRecovery(path);
+      await _openProjectPath(path);
+    } on ProjectGatewayException catch (error) {
+      // A launch path that cannot open must not take the window down with it:
+      // the workspace is still a usable place to start from, and the reason
+      // belongs where the person looks next, not in a silent crash.
+      if (mounted) {
+        _projectNoticeTimer?.cancel();
+        setState(() {
+          _projectNotice = projectErrorMessage(error);
+        });
+        _projectNoticeTimer?.cancel();
+        _projectNoticeTimer = Timer(const Duration(seconds: 8), () {
+          if (mounted) setState(() => _projectNotice = null);
+        });
+      }
+    }
   }
 
   Future<void> _restoreSession() async {
@@ -490,8 +646,13 @@ class _AppShellState extends State<AppShell> {
       _sessionRestored = true;
       return;
     }
-    _sessionRestored = true;
-    if (!mounted || remembered.isEmpty) return;
+    if (!mounted || remembered.isEmpty) {
+      _sessionRestored = true;
+      return;
+    }
+    // `_sessionRestored` stays false until every tab has been tried: a
+    // save while this loop is partway through would overwrite the remembered
+    // row with only the tabs restored so far.
     // The groups come back FIRST, before the tabs that name them: a tab is drawn as
     // grouped only when its group exists, so restoring them the other way round would
     // draw a flat strip that becomes grouped on the next mutation.
@@ -515,14 +676,61 @@ class _AppShellState extends State<AppShell> {
       // A path that no longer opens is skipped with a notice rather than aborting
       // the restore: one moved project must not cost the other tabs.
       try {
-        final session = await widget.projectGateway.openProject(tab.path);
+        final hostProject = tab.path.startsWith('host://');
+        if (!hostProject) {
+          // A recovery checkpoint makes openProject refuse, and the old restore
+          // treated that as a moved file and silently dropped the tab. Ask the
+          // same question an interactive open asks so Recover keeps the tab.
+          RecoveryPreparation recovery;
+          try {
+            recovery = await _prepareRecovery(tab.path);
+          } catch (_) {
+            recovery = const RecoveryPreparation(proceed: true);
+          }
+          if (!recovery.proceed || !mounted) continue;
+          final resolved = await _resolveRecovery(tab.path, recovery);
+          if (!resolved.proceed || !mounted) continue;
+          if (resolved.notice != null) {
+            setState(() => _projectNotice = resolved.notice);
+          }
+        }
+        // A host project opened from bytes has no file path on disk; attaching
+        // with the empty path asks the host for whatever project it has open.
+        final gateway = widget.projectGateway;
+        final session =
+            kIsWeb &&
+                gateway is RemoteProjectGateway &&
+                tab.projectInstanceId != null &&
+                tab.projectInstanceId!.isNotEmpty
+            ? gateway.adoptOpenProject(
+                projectId: tab.projectId,
+                projectInstanceId: tab.projectInstanceId!,
+                path: tab.path,
+                name: tab.name ?? '',
+              )
+            : await gateway.openProject(hostProject ? '' : tab.path);
         if (!mounted) return;
         _projectIdsByPath[tab.path] = tab.projectId;
+        if (tab.selectedClipId != null && tab.selectedClipId!.isNotEmpty) {
+          _selectedClipsByPath[tab.path] = tab.selectedClipId!;
+        }
+        final view = tab.view;
+        if (view.zoomPerMille > 0) {
+          _timelineViews[tab.path] = (
+            zoom: view.zoomPerMille / 1000.0,
+            scrollPixels: view.scrollPixels.toDouble(),
+          );
+        }
+        if (view.playhead != null &&
+            view.playhead!.compareTo(ProjectRationalTime(BigInt.zero, 1)) > 0) {
+          _rememberedPlayheads[tab.path] = view.playhead;
+        }
         setState(() {
           _tabs = _tabs.open(
             ProjectTab(
               id: tab.path,
               path: tab.path,
+              name: tab.name,
               session: session,
               groupId: tab.groupId,
             ),
@@ -532,11 +740,16 @@ class _AppShellState extends State<AppShell> {
         continue;
       }
     }
-    // The tab that was in front is brought forward only if it survived.
-    final activePath = remembered.tabs
+    // The tab that was in front is brought forward if it survived; otherwise the
+    // first restored tab is activated instead of leaving the strip with an active
+    // id and no live editor behind it.
+    var activePath = remembered.tabs
         .where((tab) => tab.projectId == remembered.activeProjectId)
         .map((tab) => tab.path)
         .firstOrNull;
+    if (activePath == null || _tabs.tabForPath(activePath) == null) {
+      activePath = _tabs.tabs.firstOrNull?.path;
+    }
     if (activePath != null && mounted && _tabs.tabForPath(activePath) != null) {
       await _activateTab(activePath);
       // The place inside the tab comes back through the same channel an
@@ -545,15 +758,14 @@ class _AppShellState extends State<AppShell> {
       // one request, and the two would drift.
       await _applyRememberedView(activePath, remembered);
     }
+    _sessionRestored = true;
   }
 
   /// Moves the playhead to where a remembered tab left it.
   ///
-  /// Only the playhead is re-applied. A remembered SELECTION is not: a selection is a
-  /// statement about what the person is working on, and reopening a file days later
-  /// with a clip still selected invites an edit against something they have forgotten
-  /// was chosen. The playhead is different — it is where they were looking, and being
-  /// put back there is the whole promise of a restored tab.
+  /// The selection is restored separately by `_applyRememberedSelection`, after
+  /// the tab's clip pages load; keeping the two apart lets a short project still
+  /// restore its playhead when the remembered clip was deleted.
   Future<void> _applyRememberedView(
     String path,
     RememberedSession remembered,
@@ -563,7 +775,10 @@ class _AppShellState extends State<AppShell> {
     // it: a tab whose row carries a zoom and no playhead still left the timeline
     // somewhere, and nesting this under the playhead's early return threw that away.
     _applyRememberedTimelineView(tab?.view);
-    final playhead = tab?.view.playhead;
+    await _restoreTabPlayhead(tab?.view.playhead);
+  }
+
+  Future<void> _restoreTabPlayhead(ProjectRationalTime? playhead) async {
     if (playhead == null) return;
     final session = _activeSession;
     final project = _activeProject;
@@ -619,11 +834,6 @@ class _AppShellState extends State<AppShell> {
   /// visible.
   static const int _rememberedViewAttempts = 120;
 
-  /// The project's content end, or null when the preview could not say.
-  ///
-  /// A preview that cannot answer costs the restore its playhead and nothing else:
-  /// a project that opens without moving the playhead is still the project the person
-  /// was working on.
   /// Where a session's playhead is, or null when it cannot say.
   ///
   /// A project that cannot answer costs the remembered row its playhead and
@@ -648,6 +858,11 @@ class _AppShellState extends State<AppShell> {
   /// second round trip for it.
   bool _previewCarriesSound = true;
 
+  /// The project's content end, or null when the preview could not say.
+  ///
+  /// A preview that cannot answer costs the restore its playhead and nothing else:
+  /// a project that opens without moving the playhead is still the project the person
+  /// was working on.
   Future<ProjectRationalTime?> _previewContentEnd(
     ProjectSessionHandle session,
   ) async {
@@ -690,7 +905,26 @@ class _AppShellState extends State<AppShell> {
   Timer? _viewRemembered;
   static const Duration _viewRememberDelay = Duration(milliseconds: 400);
 
+  /// A checkpoint after an edit reaches the shell, including an external CLI
+  /// command that arrives through the project event stream. The 30 s periodic
+  /// autosave stays as a failsafe, but a crash inside that window used to lose
+  /// the newest revision (a just-inserted clip disappeared from recovery).
+  Timer? _recoveryCheckpoint;
+  static const Duration _recoveryCheckpointDelay = Duration(milliseconds: 350);
+
+  void _scheduleRecoveryCheckpoint() {
+    _recoveryCheckpoint?.cancel();
+    _recoveryCheckpoint = Timer(_recoveryCheckpointDelay, () {
+      _recoveryCheckpoint = null;
+      if (mounted) unawaited(_autosave.request());
+    });
+  }
+
   void _onTimelineViewChanged(double zoom, double scrollPixels) {
+    final path = _activeProjectPath;
+    if (path != null) {
+      _timelineViews[path] = (zoom: zoom, scrollPixels: scrollPixels);
+    }
     _viewRemembered?.cancel();
     _viewRemembered = Timer(_viewRememberDelay, () {
       if (!mounted) return;
@@ -700,6 +934,7 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _rememberSession() async {
     if (!_sessionRestored) return;
+    _sessionWriteInFlight = true;
     try {
       // Every open tab's playhead is asked for HERE rather than kept warm by a
       // stream: the map this replaces was documented as "so closing and reopening
@@ -710,9 +945,13 @@ class _AppShellState extends State<AppShell> {
       // instead of the one some earlier event happened to leave behind.
       final playheads = <String, ProjectRationalTime?>{};
       for (final tab in _tabs.tabs) {
-        playheads[tab.path] =
-            await _previewPosition(tab.session) ??
-            _rememberedPlayheads[tab.path];
+        final cached = _rememberedPlayheads[tab.path];
+        // Only the tab in front has a live preview to ask. Asking the host for a
+        // background tab moves the host's own active pointer on a browser, which
+        // would leave the page showing a different project after the save.
+        playheads[tab.path] = tab.path == _activeProjectPath
+            ? (await _previewPosition(tab.session) ?? cached)
+            : cached;
       }
       // The timeline's own view is read from the LIVE panel, which only exists for
       // the tab in front: the others keep whatever they recorded before, because
@@ -720,20 +959,263 @@ class _AppShellState extends State<AppShell> {
       // been in the session model since it was written and nothing ever produced
       // them, so a restored tab always opened at the default zoom on the left edge.
       final view = _editorKey.currentState?.timelineView;
+      final liveSelection = _editorKey.currentState?.selectedClipId;
       await _sessionStore.save(
         rememberedFrom(
           _tabs,
           projectIdFor: (path) => _projectIdsByPath[path],
           playheadFor: (path) => playheads[path],
-          viewFor: (path) => path == _activeProjectPath && view != null
-              ? (zoom: view.zoom, scrollPixels: view.scrollPixels)
-              : null,
+          viewFor: (path) {
+            final recorded = _timelineViews[path];
+            if (recorded != null) return recorded;
+            if (path == _activeProjectPath && view != null) {
+              return (zoom: view.zoom, scrollPixels: view.scrollPixels);
+            }
+            return null;
+          },
+          selectedClipIdFor: (path) {
+            if (path == _activeProjectPath) return liveSelection;
+            return _selectedClipsByPath[path];
+          },
         ),
       );
     } catch (_) {
       // A tab list that cannot be written costs the next launch its row, not this
       // one its work.
+    } finally {
+      _lastSessionWriteAt = DateTime.now();
+      _sessionWriteInFlight = false;
     }
+  }
+
+  /// Brings the desktop tab row and recent list into step with the canonical
+  /// workspace the browser also writes.
+  ///
+  /// Only a tab the shared row has and the window lacks, a clean background tab
+  /// the shared row dropped, and the shared row's active project are applied.
+  /// Unsaved tabs are never closed from here and the window's own in-flight write
+  /// is never read back as a change.
+  Future<void> _syncSharedWorkspace() async {
+    if (!mounted ||
+        kIsWeb ||
+        _workspaceSyncing ||
+        _busy ||
+        _sessionWriteInFlight ||
+        !_sessionRestored) {
+      return;
+    }
+    final lastWrite = _lastSessionWriteAt;
+    if (lastWrite != null &&
+        DateTime.now().difference(lastWrite) <
+            const Duration(milliseconds: 600)) {
+      return;
+    }
+    _workspaceSyncing = true;
+    try {
+      await _syncSharedRecentProjects();
+      RememberedSession remembered;
+      try {
+        remembered = await _sessionStore.load();
+      } catch (_) {
+        return;
+      }
+      if (!mounted || !_sessionRestored || _sessionWriteInFlight) return;
+      final canonical = remembered.tabs;
+      final canonicalPaths = {for (final tab in canonical) tab.path};
+      var changed = false;
+      for (final tab in canonical) {
+        if (!mounted || _busy) break;
+        if (_tabs.tabForPath(tab.path) != null) continue;
+        try {
+          await _openProjectPath(tab.path);
+          changed = true;
+        } catch (_) {
+          continue;
+        }
+      }
+      for (final tab in List<ProjectTab>.from(_tabs.tabs)) {
+        if (!mounted || _busy) break;
+        if (canonicalPaths.contains(tab.path)) continue;
+        if (identical(tab.session, _activeSession)) continue;
+        var dirty = tab.dirty;
+        try {
+          dirty = (await widget.projectGateway.summary(tab.session)).dirty;
+        } catch (_) {}
+        if (dirty) continue;
+        _exports.remove(tab.session)?.dispose();
+        unawaited(_exportQueue.removeForSession(tab.session));
+        _timelineViews.remove(tab.path);
+        _rememberedPlayheads.remove(tab.path);
+        _selectedClipsByPath.remove(tab.path);
+        if (!mounted) return;
+        setState(() {
+          _tabs = _tabs.close(tab.id);
+          _projectIdsByPath.remove(tab.path);
+        });
+        changed = true;
+      }
+      final activeTab = canonical
+          .where((tab) => tab.projectId == remembered.activeProjectId)
+          .firstOrNull;
+      if (activeTab != null && mounted && !_busy) {
+        final existing = _tabs.tabForPath(activeTab.path);
+        if (existing != null && _activeProjectPath != activeTab.path) {
+          await _activateTab(existing.id);
+          changed = true;
+        }
+      }
+      if (changed) unawaited(_rememberSession());
+    } finally {
+      _workspaceSyncing = false;
+    }
+  }
+
+  void _onWebWorkspaceChanged() {
+    if (!_sessionRestored) return;
+    _webWorkspaceDebounce?.cancel();
+    _webWorkspaceDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (mounted) unawaited(_reloadWebWorkspace());
+    });
+  }
+
+  Future<void> _handleWebUploadCompleted(WebUploadJob job) async {
+    if (!mounted) return;
+    if (job.kind == WebUploadKind.project) {
+      _showUnavailable('Project uploaded to host storage and opened.');
+      await _reloadWebWorkspace();
+      final active = _activeSession;
+      if (mounted && active != null) {
+        setState(() => _destination = AppDestination.editorPreview);
+      }
+    } else {
+      final session = _activeSession;
+      if (session != null) {
+        await _refreshProjectState(session);
+      }
+      if (mounted) {
+        _showUnavailable('Uploaded ${job.name} to host media.');
+      }
+    }
+  }
+
+  Future<void> _reloadWebWorkspace() async {
+    if (!kIsWeb || _webWorkspaceSyncing || !mounted || !_sessionRestored) {
+      return;
+    }
+    _webWorkspaceSyncing = true;
+    try {
+      RememberedSession remembered;
+      try {
+        remembered = await _sessionStore.load();
+      } catch (_) {
+        return;
+      }
+      if (!mounted || remembered.isEmpty) return;
+      for (final tab in remembered.tabs) {
+        if (!mounted) return;
+        if (_tabs.tabForPath(tab.path) != null) continue;
+        try {
+          final gateway = widget.projectGateway;
+          final session =
+              gateway is RemoteProjectGateway &&
+                  tab.projectInstanceId != null &&
+                  tab.projectInstanceId!.isNotEmpty
+              ? gateway.adoptOpenProject(
+                  projectId: tab.projectId,
+                  projectInstanceId: tab.projectInstanceId!,
+                  path: tab.path,
+                  name: tab.name ?? '',
+                )
+              : await gateway.openProject(
+                  tab.path.startsWith('host://') ? '' : tab.path,
+                );
+          if (!mounted) return;
+          _projectIdsByPath[tab.path] = tab.projectId;
+          setState(() {
+            _tabs = _tabs.open(
+              ProjectTab(
+                id: tab.path,
+                path: tab.path,
+                name: tab.name,
+                session: session,
+                groupId: tab.groupId,
+              ),
+            );
+          });
+        } catch (_) {
+          continue;
+        }
+      }
+      final canonicalPaths = {for (final tab in remembered.tabs) tab.path};
+      for (final tab in List<ProjectTab>.from(_tabs.tabs)) {
+        if (!mounted) return;
+        if (canonicalPaths.contains(tab.path)) continue;
+        if (identical(tab.session, _activeSession)) continue;
+        var dirty = tab.dirty;
+        try {
+          dirty = (await widget.projectGateway.summary(tab.session)).dirty;
+        } catch (_) {}
+        if (dirty) continue;
+        _exports.remove(tab.session)?.dispose();
+        unawaited(_exportQueue.removeForSession(tab.session));
+        _timelineViews.remove(tab.path);
+        _rememberedPlayheads.remove(tab.path);
+        _selectedClipsByPath.remove(tab.path);
+        if (!mounted) return;
+        setState(() {
+          _tabs = _tabs.close(tab.id);
+          _projectIdsByPath.remove(tab.path);
+        });
+      }
+      final active = remembered.tabs
+          .where((tab) => tab.projectId == remembered.activeProjectId)
+          .firstOrNull;
+      if (active != null && mounted) {
+        final existing = _tabs.tabForPath(active.path);
+        if (existing != null) {
+          if (!identical(existing.session, _activeSession)) {
+            await _activateTab(existing.id);
+          }
+        } else if (_activeSession == null) {
+          await _openProjectPath(active.path);
+        }
+      } else if (mounted &&
+          _activeSession == null &&
+          remembered.tabs.isNotEmpty) {
+        final first = _tabs.tabForPath(remembered.tabs.first.path);
+        if (first != null) await _activateTab(first.id);
+      }
+      unawaited(_loadRecentProjects());
+    } finally {
+      _webWorkspaceSyncing = false;
+    }
+  }
+
+  Future<void> _openHostProjectFromFiles(String path) async {
+    await _openProjectPath(path);
+    if (mounted) {
+      setState(() => _destination = AppDestination.editorPreview);
+    }
+  }
+
+  Future<void> _syncSharedRecentProjects() async {
+    try {
+      final projects = await widget.recentProjectStore.load();
+      final signature = projects
+          .map(
+            (project) =>
+                '${project.identity}|${project.name}|${project.lastOpened.microsecondsSinceEpoch}',
+          )
+          .join('\n');
+      if (signature == _recentProjectsSignature) return;
+      _recentProjectsSignature = signature;
+      if (!mounted) return;
+      setState(() {
+        _recentProjects = projects;
+        _recentProjectsLoaded = true;
+        _recentProjectsUnavailable = false;
+      });
+    } catch (_) {}
   }
 
   String? _activeProjectPath;
@@ -743,6 +1225,7 @@ class _AppShellState extends State<AppShell> {
   String? _projectNotice;
 
   /// A stale-checkpoint notice is the only one that offers a discard action.
+  ///
   /// The kind comes from the recovery outcome, not from parsing the sentence.
   bool get _projectNoticeIsStale =>
       _projectNotice?.startsWith('A stale recovery checkpoint') ?? false;
@@ -751,6 +1234,40 @@ class _AppShellState extends State<AppShell> {
   late final AutosaveController _autosave;
   Future<void> _eventQueue = Future<void>.value();
   BigInt _lastEventSequence = BigInt.zero;
+
+  /// The session this shell is closing on purpose, if any.
+  ///
+  /// Closing a project emits the runtime's own `session_closing` event, so the
+  /// handler below cannot tell "the runtime ended this session" from "a person
+  /// asked to close it" by the event alone — and it read both as the former,
+  /// which put `The attached local project session was closed.` over the screen
+  /// after an ordinary Close/Open/Close. Measured 2026-12-08 through
+  /// `scripts/ui_scenarios/save-reopen.json` at `text_scale: 3.0`: the band sat
+  /// over the Recent Projects row the lane then had to tap, and the tap was
+  /// refused with `not_hittable … covered by RenderAnimatedOpacity`. Set just
+  /// before the close and read once, in the handler, where a message about a
+  /// session nobody ended but the runtime is the only honest one to show.
+  Object? _sessionBeingClosed;
+
+  /// Closes [session] the way the shell means to, so the event it raises is not
+  /// reported back as something that happened TO the project.
+  Future<void> _closeSessionOnPurpose(
+    ProjectSessionHandle session, {
+    required bool discardUnsaved,
+    bool discardRecoveryCheckpoint = false,
+  }) async {
+    _sessionBeingClosed = session;
+    try {
+      await widget.projectGateway.close(
+        session,
+        discardUnsaved: discardUnsaved,
+        discardRecoveryCheckpoint: discardRecoveryCheckpoint,
+      );
+    } finally {
+      if (identical(_sessionBeingClosed, session)) _sessionBeingClosed = null;
+    }
+  }
+
   bool _busy = false;
 
   /// Set while a freshly created project still has to open its template's
@@ -768,6 +1285,18 @@ class _AppShellState extends State<AppShell> {
   /// seconds reads as a hang.
   String? _saveStatus;
   Timer? _saveNotice;
+
+  /// Clears the editor's notice row after the time a transient message lasts.
+  ///
+  /// The row is where an import's closing statement goes when the editor is open
+  /// (evidence §156), because a bottom band there covers the timeline. A row that
+  /// never cleared would make that statement permanent: the next import would
+  /// find the previous one still on screen, and a lane that waits for
+  /// `Imported .*selected files` to DISAPPEAR -- `compact-editor-journey` step 10
+  /// does, and it is the lane that proves a refused picker leaves no news --
+  /// would wait for ever. So the row keeps the band's own lifetime,
+  /// `OrSnackBar.displayDuration`.
+  Timer? _projectNoticeTimer;
 
   /// How long a save may take before the bar mentions it.
   ///
@@ -813,6 +1342,18 @@ class _AppShellState extends State<AppShell> {
   /// re-keying a flow mid-export would lose the job it is tracking.
   final Map<ProjectSessionHandle, ExportFlow> _exports = {};
 
+  /// Sequential batch export queue, sharing the same single-export engine.
+  ExportQueueController? _exportQueueController;
+  ExportQueueController get _exportQueue =>
+      _exportQueueController ??= ExportQueueController(
+        gateway: widget.projectGateway,
+        picker: widget.projectFilePicker,
+        onProjectSummary: (session, current) {
+          if (!mounted || !identical(session, _activeSession)) return;
+          setState(() => _activeProject = current);
+        },
+      )..addListener(_handleExportQueueChanged);
+
   /// The export flow of the project in front, if it has one.
   ExportFlow? get _export {
     final session = _activeSession;
@@ -854,11 +1395,19 @@ class _AppShellState extends State<AppShell> {
               // a later export can copy frames from: an MP4 is one inter-frame
               // stream, and recording it over the sequence folder would lose the
               // frames the next sequence export was about to reuse.
-              unawaited(
-                profile == ExportProfile.pngSequence
-                    ? _deliveryMemory.record(id, path)
-                    : _deliveryMemory.recordFile(id, path),
-              );
+              //
+              // A browser keeps no delivery memory: that store writes in the APP's
+              // support directory through `path_provider`, which a page does not
+              // have, and its failure would surface as an unhandled error during a
+              // finished export. The memory is a host fact, and the host already has
+              // the delivery beside its project.
+              if (!kIsWeb) {
+                unawaited(
+                  profile == ExportProfile.pngSequence
+                      ? _deliveryMemory.record(id, path)
+                      : _deliveryMemory.recordFile(id, path),
+                );
+              }
               _lastReceipts[id] = path;
               if (profile == ExportProfile.pngSequence) {
                 _lastDeliveries[id] = path;
@@ -866,7 +1415,7 @@ class _AppShellState extends State<AppShell> {
             }
           });
         }
-        unawaited(_showExportReceipt(path, detail));
+        unawaited(_showExportReceipt(path, detail, profile: profile));
       },
     )..addListener(() => _handleExportChanged(session));
     _exports[session] = flow;
@@ -941,11 +1490,6 @@ class _AppShellState extends State<AppShell> {
   late final DeliveryMemoryStore _deliveryMemory =
       widget.deliveryMemoryStore ?? DeliveryMemoryStore();
 
-  /// Reads the deliveries a previous launch recorded.
-  ///
-  /// A failure is not reported: the person loses a fast path they did not know
-  /// about, and an error line about a preferences file would be noise in front of
-  /// the work.
   /// The path of this project's last delivery of any profile, whose receipt sits
   /// beside it.
   ///
@@ -957,6 +1501,11 @@ class _AppShellState extends State<AppShell> {
     return _lastReceipts[projectId];
   }
 
+  /// Reads the deliveries a previous launch recorded.
+  ///
+  /// A failure is not reported: the person loses a fast path they did not know
+  /// about, and an error line about a preferences file would be noise in front of
+  /// the work.
   Future<void> _loadDeliveryMemory() async {
     final memory = await _deliveryMemory.load();
     if (!mounted) return;
@@ -1053,7 +1602,37 @@ class _AppShellState extends State<AppShell> {
       onExitRequested: _onExitRequested,
     );
     unawaited(_loadRecentProjects());
-    unawaited(_restoreSession());
+    if (kIsWeb && widget.projectGateway is RemoteProjectGateway) {
+      final transport =
+          (widget.projectGateway as RemoteProjectGateway).transport;
+      _webFilesClient = HostFilesClient(transport);
+      _webUploads = WebUploadController(
+        transport: transport,
+        onJobDone: _handleWebUploadCompleted,
+      );
+      _webWorkspaceSubscription = transport.events().listen((frame) {
+        if (frame['kind'] == 'workspace_changed') {
+          _onWebWorkspaceChanged();
+        }
+      }, onError: (Object _) {});
+    }
+    if (!kIsWeb) {
+      unawaited(_serveRemoteWebAtLaunch());
+      // The browser is a second view of this workspace and may open, switch or
+      // close projects. Reading the canonical tab row a few times a minute keeps
+      // the desktop strip and recent list in step with it without polling the
+      // host; only a changed row is acted on.
+      _workspaceSyncTimer = Timer.periodic(
+        const Duration(milliseconds: 1500),
+        (_) => unawaited(_syncSharedWorkspace()),
+      );
+    }
+    if (widget.initialProjectPath != null) {
+      unawaited(_openInitialProject());
+    } else {
+      unawaited(_restoreSession());
+    }
+    if (kIsWeb) startPageSessionWatch();
     unawaited(_loadDirections());
     unawaited(_loadWelcome());
     unawaited(_loadDeliveryMemory());
@@ -1093,22 +1672,40 @@ class _AppShellState extends State<AppShell> {
     // callback that outlives this State.
     _saveNotice?.cancel();
     _saveNotice = null;
+    // The editor's notice row is armed per statement; one still pending when the
+    // window closes would fire into a State that is gone.
+    _projectNoticeTimer?.cancel();
+    _projectNoticeTimer = null;
     // A search the person was still typing when the window went away must not
     // outlive it: the same timer-leak the save notice had.
     _mediaSearchDebounce?.cancel();
     _mediaSearchDebounce = null;
     _viewRemembered?.cancel();
     _viewRemembered = null;
+    _recoveryCheckpoint?.cancel();
+    _recoveryCheckpoint = null;
+    _workspaceSyncTimer?.cancel();
+    _workspaceSyncTimer = null;
+    _webWorkspaceDebounce?.cancel();
+    _webWorkspaceDebounce = null;
+    unawaited(_webWorkspaceSubscription?.cancel());
+    _webWorkspaceSubscription = null;
+    _webUploads?.dispose();
+    _webUploads = null;
     _welcomeDeadline?.cancel();
     _motionInsertLog.dispose();
     _mediaPreviewUpdates.dispose();
     FocusManager.instance.removeListener(_handleFocusChange);
     _shellFocus.dispose();
+    _shortcutManager.dispose();
     _autosave.stop();
     for (final flow in _exports.values) {
       flow.dispose();
     }
     _exports.clear();
+    _exportQueueController?.removeListener(_handleExportQueueChanged);
+    _exportQueueController?.dispose();
+    _exportQueueController = null;
     _lifecycleListener.dispose();
     unawaited(_eventSubscription?.cancel());
     unawaited(_mediaArtifactSubscription?.cancel());
@@ -1151,11 +1748,12 @@ class _AppShellState extends State<AppShell> {
             ? (_activeProject?.name ?? 'Opening project…')
             : _destination.label;
 
-        return Shortcuts(
-          shortcuts: orShellShortcuts(
-            textInputFocused: _textInputFocused,
-            shellRouteIsCurrent: _shellRouteIsCurrent,
-          ),
+        _shortcutManager.shortcuts = orShellShortcuts(
+          textInputFocused: _textInputFocused,
+          shellRouteIsCurrent: _shellRouteIsCurrent,
+        );
+        return Shortcuts.manager(
+          manager: _shortcutManager,
           child: Actions(
             actions: {
               OpenCommandPaletteIntent:
@@ -1165,9 +1763,35 @@ class _AppShellState extends State<AppShell> {
                       return null;
                     },
                   ),
+              NewProjectIntent: CallbackAction<NewProjectIntent>(
+                onInvoke: (_) {
+                  if (!orTextFieldHasFocus()) unawaited(_createProject());
+                  return null;
+                },
+              ),
+              OpenProjectIntent: CallbackAction<OpenProjectIntent>(
+                onInvoke: (_) {
+                  if (!orTextFieldHasFocus()) unawaited(_openProject());
+                  return null;
+                },
+              ),
+              OpenSettingsIntent: CallbackAction<OpenSettingsIntent>(
+                onInvoke: (_) {
+                  if (!orTextFieldHasFocus()) {
+                    _select(AppDestination.settings);
+                  }
+                  return null;
+                },
+              ),
               SaveProjectIntent: CallbackAction<SaveProjectIntent>(
                 onInvoke: (_) {
                   if (!orTextFieldHasFocus()) unawaited(_saveProject());
+                  return null;
+                },
+              ),
+              SaveProjectAsIntent: CallbackAction<SaveProjectAsIntent>(
+                onInvoke: (_) {
+                  if (!orTextFieldHasFocus()) unawaited(_saveProjectAs());
                   return null;
                 },
               ),
@@ -1417,12 +2041,16 @@ class _AppShellState extends State<AppShell> {
                 onNewProject: _createProject,
                 onOpenProject: _openProject,
                 onSaveProject: _saveProject,
+                onSaveProjectAs: _saveProjectAs,
                 onExport: () => unawaited(_startExport()),
+                onExportOtio: () => unawaited(_exportOtio()),
+                onImportOtio: () => unawaited(_importOtio()),
                 onUndo: _undoProject,
                 onRedo: _redoProject,
                 onCloseProject: () => unawaited(_closeProject()),
                 onHome: () => _select(AppDestination.home),
                 onProjects: () => _select(AppDestination.projects),
+                onFiles: kIsWeb ? () => _select(AppDestination.files) : null,
                 onSettings: () => _select(AppDestination.settings),
                 onCommandPalette: _openCommandPalette,
                 onSplit: () => _editorKey.currentState?.splitSelectedClip(),
@@ -1451,6 +2079,10 @@ class _AppShellState extends State<AppShell> {
                 onReverseClip: () =>
                     _editorKey.currentState?.toggleSelectedClipReverse(),
                 child: Scaffold(
+                  // Web resizes the layout viewport itself via
+                  // interactive-widget=resizes-content; adding viewInsets a
+                  // second time here would reserve the keyboard twice.
+                  resizeToAvoidBottomInset: !kIsWeb,
                   body: SafeArea(
                     bottom: false,
                     child: Column(
@@ -1460,7 +2092,7 @@ class _AppShellState extends State<AppShell> {
                         // make it disappear the moment a person visits media or
                         // export — which is exactly when they are switching
                         // between projects.
-                        if (_tabs.tabs.length > 1)
+                        if (_tabs.tabs.length > 1 && !compact)
                           ProjectTabStrip(
                             tabs: _tabs,
                             onActivate: _activateTab,
@@ -1483,6 +2115,8 @@ class _AppShellState extends State<AppShell> {
                             onDeleteGroup: (groupId) => _rememberTabRow(
                               () => _tabs.deleteGroup(groupId),
                             ),
+                            onRenameGroup: (groupId) =>
+                                unawaited(_renameTabGroup(groupId)),
                             onCreateGroup: _tabs.tabs.isEmpty
                                 ? null
                                 : () => _createTabGroup(),
@@ -1493,6 +2127,10 @@ class _AppShellState extends State<AppShell> {
                         AppTopBar(
                           title: title,
                           compact: compact,
+                          tabCount: _tabs.tabs.length,
+                          activeTabName: _tabs.active?.title ?? '',
+                          activeTabDirty: _tabs.active?.dirty ?? false,
+                          onOpenTabs: () => unawaited(_openTabsSheet()),
                           statusLabel: _statusLabel,
                           statusIsError: _statusIsError,
                           statusIcon: _importStatus != null
@@ -1512,6 +2150,7 @@ class _AppShellState extends State<AppShell> {
                           onRedo: editor ? _redoProject : null,
                           onRenameProject: editor ? _renameProject : null,
                           onSaveProject: editor ? _saveProject : null,
+                          onSaveProjectAs: editor ? _saveProjectAs : null,
                           onCloseProject: editor && !_busy
                               ? _closeProject
                               : null,
@@ -1527,11 +2166,17 @@ class _AppShellState extends State<AppShell> {
                               : null,
                           exportIsActive: (_export?.isActive ?? false),
                           onHome: () => _select(AppDestination.home),
+                          onOpenProjects: () =>
+                              _select(AppDestination.projects),
+                          onOpenLibrary: () => _select(AppDestination.library),
+                          onOpenFiles: kIsWeb
+                              ? () => _select(AppDestination.files)
+                              : null,
+                          onOpenSettings: () =>
+                              _select(AppDestination.settings),
                           onOpenCommandPalette: _openCommandPalette,
                           onExitEditorPreview: editor
-                              ? (_activeSession == null
-                                    ? () => _select(AppDestination.home)
-                                    : _closeProject)
+                              ? () => _select(AppDestination.home)
                               : null,
                         ),
                         Expanded(
@@ -1550,14 +2195,19 @@ class _AppShellState extends State<AppShell> {
                                 ),
                                 const VerticalDivider(width: 1),
                               ],
-                              Expanded(child: _screen()),
+                              Expanded(child: _workspaceBody()),
                             ],
                           ),
                         ),
                       ],
                     ),
                   ),
-                  bottomNavigationBar: compact
+                  // In the compact editor the tool dock is the one bottom bar;
+                  // the desktop editor has no app navigation bar either, so a
+                  // second 60 px row here only shrank the timeline. Destinations
+                  // stay one tap away from the top-bar menu.
+                  bottomNavigationBar:
+                      compact && !(editor && _activeSession != null)
                       ? CompactNavigation(
                           selected: _destination,
                           onSelected: _select,
@@ -1584,6 +2234,8 @@ class _AppShellState extends State<AppShell> {
   /// `C` for the blade tool reached no handler at all and the keystroke was
   /// silently dropped.
   final FocusNode _shellFocus = FocusNode(debugLabel: 'or shell');
+  late final _GuardedShellShortcutManager _shortcutManager =
+      _GuardedShellShortcutManager();
 
   /// Whether the shell's own route is the one currently on top.
   ///
@@ -1652,7 +2304,29 @@ class _AppShellState extends State<AppShell> {
 
   TimelineClipClipboard? _clipboardClip;
 
-  Widget _screen() => switch (_destination) {
+  /// What the workspace slot draws. While an active project exists the editor
+  /// stays mounted (offstage when Home/Settings is in front) so its timeline
+  /// playhead, selection, scroll position, right-rail tab and Assistant panel
+  /// survive ordinary navigation. Navigation never closes the project; only
+  /// Close Project unmounts it through the explicit lifecycle path.
+  Widget _workspaceBody() {
+    if (_activeSession == null) return _screen();
+    final showEditor = _destination == AppDestination.editorPreview;
+    final editor = _screen(destination: AppDestination.editorPreview);
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: showEditor ? const SizedBox.shrink() : _screen(),
+        ),
+        Positioned.fill(
+          child: Offstage(offstage: !showEditor, child: editor),
+        ),
+      ],
+    );
+  }
+
+  Widget _screen({AppDestination? destination}) => switch (destination ??
+      _destination) {
     AppDestination.home => HomeScreen(
       canPickProjects: widget.projectFilePicker.isSupported,
       recentProjects: _recentProjects,
@@ -1662,6 +2336,7 @@ class _AppShellState extends State<AppShell> {
       onOpenProject: _openProject,
       onOpenRecentProject: _openRecentProject,
       onOpenProjects: () => _select(AppDestination.projects),
+      onOpenFiles: kIsWeb ? () => _select(AppDestination.files) : null,
       onOpenResources: _openResources,
       onOpenLibrary: _openLibrary,
       onOpenGuide: _openGuide,
@@ -1717,9 +2392,19 @@ class _AppShellState extends State<AppShell> {
       removeUserAsset: _removeUserAsset,
       userAssetCredits: _userAssetCredits,
     ),
+    AppDestination.files =>
+      _webFilesClient != null && _webUploads != null
+          ? WebFilesScreen(
+              client: _webFilesClient!,
+              uploads: _webUploads!,
+              onOpenProject: _openHostProjectFromFiles,
+            )
+          : const SizedBox.shrink(),
     AppDestination.settings => SettingsScreen(
       gateway: widget.gateway,
       project: _activeProject,
+      projectGateway: widget.projectGateway,
+      session: _activeSession,
       editorSettingsStore: _editorSettingsStore,
       onCopyDescriptor: _copyDescriptorPath,
       onOpenEditorPreview: () => _select(AppDestination.editorPreview),
@@ -1731,6 +2416,13 @@ class _AppShellState extends State<AppShell> {
       // already uses.
       pickCompanionInput: (label, extensions) => widget.projectFilePicker
           .openCompanionInput(label: label, extensions: extensions),
+      pickModelFile: () => widget.projectFilePicker.openCompanionInput(
+        label: 'AI model',
+        extensions: const ['onnx'],
+      ),
+      onImportCompanionOutput: _activeSession == null
+          ? null
+          : _importCompanionOutput,
     ),
     AppDestination.editorPreview =>
       _activeSession == null
@@ -1809,6 +2501,16 @@ class _AppShellState extends State<AppShell> {
               onInsertMotionClip: _addMaterializedIllustration,
               pickMotionImage: _pickMotionImage,
               pickMotionScene: _pickMotionScene,
+              projectPath: _activeProjectPath ?? '',
+              onImportCompanionOutput: _importCompanionOutput,
+              pickModelFile: () => widget.projectFilePicker.openCompanionInput(
+                label: '3D model',
+                extensions: const ['gltf', 'glb'],
+              ),
+              onPreviewScene3d: _previewScene3d,
+              onAddScene3dClip: _addScene3dClip,
+              onUpdateScene3d: _updateScene3dMedia,
+              pickLutTable: _pickLutTable,
               onImportCaptions: _importTimelineCaptions,
               onExportCaptions: _exportTimelineCaptions,
               onGenerateCaptions: _generateCaptions,
@@ -1821,6 +2523,7 @@ class _AppShellState extends State<AppShell> {
               onSetTimelineTrackState: _setTimelineTrackState,
               onCreateTimelineBus: _createTimelineBus,
               onSetTimelineBusRoom: _setTimelineBusRoom,
+              onSetTimelineBusLevel: _setTimelineBusLevel,
               onSetTimelineBusState: _setTimelineBusState,
               onMoveTimelineTrack: _moveTimelineTrack,
               onLoadMoreTimelineClips: _loadMoreTimelineClips,
@@ -1833,11 +2536,13 @@ class _AppShellState extends State<AppShell> {
               onListProjectSequences: _listProjectSequences,
               onCreateProjectSequence: _createProjectSequence,
               onRenameSequence: _renameProjectSequence,
+              onRemoveSequence: _removeProjectSequence,
               onSetSequenceOutput: _setProjectSequenceOutput,
               onReadSequenceTimeline: _readProjectSequenceTimeline,
               onAddSequenceTrack: _addSequenceTrack,
               onRemoveSequenceClip: _removeSequenceClip,
               onInsertSequenceTitle: _insertSequenceTitle,
+              onInsertSequenceMediaClip: _insertSequenceMediaClip,
               onInsertSequenceCaption: _insertSequenceCaption,
               onEditSequenceMarker: _editSequenceMarker,
               onAskMoveSequenceClip: _moveSequenceClip,
@@ -1876,12 +2581,14 @@ class _AppShellState extends State<AppShell> {
               onUpdateTimelineClipPlaybackRate: _updateTimelineClipPlaybackRate,
               onSetTimelineClipReversed: _setTimelineClipReversed,
               onSetTimelineClipFrozen: _setTimelineClipFrozen,
+              onDetectMediaBeats: _detectMediaBeats,
               onMoveTimelineClip: _moveTimelineClip,
               onMoveTimelineClips: _moveTimelineClips,
               onDuplicateTimelineClip: _duplicateTimelineClip,
               onResolveTimelineSnap: _resolveTimelineSnap,
               onDeleteTimelineClip: _deleteTimelineClip,
               onTrimTimelineClip: _trimTimelineClip,
+              onResizeTimelineClip: _resizeTimelineClip,
               onSplitTimelineClip: _splitTimelineClip,
               onSlipTimelineClip: _slipTimelineClip,
               onRollTimelineClip: _rollTimelineClip,
@@ -1929,28 +2636,13 @@ class _AppShellState extends State<AppShell> {
   /// A failure is reported as an empty answer HERE only because the panel draws
   /// its own failure line when the call throws; swallowing it would hide the one
   /// case a person needs to see.
-  Future<List<AssetEntry>> _searchAssetLibrary(String text, String kind) async {
-    final entries = await rust.searchAssetLibrary(
-      query: rust.AssetQuery(text: text, kind: kind, commercialOnly: false),
-    );
-    return [
-      for (final entry in entries)
-        AssetEntry(
-          id: entry.id,
-          label: entry.label,
-          kind: entry.kind,
-          summary: entry.summary,
-          tags: entry.tags,
-          licence: entry.licence,
-          commercialUse: entry.commercialUse,
-          needsCredit: entry.needsCredit,
-          attribution: entry.attribution,
-          generated: entry.generated,
-          sha256: entry.sha256,
-          bytes: entry.bytes.toInt(),
-        ),
-    ];
-  }
+  /// The bundled catalogue, through the gateway rather than through `rust.` directly.
+  ///
+  /// The page is served by the window that owns the catalogue, and a direct binding call
+  /// is a call the page cannot make: the library panel would show an empty catalogue in a
+  /// browser beside a full one in the window, with nothing to explain the difference.
+  Future<List<AssetEntry>> _searchAssetLibrary(String text, String kind) =>
+      widget.gateway.searchAssets(query: text, kind: kind);
 
   Future<String> _assetLicenceSummary(String id) =>
       rust.assetLibraryLicenceSummary(id: id);
@@ -2012,7 +2704,16 @@ class _AppShellState extends State<AppShell> {
       author: draft.author,
     );
     if (!result.succeeded) {
-      return '${result.message} (${result.errorCode})';
+      // The library's refusals go through the window's one sentence table like every
+      // other refusal. This used to answer `${result.message} (${result.errorCode})`,
+      // which put a wire identifier in brackets in front of a person -- "That file is
+      // larger than the library takes (512 MB). (ASSET_TOO_LARGE)" -- and skipped the
+      // table entirely, so six of the library's eight codes never had a sentence and
+      // nobody noticed. `projectErrorMessage` falls back to the engine's own sentence
+      // when a code is unknown, so this cannot hide a failure it does not explain.
+      return projectErrorMessage(
+        ProjectGatewayException(result.errorCode, result.message),
+      );
     }
     final added = result.asset;
     return added == null
@@ -2025,7 +2726,9 @@ class _AppShellState extends State<AppShell> {
     final root = await rust.userAssetLibraryRoot();
     final result = await rust.deleteUserAsset(root: root, id: entry.id);
     if (!result.succeeded) {
-      return '${result.message} (${result.errorCode})';
+      return projectErrorMessage(
+        ProjectGatewayException(result.errorCode, result.message),
+      );
     }
     return result.message.isEmpty
         ? '"${entry.label}" is out of your library.'
@@ -2159,6 +2862,10 @@ class _AppShellState extends State<AppShell> {
       if (_activeSession != null) ...[
         CommandPaletteAction(label: 'Save Project', onSelected: _saveProject),
         CommandPaletteAction(
+          label: 'Save Project As…',
+          onSelected: () => unawaited(_saveProjectAs()),
+        ),
+        CommandPaletteAction(
           label: 'Rename Project',
           onSelected: _renameProject,
         ),
@@ -2215,6 +2922,19 @@ class _AppShellState extends State<AppShell> {
                 _editorKey.currentState?.toggleSelectedClipFrozen(),
           ),
           CommandPaletteAction(
+            label: 'Select Next Clip',
+            onSelected: () => _editorKey.currentState?.selectAdjacentClip(1),
+          ),
+          CommandPaletteAction(
+            label: 'Select Previous Clip',
+            onSelected: () => _editorKey.currentState?.selectAdjacentClip(-1),
+          ),
+          CommandPaletteAction(
+            label: 'Open the Selected Sequence',
+            onSelected: () =>
+                _editorKey.currentState?.openSelectedCompoundClip(),
+          ),
+          CommandPaletteAction(
             label: 'Toggle Snapping',
             onSelected: () => _editorKey.currentState?.toggleSnapping(),
           ),
@@ -2222,6 +2942,16 @@ class _AppShellState extends State<AppShell> {
             label: 'Add Marker at Playhead',
             onSelected: () => _editorKey.currentState?.addMarkerAtPlayhead(),
           ),
+          if (widget.projectFilePicker.supportsExport)
+            CommandPaletteAction(
+              label: 'Export Timeline as OTIO…',
+              onSelected: () => unawaited(_exportOtio()),
+            ),
+          if (_activeSession != null)
+            CommandPaletteAction(
+              label: 'Import Timeline from OTIO…',
+              onSelected: () => unawaited(_importOtio()),
+            ),
           if (widget.projectFilePicker.supportsMediaImport) ...[
             CommandPaletteAction(
               label: 'Import Media…',
@@ -2237,6 +2967,16 @@ class _AppShellState extends State<AppShell> {
               label: 'Show $tool Panel',
               onSelected: () => _editorKey.currentState?.selectTool(tool),
             ),
+          // The palette is the second door onto the advanced surface.
+          // `docs/design/ux-invariants.md` promises it: the Inspector tab is
+          // hidden unless Settings enables it OR the user opens it from here, and
+          // opening it once reveals the tab for the session without changing the
+          // stored preference. Measured 2026-12-08: the method existed and no
+          // surface called it, so the promise and the switch both did nothing.
+          CommandPaletteAction(
+            label: 'Show Inspector Panel',
+            onSelected: () => _editorKey.currentState?.showInspectorPanel(),
+          ),
           CommandPaletteAction(
             label: 'Build a Cut in an Edit Style…',
             onSelected: () => unawaited(_chooseEditStyle()),
@@ -2261,6 +3001,14 @@ class _AppShellState extends State<AppShell> {
   String? get _motionOutputDirectory {
     final path = _activeProjectPath;
     if (path == null || path.isEmpty) return null;
+    if (kIsWeb) {
+      // The path belongs to the host; the browser cannot create folders, and
+      // the host creates this one before it materialises the clip.
+      final normalized = path.replaceAll('\\', '/');
+      final slash = normalized.lastIndexOf('/');
+      final parent = slash > 0 ? normalized.substring(0, slash) : '';
+      return parent.isEmpty ? 'generated' : '$parent/generated';
+    }
     try {
       final directory = Directory(
         '${Directory(path).parent.path}${Platform.pathSeparator}generated',
@@ -2307,6 +3055,32 @@ class _AppShellState extends State<AppShell> {
   /// takes no type filter at all. One labelled file dialog matches the control,
   /// and the extension is still checked afterwards because a platform picker is
   /// a hint, not a guarantee.
+  /// Asks for one `.cube` lookup table to add to the open project.
+  ///
+  /// The extension is checked here as well as offered to the panel, because a
+  /// platform picker is a hint and not a guarantee: a file with any other
+  /// extension is refused before the bridge reads it.
+  Future<String?> _pickLutTable() async {
+    try {
+      final source = await widget.projectFilePicker.openCompanionInput(
+        label: 'Lookup table (.cube)',
+        extensions: const ['cube'],
+      );
+      if (source == null || source.isEmpty) return null;
+      if (!source.toLowerCase().endsWith('.cube')) {
+        _showUnavailable('Choose a lookup table (.cube).');
+        return null;
+      }
+      return source;
+    } on ProjectSafStorageException catch (error) {
+      _showUnavailable(error.message);
+      return null;
+    } catch (_) {
+      _showUnavailable('A lookup table could not be selected.');
+      return null;
+    }
+  }
+
   Future<String?> _pickMotionScene() async {
     try {
       final source = await widget.projectFilePicker.openCompanionInput(
@@ -2335,17 +3109,87 @@ class _AppShellState extends State<AppShell> {
 
   /// Turns a code file into a persistent, ordinary media item in the active project.
   Future<void> _openMotionMaterialize() async {
-    if (_activeSession == null) return;
+    final session = _activeSession;
+    if (session == null) return;
+    final rawGateway = widget.projectGateway;
+    final aiGateway = rawGateway is ProjectAiGenerationGateway
+        ? rawGateway as ProjectAiGenerationGateway
+        : null;
+    var currentSettings = const ProjectAiGenerationSettings(
+      width: 1920,
+      height: 1080,
+      frameRateNumerator: 30,
+      frameRateDenominator: 1,
+    );
+    if (aiGateway != null) {
+      try {
+        currentSettings = (await aiGateway.aiGenerationSettings(session))
+            .settings;
+      } catch (_) {
+        // The dialog still opens with the documented default.
+      }
+    }
+    if (!mounted) return;
     await showMotionMaterializeDialog(
       context: context,
       chooseSource: _pickMotionSource,
       chooseDestination: _pickMotionDestination,
+      width: currentSettings.width,
+      height: currentSettings.height,
+      frameRateNumerator: currentSettings.frameRateNumerator,
+      frameRateDenominator: currentSettings.frameRateDenominator,
       render: (request) async {
-        final outcome = await widget.projectGateway.materializeIllustration(
+        _lastMotionRequest = request;
+        if (aiGateway != null) {
+          final target = ProjectAiGenerationSettings(
+            width: request.width,
+            height: request.height,
+            frameRateNumerator: request.frameRate,
+            frameRateDenominator: request.frameRateDenominator,
+          );
+          if (!currentSettings.matchesSize(
+            target.width,
+            target.height,
+            target.frameRateNumerator,
+            target.frameRateDenominator,
+          )) {
+            final project = _activeProject;
+            if (project != null) {
+              final updated = await _runProjectActionAtSnapshot(
+                project,
+                (session, current) => aiGateway.setAiGeneration(
+                  session,
+                  current,
+                  width: target.width,
+                  height: target.height,
+                  frameRateNumerator: target.frameRateNumerator,
+                  frameRateDenominator: target.frameRateDenominator,
+                ),
+              );
+              if (updated == null) {
+                return MotionMaterializationOutcome(
+                  succeeded: false,
+                  destinationPath: request.destinationPath,
+                  frameCount: 0,
+                  width: target.width,
+                  height: target.height,
+                  frameRateNumerator: target.frameRateNumerator,
+                  frameRateDenominator: target.frameRateDenominator,
+                  bytesWritten: 0,
+                  errorCode: 'AI_GENERATION_SETTINGS_FAILED',
+                  message:
+                      'The project AI generation settings could not be saved.',
+                );
+              }
+              currentSettings = target;
+            }
+          }
+        }
+        final outcome = await rawGateway.materializeIllustration(
           sourcePath: request.sourcePath,
           destinationPath: request.destinationPath,
           frameRateNumerator: request.frameRate,
-          frameRateDenominator: 1,
+          frameRateDenominator: request.frameRateDenominator,
           width: request.width,
           height: request.height,
           title: request.title,
@@ -2395,7 +3239,7 @@ class _AppShellState extends State<AppShell> {
       _showUnavailable(error.message);
       return null;
     } catch (_) {
-      _showUnavailable('An output location could not be selected.');
+      _showUnavailable(exportLocationUnavailableSentence);
       return null;
     }
   }
@@ -2404,12 +3248,27 @@ class _AppShellState extends State<AppShell> {
   Future<bool> _addMaterializedIllustrationOutcome(
     MotionMaterializationOutcome outcome,
   ) async {
-    final added = await _addMaterializedIllustration(outcome.destinationPath);
+    final request = _lastMotionRequest;
+    final added = await _addMaterializedIllustration(
+      outcome.destinationPath,
+      generationKind: 'code',
+      generationSource: request?.sourcePath,
+      generationWidth: outcome.width,
+      generationHeight: outcome.height,
+      generationFrameRateNumerator: outcome.frameRateNumerator,
+      generationFrameRateDenominator: outcome.frameRateDenominator,
+      generationSettings: ProjectAiGenerationSettings(
+        width: outcome.width,
+        height: outcome.height,
+        frameRateNumerator: outcome.frameRateNumerator,
+        frameRateDenominator: outcome.frameRateDenominator,
+      ),
+    );
     if (added) {
       _motionInsertLog.record(
         MotionInsertRecord(
           outputPath: outcome.destinationPath,
-          sceneName: outcome.destinationPath.split(Platform.pathSeparator).last,
+          sceneName: fileNameOf(outcome.destinationPath),
           width: outcome.width,
           height: outcome.height,
           frameCount: outcome.frameCount,
@@ -2430,10 +3289,22 @@ class _AppShellState extends State<AppShell> {
   Future<bool> _addMaterializedIllustration(
     String path, {
     ProjectRationalTime? at,
+    String generationKind = 'asset',
+    String? generationSource,
+    int? generationWidth,
+    int? generationHeight,
+    int? generationFrameRateNumerator,
+    int? generationFrameRateDenominator,
+    ProjectAiGenerationSettings? generationSettings,
   }) async {
     final session = _activeSession;
     var project = _activeProject;
-    if (session == null || project == null || _busy) {
+    if (session == null || project == null) return false;
+    if (_busy) {
+      // The dialog that calls this stays open on `false`, so silence here is a
+      // button that closes nothing and says nothing. Say which action it is
+      // waiting for.
+      _refuseWhileRunning();
       return false;
     }
 
@@ -2456,6 +3327,52 @@ class _AppShellState extends State<AppShell> {
           'The rendered video could not be found in the media library.',
         );
         return false;
+      }
+      final mediaId = media.mediaId;
+
+      // Record what generated this asset: its actual resolution/frame rate and
+      // the generation configuration it was produced with, so a later settings
+      // change can name exactly which assets are outdated.
+      final rawGateway = widget.projectGateway;
+      final aiGateway = rawGateway is ProjectAiGenerationGateway
+          ? rawGateway as ProjectAiGenerationGateway
+          : null;
+      if (aiGateway != null) {
+        var settings = generationSettings;
+        if (settings == null) {
+          try {
+            settings = (await aiGateway.aiGenerationSettings(session)).settings;
+          } catch (_) {
+            settings = null;
+          }
+        }
+        final resolved = settings;
+        if (resolved != null && identical(session, _activeSession)) {
+          final recorded = await _runProjectActionAtSnapshot(
+            project,
+            (session, current) => aiGateway.recordMediaGeneration(
+              session,
+              current,
+              mediaId: mediaId,
+              kind: generationKind,
+              source: generationSource,
+              width: generationWidth ?? resolved.width,
+              height: generationHeight ?? resolved.height,
+              frameRateNumerator:
+                  generationFrameRateNumerator ?? resolved.frameRateNumerator,
+              frameRateDenominator:
+                  generationFrameRateDenominator ??
+                  resolved.frameRateDenominator,
+              settingsWidth: resolved.width,
+              settingsHeight: resolved.height,
+              settingsFrameRateNumerator: resolved.frameRateNumerator,
+              settingsFrameRateDenominator: resolved.frameRateDenominator,
+            ),
+          );
+          if (recorded != null && identical(session, _activeSession)) {
+            project = recorded;
+          }
+        }
       }
 
       var tracks = await widget.projectGateway.listTimelineTracks(session);
@@ -2535,7 +3452,7 @@ class _AppShellState extends State<AppShell> {
           identical(session, _activeSession)) {
         await _refreshProjectState(session);
       }
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
       return false;
     } catch (_) {
       _showUnavailable(
@@ -2663,7 +3580,10 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _createProject({ProjectTemplate? template}) async {
     if (!_checkFileLifecycleAvailable()) return;
-    if (_busy) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     setState(() => _busy = true);
     // Starter text is placed after this action releases `_busy`: the timeline
     // commands refuse to run while another action owns the project, so placing
@@ -2676,9 +3596,24 @@ class _AppShellState extends State<AppShell> {
       );
       if (request == null || !mounted) return;
       final name = request.name;
-      final selectedPath = await widget.projectFilePicker.saveProjectPath(
-        suggestedName: _suggestedProjectFileName(name),
-      );
+      final String? selectedPath;
+      final hostProjects = widget.projectGateway is HostRecentProjects
+          ? widget.projectGateway as HostRecentProjects
+          : null;
+      if (kIsWeb && hostProjects != null) {
+        final suggested = await hostProjects.suggestedProjectPath(
+          _suggestedProjectFileName(name),
+        );
+        if (!mounted) return;
+        selectedPath = await showDialog<String>(
+          context: context,
+          builder: (_) => HostProjectPathDialog(initialPath: suggested),
+        );
+      } else {
+        selectedPath = await widget.projectFilePicker.saveProjectPath(
+          suggestedName: _suggestedProjectFileName(name),
+        );
+      }
       if (selectedPath == null || !mounted) return;
       final path = _withProjectExtension(selectedPath);
       if (path == _activeProjectPath) {
@@ -2688,15 +3623,11 @@ class _AppShellState extends State<AppShell> {
       final recovery = await _prepareRecovery(path, forCreate: true);
       if (!recovery.proceed || !mounted) return;
       var resolvedRecovery = recovery;
-      if (!await _leaveCurrentProject(
-            beforeClose: () async {
-              resolvedRecovery = await _resolveRecovery(path, recovery);
-              return resolvedRecovery.proceed;
-            },
-          ) ||
-          !mounted) {
-        return;
-      }
+      // A workspace — desktop or the host workspace behind a browser — adds a
+      // tab on New Project and leaves the open project, its session and its
+      // unsaved changes alone.
+      resolvedRecovery = await _resolveRecovery(path, recovery);
+      if (!resolvedRecovery.proceed || !mounted) return;
       final session = await widget.projectGateway.createProject(path, name);
       // Set the chosen rate before the workspace loads so the first summary,
       // timeline fetch and preview already agree on it, and creation does not
@@ -2722,6 +3653,15 @@ class _AppShellState extends State<AppShell> {
       _showProjectError(error);
     } on ProjectSafStorageException catch (error) {
       _showUnavailable(error.message);
+    } on UnsupportedError {
+      // A page has no host directory to name, so its picker throws instead of
+      // answering a path. That used to read "The new project could not be
+      // created" as if the host had refused the write.
+      _showUnavailable(
+        'Creating a project needs the machine that owns the project: create it '
+        'in the window, then the page follows the project it has open. Open '
+        'another project the same way.',
+      );
     } catch (_) {
       _showUnavailable('The new project could not be created.');
     } finally {
@@ -2748,8 +3688,15 @@ class _AppShellState extends State<AppShell> {
         current,
         rate,
       );
-      if (!result.succeeded && result.message.isNotEmpty) {
-        _showUnavailable(result.message);
+      if (!result.succeeded) {
+        // The sequence settings are refused by code, so the window's one sentence
+        // table answers first: the engine's own text for `INVALID_SEQUENCE_FRAME_RATE`
+        // is a fragment, and a sentence for it already existed and was unreachable.
+        _showUnavailable(
+          projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          ),
+        );
       }
     } on ProjectGatewayException catch (error) {
       _showProjectError(error);
@@ -2809,7 +3756,7 @@ class _AppShellState extends State<AppShell> {
       sequence = await widget.projectGateway.timelineSequenceSettings(session);
       tracks = await widget.projectGateway.listTimelineTracks(session);
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
       return;
     }
     if (!mounted) return;
@@ -2829,8 +3776,7 @@ class _AppShellState extends State<AppShell> {
         EditStyleSource(
           mediaId: item.mediaId,
           frames: (duration.secondsForDisplay * fps).round(),
-          hasVideo:
-              item.firstVideoDuration != null || item.videoDetails != null,
+          hasVideo: item.hasVideo,
           label: label,
         ),
       );
@@ -2964,7 +3910,7 @@ class _AppShellState extends State<AppShell> {
       setState(() => _projectNotice = notice);
       _openWorkspace();
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
     }
   }
 
@@ -2986,7 +3932,7 @@ class _AppShellState extends State<AppShell> {
     if (facts == null || !mounted) return;
     final media = [
       for (final item in facts.items)
-        if (item.firstVideoDuration != null || item.videoDetails != null)
+        if (item.hasVideo)
           AgentPlanMedia(
             mediaId: item.mediaId,
             label: facts.labels[item.mediaId] ?? item.mediaId,
@@ -3048,9 +3994,8 @@ class _AppShellState extends State<AppShell> {
         mediaId = matches.single;
       } else if (!facts.labels.containsKey(mediaId)) {
         _showUnavailable(
-          'Shot ${index + 1} uses mediaId "$mediaId", which this project does '
-          'not have. Ask the assistant to plan again with the ids in the '
-          'brief.',
+          'Shot ${index + 1} uses a media id this project does not have. Ask '
+          'the assistant to plan again with the ids in the brief.',
         );
         return;
       }
@@ -3073,7 +4018,7 @@ class _AppShellState extends State<AppShell> {
       if (limit > 0 && end > limit) {
         _showUnavailable(
           'Shot ${index + 1} runs past the end of '
-          '${facts.labels[mediaId] ?? mediaId} '
+          '${facts.labels[mediaId] ?? shot.name ?? 'its source'} '
           '(${(end / facts.fps).toStringAsFixed(1)} s of '
           '${(limit / facts.fps).toStringAsFixed(1)} s). '
           'Ask the assistant for a shorter shot.',
@@ -3157,7 +4102,7 @@ class _AppShellState extends State<AppShell> {
       sequence = await widget.projectGateway.timelineSequenceSettings(session);
       tracks = await widget.projectGateway.listTimelineTracks(session);
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
       return null;
     }
     if (!mounted) return null;
@@ -3184,8 +4129,7 @@ class _AppShellState extends State<AppShell> {
   /// A short name for a media item, for the review list only.
   String _mediaLabel(String sourceUri) {
     final path = Uri.tryParse(sourceUri)?.path ?? sourceUri;
-    final segments = path.split(RegExp(r'[\\/]'));
-    final name = segments.isEmpty ? path : segments.last;
+    final name = fileNameOf(path);
     return name.isEmpty ? sourceUri : name;
   }
 
@@ -3326,7 +4270,17 @@ class _AppShellState extends State<AppShell> {
 
   void _showNotice(String message) {
     if (!mounted) return;
-    OrSnackBar.show(context, message);
+    // In the editor a statement about the editor goes in the editor's own row
+    // (`_ProjectNotice`, inside the layout, above the panes) rather than in a
+    // band drawn over the bottom of the window, where the timeline is. The band
+    // still serves the screens that have no such row, and it is still the answer
+    // for a message that carries an ACTION -- the export's reveal -- because the
+    // row has no button to put it on.
+    if (_editorOpen) {
+      _showEditorNotice(message);
+    } else {
+      OrSnackBar.show(context, message);
+    }
   }
 
   /// Applies the template's canvas through the same validated command the
@@ -3343,8 +4297,12 @@ class _AppShellState extends State<AppShell> {
         current,
         template.canvas,
       );
-      if (!result.succeeded && result.message.isNotEmpty && mounted) {
-        _showUnavailable(result.message);
+      if (!result.succeeded && mounted) {
+        _showUnavailable(
+          projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          ),
+        );
       }
     } on ProjectGatewayException catch (error) {
       _showProjectError(error);
@@ -3452,9 +4410,7 @@ class _AppShellState extends State<AppShell> {
     final session = _activeSession;
     if (session == null || _activeProject == null) return;
     if (_busy) {
-      _showUnavailable(
-        'Another project action is still running. Wait for it to finish, then try again.',
-      );
+      _refuseWhileRunning();
       return;
     }
     final pair = await _ensureTextTrack();
@@ -3492,9 +4448,7 @@ class _AppShellState extends State<AppShell> {
     final session = _activeSession;
     if (session == null || _activeProject == null) return;
     if (_busy) {
-      _showUnavailable(
-        'Another project action is still running. Wait for it to finish, then try again.',
-      );
+      _refuseWhileRunning();
       return;
     }
     final notice = await _importCatalogueFile(
@@ -3517,10 +4471,7 @@ class _AppShellState extends State<AppShell> {
     if (session == null || _activeProject == null) {
       return 'Open a project first: "${entry.label}" is added to the open project.';
     }
-    if (_busy) {
-      return 'Another project action is still running. Wait for it to finish, '
-          'then try again.';
-    }
+    if (_busy) return busySentence;
     final refused = await _importCatalogueFile(
       id: entry.id,
       name: entry.label,
@@ -3542,6 +4493,31 @@ class _AppShellState extends State<AppShell> {
     final session = _activeSession;
     if (session == null || _activeProject == null) {
       return 'Open a project first: "$name" is added to the open project.';
+    }
+    if (widget.projectGateway is RemoteProjectGateway) {
+      String? failure;
+      final updated = await _runProjectAction((session, _) async {
+        final current = await widget.projectGateway.summary(session);
+        if (!mounted || !identical(session, _activeSession)) {
+          return const ProjectActionResult(
+            succeeded: false,
+            errorCode: 'PROJECT_CLOSING',
+            message: 'The project is closing.',
+          );
+        }
+        setState(() => _activeProject = current);
+        return (widget.projectGateway as RemoteProjectGateway)
+            .importCatalogueAssetFromHost(session, current, id);
+      }, onFailure: (message) => failure = message);
+      if (updated == null) {
+        return failure ?? 'The $kind could not be added.';
+      }
+      setState(
+        () => _projectNotice =
+            '$name added to the media library. Drag it onto a track.',
+      );
+      _select(AppDestination.editorPreview);
+      return null;
     }
     File file;
     try {
@@ -3611,16 +4587,57 @@ class _AppShellState extends State<AppShell> {
       _openProjectLocation(recent);
 
   Future<void> _openProjectLocation([RecentProject? recent]) async {
+    // A row with no path is not a file: it is the project the host window already has
+    // open, and a browser attaches to it (`/api/session`). Everything below this —
+    // the picker, the recovery inspection, the file-lifecycle check — describes a
+    // project *this* process owns on *this* disk, and a page has neither. Measured on
+    // 2026-12-09: pressing that row did nothing at all, because the picker's
+    // `isSupported` is false in a browser and the press was refused in silence.
+    if (recent != null && recent.path.isEmpty) {
+      if (_busy) {
+        _refuseWhileRunning();
+        return;
+      }
+      setState(() => _busy = true);
+      try {
+        final session = await widget.projectGateway.openProject('');
+        await _startProject(session, '', notice: null);
+      } on ProjectGatewayException catch (error) {
+        _showProjectError(error);
+      } catch (error) {
+        _showUnavailable('PROBE-ATTACH-FAILED $error');
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     if (!_checkFileLifecycleAvailable()) return;
-    if (_busy) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     setState(() => _busy = true);
     try {
-      final path = recent == null
-          ? await widget.projectFilePicker.openProjectPath()
-          : await widget.projectFilePicker.restoreRecentProject(
-              recent.path,
-              documentUri: recent.documentUri,
-            );
+      final String? path;
+      final gateway = widget.projectGateway;
+      final hostProjects = gateway is HostRecentProjects
+          ? gateway as HostRecentProjects
+          : null;
+      if (recent == null && kIsWeb && hostProjects != null) {
+        final known = await hostProjects.recentHostProjects();
+        if (!mounted) return;
+        path = await showDialog<String>(
+          context: context,
+          builder: (_) => HostProjectDialog(projects: known),
+        );
+      } else {
+        path = recent == null
+            ? await widget.projectFilePicker.openProjectPath()
+            : await widget.projectFilePicker.restoreRecentProject(
+                recent.path,
+                documentUri: recent.documentUri,
+              );
+      }
       if (path == null || !mounted) return;
       await _openProjectPath(path);
     } on ProjectGatewayException catch (error) {
@@ -3644,6 +4661,15 @@ class _AppShellState extends State<AppShell> {
       _openWorkspace();
       return;
     }
+    // A project already open behind this tab is the same tab, not a second
+    // session: opening it again would create a new session handle while the tab
+    // still held the old one, and closing it later would leave the stale tab.
+    final existing = _tabs.tabForPath(path);
+    if (existing != null) {
+      await _activateTab(existing.id);
+      _openWorkspace();
+      return;
+    }
     final recovery = await _prepareRecovery(path);
     if (!recovery.proceed || !mounted) return;
     final resolvedRecovery = await _resolveRecovery(path, recovery);
@@ -3656,9 +4682,35 @@ class _AppShellState extends State<AppShell> {
     await _startProject(session, path, notice: resolvedRecovery.notice);
   }
 
+  /// The one sentence a refused press reads as.
+  ///
+  /// It was retyped at each guarded surface, which is how the media importer came
+  /// to say "…then import again." while every other surface said "…then try
+  /// again.": two spellings of one rule, and the importer's own variant is gone now
+  /// that the string lives once.
+  static const String busySentence =
+      'Another project action is still running. Wait for it to finish, then try again.';
+
+  /// Says why a press did nothing while another action owns the project.
+  ///
+  /// Three surfaces — New Project, Open Project and Close Project — used to
+  /// `return` here, so a press during an import or an export moved nothing and
+  /// said nothing, which reads as a broken button. Ten more had the same shape for
+  /// a different reason: their controls are drawn by callers that do not pass
+  /// `busy`, so the guard was the only thing standing between a press and silence.
+  void _refuseWhileRunning() => _showUnavailable(busySentence);
+
   bool _checkFileLifecycleAvailable() {
     if (widget.projectFilePicker.isSupported) return true;
-    _showUnavailable('Project storage is not available on this platform.');
+    // A browser has no project storage of its own — it is a view of the project
+    // the desktop window has open. "Not available" alone would send a person
+    // looking for a switch; the sentence says where the project actually lives.
+    _showUnavailable(
+      kIsWeb
+          ? 'Projects are created and opened in the desktop window; this page '
+                'follows the project that window has open.'
+          : 'Project storage is not available on this platform.',
+    );
     return false;
   }
 
@@ -3789,11 +4841,21 @@ class _AppShellState extends State<AppShell> {
     if (mounted && identical(session, _activeSession)) {
       setState(() => _activeProject = current);
     }
+    if (current.dirty) {
+      // Flush the recovery sidecar before a close decision so a failed save or
+      // a cancelled close still leaves the newest revision recoverable.
+      try {
+        await _autosave.request();
+      } catch (_) {
+        // The canonical save below remains the authority; a recovery flush
+        // failure must not make closing impossible.
+      }
+    }
     if (!current.dirty) {
       final path = _activeProjectPath;
       if (path != null && !await _syncBeforeClose(path)) return false;
       if (beforeClose != null && !await beforeClose()) return false;
-      await widget.projectGateway.close(session, discardUnsaved: false);
+      await _closeSessionOnPurpose(session, discardUnsaved: false);
       _clearActiveProject(session);
       return true;
     }
@@ -3832,7 +4894,7 @@ class _AppShellState extends State<AppShell> {
       }
     }
     if (beforeClose != null && !await beforeClose()) return false;
-    await widget.projectGateway.close(
+    await _closeSessionOnPurpose(
       session,
       discardUnsaved: choice == _LeaveChoice.discard,
       discardRecoveryCheckpoint: choice == _LeaveChoice.discard,
@@ -3866,6 +4928,62 @@ class _AppShellState extends State<AppShell> {
     ),
   );
 
+  /// Starts the browser surface for [session] when the stored preference asks.
+  ///
+  /// Deliberately silent on refusal. A project must open even when the port is
+  /// taken, when this build has no surface, or when the host platform cannot
+  /// serve — and every one of those states is already answered in words where a
+  /// person looks for it, the Settings row, which reads the core's own state. A
+  /// notice here would be a message about a surface they did not ask for at the
+  /// moment they asked to open a project.
+  /// Starts the browser surface while the window is still at Home.
+  ///
+  /// The Web interface has to be able to create its first project without the
+  /// desktop having one open first. The surface therefore runs with an empty
+  /// workspace; the first project the page creates fills it. A project later
+  /// opened in the window seeds the same surface when the workspace is empty.
+  Future<void> _serveRemoteWebAtLaunch() async {
+    final gateway = widget.projectGateway;
+    if (gateway is! DetachedWebSurfaceGateway) return;
+    final detached = gateway as DetachedWebSurfaceGateway;
+    try {
+      final settings = await _editorSettingsStore.load();
+      if (!settings.remoteWebAutoStart) return;
+      if (!mounted) return;
+      final state = await detached.startDetachedWebSurface(
+        host: '0.0.0.0',
+        port: settings.remoteWebPort,
+      );
+      if (!mounted || !state.running) return;
+    } on ProjectGatewayException {
+      // The Settings row names why the socket is down; Home still works.
+    } catch (_) {
+      // A platform with no embedded surface can still be a desktop editor.
+    }
+  }
+
+  Future<void> _serveRemoteWebIfPreferred(ProjectSessionHandle session) async {
+    try {
+      final settings = await _editorSettingsStore.load();
+      if (!settings.remoteWebAutoStart) return;
+      if (!mounted) return;
+      // A server started at Home is already listening when the window opens a
+      // project. Returning early on that state left the browser workspace at
+      // Home while the desktop edited the project. `startWebSurface` seeds the
+      // running workspace with this host and only binds when none is running;
+      // the core still answers with the port it actually bound.
+      await widget.projectGateway.startWebSurface(
+        session,
+        host: '0.0.0.0',
+        port: settings.remoteWebPort,
+      );
+    } on ProjectGatewayException {
+      // The Settings row reports it; opening a project does not depend on it.
+    } catch (_) {
+      // Same rule for a gateway that does not implement the surface at all.
+    }
+  }
+
   Future<void> _startProject(
     ProjectSessionHandle session,
     String path, {
@@ -3881,6 +4999,12 @@ class _AppShellState extends State<AppShell> {
     _mediaPreviewQueue.reset();
     _mediaArtifactMailbox.reset();
     _motionInsertLog.clear();
+    // Issued before the editor is drawn but NOT awaited: opening a project must
+    // not wait on a preference file, and a lane whose settings store cannot answer
+    // inside fake async would otherwise never reach the editor at all (measured
+    // 2026-12-09 -- six lanes hung on this in one run). The start reports its own
+    // outcome in the Settings row, which reads the core's state when it is drawn.
+    unawaited(_serveRemoteWebIfPreferred(session));
     setState(() {
       _activeSession = session;
       _tabs = _tabs.open(ProjectTab(id: path, path: path, session: session));
@@ -3912,6 +5036,7 @@ class _AppShellState extends State<AppShell> {
     // A project inside a series brings its series: the workspace is read from the
     // project's own path, so nobody has to point at the folder again.
     unawaited(_loadWorkspaceFor(path));
+
     try {
       final view = await widget.projectGateway.summary(session);
       if (!mounted ||
@@ -3923,7 +5048,10 @@ class _AppShellState extends State<AppShell> {
         _activeProject = view;
         // The tab keeps its own copy of the name and the dirty flag so the strip
         // can answer "which project is unsaved" without asking every session.
-        _tabs = _tabs.update(path, (tab) => tab.copyWith(name: view.name));
+        _tabs = _tabs.update(
+          path,
+          (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
+        );
         _rememberedPlayheads[path] = _pendingPreviewSeek;
         // The project id is known from here on, which is what makes the tab row
         // worth remembering: a session file records ids, not paths.
@@ -3953,6 +5081,12 @@ class _AppShellState extends State<AppShell> {
     try {
       final projects = await widget.recentProjectStore.load();
       if (!mounted) return;
+      _recentProjectsSignature = projects
+          .map(
+            (project) =>
+                '${project.identity}|${project.name}|${project.lastOpened.microsecondsSinceEpoch}',
+          )
+          .join('\n');
       setState(() {
         _recentProjects = projects;
         _recentProjectsLoaded = true;
@@ -4015,18 +5149,38 @@ class _AppShellState extends State<AppShell> {
     ProjectHostEvent event,
   ) async {
     if (!mounted || !identical(session, _activeSession)) return;
+    if (event.kind == 'workspace_changed') return;
     if (event.sequence <= _lastEventSequence) return;
     _lastEventSequence = event.sequence;
 
     if (event.kind == 'session_closing') {
+      // A close this shell asked for is not news: the window is already moving
+      // away from the project, and a message about it covers whatever the person
+      // opens next. Only a session the runtime ended on its own is a refusal
+      // sentence worth a band.
+      final intended = identical(_sessionBeingClosed, session);
+      if (intended) _sessionBeingClosed = null;
       _clearActiveProject(session);
-      _showUnavailable('The attached local project session was closed.');
+      if (kIsWeb) {
+        // The page now owns project lifecycle: the closed project is gone and
+        // Home is the right place to choose the next one. The periodic host
+        // watch still notices a process that actually went away.
+        return;
+      }
+      if (!intended) {
+        _showUnavailable('The attached local project session was closed.');
+      }
       return;
     }
     if (event.kind == 'project_changed' || event.kind == 'project_saved') {
       if (event.kind == 'project_saved') {
         setState(_autosave.clear);
       }
+      // An action in flight adopts its own returned view and refreshes once when
+      // it lands; refreshing again for the event it emitted doubled the viewer
+      // seek and recovery schedule. An external change during the action is
+      // picked up by that same refresh.
+      if (_busy && event.kind == 'project_changed') return;
       await _refreshProjectState(session);
     }
   }
@@ -4061,9 +5215,7 @@ class _AppShellState extends State<AppShell> {
       // A silent no-op here read as a broken button: the owner clicked Import or
       // Add track, nothing moved, and no message said why. The guard still
       // refuses to stack commands, but it now says so.
-      _showUnavailable(
-        'Another project action is still running. Wait for it to finish, then try again.',
-      );
+      _refuseWhileRunning();
       return null;
     }
     if (!_sameProjectIdentity(expected, current)) {
@@ -4083,40 +5235,19 @@ class _AppShellState extends State<AppShell> {
             'The project changed while this action was open. The current state is refreshed; this action was not retried.',
             onFailure,
           );
-        } else if (result.errorCode == 'PROBE_BACKEND_UNAVAILABLE') {
-          _reportProjectActionFailure(
-            'The packaged media inspector could not start. Check the app installation and try again.',
-            onFailure,
-          );
-        } else if (result.errorCode == 'SOURCE_NOT_FOUND') {
-          _reportProjectActionFailure(
-            'The selected media file could not be found. Check that the source still exists.',
-            onFailure,
-          );
-        } else if (result.errorCode == 'MEDIA_NOT_FOUND') {
-          _reportProjectActionFailure(
-            'The selected media file could not be found. Check that the source still exists.',
-            onFailure,
-          );
-        } else if (result.errorCode == 'NOTHING_TO_UNDO') {
-          // The domain error is a sentence fragment; surface it as a complete,
-          // sentence-case message rather than the lowercase engine text.
-          _reportProjectActionFailure(
-            'Nothing to undo. This project has no earlier change in this session.',
-            onFailure,
-          );
-        } else if (result.errorCode == 'NOTHING_TO_REDO') {
-          _reportProjectActionFailure(
-            'Nothing to redo. Undo a change first.',
-            onFailure,
-          );
         } else {
-          // Everything the inline branches above do not name goes through the
-          // one mapper, so a code with a sentence of its own — `DESTINATION_BUSY`,
-          // `DESTINATION_EXISTS`, `RECOVERY_REQUIRED`, `LOCAL_IPC_ERROR` — reads
-          // the same whichever surface failed. Before this the save path passed
-          // the gateway's raw text through, so the "locked by another program"
-          // sentence existed and was unreachable from the button that produces it.
+          // Every code except `REVISION_CONFLICT` goes through the one mapper,
+          // so a code with a sentence of its own reads the same whichever
+          // surface failed. Three were intercepted here instead, and each was
+          // wrong in its own way: `MEDIA_NOT_FOUND` printed `SOURCE_NOT_FOUND`'s
+          // sentence — the words for a file that went missing, about an item
+          // that is no longer in the project — while the mapper already had a
+          // sentence for it; and `NOTHING_TO_UNDO`/`NOTHING_TO_REDO` restated
+          // two sentences the mapper owns, in a different voice, so the same
+          // refusal read two ways depending on which button produced it
+          // (`Nothing to undo. This project has no earlier change in this
+          // session.` here, `There is nothing to undo: this project has no
+          // change behind it yet.` there).
           _reportProjectActionFailure(
             projectErrorMessage(
               ProjectGatewayException(result.errorCode, result.message),
@@ -4143,7 +5274,7 @@ class _AppShellState extends State<AppShell> {
       }
       return updated;
     } on ProjectGatewayException catch (error) {
-      _reportProjectActionFailure(error.message, onFailure);
+      _reportProjectActionFailure(projectErrorMessage(error), onFailure);
       return null;
     } catch (_) {
       _reportProjectActionFailure('The project action failed.', onFailure);
@@ -4184,6 +5315,113 @@ class _AppShellState extends State<AppShell> {
     setState(() => _projectNotice = notice);
     if (notice != null) {
       _showUnavailable(notice);
+    }
+    unawaited(_rememberSession());
+  }
+
+  /// Saves the open project and switches the window to the new copy.
+  ///
+  /// The host writes the copy but keeps its current file; opening the copy then
+  /// makes it the edit target, so a failed open leaves the original untouched
+  /// and the copy complete on disk. The original tab is closed only after the
+  /// copy is in front, and only because the Save As just saved it.
+  Future<void> _saveProjectAs() async {
+    if (!_checkFileLifecycleAvailable()) return;
+    final session = _activeSession;
+    final current = _activeProject;
+    final oldPath = _activeProjectPath;
+    if (session == null || current == null || oldPath == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
+    final gateway = widget.projectGateway;
+    if (gateway is! ProjectSaveAsGateway) {
+      _showUnavailable(
+        'Saving a project copy is not available on this surface.',
+      );
+      return;
+    }
+    final saveAs = gateway as ProjectSaveAsGateway;
+    String? destination;
+    if (kIsWeb && gateway is HostRecentProjects) {
+      final suggested = await (gateway as HostRecentProjects)
+          .suggestedProjectPath(fileNameOf(oldPath));
+      if (!mounted) return;
+      destination = await showDialog<String>(
+        context: context,
+        builder: (_) => HostProjectPathDialog(
+          initialPath: suggested,
+          title: 'Save a copy',
+          confirmLabel: 'Save copy',
+        ),
+      );
+    } else {
+      destination = await widget.projectFilePicker.saveProjectPath(
+        suggestedName: fileNameOf(oldPath),
+      );
+    }
+    if (destination == null || !mounted) return;
+    final path = _withProjectExtension(destination);
+    if (path == oldPath) {
+      await _saveProject();
+      return;
+    }
+    _announceSlowSave();
+    try {
+      setState(() => _busy = true);
+      await saveAs.saveProjectAs(session, path);
+      if (!mounted || !identical(session, _activeSession)) return;
+      // The save event updates the model asynchronously; ask once so the next
+      // step does not decide the old project is dirty merely because the shell
+      // has not handled that event yet.
+      final view = await widget.projectGateway.summary(session);
+      if (!mounted || !identical(session, _activeSession)) return;
+      setState(() {
+        _activeProject = view;
+        _tabs = _tabs.update(
+          oldPath,
+          (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
+        );
+      });
+      if (kIsWeb) {
+        // A copied project keeps the same project id in the file. Close the old
+        // host entry first so project-id routing lands on the copy rather than
+        // matching the original entry that is still open behind it.
+        await _closeSessionOnPurpose(
+          session,
+          discardUnsaved: false,
+          discardRecoveryCheckpoint: false,
+        );
+        if (!mounted) return;
+        _mediaRefreshGeneration++;
+        _timelineRefreshGeneration++;
+        setState(() {
+          _tabs = _tabs.close(oldPath);
+          _projectIdsByPath.remove(oldPath);
+          _timelineViews.remove(oldPath);
+          _rememberedPlayheads.remove(oldPath);
+          _selectedClipsByPath.remove(oldPath);
+          _activeSession = null;
+          _activeProject = null;
+          _activeProjectPath = null;
+          _destination = AppDestination.home;
+        });
+        await _openProjectPath(path);
+      } else {
+        await _openProjectPath(path);
+        if (!mounted) return;
+        await _closeTab(oldPath);
+      }
+    } on ProjectGatewayException catch (error) {
+      _showProjectError(error);
+    } on ProjectSafStorageException catch (error) {
+      _showUnavailable(error.message);
+    } catch (_) {
+      _showUnavailable('The project could not be saved as a copy.');
+    } finally {
+      _stopSaveNotice();
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -4228,9 +5466,7 @@ class _AppShellState extends State<AppShell> {
       _showUnavailable(error.message);
       return false;
     } catch (_) {
-      _showUnavailable(
-        'The project is saved on this device, but could not be synchronized to the selected document.',
-      );
+      _showUnavailable(projectSyncFailedSentence);
       return false;
     }
   }
@@ -4247,13 +5483,75 @@ class _AppShellState extends State<AppShell> {
     } on ProjectSafStorageException catch (error) {
       return error.message;
     } catch (_) {
-      return 'The project is saved on this device, but could not be synchronized to the selected document.';
+      return projectSyncFailedSentence;
     }
   }
 
   Future<void> _startExport() async {
     final session = _activeSession;
     if (session == null) return;
+    if (widget.projectGateway
+        case final ProjectDiagnosticsGateway diagnostics) {
+      try {
+        final result = await diagnostics.loadProjectDiagnostics(session);
+        if (result.errors.isNotEmpty && mounted) {
+          final proceed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              key: const ValueKey('export-preflight-dialog'),
+              title: const Text('Project needs attention before export'),
+              content: SizedBox(
+                width: 440,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '${result.errors.length} error'
+                        '${result.errors.length == 1 ? '' : 's'} '
+                        '${result.errors.length == 1 ? 'was' : 'were'} found. '
+                        'Exporting now may fail or produce an incomplete file.',
+                        style: const TextStyle(color: OrColors.warning),
+                      ),
+                      const SizedBox(height: OrSpacing.x2),
+                      for (final error in result.errors.take(8))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+                          child: Text('• ${error.message}'),
+                        ),
+                      if (result.errors.length > 8)
+                        Text('…and ${result.errors.length - 8} more.'),
+                      const SizedBox(height: OrSpacing.x2),
+                      const Text(
+                        'Use “Check project” on the timeline to review every '
+                        'finding before exporting.',
+                        style: TextStyle(color: OrColors.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  key: const ValueKey('export-preflight-cancel'),
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('Go back'),
+                ),
+                FilledButton(
+                  key: const ValueKey('export-preflight-continue'),
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: const Text('Export anyway'),
+                ),
+              ],
+            ),
+          );
+          if (proceed != true) return;
+        }
+      } catch (_) {
+        // A check that cannot run must not block an export the person asked for.
+      }
+    }
     await _exportFor(session).start(session);
   }
 
@@ -4300,7 +5598,8 @@ class _AppShellState extends State<AppShell> {
   /// exported at some point".
   void _syncTabActivity(ProjectSessionHandle session) {
     final flow = _exports[session];
-    final busy = flow?.isActive ?? false;
+    final busy =
+        (flow?.isActive ?? false) || _exportQueue.activeForSession(session);
     final tab = _tabs.tabs
         .where((candidate) => identical(candidate.session, session))
         .firstOrNull;
@@ -4321,15 +5620,88 @@ class _AppShellState extends State<AppShell> {
   /// panel could own the answer. Rows are read from the flows the shell already
   /// holds, so the centre never asks the engine a second question and cannot
   /// disagree with the tab strip.
+  void _handleExportQueueChanged() {
+    if (!mounted) return;
+    for (final job in _exportQueue.jobs) {
+      _syncTabActivity(job.session);
+    }
+    setState(() {});
+  }
+
+  Future<void> _openBatchExport() async {
+    if (!widget.projectFilePicker.supportsExport) {
+      _showUnavailable('This surface cannot export files.');
+      return;
+    }
+    final projects = [
+      for (final tab in _tabs.tabs)
+        BatchExportProject(
+          id: tab.id,
+          name: tab.title,
+          defaultProfile: ExportProfile.defaultForPlatform,
+        ),
+    ];
+    if (projects.isEmpty) {
+      _showUnavailable('Open a project before queueing exports.');
+      return;
+    }
+    final selections = await showBatchExportDialog(context, projects: projects);
+    if (selections == null || selections.isEmpty || !mounted) return;
+    final queue = _exportQueue;
+    var queued = 0;
+    String? failure;
+    for (final selection in selections) {
+      if (!mounted) break;
+      final tab = _tabs.tabFor(selection.projectId);
+      if (tab == null) continue;
+      try {
+        final current = await widget.projectGateway.summary(tab.session);
+        final destination = await widget.projectFilePicker.saveExportPath(
+          suggestedName: selection.profile.suggestedName(current.name),
+          profile: selection.profile,
+        );
+        if (destination == null) continue;
+        queue.enqueue(
+          session: tab.session,
+          projectName: current.name.isEmpty ? tab.title : current.name,
+          profile: selection.profile,
+          quality: selection.quality,
+          destination: destination,
+        );
+        queued += 1;
+      } on ProjectGatewayException catch (error) {
+        failure = projectErrorMessage(error);
+      } catch (error) {
+        failure = '$error';
+      }
+    }
+    if (!mounted) return;
+    if (queued > 0) {
+      _showUnavailable(
+        queued == 1 ? 'Queued 1 export.' : 'Queued $queued exports.',
+      );
+    } else if (failure != null) {
+      _showUnavailable(failure);
+    }
+  }
+
   Future<void> _openJobCenter() async {
     await JobCenterDialog.show(
       context,
       jobs: _jobEntries(),
+      onBatchExport: () {
+        Navigator.of(context).pop();
+        unawaited(_openBatchExport());
+      },
       onRefresh: () {
         Navigator.of(context).pop();
         unawaited(_openJobCenter());
       },
       onCancel: (job) {
+        if (job.queueJobId != null) {
+          unawaited(_exportQueue.cancel(job.queueJobId!));
+          return;
+        }
         // By the tab's own id, never by the displayed name: two projects can be
         // called the same thing, and a cancel that guessed would stop the wrong
         // export.
@@ -4382,6 +5754,21 @@ class _AppShellState extends State<AppShell> {
         ),
       );
     }
+    for (final job in _exportQueue.jobs) {
+      entries.add(
+        OrJobEntry(
+          projectId: _tabIdFor(job.session) ?? '',
+          projectName: job.projectName,
+          kind: 'Queued export',
+          state: job.stateWord,
+          completed: job.completed,
+          total: job.total,
+          detail: job.summaryWords,
+          failureMessage: job.error.isEmpty ? null : job.error,
+          queueJobId: job.id,
+        ),
+      );
+    }
     return entries;
   }
 
@@ -4426,13 +5813,13 @@ class _AppShellState extends State<AppShell> {
         destination,
       );
     } on ProjectGatewayException catch (error) {
-      failure = error.message;
+      failure = projectErrorMessage(error);
     }
     if (!mounted) return;
     if (receipt == null) {
       _showUnavailable(
         failure ??
-            'No receipt was found beside ${destination.split(Platform.pathSeparator).last}. '
+            'No receipt was found beside ${fileNameOf(destination)}. '
                 'An export writes one named after the file it delivered.',
       );
       return;
@@ -4506,7 +5893,11 @@ class _AppShellState extends State<AppShell> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: OrSpacing.x1),
                       child: Text(
-                        '${difference.clipId} — ${difference.sentence}',
+                        // A person scanning the receipt knows which shot they
+                        // edited, not its id. The id stays in the widget key,
+                        // where only a lane reads it.
+                        'Shot ${difference.clip + 1} on track '
+                        '${difference.track + 1} — ${difference.sentence}',
                         key: ValueKey(
                           'delivery-receipt-clip-${difference.clipId}',
                         ),
@@ -4537,32 +5928,63 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  Future<void> _showExportReceipt(String destination, String? detail) async {
-    final name = destination.split(Platform.pathSeparator).last;
+  Future<void> _showExportReceipt(
+    String destination,
+    String? detail, {
+    ExportProfile? profile,
+  }) async {
+    final host = HostPlatform.current();
+    final archive = kIsWeb && (profile?.writesDirectory ?? false);
+    // Not `Platform.pathSeparator`: on web `dart:io`'s Platform is a stub whose
+    // getters throw, and this line runs inside the export receipt — the one place
+    // that must survive a finished export. Both separators are handled because the
+    // destination is the HOST's path and a page does not know its separator.
+    final name = archive
+        ? '${fileNameOf(destination)}.zip'
+        : fileNameOf(destination);
     var size = '';
-    try {
-      // The file can be gigabytes on a slow volume; a synchronous stat on the
-      // UI isolate would stall the frame that reports a finished export.
-      final bytes = await File(destination).length();
-      size = bytes >= 1024 * 1024
-          ? ' · ${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB'
-          : ' · ${(bytes / 1024).toStringAsFixed(0)} KB';
-    } on FileSystemException {
-      size = '';
+    if (!kIsWeb) {
+      try {
+        // The file can be gigabytes on a slow volume; a synchronous stat on the
+        // UI isolate would stall the frame that reports a finished export.
+        final bytes = await File(destination).length();
+        size = bytes >= 1024 * 1024
+            ? ' · ${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB'
+            : ' · ${(bytes / 1024).toStringAsFixed(0)} KB';
+      } on FileSystemException {
+        size = '';
+      }
     }
     if (!mounted) return;
-    final host = HostPlatform.current();
     // The engine names the encoder it actually opened; showing it proves the
     // performance profile reached the file rather than only the dialog.
     final message = detail == null
         ? 'Exported $name$size'
         : 'Exported $name$size\n$detail';
+    // A browser has no folder to reveal: the export is on the host, and the only
+    // way to get it is through the route that answers the exports this surface
+    // started. Directories are packed into one ZIP archive by that route.
     OrSnackBar.show(
       context,
       message,
       duration: const Duration(seconds: 8),
-      actionLabel: host.revealLabel,
-      onAction: () => unawaited(_revealExport(destination)),
+      actionLabel: kIsWeb
+          ? (archive ? 'Download ZIP' : 'Download')
+          : host.revealLabel,
+      onAction: kIsWeb
+          ? () => unawaited(
+              showWebDownloadDialog(
+                context,
+                url: Uri.base
+                    .resolve(
+                      '/api/export/download?path=${Uri.encodeQueryComponent(destination)}',
+                    )
+                    .toString(),
+                name: name,
+                size: 0,
+              ),
+            )
+          : () => unawaited(_revealExport(destination)),
     );
   }
 
@@ -4596,7 +6018,16 @@ class _AppShellState extends State<AppShell> {
     final session = _activeSession;
     if (!mounted || session == null) return;
     if (_activeProject?.projectInstanceId != view.projectInstanceId) return;
-    setState(() => _activeProject = view);
+    setState(() {
+      _activeProject = view;
+      final activePath = _activeProjectPath;
+      if (activePath != null) {
+        _tabs = _tabs.update(
+          activePath,
+          (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
+        );
+      }
+    });
     unawaited(_refreshProjectState(session, known: view));
   }
 
@@ -4630,7 +6061,11 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null || _busy) return null;
+    if (session == null || current == null) return null;
+    if (_busy) {
+      _refuseWhileRunning();
+      return null;
+    }
     try {
       final result = await widget.projectGateway.addTimelineTrack(
         session,
@@ -4640,7 +6075,19 @@ class _AppShellState extends State<AppShell> {
       final view = result.view;
       if (!result.succeeded || view == null) {
         if (mounted) {
-          _showUnavailable('The track could not be added.');
+          // The refusal is a code, and the window's one table already answers every
+          // one this command can return — `TIMELINE_LIMIT_EXCEEDED` (a timeline is
+          // full at 256 tracks), `TIMELINE_TRACK_ID_ALREADY_EXISTS`,
+          // `HISTORY_STORAGE_FAILURE`, `REVISION_CONFLICT`. This used to answer
+          // "The track could not be added." for all of them, so the one case a person
+          // can act on — a full timeline — read like a collapsed button.
+          _showUnavailable(
+            result.errorCode.isEmpty
+                ? 'The track could not be added.'
+                : projectErrorMessage(
+                    ProjectGatewayException(result.errorCode, result.message),
+                  ),
+          );
         }
         return null;
       }
@@ -4660,7 +6107,11 @@ class _AppShellState extends State<AppShell> {
   Future<void> _importTimelineCaptions() async {
     final session = _activeSession;
     final snapshot = _activeProject;
-    if (session == null || snapshot == null || _busy) return;
+    if (session == null || snapshot == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     String? path;
     try {
       path = await widget.projectFilePicker.openCaptionFile();
@@ -4678,14 +6129,25 @@ class _AppShellState extends State<AppShell> {
             .importReviewedTimelineCaptions(session, current, reviewed),
         onSuccess: (message) => setState(() => _projectNotice = message),
       );
+    } on UnsupportedError {
+      // The page's picker has no host to choose from: it throws
+      // UnsupportedError, which used to fall through to the generic sentence
+      // "The selected caption file could not be imported" as if a file had
+      // been chosen and failed.
+      _showUnavailable(
+        'Choosing a caption file needs the machine that owns the project: pick '
+        'the .srt in the window, then the page follows the project it has open.',
+      );
     } on ProjectSafStorageException catch (error) {
       _showUnavailable(error.message);
     } on ProjectGatewayException catch (error) {
       // The import path reports a precise reason for a file it cannot read:
       // CAPTION_FILE_TOO_LARGE, CAPTION_FORMAT_UNSUPPORTED, CAPTION_FILE_INVALID
-      // or CAPTION_FILE_READ_FAILED. Replacing that with a generic sentence
-      // leaves the user with no way to tell a wrong format from a broken file.
-      _showUnavailable(error.message);
+      // or CAPTION_FILE_READ_FAILED. The table answers none of those, and its
+      // fallback IS `error.message`, so the precise reason still reaches the
+      // person while a code the table does know reads as its sentence instead of
+      // the engine's log line.
+      _showUnavailable(projectErrorMessage(error));
     } catch (_) {
       _showUnavailable('The selected caption file could not be imported.');
     } finally {
@@ -4706,8 +6168,12 @@ class _AppShellState extends State<AppShell> {
   Future<void> _generateCaptions(ProjectMediaItem media) async {
     final session = _activeSession;
     final snapshot = _activeProject;
-    if (session == null || snapshot == null || _busy) return;
-    if (media.audioDetails == null) {
+    if (session == null || snapshot == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
+    if (!media.hasAudio) {
       _showUnavailable(
         'Choose media with an audio stream to generate captions.',
       );
@@ -4872,7 +6338,7 @@ class _AppShellState extends State<AppShell> {
         onSuccess: (message) => setState(() => _projectNotice = message),
       );
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
     } on SocketException {
       _showUnavailable(
         'The speech model could not be downloaded. Check your internet connection.',
@@ -5019,6 +6485,11 @@ class _AppShellState extends State<AppShell> {
             (model) => model.providerAvailable,
           );
           return AlertDialog(
+            // The body is a paragraph, an optional warning and a bounded list of
+            // models: the list is capped, the paragraph is not, and at a large
+            // text setting the three together are taller than a phone. The
+            // dialog scrolls so the model rows stay reachable.
+            scrollable: true,
             title: const Text('Speech model'),
             content: SizedBox(
               width: 600,
@@ -5120,7 +6591,8 @@ class _AppShellState extends State<AppShell> {
                                         ) {
                                           if (!dialogContext.mounted) return;
                                           setDialogState(
-                                            () => errorText = error.message,
+                                            () => errorText =
+                                                projectErrorMessage(error),
                                           );
                                         } catch (error) {
                                           if (!dialogContext.mounted) return;
@@ -5198,7 +6670,8 @@ class _AppShellState extends State<AppShell> {
                                         ) {
                                           if (!dialogContext.mounted) return;
                                           setDialogState(
-                                            () => errorText = error.message,
+                                            () => errorText =
+                                                projectErrorMessage(error),
                                           );
                                         } catch (_) {
                                           if (!dialogContext.mounted) return;
@@ -5258,15 +6731,13 @@ class _AppShellState extends State<AppShell> {
         selected.modelId,
       );
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
       return null;
     }
   }
 
-  String _speechModelBytes(BigInt bytes) {
-    final mib = (bytes ~/ BigInt.from(1024 * 1024)).toInt();
-    return mib >= 1024 ? '${(mib / 1024).toStringAsFixed(1)} GiB' : '$mib MiB';
-  }
+  String _speechModelBytes(BigInt bytes) =>
+      mibLabel(bytes.toInt(), decimals: 1);
 
   String _speechModelSize(ProjectTranscriptionModel model) =>
       _speechModelBytes(model.sizeBytes);
@@ -5275,7 +6746,11 @@ class _AppShellState extends State<AppShell> {
   /// transcription first.
   Future<void> _manageSpeechModel() async {
     final session = _activeSession;
-    if (session == null || _busy) return;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     setState(() => _busy = true);
     try {
       final models = await widget.projectGateway.transcriptionModels(session);
@@ -5308,7 +6783,7 @@ class _AppShellState extends State<AppShell> {
         );
       }
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
     } catch (error) {
       // A refused download (non-HTTPS source, truncated transfer, unreachable
       // network) used to collapse into 'could not be changed', which hides
@@ -5349,6 +6824,7 @@ class _AppShellState extends State<AppShell> {
           builder: (context, progress, _) {
             final (received, isVerifying) = progress;
             return AlertDialog(
+              scrollable: true,
               title: const Text('Downloading local speech model'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -5361,7 +6837,10 @@ class _AppShellState extends State<AppShell> {
                   Text(
                     isVerifying
                         ? 'Verifying and installing the model…'
-                        : '${(received / (1024 * 1024)).floor()} of ${(download.sizeBytes.toInt() / (1024 * 1024)).ceil()} MiB',
+                        : downloadProgressLabel(
+                            received: received,
+                            total: download.sizeBytes,
+                          ),
                   ),
                 ],
               ),
@@ -5482,7 +6961,11 @@ class _AppShellState extends State<AppShell> {
   Future<void> _exportTimelineCaptions() async {
     final session = _activeSession;
     final snapshot = _activeProject;
-    if (session == null || snapshot == null || _busy) return;
+    if (session == null || snapshot == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     final format = await _chooseCaptionExportFormat();
     if (format == null || !mounted) return;
     final extension = format == ProjectCaptionFileFormat.webVtt ? 'vtt' : 'srt';
@@ -5506,6 +6989,11 @@ class _AppShellState extends State<AppShell> {
       if (mounted) {
         setState(() => _projectNotice = 'Caption file exported.');
       }
+    } on UnsupportedError {
+      _showUnavailable(
+        'Saving a caption file needs the machine that owns the project: export '
+        'it in the window.',
+      );
     } on ProjectSafStorageException catch (error) {
       _showUnavailable(error.message);
     } catch (_) {
@@ -5532,6 +7020,7 @@ class _AppShellState extends State<AppShell> {
           var selected = ProjectCaptionFileFormat.srt;
           return StatefulBuilder(
             builder: (context, setDialogState) => AlertDialog(
+              scrollable: true,
               title: const Text('Export captions'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -5678,6 +7167,7 @@ class _AppShellState extends State<AppShell> {
     ProjectSequenceCanvas? canvas;
     BigInt frames = BigInt.zero;
     ProjectRationalRate? frameRate;
+    String? aiGenerationWarning;
     if (session != null) {
       try {
         final sequence = await widget.projectGateway.timelineSequenceSettings(
@@ -5690,6 +7180,12 @@ class _AppShellState extends State<AppShell> {
           frames = _frameCount(end, frameRate);
         }
         credits = await widget.projectGateway.projectAssetCredits(session);
+        if (widget.projectGateway is ProjectAiGenerationGateway) {
+          final status =
+              await (widget.projectGateway as ProjectAiGenerationGateway)
+                  .aiGenerationSettings(session);
+          aiGenerationWarning = status.exportWarning;
+        }
       } catch (_) {
         // An estimate is a courtesy; a project that cannot answer it must still
         // export. Both stay at their empty values and the row is not shown.
@@ -5697,6 +7193,9 @@ class _AppShellState extends State<AppShell> {
     }
     if (!mounted) return null;
     final simple = settings.simpleMode;
+    // A browser downloads one archive. A PNG sequence publishes a folder on the
+    // host, which the export download route packs as a ZIP before answering, so
+    // the page offers the same formats as the desktop sheet.
     final profiles = ExportProfile.available
         .where(capability.supports)
         .toList(growable: false);
@@ -5935,6 +7434,18 @@ class _AppShellState extends State<AppShell> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (aiGenerationWarning != null) ...[
+                        Text(
+                          aiGenerationWarning,
+                          key: const ValueKey('export-ai-regeneration-warning'),
+                          style: const TextStyle(
+                            color: OrColors.warning,
+                            fontSize: OrType.metadataSize,
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: OrSpacing.x2),
+                      ],
                       if (simple) ...[
                         const ExportDialogSection('What is this for?'),
                         for (final option in _ExportIntent.values)
@@ -5944,6 +7455,19 @@ class _AppShellState extends State<AppShell> {
                             subtitle: option.detail(platformDefault),
                             selected: intent == option,
                             onTap: () => pickIntent(option),
+                          ),
+                        if (kIsWeb)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'A PNG sequence is packed as one ZIP archive on the '
+                              'host so this page can download it.',
+                              key: const ValueKey('export-web-folder-note'),
+                              style: const TextStyle(
+                                color: OrColors.textSecondary,
+                                fontSize: OrType.metadataSize,
+                              ),
+                            ),
                           ),
                         const SizedBox(height: OrSpacing.x2),
                         Text(
@@ -6158,7 +7682,20 @@ class _AppShellState extends State<AppShell> {
                       ],
                       const SizedBox(height: OrSpacing.x3),
                       Text(
-                        selected.writesDirectory
+                        // A browser has no save panel: its picker answers the
+                        // project's own folder on the host, and the finished
+                        // export is downloaded from its receipt. Promising a
+                        // choice that will not appear is the same defect as a
+                        // destination the person did not pick.
+                        kIsWeb
+                            ? selected.writesDirectory
+                                  ? 'The frames are written to a folder beside '
+                                        'the project on the host, and the '
+                                        'receipt offers it as one ZIP download.'
+                                  : 'The file is written beside the project on '
+                                        'the host, and its receipt offers a '
+                                        'download.'
+                            : selected.writesDirectory
                             ? 'Next you choose the folder the frames go into.'
                             : 'Next you choose where to save the file.',
                         key: const ValueKey('export-destination-hint'),
@@ -6332,6 +7869,34 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
+  Future<void> _setTimelineBusLevel(
+    ProjectReadModel expected,
+    String busId,
+    int gainMillidecibels,
+    int panBasisPoints,
+  ) async {
+    final gateway = widget.projectGateway;
+    if (gateway is! TimelineBusLevelGateway) {
+      _showUnavailable('This surface cannot adjust group levels.');
+      return;
+    }
+    final busGateway = gateway as TimelineBusLevelGateway;
+    await _runProjectActionAtSnapshot(expected, (session, current) async {
+      final result = await busGateway.setTimelineBusLevel(
+        session,
+        current,
+        busId: busId,
+        gainMillidecibels: gainMillidecibels,
+        panBasisPoints: panBasisPoints,
+      );
+      return ProjectActionResult(
+        succeeded: result.succeeded,
+        errorCode: result.errorCode,
+        message: result.message,
+      );
+    });
+  }
+
   Future<void> _moveTimelineTrack(
     ProjectReadModel expected,
     ProjectTimelineTrack track,
@@ -6393,31 +7958,22 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  /// Makes a sequence, then answers the list it now belongs to.
-  ///
-  /// The list is re-read rather than appended to locally: the engine trims the name and
-  /// chooses the id, and a row the app invented would disagree with the one the project
-  /// holds.
-  /// Renames a sequence from the contents panel.
-  ///
-  /// The panel knows WHICH sequence is on screen and the person knows WHAT it should be
-  /// called, so the shell asks with the same dialog creation uses — one rule about what a
-  /// name may be, in one widget. Answers whether the rename landed, so the panel can say
-  /// so; the list is re-read afterwards because the engine trims the name it was given.
   /// States a sequence's own canvas, frame rate and shutter.
   ///
   /// One call for three values because they are ONE answer to "what is this shot?", and
   /// because the engine records a command per value: sending three from a panel would leave a
   /// person undoing one gesture three times.
-  Future<bool> _setProjectSequenceOutput(
+  Future<String?> _setProjectSequenceOutput(
     String sequenceId,
     ProjectSequenceTimeline read,
     SequenceOutputAnswer answer,
   ) async {
-    if (answer.isEmpty) return true;
+    if (answer.isEmpty) return null;
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.setSequenceOutput(
         session,
@@ -6429,25 +7985,35 @@ class _AppShellState extends State<AppShell> {
         frameRateDenominator: answer.rateDenominator,
         shutterBasisPoints: answer.shutterBasisPoints,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
-  Future<bool> _renameProjectSequence(
+  /// Renames a sequence from the contents panel.
+  ///
+  /// The panel knows WHICH sequence is on screen and the person knows WHAT it should be
+  /// called, so the shell asks with the same dialog creation uses — one rule about what a
+  /// name may be, in one widget. Answers whether the rename landed, so the panel can say
+  /// so; the list is re-read afterwards because the engine trims the name it was given.
+  Future<String?> _renameProjectSequence(
     String sequenceId,
     String currentName,
   ) async {
     final current = _activeProject;
-    if (current == null) return false;
+    if (current == null) return 'There is no open project.';
     final name = await showDialog<String>(
       context: context,
       builder: (_) => SequenceNameDialog(initialName: currentName),
     );
-    if (!mounted || name == null) return false;
+    if (!mounted || name == null) return null;
     final session = _activeSession;
-    if (session == null) return false;
+    if (session == null) return 'There is no open project.';
     try {
       // Asked directly rather than through `_runProjectActionAtSnapshot`: that helper
       // answers the NEW read model, and a rename's caller needs only whether it landed —
@@ -6458,17 +8024,83 @@ class _AppShellState extends State<AppShell> {
         sequenceId: sequenceId,
         name: name,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
-  Future<List<ProjectSequenceSummary>?> _createProjectSequence(
+  /// Removes a held sequence, answering a sentence when the engine refused.
+  ///
+  /// `null` is success. The refusal is passed through as the engine worded it, because
+  /// the only refusal a person meets here is `TIMELINE_SEQUENCE_IN_USE` — and that one
+  /// tells them to take the clip off the timeline, which a generic failure would not.
+  ///
+  /// Not routed through `_runProjectActionAtSnapshot`: that helper answers the new read
+  /// model and reports failure as an unavailable banner, and the caller here needs the
+  /// sentence back so the panel can print it beside the control that produced it.
+  Future<String?> _removeProjectSequence(
+    String sequenceId,
+    String currentName,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) {
+      return 'There is no open project, so nothing was removed.';
+    }
+    try {
+      final result = await widget.projectGateway.removeTimelineSequence(
+        session,
+        current,
+        sequenceId: sequenceId,
+      );
+      if (result.succeeded) {
+        // The panel re-reads the project's own lists; the shell only adopts the
+        // revision the command answered with.
+        final updated = result.view;
+        if (mounted && updated != null && identical(session, _activeSession)) {
+          setState(() => _activeProject = updated);
+          await _refreshProjectState(session, known: updated);
+        }
+        return null;
+      }
+      return projectErrorMessage(
+        ProjectGatewayException(result.errorCode, result.message),
+      );
+    } on ProjectGatewayException catch (error) {
+      return projectErrorMessage(error);
+    } catch (_) {
+      return 'The sequence "$currentName" could not be removed.';
+    }
+  }
+
+  /// Makes a sequence, then answers the list it now belongs to.
+  ///
+  /// The list is re-read rather than appended to locally: the engine trims the name and
+  /// chooses the id, and a row the app invented would disagree with the one the project
+  /// holds.
+  /// Makes a sequence, answering the list it now belongs to or the sentence the
+  /// engine refused it with.
+  ///
+  /// The three refusals this door can answer are told apart by the caller's
+  /// sentence table, which is why the reason travels: the screen used to print one
+  /// guess naming two of them and the third was never mentioned.
+  Future<(List<ProjectSequenceSummary>?, String?)> _createProjectSequence(
     String name,
   ) async {
     final current = _activeProject;
-    if (current == null) return null;
+    if (current == null) {
+      return (null, 'There is no open project, so nothing was made.');
+    }
+    // The refusal is carried to the caller rather than shown here: the picker is the
+    // surface standing in front of the person, and a snackbar behind a dialog is how
+    // this door's reason went unseen. `onFailure` also stops the shared runner from
+    // reporting the same sentence a second time.
+    String? refusal;
     final result = await _runProjectActionAtSnapshot(
       current,
       (session, snapshot) => widget.projectGateway.createTimelineSequence(
@@ -6484,9 +8116,13 @@ class _AppShellState extends State<AppShell> {
         canvasWidth: 1920,
         canvasHeight: 1080,
       ),
+      onFailure: (message) => refusal = message,
     );
-    if (result == null) return null;
-    return _listProjectSequences();
+    // A null answer with no refusal means the action never ran: a newer revision,
+    // another action in flight, or a lost session. Each of those already showed its
+    // own message, so the answer here must not add a second, contradicting one.
+    if (result == null) return (null, refusal);
+    return (await _listProjectSequences(), null);
   }
 
   /// Every sequence the project holds, for the picker.
@@ -6522,13 +8158,15 @@ class _AppShellState extends State<AppShell> {
   }
 
   /// Adds a track inside a held sequence, answering whether it landed.
-  Future<bool> _addSequenceTrack(
+  Future<String?> _addSequenceTrack(
     String sequenceId,
     ProjectTimelineTrackKind kind,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.addSequenceTrack(
         session,
@@ -6536,13 +8174,16 @@ class _AppShellState extends State<AppShell> {
         sequenceId: sequenceId,
         kind: kind,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
-  /// Takes a clip out of a held sequence, answering whether it landed.
   /// Asks for the words a title will carry.
   ///
   /// Answers null when the person backed out, so the caller does not insert an empty
@@ -6553,16 +8194,11 @@ class _AppShellState extends State<AppShell> {
     builder: (_) => const TitleTextDialog(),
   );
 
-  /// Puts a title INSIDE a sequence, through the scoped verb.
-  ///
-  /// The gap this closes: the window could make a sequence, add a track and take a clip
-  /// out, but had no way to put one in — so every sequence made here stayed empty and the
-  /// compound clip drawing it was transparent.
   /// Moves, renames or deletes a marker of a held sequence, answering whether it landed.
   ///
   /// Which verb runs comes from WHICH argument arrived — a time moves, a label renames, neither
   /// deletes — because the engine has one command per action and each is one undo step.
-  Future<bool> _editSequenceMarker(
+  Future<String?> _editSequenceMarker(
     String sequenceId,
     String markerId, {
     ProjectRationalTime? timelineTime,
@@ -6570,7 +8206,9 @@ class _AppShellState extends State<AppShell> {
   }) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final ProjectActionResult result;
       if (timelineTime != null) {
@@ -6597,9 +8235,13 @@ class _AppShellState extends State<AppShell> {
           markerId: markerId,
         );
       }
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
@@ -6607,14 +8249,16 @@ class _AppShellState extends State<AppShell> {
   ///
   /// The same shape as the title's, and a different verb: the engine refuses a title on a
   /// caption track and a caption on a text track, so one door could not serve both.
-  Future<bool> _insertSequenceCaption(
+  Future<String?> _insertSequenceCaption(
     String sequenceId,
     ProjectSequenceTitleTarget target,
     String text,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.insertSequenceCaptionClip(
         session,
@@ -6625,20 +8269,31 @@ class _AppShellState extends State<AppShell> {
         timelineDuration: target.timelineDuration,
         text: text,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
-  Future<bool> _insertSequenceTitle(
+  /// Puts a title INSIDE a sequence, through the scoped verb.
+  ///
+  /// The gap this closes: the window could make a sequence, add a track and take a clip
+  /// out, but had no way to put one in — so every sequence made here stayed empty and the
+  /// compound clip drawing it was transparent.
+  Future<String?> _insertSequenceTitle(
     String sequenceId,
     ProjectSequenceTitleTarget target,
     String text,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.insertSequenceTextClip(
         session,
@@ -6649,16 +8304,57 @@ class _AppShellState extends State<AppShell> {
         timelineDuration: target.timelineDuration,
         text: text,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
-  Future<bool> _removeSequenceClip(String sequenceId, String clipId) async {
+  Future<String?> _insertSequenceMediaClip(
+    String sequenceId,
+    String trackId,
+    String mediaId,
+    ProjectRationalTime timelineStart,
+    ProjectRationalTime sourceStart,
+    ProjectRationalTime duration,
+  ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
+    try {
+      final result = await widget.projectGateway.insertSequenceMediaClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: trackId,
+        mediaId: mediaId,
+        timelineStart: timelineStart,
+        sourceStart: sourceStart,
+        duration: duration,
+      );
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
+    }
+  }
+
+  /// Takes a clip out of a held sequence, answering whether it landed.
+  Future<String?> _removeSequenceClip(String sequenceId, String clipId) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.removeSequenceClip(
         session,
@@ -6666,20 +8362,26 @@ class _AppShellState extends State<AppShell> {
         sequenceId: sequenceId,
         clipId: clipId,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
-  Future<bool> _moveSequenceClip(
+  Future<String?> _moveSequenceClip(
     String sequenceId,
     ProjectSequenceClipTarget target,
     ProjectRationalTime timelineStart,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.moveSequenceClip(
         session,
@@ -6689,14 +8391,18 @@ class _AppShellState extends State<AppShell> {
         trackId: target.trackId,
         timelineStart: timelineStart,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Rewrites a title inside a held sequence, at the level it lives on.
-  Future<bool> _updateSequenceTextClip(
+  Future<String?> _updateSequenceTextClip(
     String sequenceId,
     String clipId,
     ProjectRationalTime timelineDuration,
@@ -6704,7 +8410,9 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.updateSequenceTextClip(
         session,
@@ -6714,14 +8422,18 @@ class _AppShellState extends State<AppShell> {
         timelineDuration: timelineDuration,
         content: content,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Moves several clips inside a held sequence by one delta.
-  Future<bool> _moveSequenceClips(
+  Future<String?> _moveSequenceClips(
     String sequenceId,
     String trackId,
     List<String> clipIds,
@@ -6729,7 +8441,9 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.moveSequenceClips(
         session,
@@ -6739,14 +8453,18 @@ class _AppShellState extends State<AppShell> {
         clipIds: clipIds,
         delta: delta,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Runs one of the three one-clip spatial edits inside a held sequence.
-  Future<bool> _spatialSequenceEdit(
+  Future<String?> _spatialSequenceEdit(
     String sequenceId,
     String clipId,
     ProjectRationalTime delta,
@@ -6761,7 +8479,9 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await verb(
         session,
@@ -6770,21 +8490,27 @@ class _AppShellState extends State<AppShell> {
         clipId: clipId,
         delta: delta,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Moves a track inside a held sequence.
-  Future<bool> _moveSequenceTrack(
+  Future<String?> _moveSequenceTrack(
     String sequenceId,
     String trackId,
     int toIndex,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.moveSequenceTrack(
         session,
@@ -6793,17 +8519,26 @@ class _AppShellState extends State<AppShell> {
         trackId: trackId,
         toIndex: toIndex,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Removes a track from a held sequence.
-  Future<bool> _removeSequenceTrack(String sequenceId, String trackId) async {
+  Future<String?> _removeSequenceTrack(
+    String sequenceId,
+    String trackId,
+  ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.removeSequenceTrack(
         session,
@@ -6811,21 +8546,27 @@ class _AppShellState extends State<AppShell> {
         sequenceId: sequenceId,
         trackId: trackId,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Changes a track's state inside a held sequence.
-  Future<bool> _setSequenceTrackState(
+  Future<String?> _setSequenceTrackState(
     String sequenceId,
     String trackId,
     ProjectTimelineTrackState state,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.setSequenceTrackState(
         session,
@@ -6834,21 +8575,27 @@ class _AppShellState extends State<AppShell> {
         trackId: trackId,
         state: state,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Splits a clip inside a held sequence at a time.
-  Future<bool> _splitSequenceClip(
+  Future<String?> _splitSequenceClip(
     String sequenceId,
     String clipId,
     ProjectRationalTime timelineTime,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.splitSequenceClip(
         session,
@@ -6857,20 +8604,26 @@ class _AppShellState extends State<AppShell> {
         clipId: clipId,
         timelineTime: timelineTime,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Removes a clip inside a held sequence and closes the gap it left.
-  Future<bool> _rippleDeleteSequenceClip(
+  Future<String?> _rippleDeleteSequenceClip(
     String sequenceId,
     String clipId,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.rippleDeleteSequenceClip(
         session,
@@ -6878,13 +8631,17 @@ class _AppShellState extends State<AppShell> {
         sequenceId: sequenceId,
         clipId: clipId,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
-  Future<bool> _trimSequenceClip(
+  Future<String?> _trimSequenceClip(
     String sequenceId,
     ProjectSequenceClipTarget target,
     ProjectRationalTime timelineTime,
@@ -6892,7 +8649,9 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.trimSequenceClip(
         session,
@@ -6903,9 +8662,13 @@ class _AppShellState extends State<AppShell> {
         timelineTime: timelineTime,
         ripple: false,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
@@ -6990,7 +8753,11 @@ class _AppShellState extends State<AppShell> {
     String clipId,
   ) async {
     final session = _activeSession;
-    if (session == null || _busy) return;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     ProjectTimelineAudioSettings current;
     try {
       current = await widget.projectGateway.getTimelineClipAudioSettings(
@@ -7000,58 +8767,13 @@ class _AppShellState extends State<AppShell> {
         clipId: clipId,
       );
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
       return;
     }
     if (!mounted) return;
-    var decibels = (current.gainMilliDecibels / 1000).clamp(-24.0, 12.0);
-    final chosen = await showDialog<double>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Clip volume'),
-          content: SizedBox(
-            width: 340,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '${decibels.toStringAsFixed(1)} dB',
-                  key: const ValueKey('timeline-volume-value'),
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Slider(
-                  key: const ValueKey('timeline-volume-slider'),
-                  value: decibels,
-                  min: -24,
-                  max: 12,
-                  divisions: 72,
-                  label: '${decibels.toStringAsFixed(1)} dB',
-                  onChanged: (value) => setDialogState(() => decibels = value),
-                ),
-                Text(
-                  '0 dB is the original level. −12 dB is a quiet background.',
-                  style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              key: const ValueKey('timeline-volume-save'),
-              onPressed: () => Navigator.of(context).pop(decibels),
-              child: const Text('Apply'),
-            ),
-          ],
-        ),
-      ),
+    final chosen = await showClipVolumeDialog(
+      context,
+      current.gainMilliDecibels / 1000,
     );
     if (chosen == null || !mounted) return;
     await _runProjectActionAtSnapshot(
@@ -7122,6 +8844,24 @@ class _AppShellState extends State<AppShell> {
     ),
   );
 
+  Future<ProjectReadModel?> _detectMediaBeats(
+    ProjectReadModel expected,
+    String mediaId,
+    ProjectRationalTime timelineOffset,
+    String detector,
+    bool addMarkers,
+  ) => _runProjectActionAtSnapshot(
+    expected,
+    (session, current) => widget.projectGateway.detectMediaBeats(
+      session,
+      current,
+      mediaId: mediaId,
+      timelineOffset: timelineOffset,
+      detector: detector,
+      addMarkers: addMarkers,
+    ),
+  );
+
   Future<void> _moveTimelineClip(
     ProjectReadModel expected,
     ProjectTimelineClip clip,
@@ -7178,18 +8918,44 @@ class _AppShellState extends State<AppShell> {
     ProjectTimelineTrack track,
     ProjectTimelineClip clip,
   ) {
-    final copied = TimelineClipClipboard.fromClip(clip);
-    if (copied == null) {
-      _showUnavailable('This clip has nothing to copy.');
-      return;
+    unawaited(_copyTimelineClipSnapshot(project, track, clip));
+  }
+
+  Future<void> _copyTimelineClipSnapshot(
+    ProjectReadModel expected,
+    ProjectTimelineTrack track,
+    ProjectTimelineClip clip,
+  ) async {
+    final session = _activeSession;
+    if (session == null || !identical(session, _activeSession)) return;
+    try {
+      final snapshot = await widget.projectGateway.getTimelineClipSnapshot(
+        session,
+        expected,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+      );
+      if (!mounted || !identical(session, _activeSession)) return;
+      final copied = TimelineClipClipboard.fromClip(
+        clip,
+        trackKind: track.kind,
+        snapshot: snapshot,
+      );
+      setState(() {
+        _clipboardClip = copied;
+        _projectNotice = 'Clip copied.';
+      });
+    } on ProjectGatewayException catch (error) {
+      if (mounted) _showUnavailable(projectErrorMessage(error));
+    } catch (_) {
+      if (mounted) _showUnavailable('The clip could not be copied.');
     }
-    setState(() => _clipboardClip = copied);
-    setState(() => _projectNotice = 'Clip copied.');
   }
 
   /// Paste at the playhead on the track the owner is working on. The content
-  /// kinds are gated here rather than at the command path so the refusal names
-  /// the reason instead of surfacing a raw overlap or kind error.
+  /// kinds and source track kind are gated here rather than at the command
+  /// path so the refusal names the reason instead of surfacing a raw overlap
+  /// or kind error.
   Future<void> _pasteTimelineClip(
     ProjectReadModel expected,
     ProjectTimelineTrack track,
@@ -7197,73 +8963,49 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final clip = _clipboardClip;
     if (clip == null) return;
-    // A compound clip pastes as a compound clip. Before this arm existed the paste
-    // fell through to the text path and recreated the clip as a TITLE carrying the
-    // literal empty string: a clipboard that silently changes a sequence into an
-    // empty caption is worse than one that refuses.
-    if (clip.contentKind == ProjectTimelineClipContentKind.compound) {
-      final sequenceId = clip.sequenceId;
-      if (sequenceId == null) return;
-      if (track.kind != ProjectTimelineTrackKind.video) {
-        _showUnavailable('Select a video track to paste a sequence clip.');
-        return;
-      }
-      await _runProjectActionAtSnapshot(
-        expected,
-        (session, current) => widget.projectGateway.insertTimelineCompoundClip(
-          session,
-          current,
-          trackId: track.trackId,
-          sequenceId: sequenceId,
-          timelineStart: position,
-          timelineDuration: clip.duration,
-        ),
-      );
-      return;
-    }
-    final wantsTextTrack =
-        clip.contentKind == ProjectTimelineClipContentKind.text ||
-        clip.contentKind == ProjectTimelineClipContentKind.caption;
-    final trackIsText =
-        track.kind == ProjectTimelineTrackKind.text ||
-        track.kind == ProjectTimelineTrackKind.caption;
-    if (wantsTextTrack != trackIsText) {
+    final requiredTrack = switch (clip.contentKind) {
+      ProjectTimelineClipContentKind.compound => ProjectTimelineTrackKind.video,
+      ProjectTimelineClipContentKind.text => ProjectTimelineTrackKind.text,
+      ProjectTimelineClipContentKind.caption =>
+        ProjectTimelineTrackKind.caption,
+      ProjectTimelineClipContentKind.media => clip.trackKind,
+    };
+    if (track.kind != requiredTrack) {
+      final needed = trackKindLabel(requiredTrack).toLowerCase();
       _showUnavailable(
-        wantsTextTrack
-            ? 'Select a text or caption track to paste this clip.'
-            : 'Select a video or audio track to paste this clip.',
+        'This clip belongs on a $needed track. Select a $needed track to paste it.',
       );
       return;
     }
-    if (clip.isMedia) {
-      final mediaId = clip.mediaId;
-      final sourceStart = clip.sourceStart;
-      if (mediaId == null || sourceStart == null) return;
-      await _runProjectActionAtSnapshot(
-        expected,
-        (session, current) => widget.projectGateway.insertTimelineClip(
-          session,
-          current,
-          trackId: track.trackId,
-          mediaId: mediaId,
-          timelineStart: position,
-          sourceStart: sourceStart,
-          duration: clip.duration,
-        ),
-      );
-      return;
-    }
-    await _insertTimelineTextClip(
+    final clipId = uuidV4();
+    final result = await _runProjectActionAtSnapshot(
       expected,
-      track,
-      position,
-      clip.duration,
-      ProjectTimelineTextContent(
-        kind: clip.contentKind,
-        text: clip.text ?? '',
-        formatting: clip.formatting ?? ProjectTextFormatting.defaults,
+      (session, current) => widget.projectGateway.insertTimelineClipSnapshot(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clipId,
+        timelineStart: position,
+        timelineDuration: clip.duration,
+        contentJson: clip.snapshot.contentJson,
+        settingsJson: clip.snapshot.settingsJson,
       ),
     );
+    if (result != null && mounted) _selectTimelineClipAfterRefresh(clipId);
+  }
+
+  /// Selects a freshly pasted clip once the refreshed clip pages reach the
+  /// timeline. The rebuild that carries them happens after this action
+  /// returns, so the selection is retried on a bounded number of frames.
+  void _selectTimelineClipAfterRefresh(String clipId, {int attempt = 0}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final editor = _editorKey.currentState;
+      if (editor != null && editor.selectClipById(clipId)) return;
+      if (attempt < 20) {
+        _selectTimelineClipAfterRefresh(clipId, attempt: attempt + 1);
+      }
+    });
   }
 
   Future<void> _duplicateTimelineClip(
@@ -7398,6 +9140,31 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  Future<void> _resizeTimelineClip(
+    ProjectReadModel expected,
+    ProjectTimelineClip clip,
+    ProjectTimelineTrimEdge edge,
+    ProjectRationalTime timelineTime,
+  ) async {
+    final session = _activeSession;
+    final result = await _runProjectActionAtSnapshot(
+      expected,
+      (session, current) => widget.projectGateway.resizeTimelineClip(
+        session,
+        current,
+        clipId: clip.clipId,
+        edge: edge,
+        timelineTime: timelineTime,
+      ),
+    );
+    if (result == null &&
+        mounted &&
+        session != null &&
+        identical(session, _activeSession)) {
+      await _refreshProjectState(session);
+    }
+  }
+
   Future<void> _trimTimelineClip(
     ProjectReadModel expected,
     ProjectTimelineClip clip,
@@ -7508,7 +9275,7 @@ class _AppShellState extends State<AppShell> {
   /// The shell owns the PROJECT session, so it runs the verb; the SCREEN owns the open
   /// sequence, so it decides which one. That split is why this takes the id rather than
   /// reading it: the shell has no business knowing what the timeline panel is drawing.
-  Future<bool> _addSequenceTimelineMarker(
+  Future<String?> _addSequenceTimelineMarker(
     String sequenceId,
     ProjectRationalTime timelineTime,
     String label,
@@ -7520,7 +9287,9 @@ class _AppShellState extends State<AppShell> {
     // first.
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.addSequenceMarker(
         session,
@@ -7529,9 +9298,13 @@ class _AppShellState extends State<AppShell> {
         timelineTime: timelineTime,
         label: label,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
@@ -7605,6 +9378,528 @@ class _AppShellState extends State<AppShell> {
     await _runProjectAction(
       (session, view) => widget.projectGateway.rename(session, view, name),
     );
+    unawaited(_rememberSession());
+  }
+
+  /// Writes the cut as OpenTimelineIO — the tape another editor can import.
+  ///
+  /// The host converts; where the text lands is the surface's question. A window
+  /// writes it beside the project, which is where its exports already go, and a
+  /// browser downloads it, because a page has no disk to write to. The notice
+  /// names what OTIO could not carry: a cut with titles is still worth moving,
+  /// and silence about the holes would be the surprise.
+  Future<void> _exportOtio() async {
+    final session = _activeSession;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final export = await widget.projectGateway.exportOtio(session);
+      if (!mounted) return;
+      final stem = _suggestedProjectFileName(_activeProject?.name ?? 'timeline')
+          .replaceAll(RegExp(r'\.orproj$'), '');
+      final fileName = '$stem.otio';
+      String? where;
+      if (kIsWeb) {
+        downloadTextFromBrowser(fileName, export.json);
+      } else {
+        final projectPath = _activeProjectPath;
+        if (projectPath == null || projectPath.isEmpty) {
+          _showUnavailable(
+            'The project has no file on disk to write the timeline beside.',
+          );
+          return;
+        }
+        final directory = File(projectPath).parent;
+        final destination =
+            '${directory.path}${Platform.pathSeparator}$fileName';
+        await File(destination).writeAsString(export.json);
+        where = destination;
+      }
+      if (!mounted) return;
+      final holes = export.skipped.isEmpty
+          ? ''
+          : ' OTIO cannot carry ${export.skipped.length} '
+                '${export.skipped.length == 1 ? 'clip' : 'clips'} (titles, captions '
+                'and compound clips); the cut keeps their timing as gaps.';
+      final landed = where ?? fileName;
+      _showUnavailable('Exported $landed$holes');
+    } on ProjectGatewayException catch (error) {
+      if (mounted) _showProjectError(error);
+    } catch (error) {
+      if (mounted) _showUnavailable('PROBE-OTIO-FAILED $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Adds the tracks and clips an OpenTimelineIO file names.
+  ///
+  /// The picker supplies a path on this machine, never a URL: the host resolves
+  /// each reference against the library and then the disk before it runs a single
+  /// command, so a file it cannot find leaves no half-built timeline behind. The
+  /// notice names those references and skips their clips rather than placing them
+  /// against a guess.
+  Future<void> _importOtio() async {
+    final session = _activeSession;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final path = await widget.projectFilePicker.openTimelineFile();
+      if (!mounted || path == null) return;
+      final imported = await widget.projectGateway.importOtio(session, path);
+      if (!mounted) return;
+      final shown = imported.unresolved.take(3).join(', ');
+      final holes = imported.unresolved.isEmpty
+          ? ''
+          : ' ${imported.unresolved.length} reference'
+                '${imported.unresolved.length == 1 ? ' is' : 's are'} not on this '
+                'machine ($shown${imported.unresolved.length > 3 ? '…' : ''}); '
+                'those clips were skipped.';
+      // A file can exist and still not play where the timeline put it: a sound
+      // file on a Video track, or a picture on an Audio one. Naming it is the
+      // difference between "the import lost a clip" and "the file disagreed".
+      final wrongTrack = imported.mismatched.isEmpty
+          ? ''
+          : ' ${imported.mismatched.length} '
+                '${imported.mismatched.length == 1 ? 'clip names a file that cannot' : 'clips name files that cannot'} '
+                'play on the track the timeline gives '
+                '${imported.mismatched.length == 1 ? 'it' : 'them'}; '
+                'skipped.';
+      _showUnavailable(
+        'Imported ${imported.tracks} '
+        '${imported.tracks == 1 ? 'track' : 'tracks'} and ${imported.clips} '
+        '${imported.clips == 1 ? 'clip' : 'clips'}.$holes$wrongTrack',
+      );
+    } on ProjectGatewayException catch (error) {
+      if (mounted) _showProjectError(error);
+    } catch (error) {
+      if (mounted) _showUnavailable('PROBE-OTIO-IMPORT-FAILED $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Imports a finished companion render and places it on the timeline.
+  ///
+  /// A 3D or motion render finishes outside the project as a file on the host.
+  /// Treating the completion as a path someone must copy between two screens is
+  /// the gap that kept the workflow unfinished: the render is imported through
+  /// the ordinary probe and `media.add`, then placed at the end of the first
+  /// unlocked video track as an ordinary `timeline.insert-clip`. Preview and
+  /// export then see a normal clip with no special 3D path.
+  Future<Uint8List> _previewScene3d(
+    String sceneJson,
+    int timeMs,
+    int width,
+    int height,
+  ) async {
+    final session = _activeSession;
+    if (session == null) {
+      throw const ProjectGatewayException(
+        'PROJECT_NOT_OPEN',
+        'Open a project before previewing a 3D scene.',
+      );
+    }
+    return widget.projectGateway.previewScene3d(
+      session,
+      sceneJson,
+      timeMs: timeMs,
+      width: width,
+      height: height,
+    );
+  }
+
+  Future<String?> _addScene3dClip(String sceneJson) async {
+    final session = _activeSession;
+    if (session == null) return null;
+    if (_busy) {
+      _refuseWhileRunning();
+      return null;
+    }
+    try {
+      final current = await widget.projectGateway.summary(session);
+      if (!mounted || !identical(session, _activeSession)) return null;
+      setState(() => _activeProject = current);
+      final added = await widget.projectGateway.addScene3d(
+        session,
+        current,
+        sceneJson,
+      );
+      if (!added.result.succeeded) {
+        if (mounted) {
+          _showProjectError(
+            ProjectGatewayException(
+              added.result.errorCode,
+              added.result.message,
+            ),
+          );
+        }
+        return null;
+      }
+      var model =
+          added.result.view ?? await widget.projectGateway.summary(session);
+      if (!mounted) return added.mediaId;
+      setState(() => _activeProject = model);
+      var tracks = await widget.projectGateway.listTimelineTracks(session);
+      var track = tracks.items
+          .where(
+            (candidate) =>
+                candidate.kind == ProjectTimelineTrackKind.video &&
+                !candidate.state.locked,
+          )
+          .firstOrNull;
+      if (track == null) {
+        final withTrack = await widget.projectGateway.addTimelineTrack(
+          session,
+          model,
+          ProjectTimelineTrackKind.video,
+        );
+        if (!withTrack.succeeded || withTrack.view == null) {
+          if (mounted) {
+            _showProjectError(
+              ProjectGatewayException(withTrack.errorCode, withTrack.message),
+            );
+          }
+          return added.mediaId;
+        }
+        model = withTrack.view!;
+        tracks = await widget.projectGateway.listTimelineTracks(session);
+        track = tracks.items
+            .where(
+              (candidate) =>
+                  candidate.kind == ProjectTimelineTrackKind.video &&
+                  !candidate.state.locked,
+            )
+            .firstOrNull;
+      }
+      if (track == null) return added.mediaId;
+      var end = 0.0;
+      var offset = 0;
+      for (;;) {
+        final page = await widget.projectGateway.listTimelineClips(
+          session,
+          trackId: track.trackId,
+          offset: offset,
+          limit: 100,
+        );
+        for (final clip in page.items) {
+          final clipEnd =
+              clip.timelineStart.secondsForDisplay +
+              clip.timelineDuration.secondsForDisplay;
+          if (clipEnd > end) end = clipEnd;
+        }
+        final next = page.nextOffset;
+        if (next == null || page.items.isEmpty) break;
+        offset = next;
+      }
+      var duration = ProjectRationalTime(BigInt.from(8), 1);
+      try {
+        final decoded = jsonDecode(sceneJson);
+        if (decoded is Map<String, dynamic>) {
+          final ms = decoded['duration_ms'];
+          if (ms is num && ms > 0) {
+            duration = ProjectRationalTime(BigInt.from(ms.round()), 1000);
+          }
+        }
+      } catch (_) {}
+      final inserted = await widget.projectGateway.insertTimelineClip(
+        session,
+        model,
+        trackId: track.trackId,
+        mediaId: added.mediaId,
+        timelineStart: ProjectRationalTime(
+          BigInt.from((end * 24000).round()),
+          24000,
+        ),
+        sourceStart: ProjectRationalTime(BigInt.zero, 1),
+        duration: duration,
+      );
+      if (!mounted) return added.mediaId;
+      if (inserted.succeeded) {
+        final view =
+            inserted.view ?? await widget.projectGateway.summary(session);
+        setState(() => _activeProject = view);
+        unawaited(_refreshTimeline(session, project: view));
+        _showUnavailable('Added the native 3D scene to the timeline.');
+      } else {
+        _showProjectError(
+          ProjectGatewayException(inserted.errorCode, inserted.message),
+        );
+      }
+      return added.mediaId;
+    } catch (error) {
+      if (mounted) _showUnavailable('$error');
+      return null;
+    }
+  }
+
+  Future<bool> _updateScene3dMedia(String mediaId, String sceneJson) async {
+    final session = _activeSession;
+    if (session == null) return false;
+    try {
+      final current = await widget.projectGateway.summary(session);
+      final result = await widget.projectGateway.updateScene3d(
+        session,
+        current,
+        mediaId,
+        sceneJson,
+      );
+      if (!mounted) return result.succeeded;
+      if (!result.succeeded) {
+        _showProjectError(
+          ProjectGatewayException(result.errorCode, result.message),
+        );
+        return false;
+      }
+      final view = result.view ?? await widget.projectGateway.summary(session);
+      setState(() => _activeProject = view);
+      unawaited(_refreshTimeline(session, project: view));
+      _showUnavailable('Updated the 3D scene; linked clips will re-render it.');
+      return true;
+    } catch (error) {
+      if (mounted) _showUnavailable('$error');
+      return false;
+    }
+  }
+
+  Future<void> _importCompanionOutput(String path) async {
+    final session = _activeSession;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
+    final gateway = widget.projectGateway;
+    final imported = await _runProjectAction((session, _) async {
+      final current = await gateway.summary(session);
+      if (!mounted || !identical(session, _activeSession)) {
+        return const ProjectActionResult(
+          succeeded: false,
+          errorCode: 'PROJECT_CLOSING',
+          message: 'The project is closing.',
+        );
+      }
+      setState(() => _activeProject = current);
+      return gateway.importMedia(session, current, path);
+    }, onFailure: _showUnavailable);
+    if (imported == null || !mounted || !identical(session, _activeSession)) {
+      return;
+    }
+    // Find the media row the import just created so the clip can name it.
+    ProjectReadModel model = imported;
+    ProjectMediaItem? media;
+    var offset = 0;
+    for (;;) {
+      final page = await gateway.listMediaPage(
+        session,
+        offset: offset,
+        limit: 100,
+      );
+      for (final item in page.items) {
+        if (_sameMediaPath(item.sourceUri, path)) {
+          media = item;
+          break;
+        }
+      }
+      final next = page.nextOffset;
+      if (media != null || next == null || page.items.isEmpty) break;
+      offset = next;
+    }
+    if (media == null) {
+      _showUnavailable(
+        'Rendered ${fileNameOf(path)}, but the imported media row could not be found.',
+      );
+      return;
+    }
+    var tracks = await gateway.listTimelineTracks(session);
+    var track = tracks.items
+        .where(
+          (candidate) =>
+              candidate.kind == ProjectTimelineTrackKind.video &&
+              !candidate.state.locked,
+        )
+        .firstOrNull;
+    if (track == null) {
+      final added = await _runProjectAction(
+        (session, current) => gateway.addTimelineTrack(
+          session,
+          current,
+          ProjectTimelineTrackKind.video,
+        ),
+      );
+      if (added == null || !mounted) return;
+      model = added;
+      tracks = await gateway.listTimelineTracks(session);
+      track = tracks.items
+          .where(
+            (candidate) =>
+                candidate.kind == ProjectTimelineTrackKind.video &&
+                !candidate.state.locked,
+          )
+          .firstOrNull;
+    }
+    if (track == null) {
+      _showUnavailable(
+        'Rendered ${fileNameOf(path)} and imported it, but there is no unlocked video track to place it on.',
+      );
+      return;
+    }
+    var end = 0.0;
+    var clipOffset = 0;
+    for (;;) {
+      final page = await gateway.listTimelineClips(
+        session,
+        trackId: track.trackId,
+        offset: clipOffset,
+        limit: 100,
+      );
+      for (final clip in page.items) {
+        final clipEnd =
+            clip.timelineStart.secondsForDisplay +
+            clip.timelineDuration.secondsForDisplay;
+        if (clipEnd > end) end = clipEnd;
+      }
+      final next = page.nextOffset;
+      if (next == null || page.items.isEmpty) break;
+      clipOffset = next;
+    }
+    final duration = media.containerDuration ?? media.firstVideoDuration;
+    if (duration == null || !duration.isPositive) {
+      _showUnavailable(
+        'Rendered ${fileNameOf(path)} and imported it, but the file reported no playable duration.',
+      );
+      return;
+    }
+    final result = await gateway.insertTimelineClip(
+      session,
+      model,
+      trackId: track.trackId,
+      mediaId: media.mediaId,
+      timelineStart: ProjectRationalTime(
+        BigInt.from((end * 24000).round()),
+        24000,
+      ),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      duration: duration,
+    );
+    if (!mounted) return;
+    if (!result.succeeded) {
+      _showProjectError(
+        ProjectGatewayException(result.errorCode, result.message),
+      );
+      return;
+    }
+    final view = result.view ?? await gateway.summary(session);
+    if (!mounted) return;
+    setState(() => _activeProject = view);
+    _showUnavailable(
+      'Rendered ${fileNameOf(path)} and added it to the timeline.',
+    );
+  }
+
+  bool _sameMediaPath(String uri, String path) {
+    var text = uri;
+    if (text.startsWith('file://')) {
+      try {
+        text = Uri.parse(text).toFilePath();
+      } catch (_) {
+        text = text.substring('file://'.length);
+      }
+    }
+    try {
+      text = Uri.decodeFull(text);
+    } catch (_) {
+      // Leave the raw text when it is not valid percent-encoding.
+    }
+    final left = text.replaceAll('\\', '/');
+    final right = path.replaceAll('\\', '/');
+    return left == right ||
+        left.endsWith('/$right') ||
+        right.endsWith('/$left');
+  }
+
+  /// Converts a selected GIF into an ordinary project-owned video before the
+  /// normal import runs, asking for resolution, FPS, loop and transparency
+  /// handling. Returns the converted path, or null when cancelled/failed.
+  Future<String?> _convertGifForImport(
+    ProjectSessionHandle session,
+    String source,
+  ) async {
+    final gateway = widget.projectGateway;
+    if (gateway is! GifConversionGateway) {
+      _showUnavailable('This surface cannot convert GIF files.');
+      return null;
+    }
+    final gifGateway = gateway as GifConversionGateway;
+    final GifInfo info;
+    try {
+      info = await gifGateway.inspectGif(session, source);
+    } on ProjectGatewayException catch (error) {
+      _showUnavailable(projectErrorMessage(error));
+      return null;
+    } catch (_) {
+      _showUnavailable('The GIF could not be read.');
+      return null;
+    }
+    if (!mounted || !identical(session, _activeSession)) return null;
+    final options = await showGifConvertDialog(
+      context,
+      name: fileNameOf(source),
+      info: info,
+    );
+    if (options == null || !mounted || !identical(session, _activeSession)) {
+      return null;
+    }
+    _setImportStatus('Converting ${fileNameOf(source)}…');
+    try {
+      final outcome = await gifGateway.convertGif(session, source, options);
+      if (!outcome.succeeded) {
+        _showUnavailable(
+          outcome.message.isEmpty
+              ? 'The GIF could not be converted.'
+              : outcome.message,
+        );
+        return null;
+      }
+      if (!outcome.transparencyPreserved && info.hasTransparency) {
+        _showUnavailable(
+          'Converted ${fileNameOf(source)} to ${outcome.format.toUpperCase()} '
+          'without transparency (the selected format cannot store alpha).',
+        );
+      }
+      return outcome.destination;
+    } on ProjectGatewayException catch (error) {
+      _showUnavailable(projectErrorMessage(error));
+      return null;
+    } catch (_) {
+      _showUnavailable('The GIF could not be converted.');
+      return null;
+    } finally {
+      _setImportStatus(null);
+    }
+  }
+
+  bool _isGifName(String source) => source.toLowerCase().endsWith('.gif');
+
+  /// Shows the live queue while browser files upload to the host, with cancel
+  /// and retry. Returns when every job is finished or the person closes it.
+  Future<void> _showBrowserUploadProgress(List<String> jobIds) async {
+    final controller = _webUploads;
+    if (controller == null || jobIds.isEmpty || !mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) =>
+          _BrowserUploadProgressDialog(controller: controller, jobIds: jobIds),
+    );
   }
 
   Future<void> _importMedia() => _importMediaSources(folder: false);
@@ -7612,15 +9907,14 @@ class _AppShellState extends State<AppShell> {
   Future<void> _importMediaFolder() => _importMediaSources(folder: true);
 
   Future<void> _importMediaSources({required bool folder}) async {
-    _journeyTrace(
-      'enter folder=$folder busy=$_busy session=${_activeSession != null}',
-    );
     final session = _activeSession;
     if (session == null) return;
     if (_busy) {
-      _showUnavailable(
-        'Another project action is still running. Wait for it to finish, then import again.',
-      );
+      _refuseWhileRunning();
+      return;
+    }
+    if (kIsWeb) {
+      await _importMediaFromBrowser(session, folder: folder);
       return;
     }
     List<String> sources;
@@ -7639,16 +9933,9 @@ class _AppShellState extends State<AppShell> {
       );
       return;
     }
-    // TRACE: temporary diagnostic for the packaged journey import hang.
-    _journeyTrace(
-      'picker=${sources.length} '
-      'first=${sources.isEmpty ? '<none>' : sources.first} '
-      'mounted=$mounted busy=$_busy',
-    );
     _importCancelled = false;
     sources = sources.toSet().toList(growable: false);
     if (sources.isEmpty || !mounted || !identical(session, _activeSession)) {
-      _journeyTrace('return-early-empty-or-closed');
       return;
     }
 
@@ -7671,9 +9958,21 @@ class _AppShellState extends State<AppShell> {
         if (!mounted || !identical(session, _activeSession)) {
           return (imported: false, failure: null, aborted: true);
         }
-        if (Platform.isAndroid) {
+        var importSource = source;
+        if (_isGifName(source)) {
+          final converted = await _convertGifForImport(session, source);
+          if (converted == null) {
+            return (
+              imported: false,
+              failure: 'GIF conversion was cancelled or failed.',
+              aborted: false,
+            );
+          }
+          importSource = converted;
+        }
+        if (!kIsWeb && Platform.isAndroid) {
           final failure = await registerAndroidMediaSource(
-            source,
+            importSource,
             register: OrViewerTexture.registerMediaSourceForImport,
           );
           if (failure != null) {
@@ -7687,9 +9986,7 @@ class _AppShellState extends State<AppShell> {
         final updated = await _runProjectAction((session, _) async {
           // Capture identity and revision immediately before Rust probes each
           // file.
-          _journeyTrace('summary-start');
           final current = await widget.projectGateway.summary(session);
-          _journeyTrace('summary-done rev=${current.revision}');
           if (!mounted || !identical(session, _activeSession)) {
             return const ProjectActionResult(
               succeeded: false,
@@ -7698,18 +9995,12 @@ class _AppShellState extends State<AppShell> {
             );
           }
           setState(() => _activeProject = current);
-          final imported = await widget.projectGateway.importMedia(
+          return widget.projectGateway.importMedia(
             session,
             current,
-            source,
+            importSource,
           );
-          _journeyTrace(
-            'import-done ok=${imported.succeeded} '
-            'code=${imported.errorCode} msg=${imported.message}',
-          );
-          return imported;
         }, onFailure: (message) => failure = message);
-        _journeyTrace('updated=${updated != null} failure=$failure');
         if (updated == null) {
           return (
             imported: false,
@@ -7722,7 +10013,166 @@ class _AppShellState extends State<AppShell> {
     ).run(sources, folder: folder);
     if (outcome.aborted || !mounted) return;
     final message = outcome.summary;
-    if (message != null) _showUnavailable(message);
+    if (message == null) return;
+    // An import's closing statement is about the editor, and the editor already
+    // has a row for a statement about itself: `_ProjectNotice`, which sits INSIDE
+    // the layout, above the panes. The bottom band sits ON the timeline, and at a
+    // large text setting it covered the empty timeline's only import button for
+    // its whole display time -- measured 2026-12-08 at `text_scale: 3.0` in
+    // `scripts/ui_scenarios/editor-journey.json`: the band was `0,635 1280x165`
+    // and the button `455,700 368x49`, i.e. under the band's first line, so step
+    // 16 answered `not_hittable: {'key': 'timeline-empty-import-media'} covered by
+    // RenderPointerListener -> …`. On the Projects screen there is no editor row,
+    // so the band is still what a person sees there.
+    _showUnavailable(message);
+  }
+
+  /// Imports what the page's own file dialog returned.
+  ///
+  /// The window's import is a path plus a probe; a page has neither, so the bytes
+  /// cross to the host and the host writes them beside the project before running
+  /// its ordinary import. Everything after that — the notice, the media library
+  /// refresh, the revision — is the same flow a desktop import takes.
+  Future<void> _importMediaFromBrowser(
+    ProjectSessionHandle session, {
+    required bool folder,
+  }) async {
+    final gateway = widget.projectGateway;
+    if (folder) {
+      List<String> sources;
+      try {
+        sources = await widget.projectFilePicker.openMediaFolderSources();
+      } catch (_) {
+        _showUnavailable('A media folder could not be selected.');
+        return;
+      }
+      if (sources.isEmpty || !mounted || !identical(session, _activeSession)) {
+        return;
+      }
+      _importCancelled = false;
+      var imported = 0;
+      String? failure;
+      for (final source in sources) {
+        if (!mounted || !identical(session, _activeSession)) break;
+        _setImportStatus('Importing $source…');
+        final updated = await _runProjectAction(
+          (session, current) => gateway.importMedia(session, current, source),
+          onFailure: (message) => failure = message,
+        );
+        if (updated == null) break;
+        imported += 1;
+      }
+      _setImportStatus(null);
+      if (!mounted) return;
+      if (imported > 0) {
+        _showUnavailable(
+          imported == 1 ? 'Imported 1 file.' : 'Imported $imported files.',
+        );
+      } else if (failure != null) {
+        _showUnavailable(failure!);
+      }
+      return;
+    }
+    if (gateway is! WebMediaImportGateway) {
+      _showUnavailable('This surface cannot import media.');
+      return;
+    }
+    List<BrowserUploadFile> picked;
+    try {
+      picked = await pickBrowserUploadFiles(
+        accept: 'video/*,audio/*,image/*,.gif',
+      );
+    } catch (_) {
+      _showUnavailable('A media file could not be selected.');
+      return;
+    }
+    if (picked.isEmpty || !mounted || !identical(session, _activeSession)) {
+      return;
+    }
+    final uploader = gateway as WebMediaImportGateway;
+    final conversion = gateway is GifConversionGateway
+        ? gateway as GifConversionGateway
+        : null;
+    var imported = 0;
+    String? failure;
+    final uploadJobs = <WebUploadFile>[];
+    for (final file in picked) {
+      if (!mounted || !identical(session, _activeSession)) break;
+      if (_isGifName(file.name)) {
+        if (conversion == null) {
+          failure = 'This surface cannot convert GIF files.';
+          continue;
+        }
+        _setImportStatus('Uploading ${file.name}…');
+        final bytes = file.size > 0
+            ? await file.readRange(0, file.size)
+            : Uint8List(0);
+        if (!mounted || !identical(session, _activeSession)) break;
+        WebStagedUpload? staged;
+        try {
+          final current = await widget.projectGateway.summary(session);
+          staged = await uploader.stageUploadedMedia(
+            session,
+            current,
+            file.name,
+            bytes,
+          );
+        } catch (error) {
+          failure = error is ProjectGatewayException
+              ? projectErrorMessage(error)
+              : '$error';
+          continue;
+        }
+        if (!staged.result.succeeded || staged.source.isEmpty) {
+          failure = staged.result.message.isEmpty
+              ? 'The GIF upload was refused.'
+              : staged.result.message;
+          continue;
+        }
+        final converted = await _convertGifForImport(session, staged.source);
+        if (converted == null) continue;
+        _setImportStatus('Importing ${file.name}…');
+        final updated = await _runProjectAction(
+          (session, current) =>
+              widget.projectGateway.importMedia(session, current, converted),
+          onFailure: (message) => failure = message,
+        );
+        if (updated != null) imported += 1;
+        continue;
+      }
+      uploadJobs.add(
+        WebUploadFile(
+          name: file.name,
+          size: file.size,
+          readRange: file.readRange,
+        ),
+      );
+    }
+    _setImportStatus(null);
+    if (uploadJobs.isNotEmpty && _webUploads != null) {
+      final controller = _webUploads!;
+      final ids = controller.enqueue(uploadJobs);
+      await _showBrowserUploadProgress(ids);
+      for (final id in ids) {
+        final job = controller.jobById(id);
+        if (job == null) continue;
+        if (job.status == WebUploadStatus.done) {
+          imported += 1;
+        } else if (job.status == WebUploadStatus.error) {
+          failure = job.error.isEmpty ? 'A media upload failed.' : job.error;
+        } else if (job.status == WebUploadStatus.cancelled) {
+          failure ??= 'A media upload was cancelled.';
+        }
+      }
+    }
+    if (!mounted) return;
+    if (imported > 0) {
+      _showUnavailable(
+        imported == 1 ? 'Imported 1 file.' : 'Imported $imported files.',
+      );
+    } else if (failure != null) {
+      _showUnavailable(failure!);
+    }
   }
 
   void _setImportStatus(String? value) {
@@ -7738,33 +10188,39 @@ class _AppShellState extends State<AppShell> {
   /// them, or removes one.
   Future<void> _cleanUpMediaAudio(ProjectMediaItem item) async {
     final session = _activeSession;
-    if (session == null || _busy) return;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     final sourcePath = _mediaSourcePath(item);
     if (sourcePath == null) {
       _showUnavailable('This item has no readable source path to clean up.');
       return;
     }
-    Directory directory;
-    try {
-      final resolved =
-          await (widget.audioCleanupDirectory ??
-              getApplicationSupportDirectory)();
-      directory = Directory(
-        '${resolved.path}${Platform.pathSeparator}audio-cleanup',
-      );
-      // Synchronous on purpose: this is one mkdir, and awaiting real filesystem
-      // I/O here leaves the continuation parked in a widget test's fake async zone.
-      directory.createSync(recursive: true);
-    } catch (_) {
-      _showUnavailable('A folder for the cleaned audio is unavailable.');
-      return;
+    var destination = '';
+    if (!kIsWeb) {
+      Directory directory;
+      try {
+        final resolved =
+            await (widget.audioCleanupDirectory ??
+                getApplicationSupportDirectory)();
+        directory = Directory(
+          '${resolved.path}${Platform.pathSeparator}audio-cleanup',
+        );
+        // Synchronous on purpose: this is one mkdir, and awaiting real filesystem
+        // I/O here leaves the continuation parked in a widget test's fake async zone.
+        directory.createSync(recursive: true);
+      } catch (_) {
+        _showUnavailable('A folder for the cleaned audio is unavailable.');
+        return;
+      }
+      if (!mounted || !identical(session, _activeSession)) return;
+      final name = fileNameOf(sourcePath);
+      destination =
+          '${directory.path}${Platform.pathSeparator}'
+          '${DateTime.now().millisecondsSinceEpoch}-$name.cleaned.wav';
     }
-    if (!mounted || !identical(session, _activeSession)) return;
-    final segments = sourcePath.replaceAll('\\', '/').split('/');
-    final name = segments.isEmpty ? 'audio' : segments.last;
-    final destination =
-        '${directory.path}${Platform.pathSeparator}'
-        '${DateTime.now().millisecondsSinceEpoch}-$name.cleaned.wav';
 
     AudioCleanupOutcome outcome;
     try {
@@ -7775,13 +10231,21 @@ class _AppShellState extends State<AppShell> {
         reductionDb: 12,
       );
     } on ProjectGatewayException catch (error) {
-      _showUnavailable('Audio cleanup failed: ${error.message}');
+      // The sentence already says what happened; the "Audio cleanup failed:"
+      // prefix in front of it read as a second report of the same thing.
+      _showUnavailable(projectErrorMessage(error));
       return;
     }
     if (!mounted || !identical(session, _activeSession)) return;
     if (!outcome.succeeded) {
+      // The bridge wrote its own line for every cleanup refusal —
+      // `noise reduction failed: CLEANUP_SILENT_SOURCE` — which names neither what
+      // happened nor what to do. Ask the window's table, whose fallback IS the
+      // engine's message, so a code it does not know still reaches the person.
       _showUnavailable(
-        'Audio cleanup failed: ${outcome.message.isEmpty ? outcome.errorCode : outcome.message}',
+        projectErrorMessage(
+          ProjectGatewayException(outcome.errorCode, outcome.message),
+        ),
       );
       return;
     }
@@ -7812,7 +10276,11 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _removeMedia(ProjectMediaItem item) async {
     final session = _activeSession;
-    if (session == null || _activeProject == null || _busy) return;
+    if (session == null || _activeProject == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -7851,7 +10319,11 @@ class _AppShellState extends State<AppShell> {
   /// so the two surfaces cannot relink different files from the same candidates.
   Future<void> _relinkMissingMedia() async {
     final session = _activeSession;
-    if (session == null || _activeProject == null || _busy) return;
+    if (session == null || _activeProject == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     List<String> candidates;
     try {
       candidates = await widget.projectFilePicker.openMediaFolderPaths();
@@ -7898,7 +10370,11 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _relinkMedia(ProjectMediaItem item) async {
     final session = _activeSession;
-    if (session == null || _activeProject == null || _busy) return;
+    if (session == null || _activeProject == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     List<String> sources;
     try {
       sources = await widget.projectFilePicker.openMediaSources();
@@ -7915,7 +10391,7 @@ class _AppShellState extends State<AppShell> {
       _showUnavailable('Select exactly one replacement media file.');
       return;
     }
-    if (Platform.isAndroid) {
+    if (!kIsWeb && Platform.isAndroid) {
       try {
         if (!await OrViewerTexture.setMediaSources(sources)) {
           _showUnavailable('Android media access could not be opened.');
@@ -7931,7 +10407,23 @@ class _AppShellState extends State<AppShell> {
         return;
       }
     }
-    await _runProjectAction((session, current) {
+    // Which catalogue entry the replacement bytes are is a question only the
+    // catalogue can answer: a relink states a PATH, so an item that recorded
+    // `or-sfx-tick` and is pointed at `or-sfx-click` keeps crediting the tick. The
+    // credit a licence owes is then wrong, and no surface could correct it while
+    // the app only called the relink that says nothing.
+    final replacement = sources.single;
+    final recorded = item.assetId;
+    // On the Web the gateway is the host's client: ask the host, which owns the
+    // filesystem and the catalogue, rather than a browser File that dart:io
+    // cannot open. Desktop and test surfaces keep their injected lookup.
+    final lookup = widget.projectGateway is RemoteProjectGateway
+        ? (widget.projectGateway as RemoteProjectGateway).catalogueLookup
+        : widget.catalogueLookup;
+    final match = await lookup(replacement);
+    if (!mounted || !identical(session, _activeSession)) return;
+    final restated = match != null && match.id != recorded;
+    final settled = await _runProjectAction((session, current) {
       if (!identical(session, _activeSession)) {
         return Future.value(
           const ProjectActionResult(
@@ -7941,13 +10433,43 @@ class _AppShellState extends State<AppShell> {
           ),
         );
       }
+      if (restated) {
+        return widget.projectGateway.relinkCatalogueAsset(
+          session,
+          current,
+          item.mediaId,
+          replacement,
+          assetId: match.id,
+        );
+      }
       return widget.projectGateway.relinkMedia(
         session,
         current,
         item.mediaId,
-        sources.single,
+        replacement,
       );
     });
+    if (settled == null || !mounted || !identical(session, _activeSession)) {
+      return;
+    }
+    if (restated) {
+      _showNotice(
+        recorded == null
+            ? 'Relinked to ${match.label}, so the credit its licence asks for is '
+                  'now recorded.'
+            : 'Relinked to ${match.label}, so its credit replaced the one this '
+                  'file recorded.',
+      );
+    } else if (match == null && recorded != null) {
+      // The engine keeps the recorded credit when a relink says nothing, and this
+      // replacement's bytes are no catalogue entry — so the credit is now a claim
+      // about a file that is not that asset. Saying which one is still recorded is
+      // the honest answer; the command has no way to be told to forget it.
+      _showNotice(
+        'Relinked. The new file is not the bundled asset this item recorded, so '
+        'the credit it owes has not changed.',
+      );
+    }
   }
 
   Future<void> _loadMoreMedia() async {
@@ -8006,7 +10528,7 @@ class _AppShellState extends State<AppShell> {
       _queueMediaPreviews(session, items);
     } on ProjectGatewayException catch (error) {
       if (mounted && identical(session, _activeSession)) {
-        setState(() => _mediaLoadError = error.message);
+        setState(() => _mediaLoadError = projectErrorMessage(error));
       }
     } catch (_) {
       if (mounted && identical(session, _activeSession)) {
@@ -8079,7 +10601,7 @@ class _AppShellState extends State<AppShell> {
           generation != _mediaRefreshGeneration) {
         return;
       }
-      setState(() => _mediaLoadError = error.message);
+      setState(() => _mediaLoadError = projectErrorMessage(error));
     }
   }
 
@@ -8127,27 +10649,47 @@ class _AppShellState extends State<AppShell> {
         if (!_matchesTimelineProject(tracks, current)) {
           inconsistent = true;
         } else {
+          // Every track page and the marker page are independent reads; issuing
+          // them serially made an eight-track refresh ten round trips (tracks,
+          // eight clip pages, markers) before any retry path.
+          final clipFuture = Future.wait<ProjectTimelineClipPage>([
+            for (final track in tracks.items)
+              track.clipCount == 0
+                  ? Future.value(
+                      ProjectTimelineClipPage(
+                        projectId: tracks.projectId,
+                        projectInstanceId: tracks.projectInstanceId,
+                        projectRevision: tracks.projectRevision,
+                        trackId: track.trackId,
+                        items: const [],
+                        totalCount: 0,
+                        offset: 0,
+                        limit: _timelineClipPageSize,
+                        nextOffset: null,
+                      ),
+                    )
+                  : widget.projectGateway.listTimelineClips(
+                      session,
+                      trackId: track.trackId,
+                      offset: 0,
+                      limit: _timelineClipPageSize,
+                    ),
+          ]);
+          final combined = await Future.wait<Object>([
+            clipFuture,
+            widget.projectGateway.listTimelineMarkers(
+              session,
+              offset: 0,
+              limit: _timelineMarkerPageSize,
+            ),
+          ]);
+          if (!_timelineRequestIsCurrent(session, generation)) return;
+          final clipPages = combined[0] as List<ProjectTimelineClipPage>;
+          final markers = combined[1] as ProjectTimelineMarkerPage;
           final pages = <String, ProjectTimelineClipPage>{};
-          for (final track in tracks.items) {
-            final page = track.clipCount == 0
-                ? ProjectTimelineClipPage(
-                    projectId: tracks.projectId,
-                    projectInstanceId: tracks.projectInstanceId,
-                    projectRevision: tracks.projectRevision,
-                    trackId: track.trackId,
-                    items: const [],
-                    totalCount: 0,
-                    offset: 0,
-                    limit: _timelineClipPageSize,
-                    nextOffset: null,
-                  )
-                : await widget.projectGateway.listTimelineClips(
-                    session,
-                    trackId: track.trackId,
-                    offset: 0,
-                    limit: _timelineClipPageSize,
-                  );
-            if (!_timelineRequestIsCurrent(session, generation)) return;
+          for (var index = 0; index < tracks.items.length; index++) {
+            final track = tracks.items[index];
+            final page = clipPages[index];
             if (!_matchesTimelineClipPage(
               page,
               current,
@@ -8160,21 +10702,12 @@ class _AppShellState extends State<AppShell> {
             }
             pages[track.trackId] = page;
           }
-
-          ProjectTimelineMarkerPage? markers;
-          if (!inconsistent) {
-            markers = await widget.projectGateway.listTimelineMarkers(
-              session,
-              offset: 0,
-              limit: _timelineMarkerPageSize,
-            );
-            if (!_timelineRequestIsCurrent(session, generation)) return;
-            if (!_matchesTimelineMarkerPage(markers, current, offset: 0)) {
-              inconsistent = true;
-            }
+          if (!inconsistent &&
+              !_matchesTimelineMarkerPage(markers, current, offset: 0)) {
+            inconsistent = true;
           }
 
-          if (!inconsistent && markers != null) {
+          if (!inconsistent) {
             setState(() {
               _activeProject = current;
               _timelineTracks = tracks;
@@ -8199,7 +10732,7 @@ class _AppShellState extends State<AppShell> {
         if (_timelineRequestIsCurrent(session, generation)) {
           setState(() {
             _timelineLoading = false;
-            _timelineLoadError = error.message;
+            _timelineLoadError = projectErrorMessage(error);
           });
         }
         return;
@@ -8312,7 +10845,7 @@ class _AppShellState extends State<AppShell> {
       });
     } on ProjectGatewayException catch (error) {
       if (_timelineRequestIsCurrent(session, generation)) {
-        setState(() => _timelineLoadError = error.message);
+        setState(() => _timelineLoadError = projectErrorMessage(error));
       }
     } catch (_) {
       if (_timelineRequestIsCurrent(session, generation)) {
@@ -8370,7 +10903,7 @@ class _AppShellState extends State<AppShell> {
       });
     } on ProjectGatewayException catch (error) {
       if (_timelineRequestIsCurrent(session, generation)) {
-        setState(() => _timelineLoadError = error.message);
+        setState(() => _timelineLoadError = projectErrorMessage(error));
       }
     } catch (_) {
       if (_timelineRequestIsCurrent(session, generation)) {
@@ -8409,6 +10942,13 @@ class _AppShellState extends State<AppShell> {
       }
       setState(() {
         _activeProject = view;
+        final activePath = _activeProjectPath;
+        if (activePath != null) {
+          _tabs = _tabs.update(
+            activePath,
+            (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
+          );
+        }
         _mediaLoadError = null;
         _timelineLoadingMoreTracks.clear();
         _timelineLoadingMoreMarkers = false;
@@ -8416,6 +10956,7 @@ class _AppShellState extends State<AppShell> {
         if (_mediaPage == null) _mediaLoading = true;
         if (_timelineTracks == null) _timelineLoading = true;
       });
+      if (view.dirty) _scheduleRecoveryCheckpoint();
       await Future.wait([
         _refreshMediaPage(
           session,
@@ -8483,7 +11024,7 @@ class _AppShellState extends State<AppShell> {
           generation == _mediaRefreshGeneration) {
         setState(() {
           _mediaLoading = false;
-          _mediaLoadError = error.message;
+          _mediaLoadError = projectErrorMessage(error);
         });
       }
     } catch (_) {
@@ -8781,7 +11322,10 @@ class _AppShellState extends State<AppShell> {
         cacheKey: event.cacheKey,
       );
       if (!mounted || !identical(session, _activeSession)) return;
-      final hasPng = artifact?.mimeType == 'image/png';
+      final ready =
+          artifact != null &&
+          artifact.bytes.isNotEmpty &&
+          artifact.mimeType.startsWith('image/');
       for (final mediaId in targetIds) {
         final current = _mediaPreviews[mediaId];
         if (current == null ||
@@ -8794,13 +11338,13 @@ class _AppShellState extends State<AppShell> {
           mediaId,
           ProjectMediaPreview(
             kind: current.kind,
-            state: hasPng
+            state: ready
                 ? ProjectMediaArtifactRequestState.ready
                 : ProjectMediaArtifactRequestState.failed,
             cacheKey: current.cacheKey,
             jobId: current.jobId,
-            bytes: hasPng ? artifact?.bytes : null,
-            errorCode: hasPng ? null : 'ARTIFACT_READ_FAILED',
+            bytes: ready ? artifact.bytes : null,
+            errorCode: ready ? null : 'ARTIFACT_READ_FAILED',
           ),
         );
       }
@@ -8844,7 +11388,10 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _closeProject() async {
-    if (_busy) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     try {
       if (await _leaveCurrentProject() && mounted) {
         setState(() => _destination = AppDestination.home);
@@ -8857,10 +11404,67 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<AppExitResponse> _onExitRequested() async {
-    if (_activeSession == null) return AppExitResponse.exit;
+    final tabs = List<ProjectTab>.of(_tabs.tabs);
+    if (tabs.isEmpty && _activeSession == null) return AppExitResponse.exit;
     try {
-      final close = await _leaveCurrentProject();
-      return close ? AppExitResponse.exit : AppExitResponse.cancel;
+      // Flush the newest revision before the close prompt can end the process.
+      await _autosave.request();
+      if (_exports.values.any((flow) => flow.isActive)) {
+        _showUnavailable(
+          'Wait for the export to finish, or cancel it from the top bar, before '
+          'closing the app.',
+        );
+        return AppExitResponse.cancel;
+      }
+      final dirtyTabs = <ProjectTab>[];
+      for (final tab in tabs) {
+        var dirty = tab.dirty;
+        try {
+          dirty = (await widget.projectGateway.summary(tab.session)).dirty;
+        } catch (_) {
+          // Keep the cached flag when the session cannot be asked.
+        }
+        if (dirty) dirtyTabs.add(tab);
+      }
+      var discard = false;
+      if (dirtyTabs.isNotEmpty) {
+        final choice = await _askDirtyProjectChoice();
+        if (!mounted || choice == null || choice == _LeaveChoice.cancel) {
+          return AppExitResponse.cancel;
+        }
+        if (choice == _LeaveChoice.save) {
+          for (final tab in dirtyTabs) {
+            final result = await widget.projectGateway.save(tab.session);
+            if (!result.succeeded) {
+              if (mounted) {
+                _showProjectError(
+                  ProjectGatewayException(result.errorCode, result.message),
+                );
+              }
+              return AppExitResponse.cancel;
+            }
+          }
+        } else {
+          discard = true;
+        }
+      }
+      for (final tab in tabs) {
+        await _closeSessionOnPurpose(
+          tab.session,
+          discardUnsaved: discard,
+          discardRecoveryCheckpoint: discard,
+        );
+      }
+      if (mounted) {
+        setState(() {
+          _tabs = ProjectTabs.empty;
+          _activeSession = null;
+          _activeProject = null;
+          _activeProjectPath = null;
+          _destination = AppDestination.home;
+        });
+      }
+      return AppExitResponse.exit;
     } catch (error) {
       if (mounted) {
         _showUnavailable(
@@ -8871,11 +11475,6 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  /// Brings one tab to the front, opening its project if it is not the active one.
-  ///
-  /// Switching tabs is an **open**, not a swap: the previous tab stays open with
-  /// its own session, so the editor's playhead, selection and unsaved changes for
-  /// it are not discarded by looking at another project.
   /// Points the shell's two event streams at one session.
   ///
   /// The shell holds one subscription pair, so switching tabs has to move them.
@@ -8894,6 +11493,14 @@ class _AppShellState extends State<AppShell> {
           },
           onError: (Object _) {
             if (mounted && identical(session, _activeSession)) {
+              if (kIsWeb) {
+                // A host that restarted (or moved to another project) ends this
+                // stream. Reloading when its session answers again is the same
+                // page, a working one, instead of a sentence asking for a
+                // manual refresh.
+                unawaited(reloadPageWhenSessionReady());
+                return;
+              }
               _showUnavailable(
                 'Live project updates are unavailable. Refresh the project to continue.',
               );
@@ -8910,11 +11517,42 @@ class _AppShellState extends State<AppShell> {
     _lastMediaArtifactSequence = BigInt.zero;
   }
 
+  /// Brings one tab to the front, opening its project if it is not the active one.
+  ///
+  /// Switching tabs is an **open**, not a swap: the previous tab stays open with
+  /// its own session, so the editor's playhead, selection and unsaved changes for
+  /// it are not discarded by looking at another project.
   Future<void> _activateTab(String id) async {
     final tab = _tabs.tabFor(id);
-    if (tab == null || identical(tab.session, _activeSession)) {
-      setState(() => _tabs = _tabs.activate(id));
+    if (tab == null) return;
+    if (identical(tab.session, _activeSession)) {
+      setState(() {
+        _tabs = _tabs.activate(id);
+        // Choosing the already-active tab from Home/Settings is a way back to
+        // the editor without reopening or closing the project.
+        if (_activeSession != null) {
+          _destination = AppDestination.editorPreview;
+        }
+      });
       return;
+    }
+    // Capture where the tab going out of front was looking before its panel is
+    // unmounted; the incoming tab's own position is put back after its refresh.
+    final outgoingPath = _activeProjectPath;
+    final outgoingView = _editorKey.currentState?.timelineView;
+    final outgoingSelection = _editorKey.currentState?.selectedClipId;
+    if (outgoingPath != null && outgoingView != null) {
+      _timelineViews[outgoingPath] = (
+        zoom: outgoingView.zoom,
+        scrollPixels: outgoingView.scrollPixels,
+      );
+    }
+    if (outgoingPath != null) {
+      if (outgoingSelection != null && outgoingSelection.isNotEmpty) {
+        _selectedClipsByPath[outgoingPath] = outgoingSelection;
+      } else {
+        _selectedClipsByPath.remove(outgoingPath);
+      }
     }
     // The tab's session is already open, so this is a faster path than
     // `_startProject`: no file is read and no recovery prompt is offered for a
@@ -8926,8 +11564,54 @@ class _AppShellState extends State<AppShell> {
       _tabs = _tabs.activate(id);
       _destination = AppDestination.editorPreview;
     });
-    _subscribeTo(tab.session);
     await _refreshAfterTabSwitch(tab.session);
+    // Subscribe only after the host pointer has moved to this session: a browser
+    // event stream follows the host's active project, and subscribing first opened
+    // it against the tab that was leaving.
+    _subscribeTo(tab.session);
+    // A restored or re-selected tab is a project this window serves too, so the
+    // preference is honoured here as well as in `_startProject`: the launch path
+    // is restore -> openProject -> _activateTab, so a hook only in `_startProject`
+    // left the surface off on exactly the launch it exists for.
+    unawaited(_serveRemoteWebIfPreferred(tab.session));
+    final remembered = _timelineViews[tab.path];
+    if (remembered != null) {
+      _applyRememberedTimelineView(
+        RememberedView(
+          zoomPerMille: (remembered.zoom * 1000).round(),
+          scrollPixels: remembered.scrollPixels.round(),
+        ),
+      );
+    }
+    _applyRememberedSelection(tab.path);
+    await _restoreTabPlayhead(_rememberedPlayheads[tab.path]);
+  }
+
+  /// Selects the clip a tab remembered once its timeline clips have loaded.
+  ///
+  /// Clip pages arrive asynchronously; the first frames after a tab switch
+  /// therefore have tracks but no clips, and `selectClipById` answers false.
+  /// Retrying on frames keeps a restored selection from silently disappearing
+  /// on a slow project, while a clip that no longer exists gives up after the
+  /// same 120-frame budget a remembered view uses.
+  void _applyRememberedSelection(String path, {int attempt = 0}) {
+    final clipId = _selectedClipsByPath[path];
+    if (clipId == null || clipId.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _activeProjectPath != path) return;
+      final editor = _editorKey.currentState;
+      if (editor == null) {
+        if (attempt < _rememberedViewAttempts) {
+          _applyRememberedSelection(path, attempt: attempt + 1);
+        }
+        return;
+      }
+      if (editor.selectClipById(clipId)) return;
+      if (editor.selectedClipId != null) return;
+      if (attempt < _rememberedViewAttempts) {
+        _applyRememberedSelection(path, attempt: attempt + 1);
+      }
+    });
   }
 
   /// Closes one tab, asking about its own unsaved changes rather than the active
@@ -8940,10 +11624,7 @@ class _AppShellState extends State<AppShell> {
   /// is a label that says nothing about which projects belong in it.
   Future<void> _createTabGroup() async {
     final active = _tabs.activeId;
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => const _TabGroupNameDialog(),
-    );
+    final name = await _askTabGroupName();
     if (!mounted || name == null || name.trim().isEmpty) return;
     _rememberTabRow(() {
       final before = _tabs.groups.map((group) => group.id).toSet();
@@ -8958,11 +11639,94 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
+  Future<String?> _askTabGroupName({String? initialName}) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => _TabGroupNameDialog(
+        initialName: initialName ?? '',
+        title: initialName == null ? 'Name the group' : 'Rename group',
+        confirmLabel: initialName == null ? 'Create' : 'Rename',
+      ),
+    );
+    if (!mounted) return null;
+    return name;
+  }
+
+  Future<void> _renameTabGroup(String groupId) async {
+    final group = _tabs.groups.where((item) => item.id == groupId).firstOrNull;
+    if (group == null) return;
+    final name = await _askTabGroupName(initialName: group.name);
+    if (!mounted || name == null || name.trim().isEmpty) return;
+    _rememberTabRow(() => _tabs.renameGroup(groupId, name));
+  }
+
+  /// Opens the compact project switcher: tabs, groups and their actions in one
+  /// bottom sheet a phone can reach with a thumb.
+  Future<void> _openTabsSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => ProjectTabsSheet(
+          tabs: _tabs,
+          onActivate: (id) {
+            Navigator.of(sheetContext).pop();
+            unawaited(_activateTab(id));
+          },
+          onClose: (id) async {
+            await _closeTab(id);
+            if (sheetContext.mounted) setSheetState(() {});
+          },
+          onToggleGroup: (groupId, collapsed) {
+            _rememberTabRow(() => _tabs.setGroupCollapsed(groupId, collapsed));
+            setSheetState(() {});
+          },
+          onDeleteGroup: (groupId) {
+            _rememberTabRow(() => _tabs.deleteGroup(groupId));
+            setSheetState(() {});
+          },
+          onRenameGroup: (groupId) async {
+            await _renameTabGroup(groupId);
+            if (sheetContext.mounted) setSheetState(() {});
+          },
+          onCreateGroup: () async {
+            await _createTabGroup();
+            if (sheetContext.mounted) setSheetState(() {});
+          },
+          onAssignGroup: (tabId, groupId) {
+            _rememberTabRow(() => _tabs.assignGroup(tabId, groupId));
+            setSheetState(() {});
+          },
+          onNewProject: () {
+            Navigator.of(sheetContext).pop();
+            unawaited(_createProject());
+          },
+          onOpenProject: () {
+            Navigator.of(sheetContext).pop();
+            unawaited(_openProject());
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> _closeTab(String id) async {
     final tab = _tabs.tabFor(id);
     if (tab == null) return;
     if (identical(tab.session, _activeSession)) {
+      // Closing the tab in front has to bring its neighbour forward. The model
+      // chooses that neighbour, but the old path went through `_closeProject`,
+      // which lands on Home and left the survivor open but unreachable: with two
+      // tabs the strip then hid itself, so the other project became invisible.
+      final neighbour = _tabs.close(id).activeId;
       await _closeProject();
+      if (mounted && _activeSession == null && neighbour != null) {
+        await _activateTab(neighbour);
+      }
       return;
     }
     // A background project can be mid-export, and closing it would discard the
@@ -8980,19 +11744,29 @@ class _AppShellState extends State<AppShell> {
     // A background tab is not the editor's project, so it is closed through the
     // gateway directly. Its unsaved state is reported rather than silently
     // dropped, because closing a tab a person cannot see is the case where work
-    // disappears with no visible cause.
-    if (tab.dirty) {
+    // disappears with no visible cause. The tab's own flag is a cache: the
+    // session is the truth, and asking it is the difference between a prompt and
+    // discarding work the strip never saw an event for.
+    var dirty = tab.dirty;
+    try {
+      dirty = (await widget.projectGateway.summary(tab.session)).dirty;
+    } catch (_) {
+      // Keep the cached answer when the session cannot be asked.
+    }
+    if (dirty) {
       final choice = await _askDirtyProjectChoice();
       if (choice == null || choice == _LeaveChoice.cancel) return;
       if (choice == _LeaveChoice.save) {
         final result = await widget.projectGateway.save(tab.session);
         if (!result.succeeded) {
-          _showUnavailable(result.message);
+          _showProjectError(
+            ProjectGatewayException(result.errorCode, result.message),
+          );
           return;
         }
       }
     }
-    await widget.projectGateway.close(
+    await _closeSessionOnPurpose(
       tab.session,
       discardUnsaved: true,
       discardRecoveryCheckpoint: true,
@@ -9001,10 +11775,24 @@ class _AppShellState extends State<AppShell> {
     // The exchange closed the session, so its flow can go: keeping it would hold
     // a handle to a project nobody can reach and a timer polling a dead job.
     _exports.remove(tab.session)?.dispose();
+    unawaited(_exportQueue.removeForSession(tab.session));
+    _timelineViews.remove(tab.path);
+    _rememberedPlayheads.remove(tab.path);
+    _selectedClipsByPath.remove(tab.path);
     setState(() {
       _tabs = _tabs.close(id);
       _projectIdsByPath.remove(tab.path);
     });
+    // The close may have run through the host, which can only keep one pointer
+    // in front. Re-aim it at the tab this window is still showing.
+    final active = _activeSession;
+    if (active != null) {
+      try {
+        await widget.projectGateway.summary(active);
+      } catch (_) {
+        // The surviving tab reports its own failure through the editor.
+      }
+    }
     unawaited(_rememberSession());
   }
 
@@ -9044,7 +11832,7 @@ class _AppShellState extends State<AppShell> {
         _activeProject = view;
         _tabs = _tabs.update(
           _activeProjectPath ?? view.name,
-          (tab) => tab.copyWith(name: view.name),
+          (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
         );
       });
       // Clearing the page and stopping at the summary left the panel empty with the
@@ -9099,6 +11887,9 @@ class _AppShellState extends State<AppShell> {
       _projectNotice = null;
       _autosave.clear();
     });
+    // The closed tab is gone from the row as well as from the screen; without
+    // this write the next launch reopened the project the person had closed.
+    unawaited(_rememberSession());
   }
 
   Future<void> _discardStaleRecovery() async {
@@ -9127,8 +11918,31 @@ class _AppShellState extends State<AppShell> {
     _showUnavailable(projectErrorMessage(error));
   }
 
+  /// Shows a statement in the editor's own row, for as long as a band would.
+  ///
+  /// The lifetime is the band's, not "until something else happens": a message
+  /// that stays is a message about the past sitting where the present is.
+  void _showEditorNotice(String message) {
+    if (!mounted) return;
+    _projectNoticeTimer?.cancel();
+    setState(() => _projectNotice = message);
+    _projectNoticeTimer = Timer(OrSnackBar.displayDuration, () {
+      if (!mounted || _projectNotice != message) return;
+      setState(() => _projectNotice = null);
+    });
+  }
+
   void _showUnavailable(String message) {
     if (!mounted) return;
+    // Same rule as `_showNotice`: in the editor, the editor's row. Every
+    // transient refusal funnels through here, so one branch decides for all of
+    // them -- measured 2026-12-09, the band a refusal raised at `text_scale: 3.0`
+    // was `0,635 1280x165` and the empty timeline's import button
+    // `455,700 368x49`, i.e. on top of it (evidence §98, §156, §158).
+    if (_editorOpen) {
+      _showEditorNotice(message);
+      return;
+    }
     // The compact editor's tool dock occupies the bottom 58 px; a message that
     // covers it steals dock taps. Every transient message funnels through here,
     // so one inset fixes every caller.
@@ -9159,6 +11973,9 @@ class _ExportFrameRateDialogState extends State<_ExportFrameRateDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    // Two paragraphs and six rate chips: the reason the dialog exists is the
+    // explanation, so it must not be the part that is clipped.
+    scrollable: true,
     title: const Text('Set a frame rate to export'),
     content: SizedBox(
       width: 380,
@@ -9276,9 +12093,15 @@ class _ProjectNameDialogState extends State<_ProjectNameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    // `scrollable`, because this is the first dialog a person meets and its two
+    // rows (name, frame rate with a two-line helper) overflow a 440 px window at
+    // 200 % text: measured `A RenderFlex overflowed by 22 pixels on the bottom`
+    // with the frame-rate dropdown cut off. A name dialog has to survive the
+    // display scale the OS was set to.
+    scrollable: true,
     title: Text(widget.title),
     content: SizedBox(
-      width: 380,
+      width: OrDialogSizes.width(context, 380),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -9391,21 +12214,6 @@ bool _matchesTimelineMarkerPage(
   }
   final end = offset + page.items.length;
   return page.nextOffset == (end < page.totalCount ? end : null);
-}
-
-/// TRACE: temporary diagnostic for the packaged journey import hang. Writes to
-/// the file named by OR_IMPORT_TRACE_FILE so the line survives the test runner's
-/// stdout handling, and does nothing when that variable is absent.
-void _journeyTrace(String message) {
-  final target = Platform.environment['OR_IMPORT_TRACE_FILE'];
-  if (target == null || target.isEmpty) return;
-  try {
-    File(target).writeAsStringSync(
-      '${DateTime.now().toIso8601String()} $message\n',
-      mode: FileMode.append,
-      flush: true,
-    );
-  } catch (_) {}
 }
 
 /// A beginner-level reason to export, resolved into the ordinary profile,
@@ -9591,14 +12399,24 @@ WorkspaceProjectItem workspaceItemOf(rust.WorkspaceProjectRecord project) =>
 
 /// Asks for a group's name.
 class _TabGroupNameDialog extends StatefulWidget {
-  const _TabGroupNameDialog();
+  const _TabGroupNameDialog({
+    this.initialName = '',
+    this.title = 'Name the group',
+    this.confirmLabel = 'Create',
+  });
+
+  final String initialName;
+  final String title;
+  final String confirmLabel;
 
   @override
   State<_TabGroupNameDialog> createState() => _TabGroupNameDialogState();
 }
 
 class _TabGroupNameDialogState extends State<_TabGroupNameDialog> {
-  final TextEditingController _name = TextEditingController();
+  late final TextEditingController _name = TextEditingController(
+    text: widget.initialName,
+  );
 
   @override
   void dispose() {
@@ -9608,23 +12426,36 @@ class _TabGroupNameDialogState extends State<_TabGroupNameDialog> {
 
   void _submit() {
     final text = _name.text.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty ||
+        utf8.encode(text).length > ProjectTabs.maxGroupNameBytes) {
+      return;
+    }
     Navigator.of(context).pop(text);
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Name the group'),
-      content: TextField(
-        key: const ValueKey('tab-group-name'),
-        controller: _name,
-        autofocus: true,
-        decoration: const InputDecoration(
-          labelText: 'Group',
-          hintText: 'Episode 01',
-        ),
-        onSubmitted: (_) => _submit(),
+      title: Text(widget.title),
+      content: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _name,
+        builder: (context, value, child) {
+          final text = value.text.trim();
+          final tooLong =
+              utf8.encode(text).length > ProjectTabs.maxGroupNameBytes;
+          return TextField(
+            key: const ValueKey('tab-group-name'),
+            controller: _name,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: 'Group',
+              hintText: 'Episode 01',
+              helperText: 'Up to ${ProjectTabs.maxGroupNameBytes} bytes',
+              errorText: tooLong ? 'That group name is too long.' : null,
+            ),
+            onSubmitted: (_) => _submit(),
+          );
+        },
       ),
       actions: [
         TextButton(
@@ -9637,11 +12468,160 @@ class _TabGroupNameDialogState extends State<_TabGroupNameDialog> {
         // enabled and then does nothing is worse than one that says why it cannot.
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: _name,
-          builder: (context, value, child) => FilledButton(
-            key: const ValueKey('tab-group-create'),
-            onPressed: value.text.trim().isEmpty ? null : _submit,
-            child: const Text('Create'),
-          ),
+          builder: (context, value, child) {
+            final text = value.text.trim();
+            final invalid =
+                text.isEmpty ||
+                utf8.encode(text).length > ProjectTabs.maxGroupNameBytes;
+            return FilledButton(
+              key: const ValueKey('tab-group-create'),
+              onPressed: invalid ? null : _submit,
+              child: Text(widget.confirmLabel),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// Live progress for browser media uploads started from the Media Bin.
+class _BrowserUploadProgressDialog extends StatelessWidget {
+  const _BrowserUploadProgressDialog({
+    required this.controller,
+    required this.jobIds,
+  });
+
+  final WebUploadController controller;
+  final List<String> jobIds;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      key: const ValueKey('web-media-upload-dialog'),
+      title: const Text('Uploading media to host'),
+      content: SizedBox(
+        width: 460,
+        child: ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) {
+            final jobs = [for (final id in jobIds) ?controller.jobById(id)];
+            final active = jobs.any(
+              (job) =>
+                  job.status == WebUploadStatus.queued ||
+                  job.status == WebUploadStatus.starting ||
+                  job.status == WebUploadStatus.uploading ||
+                  job.status == WebUploadStatus.finishing,
+            );
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (jobs.isEmpty)
+                  const Text('Nothing is uploading.')
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: jobs.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final job = jobs[index];
+                        final percent = (job.progress * 100).round();
+                        final activeJob =
+                            job.status == WebUploadStatus.queued ||
+                            job.status == WebUploadStatus.starting ||
+                            job.status == WebUploadStatus.uploading ||
+                            job.status == WebUploadStatus.finishing;
+                        final status = switch (job.status) {
+                          WebUploadStatus.queued => 'Waiting',
+                          WebUploadStatus.starting => 'Starting…',
+                          WebUploadStatus.uploading => 'Uploading $percent%',
+                          WebUploadStatus.finishing => 'Verifying on host…',
+                          WebUploadStatus.done => 'Imported',
+                          WebUploadStatus.cancelled => 'Cancelled',
+                          WebUploadStatus.error =>
+                            job.error.isEmpty ? 'Upload failed' : job.error,
+                        };
+                        return Padding(
+                          key: ValueKey('web-media-upload-${job.id}'),
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      job.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (activeJob)
+                                    TextButton(
+                                      key: ValueKey(
+                                        'web-media-upload-cancel-${job.id}',
+                                      ),
+                                      onPressed: () =>
+                                          unawaited(controller.cancel(job.id)),
+                                      child: const Text('Cancel'),
+                                    )
+                                  else if (job.status ==
+                                          WebUploadStatus.error ||
+                                      job.status == WebUploadStatus.cancelled)
+                                    TextButton(
+                                      key: ValueKey(
+                                        'web-media-upload-retry-${job.id}',
+                                      ),
+                                      onPressed: () => controller.retry(job.id),
+                                      child: const Text('Retry'),
+                                    ),
+                                ],
+                              ),
+                              if (activeJob ||
+                                  job.status == WebUploadStatus.done)
+                                LinearProgressIndicator(
+                                  value: job.status == WebUploadStatus.done
+                                      ? 1
+                                      : job.progress,
+                                ),
+                              const SizedBox(height: 2),
+                              Text(
+                                status,
+                                style: const TextStyle(
+                                  color: OrColors.textMuted,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Text(
+                  active
+                      ? 'Uploads run in the background and appear in the Media Bin when done.'
+                      : 'Uploads finished.',
+                  style: const TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('web-media-upload-close'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
         ),
       ],
     );

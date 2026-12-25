@@ -1,0 +1,53 @@
+{
+  "name": "short-window-compact",
+  "viewport": {
+    "width": 640,
+    "height": 360
+  },
+  "description": "The compact editor on a 640x360 window with a 200 % text setting. The empty timeline's fixed 46 px control row was drawn into the 37 px the region was given, so every new project on a small laptop window opened with a warning stripe; the populated branch already guarded the same row behind `maxHeight >= 60`.",
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Short window"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 25000
+    },
+    {
+      "op": "pump",
+      "ms": 1000
+    },
+    {
+      "op": "tree",
+      "name": "empty-short"
+    },
+    {
+      "op": "shot",
+      "name": "empty-short"
+    }
+  ],
+  "text_scale": 2.0
+}

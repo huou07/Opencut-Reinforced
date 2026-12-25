@@ -30,6 +30,48 @@ void main() {
     expect(parseAutomationPoints('1:10,1:20').single.value, 10);
   });
 
+  testWidgets('the header wraps rather than drawing past the graph', (
+    tester,
+  ) async {
+    // The header is a label, a count and `Clear` inside the control's FIXED
+    // width — the graph's width, because a `Column` would stretch it to the
+    // panel. A `Spacer` takes only what is left after the two bare texts and the
+    // button, and at a 200 % text setting nothing is left: measured 2026-12-07 in
+    // a 304 px panel, `A RenderFlex overflowed by 55 pixels on the right.`, which
+    // drew `Clear` past the edge of the panel the curve lives in.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(304, 760);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final state = _HostState(
+      points: const [AutomationPoint(0, -6000), AutomationPoint(2, 0)],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: _Host(state: state),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    for (final key in const [
+      'automation-count-gain',
+      'automation-clear-gain',
+    ]) {
+      expect(
+        find.byKey(ValueKey(key), skipOffstage: false),
+        findsOneWidget,
+        reason: '$key must survive a phone at 200 % text',
+      );
+    }
+  });
+
   testWidgets('a press adds a handle and a drag moves it', (tester) async {
     final state = _HostState(points: const []);
     await tester.pumpWidget(

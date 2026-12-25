@@ -16,6 +16,10 @@ dependencies:
   or_viewer_texture:
     path: ../../packages/or_viewer_texture
   path_provider: ^2.1.6
+  # The browser surface keeps its settings in `localStorage`, which is reached
+  # through `package:web`. The lockfile already carries 1.1.1 as a transitive
+  # dependency of Flutter's own tooling, so this declares it rather than adding it.
+  web: ^1.1.1
 
 hooks:
   user_defines:

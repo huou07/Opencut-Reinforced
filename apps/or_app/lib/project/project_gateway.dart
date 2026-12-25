@@ -1,7 +1,23 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'project_error_message.dart';
+import 'track_effect_fields.dart';
+import '../support/file_name.dart';
+
 abstract interface class ProjectSessionHandle {}
+
+/// Optional preview capability for surfaces that measure frame scopes.
+///
+/// Scopes cost a full-frame pass and worker threads per rendered frame, so the
+/// viewer turns them on only while the Scopes tool is open. The browser route
+/// does not carry scopes and its gateway does not implement this interface.
+abstract interface class ProjectPreviewScopesGateway {
+  Future<ProjectPreviewState> previewSetScopes(
+    ProjectSessionHandle session, {
+    required bool enabled,
+  });
+}
 
 /// One entry in the bundled asset catalogue, as the library draws it.
 ///
@@ -326,6 +342,21 @@ abstract interface class ProjectLutHandle {
   /// Every `.cube` the project's folder holds, sorted by name.
   Future<List<String>> listLuts();
 
+  /// Stores a `.cube` file the person picked in the project's own table folder.
+  ///
+  /// `name` empty means the file's own stem, which is the name the table already
+  /// has everywhere else; a name is what a clip stores, so a typed one is kept.
+  /// Answers the stored table, so the inspector can reload the list it draws and
+  /// a lane can read what arrived.
+  Future<ProjectLutImport> importLut({required String path, String name = ''});
+
+  /// Removes a table from the project's folder, answering whether one was there.
+  ///
+  /// A clip that names it keeps the name: the renderer already reports a table it
+  /// cannot resolve, and rewriting a grade because a folder was tidied would be
+  /// the app editing the project behind the person.
+  Future<bool> removeLut(String name);
+
   /// Every shader this project holds, with its source, for the inspector's picker.
   ///
   /// A shader is chosen by NAME in the clip's settings, so the list is what a person
@@ -555,6 +586,29 @@ class ProjectPresetSave {
   final String message;
 }
 
+/// What adding a `.cube` to a project's folder did.
+class ProjectLutImport {
+  const ProjectLutImport({
+    required this.ok,
+    required this.code,
+    required this.message,
+    required this.name,
+    required this.size,
+    required this.is3d,
+  });
+
+  final bool ok;
+  final String code;
+  final String message;
+
+  /// The name the table is stored under, which is what a clip references.
+  final String name;
+
+  /// The number of points on a side, so a picker can say what arrived.
+  final int size;
+  final bool is3d;
+}
+
 /// Exact project time. `secondsForDisplay` is for layout and ruler labels only.
 class ProjectRationalTime {
   const ProjectRationalTime(this.numerator, this.denominator);
@@ -710,7 +764,6 @@ class ProjectPreviewState {
   final List<ProjectTrackLevel> busLevels;
 
   /// The held level of the summed output, or null before any block played.
-  /// The held level of the summed output, or null before any block played.
   ///
   /// Every track can read under full scale while the sum clips, so this is the
   /// only reading that reports an overdriven mix.
@@ -744,18 +797,22 @@ class ProjectPreviewState {
   ];
 }
 
-/// The programme's integrated loudness, measured the way a delivery spec means it.
 /// The delivery level a loudness correction aims at.
 enum ProjectLoudnessTarget {
-  broadcast('Broadcast', -23.0),
-  streaming('Streaming', -14.0);
+  broadcast('Broadcast', -23.0, 'broadcast'),
+  streaming('Streaming', -14.0, 'streaming');
 
-  const ProjectLoudnessTarget(this.label, this.lufs);
+  const ProjectLoudnessTarget(this.label, this.lufs, this.wireName);
 
   final String label;
 
   /// The published integrated loudness for this target, in LUFS.
   final double lufs;
+
+  /// How this target is spelled in a URL. The engine parses these two names
+  /// (`or_core::LoudnessTarget::parse`), and the window's own wire form maps to the same
+  /// two strings, so a page and a window ask about the same spec.
+  final String wireName;
 }
 
 /// What the master would have to do to land on a delivery target.
@@ -797,6 +854,7 @@ class ProjectLoudnessCorrection {
   final String summary;
 }
 
+/// The programme's integrated loudness, measured the way a delivery spec means it.
 class ProjectLoudness {
   const ProjectLoudness({
     required this.integratedLufs,
@@ -862,6 +920,46 @@ class ProjectTrackLevel {
 
   /// Whether anything has been heard on this track at all.
   bool get isSilent => peakDb <= -120.0;
+}
+
+/// What the remote preview is sending to this browser.
+///
+/// Measured on this client from the bytes actually received and the host's
+/// response headers, so the readout describes the link rather than a guess.
+class ProjectPreviewStats {
+  const ProjectPreviewStats({
+    required this.preset,
+    required this.width,
+    required this.height,
+    required this.fps,
+    required this.kbps,
+    required this.totalBytes,
+    required this.frames,
+    this.displayedFps,
+  });
+
+  final String preset;
+  final int width;
+  final int height;
+  final double fps;
+  final double kbps;
+  final int totalBytes;
+  final int frames;
+
+  /// Frames this browser actually loaded and presented, when it can observe
+  /// presentation. A fetch is not a displayed frame.
+  final double? displayedFps;
+}
+
+/// Optional preview diagnostics a browser gateway can expose.
+abstract interface class ProjectPreviewStatsGateway {
+  ProjectPreviewStats? get previewStats;
+}
+
+/// Optional client presentation feedback for a browser gateway.
+abstract interface class ProjectPreviewDisplayGateway {
+  /// One preview frame finished loading and reached a presentation frame.
+  void recordPreviewFrameDisplayed(String frameKey);
 }
 
 /// One frame's histogram, waveform and vectorscope, as the panel draws them.
@@ -958,6 +1056,155 @@ class ProjectTimelineSequenceSettings {
   final int? masterCeilingMillidecibels;
 }
 
+/// Project-level settings for AI-generated video (MotionScene and related
+/// generation paths). Separate from the sequence canvas/frame-rate and from any
+/// export profile: it decides what a generator produces at the source.
+class ProjectAiGenerationSettings {
+  const ProjectAiGenerationSettings({
+    required this.width,
+    required this.height,
+    required this.frameRateNumerator,
+    required this.frameRateDenominator,
+  });
+
+  /// Named short-side resolutions offered by the settings surfaces.
+  static const List<int> resolutionPresets = [144, 360, 720, 1080, 1440];
+
+  /// Named frame rates offered by the settings surfaces.
+  static const List<String> frameRatePresets = [
+    '24',
+    '25',
+    '30',
+    '48',
+    '50',
+    '60',
+  ];
+
+  /// Dimensions for a resolution preset while preserving an aspect ratio.
+  static (int, int) dimensionsForShortSide(
+    int shortSide,
+    int aspectWidth,
+    int aspectHeight,
+  ) {
+    int longSide(int shortValue, int numerator, int denominator) {
+      final scaled = (shortValue * numerator / denominator).round();
+      final even = ((scaled + 1) ~/ 2) * 2;
+      if (even < 16) return 16;
+      if (even > 4096) return 4096;
+      return even;
+    }
+
+    if (aspectWidth >= aspectHeight) {
+      return (longSide(shortSide, aspectWidth, aspectHeight), shortSide);
+    }
+    return (shortSide, longSide(shortSide, aspectHeight, aspectWidth));
+  }
+
+  /// The preset short side this shape matches, or null for a custom size.
+  static int? presetForShape(
+    int width,
+    int height,
+    int aspectWidth,
+    int aspectHeight,
+  ) {
+    final short = width < height ? width : height;
+    if (!resolutionPresets.contains(short)) return null;
+    final expected = dimensionsForShortSide(short, aspectWidth, aspectHeight);
+    return expected == (width, height) ? short : null;
+  }
+
+  final int width;
+  final int height;
+  final int frameRateNumerator;
+  final int frameRateDenominator;
+
+  ProjectSequenceCanvas get canvas => ProjectSequenceCanvas(width, height);
+  ProjectRationalRate get frameRate =>
+      ProjectRationalRate(frameRateNumerator, frameRateDenominator);
+  String get label =>
+      '$width × $height · $frameRateNumerator/$frameRateDenominator fps';
+
+  bool matchesSize(int otherWidth, int otherHeight, int num, int den) =>
+      width == otherWidth &&
+      height == otherHeight &&
+      frameRateNumerator == num &&
+      frameRateDenominator == den;
+}
+
+class ProjectGeneratedAsset {
+  const ProjectGeneratedAsset({
+    required this.mediaId,
+    required this.kind,
+    this.source,
+    required this.width,
+    required this.height,
+    required this.frameRateNumerator,
+    required this.frameRateDenominator,
+    required this.compatible,
+    required this.differences,
+    required this.exportNeedsRegeneration,
+  });
+
+  final String mediaId;
+  final String kind;
+  final String? source;
+  final int width;
+  final int height;
+  final int frameRateNumerator;
+  final int frameRateDenominator;
+  final bool compatible;
+  final List<String> differences;
+  final bool exportNeedsRegeneration;
+}
+
+class ProjectAiGenerationStatus {
+  const ProjectAiGenerationStatus({
+    required this.stored,
+    required this.settings,
+    required this.generatedAssets,
+    this.exportWarning,
+  });
+
+  final bool stored;
+  final ProjectAiGenerationSettings settings;
+  final List<ProjectGeneratedAsset> generatedAssets;
+  final String? exportWarning;
+
+  List<ProjectGeneratedAsset> get outdatedAssets =>
+      generatedAssets.where((asset) => !asset.compatible).toList();
+}
+
+/// The project-level settings and per-asset generation metadata, kept as its own
+/// interface so surfaces that do not need it (and their fakes) stay unchanged.
+abstract interface class ProjectAiGenerationGateway {
+  Future<ProjectAiGenerationStatus> aiGenerationSettings(
+    ProjectSessionHandle session,
+  );
+  Future<ProjectActionResult> setAiGeneration(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+  });
+  Future<ProjectActionResult> recordMediaGeneration(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required String kind,
+    String? source,
+    required int width,
+    required int height,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int settingsWidth,
+    required int settingsHeight,
+    required int settingsFrameRateNumerator,
+    required int settingsFrameRateDenominator,
+  });
+}
+
 enum ProjectPreviewFrameStep { previous, next }
 
 class ProjectReadModel {
@@ -976,47 +1223,6 @@ class ProjectReadModel {
   final String name;
   final bool dirty;
   final String descriptorPath;
-}
-
-/// One rendered composition and whether its source has moved on.
-///
-/// A stale render is invisible in the timeline today: the clip holds bytes, and the
-/// code that made them is not part of what a person sees. This is the row that says
-/// so, and the STATE is computed by the engine rather than cached, because the only
-/// moment the answer matters is the moment somebody edited the source.
-/// What asking one render to happen again came back with.
-///
-/// `rendered` false is an ANSWER, not a failure: a link that needs no render is a normal
-/// answer to a normal question, and [refusal] says which state asked for something else.
-/// A render that was asked for and did not finish arrives as an exception instead, so a
-/// caller can never mistake "nothing to do" for "it tried and broke".
-class ProjectCompositionRefresh {
-  const ProjectCompositionRefresh({
-    required this.id,
-    required this.rendered,
-    this.refusal = '',
-    this.state = '',
-    this.output = '',
-    this.frameCount = 0,
-    this.bytesWritten = 0,
-  });
-
-  final String id;
-  final bool rendered;
-
-  /// Why nothing was rendered, empty when something was.
-  final String refusal;
-
-  /// The link's state after the call.
-  final String state;
-  final String output;
-  final int frameCount;
-  final int bytesWritten;
-
-  /// The one line a row can draw.
-  String get label => rendered
-      ? 'Rendered again ($frameCount frames).'
-      : 'Left alone — $refusal.';
 }
 
 /// One file a render reads beside its own source.
@@ -1051,6 +1257,12 @@ class ProjectCompositionDependency {
       : 'unchanged';
 }
 
+/// One rendered composition and whether its source has moved on.
+///
+/// A stale render is invisible in the timeline today: the clip holds bytes, and the
+/// code that made them is not part of what a person sees. This is the row that says
+/// so, and the STATE is computed by the engine rather than cached, because the only
+/// moment the answer matters is the moment somebody edited the source.
 class ProjectComposition {
   const ProjectComposition({
     required this.id,
@@ -1155,7 +1367,7 @@ class ProjectComposition {
   /// string. Empty when the stored source is already a bare name, because repeating
   /// `scene.json` twice in one row is noise rather than information.
   String? get sourceName {
-    final name = source.split(RegExp(r'[\\/]')).last;
+    final name = fileNameOf(source);
     return name == source ? null : name;
   }
 
@@ -1187,6 +1399,59 @@ class ProjectBusResult {
   final String busId;
 }
 
+/// One clip the interchange format could not carry.
+class ProjectOtioSkipped {
+  const ProjectOtioSkipped({required this.track, required this.content});
+
+  /// The track name the export gave the clip's track, e.g. `V1`.
+  final String track;
+
+  /// What kind of clip it was: `text`, `caption` or `compound`.
+  final String content;
+}
+
+/// A timeline written as OpenTimelineIO text.
+///
+/// `complete` is why this is a result rather than a string: OTIO has no title
+/// tool and no compound clip, so the editor reports what the file does not carry
+/// instead of leaving the person to discover the hole in another application.
+class ProjectOtioExport {
+  const ProjectOtioExport({
+    required this.json,
+    required this.clips,
+    required this.gaps,
+    required this.complete,
+    required this.skipped,
+  });
+
+  final String json;
+  final int clips;
+  final int gaps;
+  final bool complete;
+  final List<ProjectOtioSkipped> skipped;
+}
+
+/// What one OpenTimelineIO import added to the open project.
+class ProjectOtioImport {
+  const ProjectOtioImport({
+    required this.tracks,
+    required this.clips,
+    required this.skipped,
+    required this.unresolved,
+    required this.mismatched,
+  });
+
+  final int tracks;
+  final int clips;
+  final int skipped;
+
+  /// The references whose files are not on this host, in the order the file names them.
+  final List<String> unresolved;
+
+  /// The references whose files exist but cannot play on the track they name.
+  final List<String> mismatched;
+}
+
 class ProjectActionResult {
   const ProjectActionResult({
     required this.succeeded,
@@ -1199,6 +1464,13 @@ class ProjectActionResult {
   final String errorCode;
   final String message;
   final ProjectReadModel? view;
+}
+
+class ProjectScene3dAddResult {
+  const ProjectScene3dAddResult({required this.result, required this.mediaId});
+
+  final ProjectActionResult result;
+  final String mediaId;
 }
 
 /// What a batch relink did, file by file.
@@ -1424,6 +1696,8 @@ class ProjectMediaItem {
     this.containerDuration,
     this.firstVideoDuration,
     this.firstAudioDuration,
+    this.hasVideoStream,
+    this.hasAudioStream,
   });
 
   final String mediaId;
@@ -1432,6 +1706,20 @@ class ProjectMediaItem {
   final String? duration;
   final String? videoDetails;
   final String? audioDetails;
+
+  /// Whether the probe found a video stream, when the reader knows.
+  ///
+  /// The window puts the answer in [videoDetails] (a formatted sentence); a
+  /// browser only has the probe's stream kinds, so it records them here rather
+  /// than inventing sentences it cannot translate. A preview kind reads these
+  /// and falls back to the sentences, so both readers draw the same tile.
+  final bool? hasVideoStream;
+  final bool? hasAudioStream;
+
+  /// Whether this item carries a video or audio stream, including browser-side
+  /// media whose formatted detail sentences are not available yet.
+  bool get hasVideo => videoDetails != null || hasVideoStream == true;
+  bool get hasAudio => audioDetails != null || hasAudioStream == true;
 
   /// The companion tool that produced this file, when a sidecar records it.
   /// Whether the source file is still where the project says it is.
@@ -1667,6 +1955,7 @@ class ProjectTrackEffect {
     this.radiusMilli,
     this.levels,
     this.bypassed = false,
+    this.parameters,
   });
 
   final String id;
@@ -1675,14 +1964,52 @@ class ProjectTrackEffect {
   final int? levels;
   final bool bypassed;
 
-  ProjectTrackEffect copyWith({bool? bypassed}) => ProjectTrackEffect(
-    id: id,
-    amountMilli: amountMilli,
-    radiusMilli: radiusMilli,
-    levels: levels,
-    bypassed: bypassed ?? this.bypassed,
-  );
+  /// The parameters exactly as the project stores them, when this effect was READ.
+  ///
+  /// An effect is stored tagged — `{"kind": "brightness", "parameters":
+  /// {"amount_milli": -200}}` — and the flat fields above are the app's view of the
+  /// same values. A surface that writes the stack back has to produce the tagged
+  /// form, and the parameter NAMES belong to the engine: brightness takes an i16
+  /// `amount_milli` where contrast takes a u16 of the same name, and a blur takes a
+  /// radius. Carrying the map it read means the page restates a grade without a
+  /// second copy of that table here; an effect built by the app leaves this null and
+  /// a write says so rather than guessing.
+  final Map<String, Object?>? parameters;
 
+  ProjectTrackEffect copyWith({
+    bool? bypassed,
+    int? amountMilli,
+    int? radiusMilli,
+    int? levels,
+  }) {
+    final nextAmount = amountMilli ?? this.amountMilli;
+    final nextRadius = radiusMilli ?? this.radiusMilli;
+    final nextLevels = levels ?? this.levels;
+    final valuesChanged =
+        amountMilli != null || radiusMilli != null || levels != null;
+    final nextParameters = valuesChanged && parameters != null
+        ? trackEffectParameters(
+            id: id,
+            amountMilli: nextAmount,
+            radiusMilli: nextRadius,
+            levels: nextLevels,
+          )
+        : parameters;
+    return ProjectTrackEffect(
+      id: id,
+      amountMilli: nextAmount,
+      radiusMilli: nextRadius,
+      levels: nextLevels,
+      bypassed: bypassed ?? this.bypassed,
+      parameters: nextParameters,
+    );
+  }
+
+  /// Equal when the VALUES match, whichever parameter names carried them.
+  ///
+  /// [parameters] is the engine's spelling of the same numbers, so two effects that
+  /// differ only there are the same effect and a Map's identity comparison would say
+  /// otherwise.
   @override
   bool operator ==(Object other) =>
       other is ProjectTrackEffect &&
@@ -1910,6 +2237,22 @@ class ProjectAudioBus {
         panBasisPoints: panBasisPoints,
       );
 
+  /// The same group with its own fader and pan set as given.
+  ProjectAudioBus withLevel({
+    required int gainMillidecibels,
+    required int panBasisPoints,
+  }) => ProjectAudioBus(
+    id: id,
+    name: name,
+    summary: summary,
+    roomDecayMilliseconds: roomDecayMilliseconds,
+    roomMixHundredths: roomMixHundredths,
+    muted: muted,
+    solo: solo,
+    gainMillidecibels: gainMillidecibels,
+    panBasisPoints: panBasisPoints,
+  );
+
   /// Whether the group has a room to edit.
   bool get hasRoom => roomDecayMilliseconds > 0;
 
@@ -1940,7 +2283,6 @@ class ProjectTimelineTracks {
   final List<ProjectAudioBus> buses;
 }
 
-/// One sequence the project holds, as a picker needs it.
 /// One shader a project holds.
 class ProjectShaderSummary {
   const ProjectShaderSummary({
@@ -1954,6 +2296,7 @@ class ProjectShaderSummary {
   final String source;
 }
 
+/// One sequence the project holds, as a picker needs it.
 class ProjectSequenceSummary {
   const ProjectSequenceSummary({
     required this.id,
@@ -2046,6 +2389,24 @@ class ProjectSequenceList {
   final String projectInstanceId;
   final int projectRevision;
   final List<ProjectSequenceSummary> items;
+}
+
+/// One clip's complete serialized content and settings, for the clipboard.
+///
+/// The JSON strings are the core's own content and settings shapes. A copy
+/// reads them from the clip and a paste returns them verbatim, so every
+/// clip-level property — source span, rate, transform, effects, animation and
+/// audio settings — travels with the clip instead of being rebuilt by hand.
+class ProjectTimelineClipSnapshot {
+  const ProjectTimelineClipSnapshot({
+    required this.contentJson,
+    required this.settingsJson,
+    required this.timelineDuration,
+  });
+
+  final String contentJson;
+  final String settingsJson;
+  final ProjectRationalTime timelineDuration;
 }
 
 class ProjectTimelineClip {
@@ -2152,6 +2513,7 @@ class ProjectTimelineVisualSettings {
     this.blend = ProjectTimelineBlend.normal,
     this.mask,
     this.chromaKey,
+    this.backgroundRemoval,
     this.brightnessAmountMilli = 0,
     this.contrastAmountMilli = 1000,
     this.saturationAmountMilli = 1000,
@@ -2226,6 +2588,7 @@ class ProjectTimelineVisualSettings {
     this.updateBlend = false,
     this.updateMask = false,
     this.updateChromaKey = false,
+    this.updateBackgroundRemoval = false,
     this.updateCornerPin = false,
   });
 
@@ -2271,6 +2634,7 @@ class ProjectTimelineVisualSettings {
     updateBlend: true,
     updateMask: true,
     updateChromaKey: true,
+    updateBackgroundRemoval: true,
     brightnessAmountMilli: 0,
     contrastAmountMilli: 1000,
     saturationAmountMilli: 1000,
@@ -2332,6 +2696,9 @@ class ProjectTimelineVisualSettings {
 
   /// A colour in this layer that becomes transparent, or null.
   final ProjectTimelineChromaKey? chromaKey;
+
+  /// Model-assisted alpha matting for this layer, or null for none.
+  final ProjectTimelineBackgroundRemoval? backgroundRemoval;
 
   /// Tone curves as `input:output` pairs, one string per curve. Empty means the
   /// curve is the identity. The text form is the storage form so the panel shows
@@ -2482,6 +2849,7 @@ class ProjectTimelineVisualSettings {
   final int bypassedEffects;
 
   /// The clip's effect stack in evaluation order, as the bridge's kind codes.
+  ///
   /// The bypass mask is an index into this, so a control that offers a toggle
   /// needs it; a mask without the order cannot say which bit is which effect.
   final List<int> effectStack;
@@ -2521,6 +2889,9 @@ class ProjectTimelineVisualSettings {
   /// a green screen it never asked for.
   final bool updateChromaKey;
 
+  /// Whether an update writes [backgroundRemoval].
+  final bool updateBackgroundRemoval;
+
   /// A copy of this value with the named fields replaced.
   ///
   /// Every field is here on purpose: the viewer gesture and the Reset button
@@ -2548,6 +2919,7 @@ class ProjectTimelineVisualSettings {
     ProjectTimelineMask? mask,
     ProjectTimelineCornerPin? cornerPin,
     ProjectTimelineChromaKey? chromaKey,
+    ProjectTimelineBackgroundRemoval? backgroundRemoval,
     String? curveMaster,
     String? curveRed,
     String? curveGreen,
@@ -2619,10 +2991,12 @@ class ProjectTimelineVisualSettings {
     bool? updateBlend,
     bool? updateMask,
     bool? updateChromaKey,
+    bool? updateBackgroundRemoval,
     bool? updateCornerPin,
     bool clearMask = false,
     bool clearCornerPin = false,
     bool clearChromaKey = false,
+    bool clearBackgroundRemoval = false,
     bool clearAudio = false,
     bool clearTransitionInDuration = false,
     bool clearTransitionOutDuration = false,
@@ -2645,6 +3019,9 @@ class ProjectTimelineVisualSettings {
     mask: clearMask ? null : (mask ?? this.mask),
     cornerPin: clearCornerPin ? null : (cornerPin ?? this.cornerPin),
     chromaKey: clearChromaKey ? null : (chromaKey ?? this.chromaKey),
+    backgroundRemoval: clearBackgroundRemoval
+        ? null
+        : (backgroundRemoval ?? this.backgroundRemoval),
     curveMaster: curveMaster ?? this.curveMaster,
     curveRed: curveRed ?? this.curveRed,
     curveGreen: curveGreen ?? this.curveGreen,
@@ -2740,6 +3117,8 @@ class ProjectTimelineVisualSettings {
     updateBlend: updateBlend ?? this.updateBlend,
     updateMask: updateMask ?? this.updateMask,
     updateChromaKey: updateChromaKey ?? this.updateChromaKey,
+    updateBackgroundRemoval:
+        updateBackgroundRemoval ?? this.updateBackgroundRemoval,
     updateCornerPin: updateCornerPin ?? this.updateCornerPin,
   );
 }
@@ -2997,6 +3376,20 @@ class ProjectTimelineCornerPin {
 /// The matte is computed in chroma, not in RGB, so a screen does not have to be
 /// evenly lit for the key to work: two pixels that differ only in brightness
 /// share a matte.
+/// Model-assisted alpha matting for one layer.
+class ProjectTimelineBackgroundRemoval {
+  const ProjectTimelineBackgroundRemoval({
+    required this.modelId,
+    this.edgeShiftBasisPoints = 0,
+    this.featherBasisPoints = 0,
+  });
+
+  /// Installed model identity: `u2netp` or `isnet-general`.
+  final String modelId;
+  final int edgeShiftBasisPoints;
+  final int featherBasisPoints;
+}
+
 class ProjectTimelineChromaKey {
   const ProjectTimelineChromaKey({
     this.red = 0,
@@ -3276,7 +3669,8 @@ enum ProjectKeyframeEasing {
   easeOut,
   easeInOut,
   easeOutBack,
-  easeOutBounce;
+  easeOutBounce,
+  constant;
 
   String get wireName => switch (this) {
     ProjectKeyframeEasing.linear => 'linear',
@@ -3285,6 +3679,7 @@ enum ProjectKeyframeEasing {
     ProjectKeyframeEasing.easeInOut => 'ease_in_out',
     ProjectKeyframeEasing.easeOutBack => 'ease_out_back',
     ProjectKeyframeEasing.easeOutBounce => 'ease_out_bounce',
+    ProjectKeyframeEasing.constant => 'constant',
   };
 
   static ProjectKeyframeEasing fromWire(String value) =>
@@ -3363,7 +3758,16 @@ class ProjectClipTracking {
   /// every surface that ever reads this.
   String get summary {
     if (!succeeded) {
-      return message.isEmpty ? 'The clip was not tracked.' : message;
+      // The code is asked FIRST, the way every other refusal in the app is
+      // (`projectErrorMessage`, `previewErrorMessage`, `exportRefusalSentence`):
+      // `message` here is whatever the walker said, and for `TRACKING_FAILED` that
+      // is `the tracked patch is too small to measure` — a lowercase fragment
+      // written for a log, printed under a panel button. The engine's sentence
+      // stays the FALLBACK so a code the table does not know is still visible.
+      final sentence = projectErrorMessage(
+        ProjectGatewayException(errorCode, message),
+      );
+      return sentence;
     }
     final frames = measuredFrames == 1 ? '1 frame' : '$measuredFrames frames';
     final points = keyframes == 1 ? '1 keyframe' : '$keyframes keyframes';
@@ -3839,7 +4243,6 @@ class ProjectTimelineEq {
   );
 }
 
-/// A peak compressor with a soft knee.
 /// A delay line with feedback, as the inspector shows it.
 class ProjectTimelineEcho {
   const ProjectTimelineEcho({
@@ -3919,6 +4322,7 @@ class ProjectTimelineVoiceEnhance {
   );
 }
 
+/// A peak compressor with a soft knee.
 class ProjectTimelineCompressor {
   const ProjectTimelineCompressor({
     this.thresholdMillidecibels = -18000,
@@ -4167,6 +4571,27 @@ class ProjectRecoveryActionResult {
   final String message;
 }
 
+/// One host project a browser can open without typing a path.
+class HostRecentProject {
+  const HostRecentProject({
+    required this.path,
+    required this.name,
+    this.open = false,
+  });
+
+  final String path;
+  final String name;
+  final bool open;
+}
+
+/// A gateway that can ask its host which projects are open or recent.
+abstract interface class HostRecentProjects {
+  Future<List<HostRecentProject>> recentHostProjects();
+
+  /// The path the host proposes for a new project with this file name.
+  Future<String> suggestedProjectPath(String name);
+}
+
 class ProjectGatewayException implements Exception {
   const ProjectGatewayException(this.code, this.message);
 
@@ -4203,10 +4628,47 @@ class AudioCleanupOutcome {
   final String message;
 }
 
+/// A gateway that can start the embedded browser surface before any project is
+/// open.
+///
+/// The desktop window owns the socket, so it can serve Home while no project is
+/// loaded. A page is already inside that socket and cannot bind it again; it does
+/// not implement this seam.
+abstract interface class DetachedWebSurfaceGateway {
+  Future<ProjectWebSurfaceState> startDetachedWebSurface({
+    required String host,
+    required int port,
+  });
+}
+
+/// A surface that can write the open project to another file without closing it.
+///
+/// The copy is a normal project, not an exported rendering. The window opens the
+/// copy as its own edit target after the write succeeds.
+abstract interface class ProjectSaveAsGateway {
+  Future<void> saveProjectAs(ProjectSessionHandle session, String path);
+}
+
 abstract interface class ProjectGateway {
   Future<ProjectSessionHandle> createProject(String path, String name);
   Future<ProjectSessionHandle> openProject(String path);
   Future<ProjectReadModel> summary(ProjectSessionHandle session);
+
+  /// Writes the live cut as OpenTimelineIO text.
+  ///
+  /// A project format only this editor reads is a cut nobody can move out; the
+  /// text is what another editor imports. The host converts, the surface decides
+  /// where the bytes go: a window saves a file, a browser downloads one.
+  Future<ProjectOtioExport> exportOtio(ProjectSessionHandle session);
+
+  /// Adds the tracks and clips an OpenTimelineIO file names to the open project.
+  ///
+  /// The references must be media this host has imported or files it can read;
+  /// a missing file is reported rather than placed against a guess.
+  Future<ProjectOtioImport> importOtio(
+    ProjectSessionHandle session,
+    String path,
+  );
   Future<ProjectPreviewState> previewState(ProjectSessionHandle session);
   Future<ProjectPreviewState> previewSeek(
     ProjectSessionHandle session,
@@ -4235,6 +4697,18 @@ abstract interface class ProjectGateway {
     ProjectPreviewFrameStep direction,
   );
   Future<ProjectPreviewState> previewTick(ProjectSessionHandle session);
+
+  /// One still of the picture at `position`, as a PNG.
+  ///
+  /// The window's viewer reads a GPU texture, which a browser cannot: a page can only
+  /// draw bytes it receives. Empty is not a valid answer — a caller that drew an empty
+  /// image would show a black frame and call it the edit.
+  Future<Uint8List> previewFramePng(
+    ProjectSessionHandle session,
+    ProjectRationalTime position, {
+    int maxWidth = 1280,
+    bool cache = true,
+  });
   Future<ProjectActionResult> setTimelineSequenceFrameRate(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -4275,6 +4749,26 @@ abstract interface class ProjectGateway {
     ProjectReadModel current,
     String name,
   );
+
+  /// Starts the embedded web surface for this project.
+  ///
+  /// `host` and `port` are the person's; a port of zero asks the operating system
+  /// for a free one, and the returned state names the one it got. A second start
+  /// while the surface is up reports the running surface rather than binding a
+  /// second socket.
+  Future<ProjectWebSurfaceState> startWebSurface(
+    ProjectSessionHandle session, {
+    required String host,
+    required int port,
+  });
+
+  /// Stops the surface. Idempotent: stopping one that is not running answers the
+  /// state it was already in.
+  Future<ProjectWebSurfaceState> stopWebSurface(ProjectSessionHandle session);
+
+  /// What the switch and the address row should say right now.
+  Future<ProjectWebSurfaceState> webSurfaceState(ProjectSessionHandle session);
+
   Future<ProjectActionResult> undo(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -4445,11 +4939,6 @@ abstract interface class ProjectGateway {
     ProjectReadModel current,
     ProjectTimelineTrackKind kind,
   );
-  Future<ProjectActionResult> importTimelineCaptions(
-    ProjectSessionHandle session,
-    ProjectReadModel current,
-    String path,
-  );
   Future<ProjectActionResult> importReviewedTimelineCaptions(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -4535,21 +5024,11 @@ abstract interface class ProjectGateway {
     String id,
   );
 
-  /// Asks one render to happen again, and says what came of it.
-  ///
-  /// A render that did not finish throws rather than answering: a link that needs no
-  /// render is a normal answer, and a failure is not one, so the two must arrive by
-  /// different routes.
-  Future<ProjectCompositionRefresh> refreshComposition(
-    ProjectSessionHandle session,
-    String id,
-  );
-
   /// Starts rendering one link as a job, and answers the job it queued.
   ///
-  /// The job form rather than [refreshComposition], because a render can be long: a
-  /// caller that awaited a blocking call froze for its whole length and had no way to
-  /// stop it. This returns as soon as the work is queued, and the row polls.
+  /// A render can be long, so this answers a job rather than blocking: a caller that
+  /// awaited it froze for its whole length and had no way to stop it. It returns as soon
+  /// as the work is queued, and the row polls.
   Future<ProjectExportJob> renderComposition(
     ProjectSessionHandle session,
     String id,
@@ -4696,14 +5175,13 @@ abstract interface class ProjectGateway {
     required ProjectTimelineTrackKind kind,
   });
 
-  /// Takes a clip out of a held sequence.
   /// Puts a title INSIDE a held sequence.
   ///
-  /// Its own method rather than a loose `runSequenceCommand` call from the window: the
-  /// panel has to build the engine's clip-settings envelope for `timeline.clip.insert_content`,
-  /// and an envelope spelled by hand in Dart is a second definition of a shape the core
-  /// owns — it goes stale the day a field is added, and it fails at the ENGINE with an
-  /// arguments error rather than at the caller.
+  /// A verb rather than a loose command-envelope call from the window: the panel has to
+  /// build the engine's clip-settings envelope for `timeline.clip.insert_content`, and an
+  /// envelope spelled by hand in Dart is a second definition of a shape the core owns —
+  /// it goes stale the day a field is added, and it fails at the ENGINE with an arguments
+  /// error rather than at the caller.
   /// Puts a caption clip inside a held sequence, on the caption track that holds it.
   ///
   /// `insertSequenceTextClip` writes a TITLE, and a title on a caption track is refused by the
@@ -4727,6 +5205,18 @@ abstract interface class ProjectGateway {
     required ProjectRationalTime timelineStart,
     required ProjectRationalTime timelineDuration,
     required String text,
+  });
+
+  /// Places a media clip inside a held sequence, through the scoped timeline verb.
+  Future<ProjectActionResult> insertSequenceMediaClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required String mediaId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime sourceStart,
+    required ProjectRationalTime duration,
   });
 
   Future<ProjectActionResult> removeSequenceClip(
@@ -4826,23 +5316,9 @@ abstract interface class ProjectGateway {
     required String clipId,
   });
 
-  /// Runs one ordinary timeline command inside a held sequence.
-  ///
-  /// The command is named and its arguments are JSON, rather than one method per inner
-  /// verb: the inside of a sequence is edited by the timeline's OWN verbs, and a
-  /// gateway that spelled out 24 of them would be a second copy of a list the engine
-  /// already keeps.
-  Future<ProjectActionResult> runSequenceCommand(
-    ProjectSessionHandle session,
-    ProjectReadModel current, {
-    required String sequenceId,
-    required String commandId,
-    required String arguments,
-  });
-
   /// Moves a clip INSIDE a sequence.
   ///
-  /// A verb rather than a [runSequenceCommand] call from each panel handler: the inner
+  /// A verb rather than a loose command-envelope call from each panel handler: the inner
   /// command's arguments are the engine's own, taken from the envelope for the same verb, and
   /// a surface that spelled them would be a second definition of a shape the engine publishes.
   Future<ProjectActionResult> moveSequenceClip(
@@ -5000,6 +5476,38 @@ abstract interface class ProjectGateway {
     bool? ripple,
   });
 
+  /// Resizes a clip's timeline interval by moving one edge, keeping the other
+  /// fixed. Media clips keep their source span and get a matching playback
+  /// rate; still images change display duration only.
+  Future<ProjectActionResult> resizeTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectTimelineTrimEdge edge,
+    required ProjectRationalTime timelineTime,
+  });
+
+  /// Reads one clip's complete content and settings for the clipboard.
+  Future<ProjectTimelineClipSnapshot> getTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+  });
+
+  /// Inserts a copied clip verbatim at [timelineStart], with only its position
+  /// and target track changed.
+  Future<ProjectActionResult> insertTimelineClipSnapshot(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String contentJson,
+    required String settingsJson,
+  });
+
   /// Moves a clip's source window by [delta] without moving the clip: a slip never
   /// changes the cut or a neighbour. Positive takes later material, negative
   /// earlier.
@@ -5066,6 +5574,21 @@ abstract interface class ProjectGateway {
     ProjectReadModel current, {
     required ProjectRationalTime timelineTime,
     required String label,
+  });
+
+  /// Detects beats/downbeats on the host for [mediaId] and, when [addMarkers]
+  /// is true, adds ordinary timeline markers at each beat (offset by
+  /// [timelineOffset]). Returns the host's action result so the caller can
+  /// refresh the timeline, including the new markers.
+  Future<ProjectActionResult> detectMediaBeats(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String mediaId,
+    required ProjectRationalTime timelineOffset,
+    String detector = 'beat-this',
+    double sensitivity = 50,
+    double minConfidence = 0.5,
+    bool addMarkers = true,
   });
 
   /// Moves a marker inside the sequence a drill-in is showing.
@@ -5144,12 +5667,51 @@ abstract interface class ProjectGateway {
     String source, {
     required String assetId,
   });
+
+  /// Render a real preview frame of a native 3D scene held by this project.
+  Future<Uint8List> previewScene3d(
+    ProjectSessionHandle session,
+    String sceneJson, {
+    required int timeMs,
+    int width = 640,
+    int height = 360,
+  });
+
+  /// Add a live native 3D scene media item to the project.
+  Future<ProjectScene3dAddResult> addScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String sceneJson,
+  );
+
+  /// Replace the live scene document behind an existing scene media item.
+  Future<ProjectActionResult> updateScene3d(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String sceneJson,
+  );
   Future<ProjectActionResult> relinkMedia(
     ProjectSessionHandle session,
     ProjectReadModel current,
     String mediaId,
     String source,
   );
+
+  /// Relinks one item, restating which catalogue entry the new bytes are.
+  ///
+  /// A separate name for the same reason [importCatalogueAsset] has one: a relink
+  /// that NAMES the entry is a different claim from a relink that says nothing.
+  /// [relinkMedia] leaves the recorded credit alone, which is right when a file
+  /// moved and wrong when the replacement is different content — the engine cannot
+  /// tell those apart, so the caller that knows has to say so.
+  Future<ProjectActionResult> relinkCatalogueAsset(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String source, {
+    required String assetId,
+  });
 
   /// Relinks every source whose file this host cannot see to a file the folder
   /// listing offered.
@@ -5253,4 +5815,35 @@ class MotionMaterializationOutcome {
   final int bytesWritten;
   final String errorCode;
   final String message;
+}
+
+/// What the embedded web surface is doing, as the Settings row draws it.
+///
+/// The address is the one a person can open, which is not the bind address when
+/// the surface listens on every interface: `0.0.0.0` pasted into a browser means
+/// "this machine", so the host reports the address it would actually be reached
+/// on instead.
+class ProjectWebSurfaceState {
+  const ProjectWebSurfaceState({
+    required this.running,
+    required this.address,
+    required this.host,
+    required this.port,
+    required this.connections,
+  });
+
+  /// The row's starting state before the surface has ever been asked: the same
+  /// defaults the core would use, so the port field is not empty on first open.
+  const ProjectWebSurfaceState.stopped()
+    : running = false,
+      address = null,
+      host = '0.0.0.0',
+      port = 8737,
+      connections = 0;
+
+  final bool running;
+  final String? address;
+  final String host;
+  final int port;
+  final int connections;
 }

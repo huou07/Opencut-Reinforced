@@ -32,13 +32,30 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:or_app/assistant/assistant_controller.dart';
+import 'package:or_app/assistant/assistant_session_store.dart';
+import 'package:or_app/assistant/assistant_settings.dart';
 import 'package:or_app/main.dart';
 import 'package:or_app/project/export_profile.dart';
 import 'package:or_app/project/project_file_picker.dart';
 import 'package:or_app/project/recent_projects.dart';
 import 'package:or_app/project/rust_project_gateway.dart';
 import 'package:or_app/rust_core_gateway.dart';
+import 'package:or_app/production/delivery_memory.dart';
+import 'package:or_app/production/editor_settings.dart';
+import 'package:or_app/shell/session_restore.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
+
+/// What a timed-out step was looking for, for the report's one sentence.
+String _targetHint(Map<String, Object?> step) {
+  final selector = step['selector'];
+  final scroll = step['scroll'];
+  final parts = <String>[
+    if (selector != null) 'selector $selector',
+    if (scroll != null) 'in $scroll',
+  ];
+  return parts.isEmpty ? '' : ' (${parts.join(' ')})';
+}
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -67,6 +84,27 @@ File _fixtureSource(String path) {
   var directory = Directory.current;
   for (var depth = 0; depth < 6; depth++) {
     final candidate = File('${directory.path}/$path');
+    if (candidate.existsSync()) return candidate;
+    final parent = directory.parent;
+    if (parent.path == directory.path) break;
+    directory = parent;
+  }
+  return direct;
+}
+
+/// The directory a `folder:` fixture names, found the same way `_fixtureSource`
+/// finds a file: a path the scenario states, or the same path under one of the
+/// six directories above the working directory.
+///
+/// A directory needs its own walk because `File.existsSync` is false for one, so
+/// a fixture resolved through the file helper would be silently skipped and the
+/// batch door would answer "no folder" for a scenario that names one.
+Directory _fixtureFolder(String path) {
+  final direct = Directory(path);
+  if (direct.existsSync()) return direct;
+  var directory = Directory.current;
+  for (var depth = 0; depth < 6; depth++) {
+    final candidate = Directory('${directory.path}/$path');
     if (candidate.existsSync()) return candidate;
     final parent = directory.parent;
     if (parent.path == directory.path) break;
@@ -281,6 +319,7 @@ class _Runner {
   final GlobalKey boundary = GlobalKey();
   final List<_StepResult> results = [];
   late final _FixturePicker picker;
+  late final AssistantController _assistant;
   List<String> screenInventory = const [];
   bool ok = true;
   String? firstFailure;
@@ -303,14 +342,68 @@ class _Runner {
       spec.pickList,
       exportWriteDenied: spec.exportWriteDenied,
     );
+    // The assistant's settings and persisted session metadata belong to this
+    // run too: otherwise a scenario would read the developer's real remembered
+    // model and could leave a session file behind in their support directory.
+    final assistantSupport = Directory(
+      '${artifacts.directory.path}/assistant-support',
+    )..createSync(recursive: true);
+    Future<Directory> supportDirectory() async => assistantSupport;
+    _assistant = AssistantController(
+      supportDirectory: supportDirectory,
+      settingsStore: AssistantSettingsStore(supportDirectory: supportDirectory),
+      sessionStore: AssistantSessionStore(supportDirectory: supportDirectory),
+    );
+    if (spec.raw['assistant_fixture'] == 'fake_acp') {
+      final root =
+          Platform.environment['GITHUB_WORKSPACE'] ??
+          Directory.current.parent.parent.path;
+      final source = File('$root/scripts/ui_fixtures/fake_assistant_acp.py');
+      if (!source.existsSync()) {
+        throw StateError(
+          'the fake ACP harness fixture is missing: ${source.path}',
+        );
+      }
+      final target = File('${assistantSupport.path}/fake_assistant_acp.py');
+      source.copySync(target.path);
+      final chmod = Process.runSync('chmod', ['755', target.path]);
+      if (chmod.exitCode != 0) {
+        throw StateError('could not make the fake ACP harness executable');
+      }
+      await AssistantSettingsStore(supportDirectory: supportDirectory).save(
+        AssistantSettings(
+          harnessKind: AssistantHarnessKind.custom,
+          harnessPath: target.path,
+          autoApprove: true,
+        ),
+      );
+    }
     await tester.pumpWidget(
       RepaintBoundary(
         key: boundary,
+        // Every store the shell would read from the developer's own support
+        // directory is handed an empty in-memory one. Without this the runner
+        // inherited `tabs.json`, so the app came up inside whatever project the
+        // LAST scenario left open: a scenario whose first step is `nav-projects`
+        // then failed with "no widget matched {key: nav-projects}" because the
+        // window was already in the editor, and the same scenario passed once
+        // that file was deleted by hand. A runner that inherits host state is not
+        // a runner whose verdict means anything.
         child: OrApp(
           gateway: const RustCoreGateway(),
           projectGateway: const RustProjectGateway(),
           projectFilePicker: picker,
           recentProjectStore: InMemoryRecentProjectStore(),
+          sessionStore: MemorySessionStore(),
+          deliveryMemoryStore: InMemoryDeliveryMemoryStore(),
+          editorSettingsStore: EditorSettingsStore(
+            loader: () async => EditorSettings(
+              remoteWebPort:
+                  (spec.raw['remote_web_port'] as num?)?.toInt() ?? 8737,
+            ),
+            saver: (_) async {},
+          ),
+          assistantController: _assistant,
         ),
       ),
     );
@@ -354,6 +447,36 @@ class _Runner {
           'progress.log',
           '${DateTime.now().toIso8601String()} step ${index + 1} timed out\n',
         );
+        // Say WHICH step ran out of time, and how long it was given. A timeout
+        // used to clear `ok` and break without recording a reason, so the report
+        // read `OR UI scenario "<name>" failed: null` — the least useful verdict
+        // the harness can print, and worse than a wrong one because it names
+        // nothing to look at. Measured 2026-12-09 on `echo-clip` at
+        // `text_scale: 3.0`, where four `scroll_until` steps still carried a dead
+        // `steps` count and the real budget stayed at the 8 000 ms default: the
+        // run spent 48 s inside step 15 and then reported `failed: null` while the
+        // runner's teardown added `'_pendingFrame == null': is not true`.
+        // Indexed like every other verdict this runner writes: `_executeStep`
+        // says `step ${result.index}`, and `result.index` is `results.length`
+        // before the step is pushed, so `step 16` is the sixteenth step and the
+        // transcript's own `index` field. Adding one here printed `step 3 (pump)`
+        // in the runner's line and `step 2 (pump)` in the report, for the same
+        // step of the same run.
+        final sentence =
+            'timed out after ${guard.inMilliseconds} ms'
+            '${_targetHint(step)}';
+        firstFailure ??= 'step $index (${step['op']}) $sentence';
+        // The transcript is what `scripts/or_ui.py` reads to name the failing
+        // step, and `_executeStep` never returns for a step it ran out of time
+        // on, so its own `_StepResult` is still `ok` and lands in the file as a
+        // PASS-looking row. Write the verdict into it here: a transcript whose
+        // only wrong row says `ok` is worse than no transcript, because the
+        // report's sentence is built from it and answered `failed: null`.
+        if (results.isNotEmpty && results.last.index == index) {
+          results.last
+            ..status = 'timeout'
+            ..detail = sentence;
+        }
         ok = false;
         break;
       }
@@ -365,6 +488,7 @@ class _Runner {
       FlutterError.onError = _previousOnError;
       _previousOnError = null;
     }
+    _assistant.dispose();
     _semantics?.dispose();
     final transcript = {
       'scenario': spec.name,
@@ -781,7 +905,15 @@ class _Runner {
         // So travel by position instead of by gesture: jump the named list by
         // `dy` until the target exists or the list reaches its end. A field that
         // is genuinely absent still fails, and it fails without a timeout.
-        final target = _requireFinder(step);
+        // A row that is built but sits outside the viewport is still a row the
+        // list can be scrolled TO, and the plain finder cannot see it: measured
+        // 2026-12-05 in `video-clip-audio`, where the inspector builds
+        // `inspector-audio-gain_db` at 8 500 px and it is gone again at the
+        // list's end at 9 451 px, so a loop that only looked for a VISIBLE row
+        // walked past it and then failed `no widget matched`. The loose finder
+        // stops at the row, and `ensureVisible` below brings it into view for
+        // the step that follows.
+        final target = _requireFinder(step, skipOffstage: false);
         final scroller = find.byKey(
           ValueKey('${step['scroll'] ?? 'inspector-scroll'}'),
         );
@@ -795,6 +927,16 @@ class _Runner {
         // is the stop condition, so the count a scenario happens to name is a
         // hint rather than a limit on how far the product may grow.
         final delta = -((step['dy'] as num?)?.toDouble() ?? -600);
+        // A panel that has not finished loading draws no scroll view at all, so
+        // `_scrollPosition` answers null for the first frames. That used to break
+        // the loop and fail the step in one frame. A missing scroll view is "not
+        // yet", not "not there": the budget below decides when it is genuinely
+        // absent, and names the view it waited for.
+        final scrollKey = '${step['scroll'] ?? 'inspector-scroll'}';
+        final budget = Duration(
+          milliseconds: _milliseconds(step['budget_ms'] ?? 8000),
+        );
+        final deadline = DateTime.now().add(budget);
         const limit = 256;
         for (var attempt = 0; attempt < limit; attempt++) {
           if (target.evaluate().isNotEmpty) {
@@ -803,13 +945,51 @@ class _Runner {
           }
           final position = _scrollPosition(scroller);
           if (position == null) {
-            break;
+            if (DateTime.now().isAfter(deadline)) {
+              fail('scroll_until: the scroll view $scrollKey never appeared');
+            }
+            await tester.pump(const Duration(milliseconds: 16));
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 8)),
+            );
+            continue;
           }
           final next = (position.pixels + delta)
               .clamp(position.minScrollExtent, position.maxScrollExtent)
               .toDouble();
-          if (next == position.pixels) break;
+          if (next == position.pixels) {
+            // The list is at its end and the target is not there yet. While a
+            // panel is still filling in the extent is zero for the first frames
+            // and grows as settings arrive, so "the end" here is often "not yet";
+            // the budget decides, not the first frame.
+            if (DateTime.now().isAfter(deadline)) break;
+            await tester.pump(const Duration(milliseconds: 16));
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 8)),
+            );
+            continue;
+          }
           position.jumpTo(next);
+          // ONE pump, not `_settle()`. A lazy list builds the rows a jump
+          // reveals on the next layout, which is one pump away, while `_settle`
+          // is twenty pumped frames each followed by a real 8 ms delay --
+          // 0.2-0.5 s. Twenty of those per 320 px step is what made the travel
+          // loop unable to finish: measured 2026-12-09, `audio-eq` at
+          // `text_scale: 3.0` answered `step 14 (scroll_until) timeout: {'key':
+          // 'inspector-eq-toggle'} - timed out after 48000 ms` while the same
+          // step with a 120 s budget PASSED, i.e. the row was reachable and the
+          // harness was crawling. The expensive settle is still what concludes:
+          // once after the loop, so a row that arrives late is not called absent.
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 8)),
+          );
+        }
+        if (target.evaluate().isEmpty) {
+          // The list can sit at its end while rows are still being laid out: a
+          // section that grows as settings arrive moves the target past the
+          // position the loop stopped at, so one more settle is the difference
+          // between "the field is not there" and "the field was not there yet".
           await _settle();
         }
         if (target.evaluate().isEmpty) {
@@ -1162,7 +1342,7 @@ class _Runner {
   bool _scenarioHas(Map<String, Object?> step) =>
       _scenarioListing(step).isNotEmpty;
 
-  Finder _anyFinder(Map<String, Object?> step) {
+  Finder _anyFinder(Map<String, Object?> step, {bool skipOffstage = true}) {
     final selector = _selector(step);
     if (selector == null) {
       throw _StepFailure(
@@ -1171,7 +1351,7 @@ class _Runner {
       );
     }
     final scoped = _scopeFor(selector);
-    final base = _baseFinder(selector);
+    final base = _baseFinder(selector, skipOffstage: skipOffstage);
     return scoped == null ? base : find.descendant(of: scoped, matching: base);
   }
 
@@ -1203,23 +1383,35 @@ class _Runner {
     throw _StepFailure('bad_scenario', 'a within scope needs key or type');
   }
 
-  Finder _baseFinder(Map<String, Object?> selector) {
+  Finder _baseFinder(
+    Map<String, Object?> selector, {
+    bool skipOffstage = true,
+  }) {
     final key = selector['key'];
-    if (key != null) return find.byKey(ValueKey('$key'));
+    if (key != null) {
+      return find.byKey(ValueKey('$key'), skipOffstage: skipOffstage);
+    }
     final keyRegex = selector['key_regex'];
     if (keyRegex != null) {
       final pattern = RegExp('$keyRegex');
       return find.byWidgetPredicate((widget) {
         final key = widget.key;
         return key is ValueKey<String> && pattern.hasMatch(key.value);
-      });
+      }, skipOffstage: skipOffstage);
     }
     final labelRegex = selector['label_regex'];
-    if (labelRegex != null) return find.bySemanticsLabel(RegExp('$labelRegex'));
+    if (labelRegex != null) {
+      return find.bySemanticsLabel(
+        RegExp('$labelRegex'),
+        skipOffstage: skipOffstage,
+      );
+    }
     final label = selector['label'];
-    if (label != null) return find.bySemanticsLabel('$label');
+    if (label != null) {
+      return find.bySemanticsLabel('$label', skipOffstage: skipOffstage);
+    }
     final text = selector['text'];
-    if (text != null) return find.text('$text');
+    if (text != null) return find.text('$text', skipOffstage: skipOffstage);
     final role = selector['role'];
     if (role != null) {
       final node = _semanticsNodeForRole('$role', index: 0);
@@ -1241,8 +1433,8 @@ class _Runner {
   /// track" when every clip carries a generated id, and the alternatives are either
   /// a coordinate (forbidden) or a guess. It is still a semantic selector: the
   /// match order is the tree's order, not a pixel position.
-  Finder _requireFinder(Map<String, Object?> step) {
-    final finder = _anyFinder(step);
+  Finder _requireFinder(Map<String, Object?> step, {bool skipOffstage = true}) {
+    final finder = _anyFinder(step, skipOffstage: skipOffstage);
     final index = step['index'];
     if (index is int) return finder.at(index);
     return finder;
@@ -1688,6 +1880,7 @@ class _FixturePicker extends FileSelectorProjectPicker {
     // A `.cube` is not media and not a project: it belongs in the project's own
     // lut folder, which is where the engine looks for the table a clip names.
     final lutFixtures = <String>[];
+    final folderFixtures = <Directory>[];
     for (final fixture in fixtures) {
       // `copy:` is the media an import picks; `input:` is the file a companion
       // job's dialog answers, which may be a video rather than a scene;
@@ -1695,7 +1888,20 @@ class _FixturePicker extends FileSelectorProjectPicker {
       final isInput = fixture.startsWith('input:');
       final isRecovery = fixture.startsWith('recovery:');
       final isLut = fixture.startsWith('lut:');
-      if (!fixture.startsWith('copy:') && !isInput && !isRecovery && !isLut) {
+      final isFolder = fixture.startsWith('folder:');
+      if (!fixture.startsWith('copy:') &&
+          !isInput &&
+          !isRecovery &&
+          !isLut &&
+          !isFolder) {
+        continue;
+      }
+      // A `folder:` fixture is where a batch relink looks: the door offers one
+      // directory and the engine matches each missing source by its own file
+      // name, so a lane that answered with a single file would not exercise it.
+      if (isFolder) {
+        final folder = _fixtureFolder(fixture.substring('folder:'.length));
+        if (folder.existsSync()) folderFixtures.add(folder);
         continue;
       }
       final prefix = isLut
@@ -1760,6 +1966,15 @@ class _FixturePicker extends FileSelectorProjectPicker {
       File(recoveryFixture)
           .copySync('${directory.path}/.scenario.orproj.or-recovery');
     }
+    if (folderFixtures.isNotEmpty) {
+      final offered = Directory('${directory.path}/offered')..createSync();
+      mediaFolder = offered.path;
+      for (final folder in folderFixtures) {
+        for (final file in folder.listSync().whereType<File>()) {
+          file.copySync('${offered.path}/${file.uri.pathSegments.last}');
+        }
+      }
+    }
     if (lutFixtures.isNotEmpty) {
       final folder = Directory('${directory.path}/.scenario.or-luts')
         ..createSync(recursive: true);
@@ -1788,6 +2003,28 @@ class _FixturePicker extends FileSelectorProjectPicker {
     return companionInput;
   }
 
+  /// The timeline file an import picks.
+  ///
+  /// One video track with one half-second clip pointing at the scenario's own
+  /// fixture, so the import resolves a file that exists on this machine: the
+  /// same door the CLI verb uses, driven from the file dialog a person hits.
+  @override
+  Future<String?> openTimelineFile() async {
+    final path = '${directory.path}/scenario-timeline.otio';
+    final target = Uri.file(media).toString();
+    File(path).writeAsStringSync(
+      '{"OTIO_SCHEMA":"Timeline.1","name":"Scenario",'
+      '"tracks":{"OTIO_SCHEMA":"Stack.1","children":[{"OTIO_SCHEMA":"Track.1",'
+      '"name":"V1","kind":"Video","children":[{"OTIO_SCHEMA":"Clip.2",'
+      '"source_range":{"OTIO_SCHEMA":"TimeRange.1",'
+      '"start_time":{"OTIO_SCHEMA":"RationalTime.1","rate":30.0,"value":0.0},'
+      '"duration":{"OTIO_SCHEMA":"RationalTime.1","rate":30.0,"value":15.0}},'
+      '"media_reference":{"OTIO_SCHEMA":"ExternalReference.1",'
+      '"target_url":"$target"}}]}]}}',
+    );
+    return path;
+  }
+
   @override
   Future<String?> openCaptionFile() async {
     final path = '${directory.path}/scenario-captions.srt';
@@ -1801,6 +2038,11 @@ class _FixturePicker extends FileSelectorProjectPicker {
   late final String media;
   late final String badMedia;
   late final String project;
+
+  /// The directory a batch relink is handed, or null when the scenario does not
+  /// offer one — the batch then reports every source as unmatched, which is what
+  /// a cancelled folder dialog does.
+  String? mediaFolder;
   String next = 'media';
 
   String _wav(String name) {
@@ -1917,4 +2159,9 @@ class _FixturePicker extends FileSelectorProjectPicker {
 
   @override
   Future<List<String>> openMediaSources() async => [_resolved];
+
+  @override
+  Future<List<String>> openMediaFolderPaths() async => mediaFolder == null
+      ? const []
+      : enumerateMediaFolderPaths(Directory(mediaFolder!));
 }

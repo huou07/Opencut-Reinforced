@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../project/project_gateway.dart';
+import 'viewer_overlay_geometry.dart';
 import 'viewer_transform_overlay.dart' show transformBox;
 
 /// Direct manipulation of the selected clip's mask inside the viewer.
@@ -49,6 +50,16 @@ enum _MaskDrag { move, resize, rotate }
 class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
   static const double _handleRadius = 6;
 
+  /// How large the pointer target around a handle is, at this window's width.
+  ///
+  /// Same rule as the transform box: the mark keeps its 12 px (16 px for the
+  /// rotate handle) and the target grows to the 24 px pointer floor or the 44 px
+  /// touch one, measured 2026-12-07 at 1280x800 and 390x300.
+  static double _hitSize(BuildContext context) =>
+      OrBreakpoints.isCompact(MediaQuery.sizeOf(context).width)
+      ? OrTouchTargets.comfortable
+      : OrTouchTargets.minimum;
+
   /// How far the rotate handle sits outside the shape, in display pixels.
   static const double _rotateOffset = 18;
 
@@ -79,6 +90,21 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
         final map = maskMap(display, settings);
         if (!map.isUsable) return const SizedBox.shrink();
         final corners = maskShapeCorners(map, mask);
+        // A target that covers the whole shape would swallow the interior drag
+        // that moves it, so each corner is capped at a third of the shape's
+        // shorter side — the same rule the timeline's trim handles follow — and
+        // never shrinks below the mark it draws.
+        final bounds = Rect.fromPoints(
+          corners.reduce(
+            (a, b) => Offset(math.min(a.dx, b.dx), math.min(a.dy, b.dy)),
+          ),
+          corners.reduce(
+            (a, b) => Offset(math.max(a.dx, b.dx), math.max(a.dy, b.dy)),
+          ),
+        );
+        final hit = math
+            .min(_hitSize(context), math.min(bounds.width, bounds.height) / 3)
+            .clamp(2 * _handleRadius, _hitSize(context));
         final centre = map.point(
           mask.centreXBasisPoints / 10000,
           mask.centreYBasisPoints / 10000,
@@ -111,17 +137,23 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
                   'viewer-mask-handle-bl',
                   'viewer-mask-handle-br',
                 ][index],
-                centre: _clampTo(display, corner),
+                centre: clampToDisplay(display, corner, _handleRadius),
                 cursor: index == 0 || index == 3
                     ? SystemMouseCursors.resizeUpLeft
                     : SystemMouseCursors.resizeUpRight,
+                hit: hit,
                 onStart: (global) => _begin(_MaskDrag.resize, global),
               ),
             _handle(
               handleKey: 'viewer-mask-handle-rotate',
-              centre: _clampTo(display, _rotateHandleCentre(map, mask)),
+              centre: clampToDisplay(
+                display,
+                _rotateHandleCentre(map, mask),
+                _handleRadius,
+              ),
               cursor: SystemMouseCursors.grab,
               rotate: true,
+              hit: hit,
               onStart: (global) => _begin(_MaskDrag.rotate, global),
             ),
           ],
@@ -134,16 +166,17 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
     required Offset centre,
     required MouseCursor cursor,
     required ValueChanged<Offset> onStart,
+    required double hit,
     bool rotate = false,
     String? handleKey,
   }) {
-    final radius = rotate ? _handleRadius + 2 : _handleRadius;
+    final mark = (rotate ? _handleRadius + 2 : _handleRadius) * 2;
     return Positioned(
       key: handleKey == null ? null : ValueKey(handleKey),
-      left: centre.dx - radius,
-      top: centre.dy - radius,
-      width: radius * 2,
-      height: radius * 2,
+      left: centre.dx - hit / 2,
+      top: centre.dy - hit / 2,
+      width: hit,
+      height: hit,
       child: MouseRegion(
         cursor: cursor,
         child: GestureDetector(
@@ -153,22 +186,30 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
           onPanUpdate: _update,
           onPanEnd: (_) => _finish(),
           onPanCancel: _finish,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: rotate ? OrColors.surface : OrColors.background,
-              shape: rotate ? BoxShape.circle : BoxShape.rectangle,
-              border: Border.all(color: OrColors.selection, width: 1.5),
-              borderRadius: rotate
-                  ? null
-                  : BorderRadius.circular(OrRadii.small / 2),
+          // The painted handle keeps its size inside a larger target, so only
+          // what the pointer can reach changed.
+          child: Center(
+            child: SizedBox(
+              width: mark,
+              height: mark,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: rotate ? OrColors.surface : OrColors.background,
+                  shape: rotate ? BoxShape.circle : BoxShape.rectangle,
+                  border: Border.all(color: OrColors.selection, width: 1.5),
+                  borderRadius: rotate
+                      ? null
+                      : BorderRadius.circular(OrRadii.small / 2),
+                ),
+                child: rotate
+                    ? const Icon(
+                        Icons.rotate_right,
+                        size: 11,
+                        color: OrColors.selection,
+                      )
+                    : null,
+              ),
             ),
-            child: rotate
-                ? const Icon(
-                    Icons.rotate_right,
-                    size: 11,
-                    color: OrColors.selection,
-                  )
-                : null,
           ),
         ),
       ),
@@ -215,7 +256,10 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
     final base = widget.settings;
     final mask = base.mask;
     if (mask == null) return;
-    final uv = maskMap(_displaySize(), base).unmap(_localPosition(global));
+    final uv = maskMap(
+      overlayDisplaySize(context),
+      base,
+    ).unmap(overlayLocalPosition(context, global));
     if (uv == null) return;
     setState(() {
       _drag = kind;
@@ -230,24 +274,6 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
     });
   }
 
-  Size _displaySize() {
-    final renderBox = context.findRenderObject() as RenderBox?;
-    return renderBox?.size ?? Size.zero;
-  }
-
-  /// A pointer position in the overlay's own coordinates.
-  ///
-  /// A gesture reports global positions, and the mask map is in the frame's
-  /// local space. The transform overlay never notices because it only ever uses
-  /// the *difference* between two pointer samples, where the offset cancels; a
-  /// mask has to place an absolute point, so the conversion is mandatory here —
-  /// without it every drag is displaced by wherever the viewer sits on screen.
-  Offset _localPosition(Offset global) {
-    final renderBox = context.findRenderObject() as RenderBox?;
-    if (renderBox == null) return global;
-    return renderBox.globalToLocal(global);
-  }
-
   void _update(DragUpdateDetails details) {
     final base = _dragStartSettings;
     final startUv = _dragStartUv;
@@ -258,9 +284,9 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
     // sample: a mask that resized itself while remapping would feed its own
     // output back into the pointer and drift.
     final uv = maskMap(
-      _displaySize(),
+      overlayDisplaySize(context),
       base,
-    ).unmap(_localPosition(details.globalPosition));
+    ).unmap(overlayLocalPosition(context, details.globalPosition));
     if (uv == null) return;
     final centreX = mask.centreXBasisPoints / 10000;
     final centreY = mask.centreYBasisPoints / 10000;
@@ -350,14 +376,6 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
     final length = outward.distance;
     if (length < 1) return top - const Offset(0, _rotateOffset);
     return top + outward / length * _rotateOffset;
-  }
-
-  Offset _clampTo(Size display, Offset point) {
-    final inset = _handleRadius + 2;
-    return Offset(
-      point.dx.clamp(inset, math.max(inset, display.width - inset)),
-      point.dy.clamp(inset, math.max(inset, display.height - inset)),
-    );
   }
 }
 
@@ -575,17 +593,6 @@ const double _maxCentreBasisPoints = 10000;
 /// `Mask::MAX_SIZE_BASIS_POINTS` in Rust: a shape may exceed the layer so a mask
 /// can cover the whole picture with room to slide.
 const double _maxSizeBasisPoints = 20000;
-
-Offset rotatePoint(Offset point, Offset centre, double rotation) {
-  final dx = point.dx - centre.dx;
-  final dy = point.dy - centre.dy;
-  final cos = math.cos(rotation);
-  final sin = math.sin(rotation);
-  return Offset(
-    centre.dx + dx * cos - dy * sin,
-    centre.dy + dx * sin + dy * cos,
-  );
-}
 
 Offset rotateVector(Offset vector, double rotation) {
   final cos = math.cos(rotation);

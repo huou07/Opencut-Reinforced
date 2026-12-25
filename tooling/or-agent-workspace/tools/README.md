@@ -1,15 +1,24 @@
 # Workspace tools
 
-Scope: the local commands this workspace exposes. `tools/or` is the default way
-to read and change the open project; the three `mcp__or__*` tools are the
-fallback for a workspace that cannot attach, plus two merged reads. Some operations belong to
-the app alone — speed, volume, group move, effects, export, recording, cloud
-voices — and have no verb here on purpose. Title and caption styling does have a
-verb: `timeline set-text`.
+Scope: the local commands this workspace exposes. `tools/or` is the way to read
+and change the open project in every ACP harness connected to OR. The CLI
+covers timeline edits (including speed, volume, group move, effects, transitions,
+shaders and export), title/caption styling (`timeline set-text`) and audio
+automation (`timeline set-clip-audio`). Operations that belong to the app alone
+are microphone recording, cloud narration/voices and the speech-model picker;
+say so and let the user make those changes in the app.
 
 | Command | Use |
 |---|---|
 | `tools/or <verb> --attach project.json --json` | The OR CLI bound to the running app build. Reads and edits the live project through the app-written pointer. `tools/or commands` and `tools/or queries` list the verbs. |
+| `tools/or media thumbnail --source IN --out OUT.png` / `media waveform --source IN --out OUT.png` | Write the media's host-generated thumbnail or waveform PNG; works without a project and without vision. |
+| `tools/or timeline overview --attach project.json` | All tracks with their clips, markers, frame rate, canvas and duration in one read. |
+| `tools/or project summary --attach project.json` | Project state with `dirty`, `saved_revision`, `disk_revision`, `recovery_status`, `salvage_available`. |
+| `node tools/inspect.mjs` | One read-only call that runs summary, timeline overview, problems and validate and prints one report. |
+| `node tools/validate.mjs` | Read-only pre-delivery check; exits 1 when errors exist. |
+| `node tools/batch.mjs --plan plan.json` | Run a list of `or` argument arrays sequentially against the live project; stops at the first failure. |
+| `node tools/export-prep.mjs` | Validate, missing media, problems and available export formats before an export. |
+| `node tools/preview.mjs --scene PATH --out PATH.png` | Render one MotionScene or 3D scene frame to PNG without touching the project. |
 | `tools/or media clean-audio --source IN --out OUT` | Offline noise reduction; writes a new file that you import to use. |
 | `tools/or captions transcribe` | Transcribe one media item locally (Vietnamese/English auto-detected); needs the running app. |
 | `tools/or timeline import-captions` | Apply a reviewed SRT/WebVTT file as a new caption track. |
@@ -53,8 +62,7 @@ tools/or timeline import-captions --attach project.json --file work/captions/cli
 reusable library asset, renders it, imports the video and inserts an ordinary clip
 through validated commands. Pass `--no-library` to skip the asset save on purpose.
 `motion materialize` only writes a file; use it when a file is the goal, not as an
-insertion path. The MCP motion tools are a fallback for a CLI failure, not the
-default.
+insertion path.
 
 ## Bounds
 

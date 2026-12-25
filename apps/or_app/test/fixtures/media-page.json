@@ -1,0 +1,71 @@
+{
+  "media_page": {
+    "items": [
+      {
+        "id": "258f10af-4926-4e69-a85d-80578d531aec",
+        "metadata": {
+          "duration": {
+            "denominator": 125,
+            "numerator": 64
+          },
+          "file_size_bytes": 6788,
+          "format_names": [
+            "mov",
+            "mp4",
+            "m4a",
+            "3gp",
+            "3g2",
+            "mj2"
+          ],
+          "streams": [
+            {
+              "kind": "video",
+              "metadata": {
+                "average_frame_rate": {
+                  "denominator": 1,
+                  "numerator": 24
+                },
+                "codec_name": "h264",
+                "duration": {
+                  "denominator": 2,
+                  "numerator": 1
+                },
+                "height": 24,
+                "index": 0,
+                "pixel_format": "yuv420p",
+                "width": 32
+              }
+            },
+            {
+              "kind": "audio",
+              "metadata": {
+                "channel_layout": "mono",
+                "channels": 1,
+                "codec_name": "aac",
+                "duration": {
+                  "denominator": 125,
+                  "numerator": 64
+                },
+                "index": 1,
+                "sample_rate": 48000
+              }
+            }
+          ]
+        },
+        "source": {
+          "kind": "local_file",
+          "uri": "file:///home/huou07/Projects/OR/apps/or_app/build/ui-harness/fixtures/tiny_h264_aac.mp4"
+        }
+      }
+    ],
+    "limit": 100,
+    "offset": 0,
+    "total_count": 1
+  },
+  "name": "Fixture",
+  "project_id": "685f764c-fbf2-412b-bd0e-dec46848b302",
+  "project_instance_id": "05c6317c-ce29-4a62-b1c6-6875f2f9f18f",
+  "project_revision": 6,
+  "query_id": "media.list",
+  "schema_version": 1
+}

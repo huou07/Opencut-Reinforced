@@ -1,0 +1,87 @@
+{
+  "command": {
+    "after_revision": 7,
+    "before_revision": 6,
+    "change_set": {
+      "changes": [
+        {
+          "index": 4,
+          "item": {
+            "asset_id": "or-sfx-chime",
+            "id": "0dac10a4-e6d9-4341-8989-6d0f95dbc86b",
+            "metadata": {
+              "duration": {
+                "denominator": 1,
+                "numerator": 1
+              },
+              "file_size_bytes": 96044,
+              "format_names": [
+                "wav"
+              ],
+              "streams": [
+                {
+                  "kind": "audio",
+                  "metadata": {
+                    "channel_layout": null,
+                    "channels": 1,
+                    "codec_name": "pcm_s16le",
+                    "duration": {
+                      "denominator": 1,
+                      "numerator": 1
+                    },
+                    "index": 0,
+                    "sample_rate": 48000
+                  }
+                }
+              ]
+            },
+            "source": {
+              "kind": "local_file",
+              "uri": "file:///home/huou07/Projects/OR/showcase/last-lantern/media/0dac10a4-e6d9-4341-8989-6d0f95dbc86b_or-sfx-chime.wav"
+            }
+          },
+          "kind": "media_added"
+        }
+      ]
+    },
+    "changed": true,
+    "command_id": "media.add",
+    "project_id": "4d68529f-f4aa-48f5-963d-f6a9f038e2fe",
+    "project_instance_id": "93664ff8-d65d-494d-81c1-c9f202df4f15",
+    "schema_version": 1
+  },
+  "media": {
+    "asset_id": "or-sfx-chime",
+    "id": "0dac10a4-e6d9-4341-8989-6d0f95dbc86b",
+    "metadata": {
+      "duration": {
+        "denominator": 1,
+        "numerator": 1
+      },
+      "file_size_bytes": 96044,
+      "format_names": [
+        "wav"
+      ],
+      "streams": [
+        {
+          "kind": "audio",
+          "metadata": {
+            "channel_layout": null,
+            "channels": 1,
+            "codec_name": "pcm_s16le",
+            "duration": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "index": 0,
+            "sample_rate": 48000
+          }
+        }
+      ]
+    },
+    "source": {
+      "kind": "local_file",
+      "uri": "file:///home/huou07/Projects/OR/showcase/last-lantern/media/0dac10a4-e6d9-4341-8989-6d0f95dbc86b_or-sfx-chime.wav"
+    }
+  }
+}

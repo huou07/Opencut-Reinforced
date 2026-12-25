@@ -80,4 +80,22 @@ void main() {
     expect(ticket.mediaId, 'media-1');
     expect(ticket.kind, ProjectMediaArtifactKind.waveform);
   });
+
+  test('a failed preview says which reason it failed for', () {
+    // The code was on the preview and never read: all four reasons shared one
+    // sentence, and the two that will not change on a second attempt ("this
+    // machine cannot draw a preview", "no preview was made") were told to retry.
+    String label(String? code) => mediaPreviewFailureLabel(code);
+    expect(label('ARTIFACT_READ_FAILED'), contains('could not be read'));
+    expect(label('ARTIFACT_READ_FAILED'), contains('Retry'));
+    expect(
+      label('INVALID_ARTIFACT_RESPONSE'),
+      contains('came back unreadable'),
+    );
+    expect(label('ARTIFACT_NOT_FOUND'), contains('No preview was made'));
+    expect(label('PREVIEW_UNAVAILABLE'), contains('request failed'));
+    expect(label('PREVIEW_UNAVAILABLE'), contains('Retry'));
+    expect(label(null), 'Preview unavailable. Retry.');
+    expect(label('SOMETHING_NEW'), 'Preview unavailable. Retry.');
+  });
 }

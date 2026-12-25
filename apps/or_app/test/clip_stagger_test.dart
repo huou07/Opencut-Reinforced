@@ -133,7 +133,12 @@ void main() {
   test('a preset writes its keyframes after the delay', () {
     final animation = motionPresets
         .firstWhere((preset) => preset.wire == 'fade-in')
-        .build(ProjectClipAnimation.empty, 0.4, 0.2);
+        .build(
+          ProjectClipAnimation.empty,
+          span: 0.4,
+          delay: 0.2,
+          clipSeconds: 0,
+        );
     expect(animation.opacityBasisPoints, hasLength(2));
     expect(animation.opacityBasisPoints.first.at.secondsForDisplay, 0.2);
     expect(animation.opacityBasisPoints.first.value, 0);
@@ -178,6 +183,135 @@ void main() {
     expect(outcome.appliedClipIds, ['a']);
     expect(outcome.failure, 'The host refused it.');
     expect(fake.updates, ['a']);
+  });
+
+  test('a pulse loop fills the clip and lands its last beat on the end', () {
+    final animation = pulseLoopMotion(
+      const ProjectClipAnimation(),
+      span: 0.7,
+      delay: 0,
+      clipSeconds: 4.2,
+    );
+    final x = animation.scaleXMilli;
+    // 4.2 / 0.7 = 6 whole pulses: a start, then two keyframes each.
+    expect(x, hasLength(13));
+    expect(x.first.value, 1000);
+    expect(x[1].value, pulseLoopPeak);
+    expect(x.last.value, 1000);
+    expect(x.last.at, motionTime(4.2));
+    // The y channel pulses with x so the beat is uniform.
+    expect(animation.scaleYMilli.length, x.length);
+    expect(animation.scaleYMilli.last.at, motionTime(4.2));
+  });
+
+  test('a pulse loop stays under the keyframe cap on a long clip', () {
+    final animation = pulseLoopMotion(
+      const ProjectClipAnimation(),
+      span: 0.7,
+      delay: 0,
+      clipSeconds: 600,
+    );
+    expect(animation.scaleXMilli.length, lessThanOrEqualTo(64));
+    expect(animation.scaleXMilli.last.at, motionTime(600));
+    // The timestamps strictly increase: no pulse writes its start on the
+    // instant the previous pulse returns.
+    for (var i = 1; i < animation.scaleXMilli.length; i += 1) {
+      final prev = animation.scaleXMilli[i - 1].at.secondsForDisplay;
+      final next = animation.scaleXMilli[i].at.secondsForDisplay;
+      expect(next, greaterThan(prev));
+    }
+  });
+
+  test('a clip shorter than one period still gets one whole pulse', () {
+    final animation = pulseLoopMotion(
+      const ProjectClipAnimation(),
+      span: 0.7,
+      delay: 0,
+      clipSeconds: 0.4,
+    );
+    expect(animation.scaleXMilli, hasLength(3));
+    expect(animation.scaleXMilli.last.at, motionTime(0.4));
+  });
+
+  test('a repeated pattern restarts at every seam and holds its end', () {
+    final fade = ProjectClipAnimation(
+      opacityBasisPoints: [
+        motionKeyframe(0, 0, ProjectKeyframeEasing.easeOut),
+        motionKeyframe(1, 10000, ProjectKeyframeEasing.linear),
+      ],
+    );
+    final tiled = loopPatternMotion(fade, clipSeconds: 3.5, mirror: false)!;
+    final opacity = tiled.opacityBasisPoints;
+    // The restart cannot share an instant with the previous copy's end, so it
+    // starts a millisecond later; the pattern ends held on the clip's own end.
+    expect(opacity, hasLength(8));
+    expect(opacity.last.at, motionTime(3.5));
+    expect(opacity.last.value, 0);
+    expect(opacity[1].value, 10000);
+    expect(opacity[2].value, 0);
+    for (var i = 1; i < opacity.length; i += 1) {
+      expect(
+        opacity[i].at.secondsForDisplay,
+        greaterThan(opacity[i - 1].at.secondsForDisplay),
+      );
+    }
+  });
+
+  test('a ping-ponged pattern meets itself on the same value', () {
+    final fade = ProjectClipAnimation(
+      opacityBasisPoints: [
+        motionKeyframe(0, 0, ProjectKeyframeEasing.easeOut),
+        motionKeyframe(1, 10000, ProjectKeyframeEasing.linear),
+      ],
+    );
+    final tiled = loopPatternMotion(fade, clipSeconds: 3.5, mirror: true)!;
+    final opacity = tiled.opacityBasisPoints;
+    expect(opacity, hasLength(5));
+    expect(opacity.map((frame) => frame.value).toList(), [
+      0,
+      10000,
+      0,
+      10000,
+      10000,
+    ]);
+    expect(opacity.last.at, motionTime(3.5));
+  });
+
+  test(
+    'a pattern that cannot fit the keyframe cap is refused, not truncated',
+    () {
+      final fade = ProjectClipAnimation(
+        opacityBasisPoints: [
+          motionKeyframe(0, 0, ProjectKeyframeEasing.easeOut),
+          motionKeyframe(0.5, 10000, ProjectKeyframeEasing.linear),
+        ],
+      );
+      expect(loopPatternMotion(fade, clipSeconds: 60, mirror: false), isNull);
+    },
+  );
+
+  test('a clip with nothing to repeat keeps its animation untouched', () {
+    final single = ProjectClipAnimation(
+      scaleXMilli: [motionKeyframe(0, 900, ProjectKeyframeEasing.linear)],
+    );
+    expect(
+      identical(
+        loopPatternMotion(single, clipSeconds: 4, mirror: false),
+        single,
+      ),
+      isTrue,
+    );
+    expect(
+      identical(
+        loopPatternMotion(
+          const ProjectClipAnimation(),
+          clipSeconds: 4,
+          mirror: false,
+        ),
+        const ProjectClipAnimation(),
+      ),
+      isTrue,
+    );
   });
 
   test('a refused result carries its own message', () async {

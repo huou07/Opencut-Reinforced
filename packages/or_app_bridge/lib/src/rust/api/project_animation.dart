@@ -80,8 +80,8 @@ class ProjectKeyframeView {
   final RationalTimeView at;
   final int value;
 
-  /// `linear`, `ease_in`, `ease_out`, `ease_in_out`, `ease_out_back` or
-  /// `ease_out_bounce`.
+  /// `linear`, `ease_in`, `ease_out`, `ease_in_out`, `ease_out_back`, `ease_out_bounce` or
+  /// `constant`.
   final String easing;
 
   const ProjectKeyframeView({

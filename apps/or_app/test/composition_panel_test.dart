@@ -19,9 +19,10 @@ ProjectExportJob _finished({
   String detail = '',
   String message = '',
   String failureMessage = '',
+  String errorCode = '',
 }) => ProjectExportJob(
   succeeded: true,
-  errorCode: '',
+  errorCode: errorCode,
   message: message,
   jobId: 'job-1',
   state: state,
@@ -795,5 +796,137 @@ void main() {
       findsOneWidget,
       reason: 'a declined render must say why it declined',
     );
+  });
+
+  testWidgets('a render refused because the queue is full says so in words', (
+    tester,
+  ) async {
+    // The five COMPOSITION_* refusals arrive on the same `ProjectExportJob` the export
+    // rows read, and none of them had a sentence: pressing Render on a busy window put
+    // "The render could not start: too many renders are already waiting" on the row,
+    // which is the engine talking. The table answers it now.
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-busy', state: 'stale')],
+          onRefresh: () {},
+          onRender: (id) async => const ProjectExportJob(
+            succeeded: false,
+            errorCode: 'COMPOSITION_QUEUE_FULL',
+            message: 'too many renders are already waiting',
+            jobId: '',
+            state: '',
+          ),
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('composition-render-link-busy')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('already rendering as many scenes'),
+      findsOneWidget,
+      reason: 'a refusal the table knows must read as a sentence',
+    );
+    expect(
+      find.textContaining('too many renders are already waiting'),
+      findsNothing,
+      reason: "the engine's own fragment must not be what the row shows",
+    );
+  });
+
+  testWidgets('a render that failed on a known code reads as a sentence', (
+    tester,
+  ) async {
+    // The watcher's failure branch printed `job.failureMessage` verbatim, so a job that
+    // lost its record said "the render job is no longer available".
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-lost', state: 'stale')],
+          onRefresh: () {},
+          onRender: (id) async => const ProjectExportJob(
+            succeeded: true,
+            errorCode: '',
+            message: 'Render queued.',
+            jobId: 'job-7',
+            state: 'queued',
+          ),
+          onRenderStatus: (jobId) async => _finished(
+            state: 'failed',
+            errorCode: 'COMPOSITION_JOB_NOT_FOUND',
+            failureMessage: 'the render job is no longer available',
+          ),
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('composition-render-link-lost')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.textContaining('no longer listed'),
+      findsOneWidget,
+      reason: 'a failed job with a known code must read as a sentence',
+    );
+    expect(
+      find.textContaining('the render job is no longer available'),
+      findsNothing,
+      reason: "the engine's own fragment must not be what the row shows",
+    );
+  });
+
+  testWidgets('a queued render with no frame count says it is waiting', (
+    tester,
+  ) async {
+    // The bridge answers a status request with the message "Render status." — that is
+    // what it says about the QUESTION, not about the work. The row printed it verbatim
+    // while a job had no frame count yet, so the first second of every render read
+    // "Render status." under the spinner.
+    final queued = Completer<void>();
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-waiting', state: 'stale')],
+          onRefresh: () {},
+          onRender: (id) async => const ProjectExportJob(
+            succeeded: true,
+            errorCode: '',
+            message: 'Render queued.',
+            jobId: 'job-waiting',
+            state: 'queued',
+          ),
+          onRenderStatus: (jobId) async {
+            if (queued.isCompleted) return _finished();
+            return const ProjectExportJob(
+              succeeded: true,
+              errorCode: '',
+              message: 'Render status.',
+              jobId: 'job-waiting',
+              state: 'queued',
+            );
+          },
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('composition-render-link-waiting')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.textContaining('Waiting to render'),
+      findsOneWidget,
+      reason: 'a queued job must say it is waiting, not answer the question',
+    );
+    expect(
+      find.textContaining('Render status.'),
+      findsNothing,
+      reason: "the bridge's answer to the question is not progress",
+    );
+    queued.complete();
+    await tester.pumpAndSettle();
   });
 }

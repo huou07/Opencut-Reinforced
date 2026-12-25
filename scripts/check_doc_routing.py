@@ -325,7 +325,18 @@ def audit_evidence_months(root: Path) -> list[str]:
                 f"nothing routes to the receipts inside it"
             )
             continue
-        listed = set(re.findall(r"`(docs/evidence/[^`]+)`", index.read_text()))
+        # An explicit encoding, for the same reason the routing pages above carry one:
+        # the host default on Windows is cp1252, where byte 0x9D is undefined — so a
+        # receipt row holding a UTF-8 curly quote makes `read_text()` RAISE, and the
+        # gate dies with a traceback instead of judging the tree. Measured 2026-12-08
+        # on the Windows host: `UnicodeDecodeError: 'charmap' codec can't decode byte
+        # 0x9d in position 548` out of this line, while Debian and macOS passed.
+        listed = set(
+            re.findall(
+                r"`(docs/evidence/[^`]+)`",
+                index.read_text(encoding="utf-8", errors="replace"),
+            )
+        )
         # `month` IS `docs/evidence/2026-12`, so a day folder is a sibling of it and not a
         # child. The first version globbed `month/"20??-??-??/*.md"`, matched nothing, and
         # reported no problems — a guard that cannot fail, which is why it was run against a

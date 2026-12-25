@@ -6,18 +6,19 @@ Scope: the shape of the running system — clients, planes, crates, and the data
 flow between them. It states what exists and what is only planned. Subsystem
 detail lives in the sibling architecture documents.
 
-## One core, three clients
+## One core, one state
 
 OR has exactly one editable project state, owned by Rust. The Flutter desktop and
-Android UI, the `or` CLI, and agents are clients of the same validated command
-and query API. None of them owns a second editing engine or a second project
-document.
+Android UI, the `or` CLI, agents, and — when a person turns it on — a browser are
+clients of the same validated command and query API. None of them owns a second
+editing engine or a second project document.
 
 ```
 Flutter UI ──typed bridge──┐
 CLI ─────────local IPC─────┼──> command/query dispatch ──> Rust domain core
 Agents ──────local IPC─────┘         │
-Assistant panel ──ACP──> dsh ──> or CLI ──local IPC─────┘
+Assistant panel ──ACP──> dsh ──> or CLI ──local IPC─────┤
+Browser ──HTTP──> or_web ──shared handle───────────────┘
                                      ├─> ProjectDocument + history + persistence
                                      └─> evaluated RenderSnapshot
                                               │
@@ -31,9 +32,9 @@ and bounded read-model caches. It never keeps a second editable project model,
 and it never writes project state directly.
 
 The in-editor assistant follows the same rule. DeepSeek Harness runs out of
-process and runs the `or` CLI attached to the running app by default; its
-`or mcp` server is the fallback for motion insertion and the motion library. Both
-use the typed command path, and provider credentials stay with the harness
+process and runs the `or` CLI attached to the running app; every ACP harness
+shares the same Agent workspace (`tools/or`, AGENTS.md, helper scripts). All use
+the typed command path, and provider credentials stay with the harness
 (ADR 0009).
 
 ## Two planes
@@ -63,6 +64,7 @@ an obsolete frame are runtime activity, not project edits.
 | `or_app_bridge` | Rust↔Flutter bridge (typed, opaque handle) |
 | `or_ipc` | local IPC transport and shared live-host dispatch |
 | `or_cli` | `or` semantic CLI |
+| `or_web` | the embedded web surface: HTTP routes that dispatch the application's own envelopes into the shared live host, plus byte-ranged media and relayed preview frames |
 
 `or_core` stays free of GPU, media, audio, text-shaping, scripting and AI-runtime
 dependencies; `scripts/check_or_core_deps.py` enforces that boundary. Platform
@@ -94,7 +96,7 @@ its feature document, and recheck source and runtime before relying on it.
   timeline tracks/clips with exact edits, markers and snapping, typed
   transforms, text and captions, selected audio controls, preview transport on
   desktop, Matroska/WebM export, local IPC and CLI parity, and a desktop
-  assistant panel over ACP plus `or mcp`.
+  assistant panel over ACP (shared workspace, `tools/or`).
 - Planned or partial: hardware decode/encode, proxies as a user workflow, AI
   providers, plugins, OTIO/Lottie interchange, cross-platform parity evidence.
 

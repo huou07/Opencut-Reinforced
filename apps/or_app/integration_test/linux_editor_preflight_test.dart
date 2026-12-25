@@ -123,8 +123,14 @@ void main() {
           }
           picker.nextMedia = picker.badMedia;
           await tap('timeline-empty-import-media');
+          // Invalid-media feedback is the editor's own row now (0450bcaa routed
+          // every refusal through `_showEditorNotice` -> `_ProjectNotice`), not a
+          // SnackBar; the notice carries the same key the widget tests assert.
           await waitFor(
-            () => find.byType(SnackBar).evaluate().isNotEmpty,
+            () => find
+                .byKey(const ValueKey('project-notice'))
+                .evaluate()
+                .isNotEmpty,
             'invalid media feedback',
           );
           expect(

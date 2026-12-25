@@ -130,6 +130,14 @@ pub enum IpcRequest {
     Salvage {
         destination: String,
     },
+    /// Explicitly resolves a `PROJECT_FILE_CHANGED` conflict.
+    ///
+    /// `take_live` keeps the in-memory document and overwrites the canonical file
+    /// only after writing recoverable copies of both versions; `take_disk` keeps
+    /// the disk document after salvaging the live one. Never automatic.
+    ResolveSave {
+        take_live: bool,
+    },
     Shutdown {
         discard_unsaved: bool,
     },
@@ -161,6 +169,15 @@ pub struct DescribeResponse {
     pub dirty: bool,
     pub commands: Vec<IpcCommandDescriptor>,
     pub queries: Vec<IpcQueryDescriptor>,
+    /// Disk/recovery status report, filled by the live host.
+    #[serde(default)]
+    pub saved_revision: u64,
+    #[serde(default)]
+    pub disk_revision: Option<u64>,
+    #[serde(default)]
+    pub recovery_status: String,
+    #[serde(default)]
+    pub salvage_available: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -206,6 +223,20 @@ pub struct SalvageResponse {
     pub project_revision: ProjectRevision,
 }
 
+/// The answer to an explicit conflict resolution.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedSaveResponse {
+    pub project_revision: ProjectRevision,
+    pub live_revision: u64,
+    pub disk_revision: u64,
+    /// Recoverable copy of the live document (always written).
+    pub live_copy: String,
+    /// The disk document the resolution replaced, when one existed.
+    pub disk_copy: Option<String>,
+    pub dirty: bool,
+}
+
 /// A successful answer to one request.
 ///
 /// `Application` carries every kind of application answer and is therefore much larger
@@ -228,6 +259,7 @@ pub enum IpcSuccess {
     /// Whether a checkpoint was written, and the revision it describes.
     Checkpoint(CheckpointResponse),
     Salvage(SalvageResponse),
+    ResolveSave(ResolvedSaveResponse),
     Shutdown,
 }
 
@@ -248,6 +280,7 @@ pub enum IpcErrorCode {
     /// A file already sits at the destination this save would publish to.
     DestinationExists,
     ProjectFileChanged,
+    SalvageRequired,
     RecoveryRequired,
     DestinationBusy,
     UnsavedChanges,

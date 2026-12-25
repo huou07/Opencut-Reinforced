@@ -42,14 +42,18 @@ Every command below takes `--attach project.json --json` plus the flags shown.
 | Command | Use |
 |---|---|
 | `timeline add-track --kind video\|audio\|text\|caption [--id ID]` | Add an empty track. |
-| `timeline set-track-state --track ID --locked BOOL --visible BOOL --muted BOOL --solo BOOL` | Set a track's state; all four values are required. |
+| `timeline set-track-state --track ID [--locked BOOL] [--visible BOOL] [--muted BOOL] [--solo BOOL] [--gain N] [--pan N] ...` | Set a track's transport, mix and track-level effects. |
 | `timeline remove-track --track ID` | Remove an empty track. |
 | `timeline move-track --id ID --to INDEX` | Reorder one track. |
 | `timeline insert-clip --track --media --at --source-start --duration [--id] [--mode insert\|overwrite] [--overwrite-split-id]` | Place imported media at an exact time. `insert` (the default) moves later clips right; `overwrite` clears the range, and an overwrite that lands strictly inside an existing clip must name the id for the split remainder. |
 | `timeline insert-text \| insert-caption --track --at --duration --text [--id]` | Add a text clip, or a caption clip on a caption track. |
 | `timeline move-clip --clip --track --at` | Move a clip in time, possibly to another track. |
-| `timeline set-clip-visual --clip [--x] [--y] [--scale \| --scale-x --scale-y] [--rotation] [--anchor-x] [--anchor-y] [--opacity] [--crop-left ...] [--brightness] [--contrast] [--saturation] [--blur-radius] [--transition-in KIND:NUM/DEN] [--transition-out ...]` | Transform, crop, opacity, effects and transitions. Omitted flags keep their current value; see the units table below. |
-| `timeline set-clip-audio --clip [--gain-millidecibels] [--pan-basis-points] [--fade-in NUM/DEN] [--fade-out NUM/DEN]` | Gain, pan and fades. Audio clips only. |
+| `timeline set-clip-visual --clip [--x] [--y] [--scale \| --scale-x --scale-y] [--rotation] [--anchor-x] [--anchor-y] [--opacity] [--crop-left ...] [--brightness] [--contrast] [--saturation] [--blur-radius] [--exposure] [--temperature] [--tint] ... [--blend MODE] [--mask SHAPE] [--key-color #RRGGBB\|none] [--background-removal u2netp\|isnet-general\|none] [--bg-edge-shift N] [--bg-feather N] [--transition-in KIND:NUM/DEN] [--transition-out ...] [--adjustment true\|false] [--shader NAME\|none] [--shader-amount BASIS_POINTS] [--shader-parameters N,N,...] [--preset NAME]` | Transform, crop, opacity, effects, blend, mask, chroma key, transitions, adjustment layer, shader and saved look. Omitted flags keep their current value; see the units table below. |
+| `timeline set-clip-audio --clip [--gain-millidecibels] [--pan-basis-points] [--fade-in NUM/DEN] [--fade-out NUM/DEN] [--gain-curve POINTS] [--pan-curve POINTS] [--clear-gain-curve] [--clear-pan-curve] ...` | Gain, pan, fades, automation curves and the audio effect stages. Video clips with media may carry audio too. |
+| `timeline add-keyframe --clip --channel opacity\|x\|y\|scale_x\|scale_y\|rotation\|mask_centre_x\|mask_centre_y\|mask_width\|mask_height\|mask_rotation --at NUM/DEN --value N [--easing ...]` / `timeline clear-animation --clip [--channel CHANNEL]` | Clip animation keyframes and clearing one or all channels. |
+| `timeline set-track-state --track ID [--bus ID\|none] [--brightness N] ... [--bypass KIND] [--clear-effects]` | Track routing and effect stack (plus the four transport flags above). |
+| `timeline shaders` / `add-shader --name NAME --source PATH.wgsl` / `set-shader --id ID --name NAME --source PATH.wgsl` / `remove-shader --id ID` | Maintain the project's shader library; attach one to a clip with `set-clip-visual --shader NAME`. |
+| `set-clip-visual --curve-master "0:0,128:150,255:255" --wheel-highlights "18:0:4" --lut NAME --lut-amount 100` / `lut list\|import\|remove` | Tone curves, colour wheels and `.cube` lookup tables. |
 | `timeline set-clip-playback --clip [--rate NUM/DEN] [--reversed true\|false] [--frozen true\|false]` | Speed, reverse and freeze frame. Rate recomputes the clip's duration from its source range; freeze is video only. |
 | `timeline move-clips --track --clips ID[,ID...] --delta` | Shift several clips on one track by the same exact delta in one undoable command. |
 | `timeline trim-clip --clip --edge start\|end --to [--ripple]` | Trim one edge to an exact timeline time; `--ripple` pulls later clips and is accepted on an end edge only. |
@@ -61,6 +65,7 @@ Every command below takes `--attach project.json --json` plus the flags shown.
 | `timeline ripple-delete-clip --clip` | Delete a clip and close the gap on that track. |
 | `timeline duck-clip --track --clip --voice-track [--duck-db N]` | Lower a music clip under a voice track in one command and one undo step. |
 | `timeline import-captions --file PATH.srt\|PATH.vtt` | Add a reviewed subtitle file as a new caption track. |
+| `timeline detect-beats --media MEDIA_ID [--detector beat-this\|bananav] [--sensitivity N] [--min-confidence N] [--offset NUM/DEN] [--markers true\|false]` | Analyse the media's audio on the host and (by default) add ordinary timeline markers at its beats; Beat This! is the default model detector. |
 | `timeline add-marker --at --label [--id]` | Add a labelled marker. |
 | `timeline move-marker --id --to` / `rename-marker --id --label` / `delete-marker --id` | Change or remove a marker. |
 | `timeline set-frame-rate --rate NUM/DEN` / `clear-frame-rate` | Set or unset the sequence rate. |
@@ -106,18 +111,84 @@ Units are the model's own, not seconds or pixels:
 | `--gain-millidecibels` | millidecibels: -600 is -0.6 dB |
 | `--pan-basis-points` | basis points: -10000 hard left, 10000 hard right |
 | `--fade-in`, `--fade-out` | exact `NUM/DEN` seconds |
+| `--gain-curve`, `--pan-curve` | `seconds:integer` automation points, e.g. `0:0,1.5:-6000,3:0`; gain in millidecibels or pan basis points as the verb says |
+| `--shader-amount` | basis points: 10000 is the shader's own picture, 5000 mixes half |
+| `--shader-parameters` | comma-separated integers in thousandths, up to 16 values |
+| `--lut-amount` | percent: 100 is full lookup |
+| `--background-removal` | `u2netp` or `isnet-general` (or `none`); genuine model+alpha matting, not a chroma key |
+| `--bg-edge-shift`, `--bg-feather` | basis points: edge shift -5000…5000, feather 0…10000 |
 
 - One effect of each kind is kept; pass the neutral value (`--brightness 0`,
   `--contrast 1000`, `--saturation 1000`, `--blur-radius 0`) to remove it.
-- Transitions take `cross_dissolve`, `fade_through_black` or `wipe` plus a
-  duration, e.g. `--transition-in cross_dissolve:1/2`; `--transition-in none`
-  clears it. The transition consumes timeline on the clip, so the server may
-  refuse a duration the clip cannot hold.
+- Transitions take a kind plus a duration, e.g.
+  `--transition-in cross_dissolve:1/2`; kinds are `cross_dissolve`,
+  `fade_through_black`, `fade_through_white`, `wipe`, `wipe_diagonal`,
+  `iris_circle`, `barn_door`, `wipe_radial`, `push_left`, `glitch`, `whip_pan`,
+  `light_leak`, `film_burn` and `morph`. `--transition-in none` clears it. The
+  transition consumes timeline on the clip, so the server may refuse a duration
+  the clip cannot hold.
+- `--shader` must name a shader the project holds (`timeline shaders` lists
+  them); `--shader none` clears it. `--adjustment true` makes a clip grade the
+  stack beneath it instead of drawing a picture.
 - `--rate` accepts the app's speed range and recomputes
   `timeline_duration`; do not also trim by hand. Reverse and freeze keep the
   duration. Freeze holds one source frame and is video only.
 - A text or caption clip carries visual settings; an audio clip carries audio
   settings. Asking for the wrong family is a usage error, not a no-op.
+
+## Live 3D scene clips
+
+Author a native editable 3D scene and place it as a live timeline clip; preview
+and export use OR's own wgpu renderer, not a pre-rendered substitute. For a
+complete brief → storyboard → camera direction → preview/continuity review →
+video workflow, follow `docs/cinematic-scene.md`; the compact steps below stay
+useful for direct scene edits.
+
+1. Plan the object, its parts, proportions, style and shot before writing
+   geometry; a multi-part subject needs its important components as separate
+   objects/children, not one arbitrary mesh.
+2. Start with `tools/or 3d scaffold --preset sunset-drive --output
+   scenes/scene.or3d [--car-model PATH.glb]`, or author from scratch with
+   `object-add`: parametric `--geometry` (`box|sphere|cylinder|cone|torus|
+   capsule|lathe|extrude|loft|sweep|mesh|repeat|transform|boolean|subdivide`,
+   with JSON or file specs), `--material`, `--role` for semantic parts,
+   `--parent` for hierarchy, and per-object transform/colour. Import an
+   external model with `tools/or 3d import --file scenes/scene.or3d --model
+   PATH` (glb/gltf/obj/stl/ply native; fbx through the optional Blender
+   converter; usda/usdz through the built-in text USD importer; dependencies
+   are copied beside the scene and limits are reported by `inspect-model`).
+   Edit parts with `object-update`, `object-remove`, `material-set` (PBR +
+   alpha blend/mask + texture paths) and `camera-set` (perspective or
+   orthographic, keyframes, easing), or edit the JSON source directly.
+3. For a multi-part subject, write a data-driven `or.component-manifest/1`
+   JSON (roles/ids, counts, parent relations, size/ratio/span bounds, material
+   properties) and run `tools/or 3d manifest-validate --file scenes/scene.or3d
+   --manifest manifest.json --json`. Fix every required error, then confirm
+   `ok: true`; use `tools/or 3d diff --before OLD.or3d --after NEW.or3d --json`
+   to verify the intended part changed and nothing else did.
+4. `tools/or 3d validate --file scenes/scene.or3d --json` must pass with
+   `complete: true` and no `dependency_issues`; `tools/or 3d inspect-model
+   --model PATH --json` reports format, bounds, counts, converter and every
+   warning (unsupported extension, missing texture, Draco/meshopt or USD crate
+   limits).
+5. Render and actually look before finalising: `tools/or 3d preview --file
+   scenes/scene.or3d --out preview.png --time-ms N [--camera X,Y,Z --target
+   X,Y,Z --fov N] --json` and `tools/or 3d render-views --file
+   scenes/scene.or3d --out-dir DIR --views front,side,top,iso --json` produce
+   real PNGs. Check silhouette, proportions, required parts, colours and
+   missing geometry; fix the scene and re-render before adding it. When the
+   model cannot read images, say so and rely on validation/structural checks.
+6. `tools/or 3d add --attach project.json --file scenes/scene.or3d` adds the
+   scene to the media library and (through the app) as a live clip; on the CLI
+   insert it like any video media with `timeline insert-clip` using its media
+   id and duration. `tools/or 3d update --attach project.json --id MEDIA_ID
+   --file scenes/scene.or3d` edits the linked scene source; every clip that
+   uses it re-renders from the same source. Reopen the scene in the desktop/web
+   **3D → Scene** tab to continue editing individual objects without
+   regenerating the scene; linked clips and helpers all use one source.
+7. The scene JSON and its referenced model/texture dependencies live with the
+   project; keep model paths relative and inside the scene folder. Do not bake
+   a scene to video outside OR and present that as the live 3D clip.
 
 ## Export and subtitle files
 
@@ -128,7 +199,8 @@ The CLI can render the open sequence and write subtitle files:
   id; add `--no-wait` to return a queued job. The extension selects the codec,
   and the destination must be absolute.
 - `export status --attach project.json --job JOB_ID` and `export cancel ...`
-  poll or stop that job.
+  poll or stop that job. `export formats --json` reports which profiles this
+  build can actually encode.
 - `captions export --attach project.json --out FILE.srt|FILE.vtt` writes every
   caption clip in start order; `--format` is inferred from the extension.
 
@@ -167,3 +239,20 @@ clip wherever the voice track has clips. It is one command and one undo entry;
 the music clip is split at the voice boundaries and the overlapping segments get
 the gain. The app's Music dialog applies the same command automatically when a
 voice track is selected.
+
+## Inspect before editing
+
+- `tools/or timeline problems --attach project.json --json` is a read-only
+  diagnostic: `errors` are missing media references and same-track clip overlap;
+  `warnings` are clips drawn outside the canvas; `info` covers gaps, cross-track
+  overlap, layered compositing and transitions. Cross-track overlap and
+  transitions are never defects.
+- `tools/or timeline clip --attach project.json --clip CLIP_ID --json` returns
+  one clip's full state (start, duration, transform, keyframes, transitions,
+  effects) without paging a whole track.
+- `tools/or project validate --attach project.json --json` is the read-only
+  pre-export check: `ok`, the grouped issues, duration, canvas, frame rate and
+  missing media. It never changes the project.
+- `tools/or 3d inspect --file SCENE.or3d --json` reads a 3D scene's objects,
+  transforms, cameras and missing models without rendering or vision.
+- The assistant shell is `/bin/sh` (dash): there is no `time` builtin.

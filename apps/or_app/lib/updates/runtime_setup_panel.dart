@@ -8,6 +8,9 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../production/local_tts_server_manager.dart';
 import '../widgets/or_widgets.dart';
+import '../assistant/assistant_settings.dart';
+import '../support/byte_size.dart';
+import 'or_panel_rows.dart';
 import 'github_release.dart';
 import 'resource_center.dart';
 
@@ -23,8 +26,7 @@ class RuntimeSetupPanel extends StatefulWidget {
     super.key,
     this.service = const ResourceCenterService(),
     this.manager,
-    this.assistantInstallUrl =
-        'https://github.com/deepseek-ai/deepseek-harness',
+    this.assistantInstallUrl = defaultAssistantInstallUrl,
   });
 
   final ResourceCenterService service;
@@ -245,7 +247,7 @@ class _RuntimeSetupPanelState extends State<RuntimeSetupPanel> {
         : runtime != null && !runtime.whisperEngine && runtime.whisperProvider
         ? 'The adapter is installed; the Whisper engine itself is missing.'
         : 'Not installed. Captions and speech-to-text need both files.';
-    return _SetupRow(
+    return OrIconRow(
       icon: Icons.record_voice_over_outlined,
       title: 'Speech runtime',
       detail: detail,
@@ -261,10 +263,7 @@ class _RuntimeSetupPanelState extends State<RuntimeSetupPanel> {
             ),
             const SizedBox(height: OrSpacing.x1),
             Text(
-              _total > 0
-                  ? '${(_received / (1024 * 1024)).toStringAsFixed(1)} of '
-                        '${(_total / (1024 * 1024)).toStringAsFixed(1)} MiB'
-                  : 'Starting…',
+              transferProgressLabel(received: _received, total: _total),
               style: const TextStyle(
                 color: OrColors.textSecondary,
                 fontSize: OrType.metadataCompactSize,
@@ -319,7 +318,7 @@ class _RuntimeSetupPanelState extends State<RuntimeSetupPanel> {
       future: _runtime,
       builder: (context, snapshot) {
         final path = snapshot.data?.assistantPath;
-        return _SetupRow(
+        return OrIconRow(
           icon: Icons.auto_awesome_outlined,
           title: 'Assistant harness',
           detail: path == null
@@ -403,6 +402,10 @@ class _RuntimeSetupPanelState extends State<RuntimeSetupPanel> {
             const SizedBox(height: OrSpacing.x2),
             DropdownButtonFormField<String>(
               key: const ValueKey('tools-tts-engine'),
+              // Without this the field is as wide as its widest item, and
+              // "Custom OpenAI-compatible server" at a 200 % text setting is 891
+              // px wider than the 230 px it was given (measured 2026-12-07).
+              isExpanded: true,
               initialValue: engine.id,
               decoration: const InputDecoration(
                 labelText: 'Engine',
@@ -490,57 +493,6 @@ class _RuntimeSetupPanelState extends State<RuntimeSetupPanel> {
           ],
         );
       },
-    );
-  }
-}
-
-class _SetupRow extends StatelessWidget {
-  const _SetupRow({
-    required this.icon,
-    required this.title,
-    required this.detail,
-    this.action,
-  });
-
-  final IconData icon;
-  final String title;
-  final String detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: OrSpacing.x2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: OrColors.textSecondary),
-          const SizedBox(width: OrSpacing.x3),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: OrType.metadataSize,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  detail,
-                  style: const TextStyle(
-                    color: OrColors.textSecondary,
-                    fontSize: OrType.metadataCompactSize,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (action != null) ...[const SizedBox(width: OrSpacing.x3), action!],
-        ],
-      ),
     );
   }
 }

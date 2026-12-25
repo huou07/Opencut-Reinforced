@@ -39,6 +39,12 @@ pub(crate) fn from_input(input: &mut format::context::Input) -> Result<Vec<u8>, 
                     fields.insert("codec_type".to_owned(), "video".into());
                     fields.insert("width".to_owned(), parameters.width().into());
                     fields.insert("height".to_owned(), parameters.height().into());
+                    // The pixel format is what says whether the picture carries
+                    // alpha, so a transparent PNG imported without it would
+                    // composite as opaque black.
+                    if let Some(pixel_format) = pixel_format_name(parameters) {
+                        fields.insert("pix_fmt".to_owned(), pixel_format.into());
+                    }
                     let rate = stream.avg_frame_rate();
                     fields.insert(
                         "avg_frame_rate".to_owned(),
@@ -52,13 +58,21 @@ pub(crate) fn from_input(input: &mut format::context::Input) -> Result<Vec<u8>, 
                 ffmpeg_the_third::media::Type::Audio => {
                     fields.insert("codec_type".to_owned(), "audio".into());
                     fields.insert("sample_rate".to_owned(), parameters.sample_rate().into());
-                    fields.insert(
-                        "channels".to_owned(),
-                        parameters.ch_layout().channels().into(),
-                    );
+                    let layout = parameters.ch_layout();
+                    fields.insert("channels".to_owned(), layout.channels().into());
+                    // `description` answers `<n> channels` for an UNSPECIFIED
+                    // layout, which is not a name: `ffprobe` omits the field in
+                    // that case, and a caller that keys on `mono`/`stereo` must
+                    // not start seeing `1 channels`. Only a named layout travels.
+                    let description = layout.description();
+                    if !description.is_empty() && !description.ends_with(" channels") {
+                        fields.insert("channel_layout".to_owned(), description.into());
+                    }
                 }
-                _ => {
-                    fields.insert("codec_type".to_owned(), "other".into());
+                // The remaining media types keep their own names so a subtitle
+                // stream is reported as one rather than as an anonymous "other".
+                other => {
+                    fields.insert("codec_type".to_owned(), media_type_name(other).into());
                 }
             }
             value
@@ -73,6 +87,50 @@ pub(crate) fn from_input(input: &mut format::context::Input) -> Result<Vec<u8>, 
         "streams": streams,
     }))
     .map_err(|_| Error::Other { errno: EINVAL })
+}
+
+/// The `codec_type` spelling FFmpeg itself uses for a media type.
+fn media_type_name(medium: ffmpeg_the_third::media::Type) -> &'static str {
+    use ffmpeg_the_third::media::Type;
+    match medium {
+        Type::Video => "video",
+        Type::Audio => "audio",
+        Type::Subtitle => "subtitle",
+        Type::Data => "data",
+        Type::Attachment => "attachment",
+        Type::Unknown => "unknown",
+    }
+}
+
+/// The demuxer's pixel format for one video stream, if it set one.
+///
+/// `ffmpeg-the-third` does not expose `AVCodecParameters::format` (its accessor
+/// list marks it TODO), and the alternatives are both worse: opening a decoder
+/// to ask the same question costs a codec initialisation per stream, and
+/// omitting the field would tell a reader the picture is not packed RGB when it
+/// is, which is what decides the alpha-capable handoff for a still image.
+fn pixel_format_name(parameters: ffmpeg_the_third::codec::ParametersRef<'_>) -> Option<String> {
+    // SAFETY: `parameters` is an owned clone of a `Stream`'s parameters whose
+    // input context is alive for this call, so `as_ptr` is non-null and points
+    // at a valid `AVCodecParameters`; the read is a plain integer copy out of it
+    // and the returned name is a `'static` string table entry, not the pointer.
+    let raw = unsafe { (*parameters.as_ptr()).format };
+    if raw < 0 {
+        return None;
+    }
+    // SAFETY: the value is the codec-parameters field read above; the function
+    // only looks it up in FFmpeg's static pixel-format table and copies nothing.
+    let name = unsafe {
+        ffmpeg_the_third::ffi::av_get_pix_fmt_name(ffmpeg_the_third::ffi::AVPixelFormat(raw))
+    };
+    if name.is_null() {
+        return None;
+    }
+    // SAFETY: `av_get_pix_fmt_name` returns either null (refused above) or a
+    // pointer to a NUL-terminated string in FFmpeg's static table, which stays
+    // valid for the life of the process.
+    let name = unsafe { std::ffi::CStr::from_ptr(name) };
+    Some(name.to_str().ok()?.to_owned())
 }
 
 fn decimal_time(value: i64, time_base: ffmpeg_the_third::Rational) -> Option<String> {

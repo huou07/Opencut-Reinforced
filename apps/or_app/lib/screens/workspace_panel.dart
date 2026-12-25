@@ -1,10 +1,12 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../support/file_name.dart';
 
 /// One project as the workspace panel shows it.
 ///
@@ -33,10 +35,10 @@ class WorkspaceProjectItem {
   bool get isBranch => parentId != null;
 
   /// The file's own name, which is the last resort before an id.
-  static String fileName(String path) {
-    final parts = path.split(RegExp(r'[/\\]'));
-    return parts.isEmpty ? path : parts.last;
-  }
+  ///
+  /// One rule for every surface that names a file: `fileNameOf` in
+  /// `apps/or_app/lib/support/file_name.dart` (evidence §118).
+  static String fileName(String path) => fileNameOf(path);
 }
 
 /// One group: a name, its tags and the projects it holds.
@@ -136,11 +138,18 @@ class WorkspacePanel extends StatelessWidget {
               child: CircularProgressIndicator(strokeWidth: 1.5),
             ),
             const SizedBox(width: OrSpacing.x2),
-            Text(
-              'Reading the workspace…',
-              style: TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.tinySize,
+            // A sentence in a `Row` is unbounded: measured 2026-12-07 at 320 wide
+            // with a 200 % text setting the Projects list drew `A RenderFlex
+            // overflowed by 224 pixels on the right.` from
+            // `workspace_panel.dart:131`, so the sentence that says what the list
+            // is doing was drawn past the panel.
+            Flexible(
+              child: Text(
+                'Reading the workspace…',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                ),
               ),
             ),
           ],
@@ -451,6 +460,10 @@ String? _workspaceRootFor(
   String projectPath,
   bool Function(String)? hasManifest,
 ) {
+  // A browser has no project filesystem to walk. This lookup runs when a project
+  // opens; its dart:io File probe used to throw as an unhandled future on the web
+  // and surface as a page-level Error on every project switch.
+  if (kIsWeb) return null;
   final looks =
       hasManifest ??
       (String root) =>

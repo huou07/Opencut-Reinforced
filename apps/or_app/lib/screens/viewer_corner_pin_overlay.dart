@@ -7,6 +7,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../project/project_gateway.dart';
 import 'viewer_mask_overlay.dart' show MaskMap, maskMap;
+import 'viewer_overlay_geometry.dart';
 
 /// Direct manipulation of the selected clip's four corners inside the viewer.
 ///
@@ -49,6 +50,17 @@ enum _PinDrag { move, corner }
 class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
   static const double _handleRadius = 6;
 
+  /// How large the pointer target around a corner is, at this window's width.
+  ///
+  /// A pinned corner is the only way to state where a corner goes, so the same
+  /// floor the transform box and the mask overlay now honour applies here too:
+  /// the mark stays 12 px and the target grows to 24 px for a pointer and 44 px
+  /// for touch, measured 2026-12-07 at 1280x800 and 390x300.
+  static double _hitSize(BuildContext context) =>
+      OrBreakpoints.isCompact(MediaQuery.sizeOf(context).width)
+      ? OrTouchTargets.comfortable
+      : OrTouchTargets.minimum;
+
   /// Which corner the current gesture holds, or null when it moves all four.
   int? _corner;
   _PinDrag? _drag;
@@ -77,6 +89,22 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
         final map = maskMap(display, settings);
         if (!map.isUsable) return const SizedBox.shrink();
         final corners = _screenCorners(map, pin);
+        // A target that covers the whole quad would swallow the interior drag
+        // that moves it, so each corner is capped at a third of the quad's
+        // shorter side, and never shrinks below the mark it draws.
+        final bounds = corners.isEmpty
+            ? Rect.zero
+            : Rect.fromPoints(
+                corners.reduce(
+                  (a, b) => Offset(math.min(a.dx, b.dx), math.min(a.dy, b.dy)),
+                ),
+                corners.reduce(
+                  (a, b) => Offset(math.max(a.dx, b.dx), math.max(a.dy, b.dy)),
+                ),
+              );
+        final hit = math
+            .min(_hitSize(context), math.min(bounds.width, bounds.height) / 3)
+            .clamp(2 * _handleRadius, _hitSize(context));
         // Every interactive child stays mounted while `enabled` is false: a
         // rebuild that removed them mid-gesture disposed the recognizer and a
         // drag died after its first sample. The overlay only has to ignore
@@ -101,7 +129,8 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
                   'viewer-corner-pin-handle-br',
                   'viewer-corner-pin-handle-bl',
                 ][index],
-                centre: _clampTo(display, corner),
+                centre: clampToDisplay(display, corner, _handleRadius),
+                hit: hit,
                 onStart: (global) => _begin(_PinDrag.corner, global, index),
               ),
           ],
@@ -125,14 +154,15 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
   Widget _handle({
     required Offset centre,
     required ValueChanged<Offset> onStart,
+    required double hit,
     String? handleKey,
   }) {
     return Positioned(
       key: handleKey == null ? null : ValueKey(handleKey),
-      left: centre.dx - _handleRadius,
-      top: centre.dy - _handleRadius,
-      width: _handleRadius * 2,
-      height: _handleRadius * 2,
+      left: centre.dx - hit / 2,
+      top: centre.dy - hit / 2,
+      width: hit,
+      height: hit,
       child: MouseRegion(
         cursor: SystemMouseCursors.precise,
         child: GestureDetector(
@@ -142,11 +172,19 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
           onPanUpdate: _update,
           onPanEnd: (_) => _finish(),
           onPanCancel: _finish,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: OrColors.surface,
-              border: Border.all(color: OrColors.selection, width: 1.5),
-              borderRadius: BorderRadius.circular(OrRadii.small / 2),
+          // The square the person sees stays 12 px; only the area their finger
+          // can find grew.
+          child: Center(
+            child: SizedBox(
+              width: _handleRadius * 2,
+              height: _handleRadius * 2,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: OrColors.surface,
+                  border: Border.all(color: OrColors.selection, width: 1.5),
+                  borderRadius: BorderRadius.circular(OrRadii.small / 2),
+                ),
+              ),
             ),
           ),
         ),
@@ -193,7 +231,10 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
     if (!widget.enabled) return;
     final base = widget.settings;
     if (base.cornerPin == null) return;
-    final uv = maskMap(_displaySize(), base).unmap(_localPosition(global));
+    final uv = maskMap(
+      overlayDisplaySize(context),
+      base,
+    ).unmap(overlayLocalPosition(context, global));
     if (uv == null) return;
     setState(() {
       _drag = kind;
@@ -203,22 +244,6 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
       _dragStartUv = uv;
       _edited = false;
     });
-  }
-
-  Size _displaySize() {
-    final renderBox = context.findRenderObject() as RenderBox?;
-    return renderBox?.size ?? Size.zero;
-  }
-
-  /// A pointer position in the overlay's own coordinates.
-  ///
-  /// A gesture reports global positions and the pin is in the frame's local
-  /// space, so the conversion is mandatory: without it every drag is displaced
-  /// by wherever the viewer sits on the screen.
-  Offset _localPosition(Offset global) {
-    final renderBox = context.findRenderObject() as RenderBox?;
-    if (renderBox == null) return global;
-    return renderBox.globalToLocal(global);
   }
 
   void _update(DragUpdateDetails details) {
@@ -231,9 +256,9 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
     // sample: a pin that warped its own mapping would feed its output back into
     // the pointer and drift.
     final uv = maskMap(
-      _displaySize(),
+      overlayDisplaySize(context),
       base,
-    ).unmap(_localPosition(details.globalPosition));
+    ).unmap(overlayLocalPosition(context, details.globalPosition));
     if (uv == null) return;
     switch (drag) {
       case _PinDrag.move:
@@ -308,14 +333,6 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
       _edited = false;
     });
     if (committed != null && widget.enabled) widget.onCommit(committed);
-  }
-
-  Offset _clampTo(Size display, Offset point) {
-    final inset = _handleRadius + 2;
-    return Offset(
-      point.dx.clamp(inset, math.max(inset, display.width - inset)),
-      point.dy.clamp(inset, math.max(inset, display.height - inset)),
-    );
   }
 }
 

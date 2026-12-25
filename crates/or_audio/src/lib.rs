@@ -1,3 +1,5 @@
+pub mod beats;
+
 use std::cell::{Cell, UnsafeCell};
 use std::error::Error;
 use std::fmt;
@@ -236,12 +238,6 @@ impl LinearResampler {
         }
         self.input.drain(..consumed * 2);
         self.position -= consumed as f64;
-    }
-
-    /// Resets the playback position while keeping queued audio.
-    pub fn reset_position(&mut self) {
-        self.position = 0.0;
-        self.input.clear();
     }
 }
 

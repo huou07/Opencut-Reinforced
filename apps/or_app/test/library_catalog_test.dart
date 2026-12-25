@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/library/project_templates.dart';
+import 'package:or_app/library/shortcut_rows.dart';
 import 'package:or_app/library/sound_library.dart';
 import 'package:or_app/library/text_presets.dart';
 import 'package:or_app/library/usage_guide.dart';
@@ -129,38 +130,61 @@ void main() {
       expect(soundEffectById('no-such-sound'), isNull);
     });
 
-    test('the tab and the renderer name the same seven sounds', () {
-      // The bytes are rendered in Rust and the tab is drawn in Dart, so the two
-      // tables are the same list written twice. This lane reads the Rust table
-      // and compares it with the Dart one: a label, a summary or a length that
-      // drifts on one side would otherwise show one thing and insert another,
-      // which is exactly what the deleted second renderer used to do.
-      final source = File('../../crates/or_audio/src/sfx.rs')
+    test('the tab shows the words the catalogue records', () {
+      // The words a person reads are the CATALOGUE's, and since 2026-12-08 they
+      // exist in exactly one place: the renderer used to carry its own label,
+      // summary and tags for all seven effects, identical to the catalogue's
+      // (evidence §111). This tab is a view, so it is compared with the register
+      // rather than with the renderer.
+      final catalogue = File('../../crates/or_core/src/asset_catalog.rs')
           .readAsStringSync();
-      final rust = <String, (String, String, int)>{};
+      final recorded = <String, (String, String)>{};
       for (final match in RegExp(
         r'id: "(or-sfx-[a-z]+)",\s*'
         r'label: "([^"]+)",\s*'
-        r'summary: "([^"]+)",\s*'
-        r'tags: &\[[^\]]*\],\s*'
+        r'kind: AssetKind::SoundEffect,\s*'
+        r'summary: "([^"]+)",',
+      ).allMatches(catalogue)) {
+        recorded[match.group(1)!] = (match.group(2)!, match.group(3)!);
+      }
+      expect(
+        recorded.length,
+        soundEffects.length,
+        reason: 'asset_catalog.rs parsed',
+      );
+      for (final effect in soundEffects) {
+        final entry = recorded[effect.id];
+        expect(
+          entry,
+          isNotNull,
+          reason: '${effect.id} has no catalogue entry to draw its words from',
+        );
+        expect(effect.name, entry!.$1, reason: '${effect.id} label');
+        expect(effect.description, entry.$2, reason: '${effect.id} summary');
+      }
+    });
+
+    test('the tab and the renderer agree on every length', () {
+      // The length is the one fact the catalogue does not record: an entry
+      // carries a digest and a byte count, not a duration. So it is compared with
+      // the renderer, which is the only thing that can answer it.
+      final source = File('../../crates/or_audio/src/sfx.rs')
+          .readAsStringSync();
+      final rendered = <String, int>{};
+      for (final match in RegExp(
+        r'id: "(or-sfx-[a-z]+)",\s*'
         r'shape: SfxShape::\w+,\s*'
         r'duration_milliseconds: ([0-9_]+),',
       ).allMatches(source)) {
-        rust[match.group(1)!] = (
-          match.group(2)!,
-          match.group(3)!,
-          int.parse(match.group(4)!.replaceAll('_', '')),
+        rendered[match.group(1)!] = int.parse(
+          match.group(2)!.replaceAll('_', ''),
         );
       }
-      expect(rust.length, soundEffects.length, reason: 'sfx.rs parsed');
+      expect(rendered.length, soundEffects.length, reason: 'sfx.rs parsed');
       for (final effect in soundEffects) {
-        final rendered = rust[effect.id];
-        expect(rendered, isNotNull, reason: '${effect.id} is not in sfx.rs');
-        expect(effect.name, rendered!.$1, reason: '${effect.id} label');
-        expect(effect.description, rendered.$2, reason: '${effect.id} summary');
         expect(
           effect.durationMilliseconds,
-          rendered.$3,
+          rendered[effect.id],
           reason: '${effect.id} length',
         );
       }
@@ -214,13 +238,51 @@ void main() {
       expect(usageGuide.length, greaterThanOrEqualTo(8));
     });
 
-    test('shortcut rows do not hard-code one desktop modifier', () {
-      for (final section in usageGuide) {
-        for (final shortcut in section.shortcuts) {
-          expect(shortcut.keys.trim(), isNotEmpty);
-          expect(shortcut.action.trim(), isNotEmpty);
-          expect(shortcut.keys, isNot(startsWith('Cmd+')));
-          expect(shortcut.keys, isNot(startsWith('Ctrl+')));
+    test('the zoom step names the chords that zoom, and not the ones that do not', () {
+      // The guide told a first-time user to "zoom with the timeline controls or
+      // the bracket keys" while `[` and `]` seek five seconds; the sheet had it
+      // right all along, which is what a second table buys you. The step has to
+      // name the keys `_editingShortcuts` really binds to ZoomTimelineIntent and
+      // may not claim a key that seeks.
+      final step = guideSectionById('edit')!.steps
+          .firstWhere((step) => step.title == 'Snapping and zoom');
+      expect(step.detail, contains('F5'));
+      expect(step.detail, contains('='));
+      expect(step.detail, contains('['));
+      expect(
+        RegExp(r'brackets?[^.]*\bzooms?\b').hasMatch(step.detail),
+        isFalse,
+        reason: 'the bracket keys seek five seconds; they do not zoom',
+      );
+    });
+
+    test('the guide keeps no shortcut table of its own', () {
+      // GuideSection has no `shortcuts` field any more: a second copy of the
+      // chord list is a compile error, not a review comment. The rows the guide
+      // draws come from lib/library/shortcut_rows.dart, which the `?` sheet also
+      // reads, and the list below is that one list.
+      expect(guideSectionById('shortcuts'), isNotNull);
+      expect(orShortcutGroups, isNotEmpty);
+      for (final group in orShortcutGroups) {
+        expect(group.title.trim(), isNotEmpty);
+        expect(group.rows, isNotEmpty);
+        for (final row in group.rows) {
+          expect(row.keys.trim(), isNotEmpty);
+          expect(row.action.trim(), isNotEmpty);
+          expect(row.keys, isNot(startsWith('Cmd+')));
+          expect(row.keys, isNot(startsWith('Ctrl+')));
+        }
+      }
+      // Two different chords may share a purpose (Shift+arrows and , . both step
+      // a frame), so only the KEY spelling has to be unique.
+      final spellings = <String>{};
+      for (final group in orShortcutGroups) {
+        for (final row in group.rows) {
+          expect(
+            spellings.add(row.keys),
+            isTrue,
+            reason: '${row.keys} is listed twice',
+          );
         }
       }
     });

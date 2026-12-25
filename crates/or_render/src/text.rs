@@ -577,13 +577,16 @@ impl TextRasterizer {
         if let Some(background) = formatting.background {
             let mut bounds: Option<(f32, f32, f32, f32)> = None;
             for run in buffer.layout_runs() {
+                // The glyph origin is its baseline, not the top of its ink, so a
+                // box built from origin.y starts under the letters. Use the shaped
+                // line box for the vertical extent and the glyph origins for x.
+                let top = run.line_top + vertical_offset;
+                let bottom = top + run.line_height;
                 for glyph in run.glyphs {
                     let physical =
                         glyph.physical((margin_x + shift_x, run.line_y + vertical_offset), 1.0);
                     let left = physical.x as f32;
-                    let top = physical.y as f32;
                     let right = left + glyph.w;
-                    let bottom = top + run.line_height;
                     bounds = Some(match bounds {
                         Some((min_x, min_y, max_x, max_y)) => (
                             min_x.min(left),
@@ -926,6 +929,56 @@ mod tests {
             .find(|pixel| pixel[3] > 0 && pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
             .expect("the background box paints");
         assert_eq!(background[3], 127);
+    }
+
+    #[test]
+    fn a_background_box_encloses_the_glyphs_vertically() {
+        let mut rasterizer = TextRasterizer::new();
+        let formatting = TextFormatting {
+            size_milli_points: 24_000,
+            weight: TextWeight::Semibold,
+            alignment: TextAlignment::Center,
+            color: TextColor {
+                red: 255,
+                green: 255,
+                blue: 255,
+                alpha: 255,
+            },
+            anchor: TextVerticalAnchor::Center,
+            background: Some(or_core::TextBackground {
+                color: TextColor {
+                    red: 0,
+                    green: 0,
+                    blue: 0,
+                    alpha: 255,
+                },
+                padding_milli_points: 0,
+            }),
+            ..TextFormatting::default()
+        };
+        let pixels = rasterizer.rasterize("H", formatting, 160, 120).unwrap();
+        let all = pixels.as_chunks::<4>().0;
+        let bounds = |predicate: &dyn Fn(&[u8]) -> bool| {
+            let mut range: Option<(usize, usize)> = None;
+            for (index, pixel) in all.iter().enumerate() {
+                if !predicate(pixel) {
+                    continue;
+                }
+                let y = index / 160;
+                range = Some(match range {
+                    Some((low, high)) => (low.min(y), high.max(y)),
+                    None => (y, y),
+                });
+            }
+            range.expect("the predicate matches")
+        };
+        let background = bounds(&|p| p[3] > 0 && p[0] == 0 && p[1] == 0 && p[2] == 0);
+        let glyph = bounds(&|p| p[3] > 0 && p[0] > 200 && p[1] > 200 && p[2] > 200);
+        assert!(
+            background.0 <= glyph.0 && background.1 >= glyph.1,
+            "background {background:?} must enclose glyph {glyph:?}"
+        );
+        assert!(background.0 < glyph.0 && background.1 > glyph.1);
     }
 
     /// A title must occupy the same share of the frame at every render size.

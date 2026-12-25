@@ -1,7 +1,7 @@
 # Specification — Assistant panel
 
 Status: READY
-Last reviewed: 2026-11-12
+Last reviewed: 2026-12-24
 
 Scope: the in-editor assistant — how OR starts and supervises a local ACP
 harness, what the agent may change and through which surface, the states the
@@ -55,9 +55,11 @@ and no secret leaving the machine.
 - **R4** Harness detection is one platform seam: the selected kind's executable
   on `PATH` (split on `;` on Windows), per-platform install folders,
   `~/.local/bin` and the package-manager roots a GUI launch does not inherit.
-  Auto-detect tries DSH → Claude Code → Codex → OpenCode. A stored path is
-  honoured only when its executable name plausibly matches the selected kind, or
-  the kind is Custom.
+  The supported kinds are DSH, Command Code, Claude Code, Codex, OpenCode,
+  Antigravity (`agy acp`) and Pi (`pi-acp`), with labels that carry no `(ACP)`
+  suffix. Auto-detect tries DSH → Command Code → Claude Code → Codex → OpenCode
+  → Antigravity → Pi. A stored path is honoured only when its executable name
+  plausibly matches the selected kind, or the kind is Custom.
 - **R5** The agent's editing surface is the `or` CLI bound to this build,
   attaching through the workspace `project.json` pointer **re-read on every
   call**, so a project switch can never leave a stale descriptor. The packaged
@@ -89,7 +91,8 @@ and no secret leaving the machine.
   10 000 cues; materialisation keeps the 200 000-frame MotionScene bound.
 - **R15** The workspace pointer carries paths, never the auth token, and the
   endpoint descriptor grants owner-only local access.
-- **R16** The panel MUST work with any harness that speaks ACP v1; a
+- **R16** The panel MUST work with any harness that speaks ACP v1, including
+  harnesses that advertise `models` and select with `session/set_model`; a
   DSH-specific assumption outside the overlay is a defect.
 - **R17** Narration from a written script and captions from a transcription are
   different claims: the panel and the tools MUST state which produced a result.

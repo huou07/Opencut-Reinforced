@@ -7,6 +7,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../widgets/or_widgets.dart';
+import 'or_panel_rows.dart';
 import 'system_check.dart';
 
 /// The machine the user is about to render on.
@@ -60,16 +61,7 @@ class _SystemCheckPanelState extends State<SystemCheckPanel> {
           }
           final facts = snapshot.data;
           if (facts == null) {
-            return const SizedBox(
-              height: 20,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            );
+            return const OrLoadingLine();
           }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -83,19 +75,46 @@ class _SystemCheckPanelState extends State<SystemCheckPanel> {
                 ),
               ),
               const SizedBox(height: OrSpacing.x2),
-              _Row(
+              OrFactRow(
+                labelWidth: 96,
+                valueStyle: const TextStyle(
+                  color: OrColors.text,
+                  fontSize: OrType.bodySize,
+                ),
                 label: 'System',
+                valueKey: const ValueKey('system-check-system'),
                 value: '${facts.platformName} · ${facts.osVersion}',
               ),
-              _Row(label: 'Processors', value: '${facts.cpuCount}'),
-              _Row(
+              OrFactRow(
+                labelWidth: 96,
+                valueStyle: const TextStyle(
+                  color: OrColors.text,
+                  fontSize: OrType.bodySize,
+                ),
+                label: 'Processors',
+                valueKey: const ValueKey('system-check-processors'),
+                value: '${facts.cpuCount}',
+              ),
+              OrFactRow(
+                labelWidth: 96,
+                valueStyle: const TextStyle(
+                  color: OrColors.text,
+                  fontSize: OrType.bodySize,
+                ),
                 label: 'Memory',
+                valueKey: const ValueKey('system-check-memory'),
                 value: facts.memoryBytes == null
                     ? 'unknown'
                     : formatBytes(facts.memoryBytes!),
               ),
-              _Row(
+              OrFactRow(
+                labelWidth: 96,
+                valueStyle: const TextStyle(
+                  color: OrColors.text,
+                  fontSize: OrType.bodySize,
+                ),
                 label: 'Free space',
+                valueKey: const ValueKey('system-check-free space'),
                 value: facts.freeDiskBytes == null
                     ? 'unknown'
                     : formatBytes(facts.freeDiskBytes!),
@@ -117,45 +136,6 @@ class _SystemCheckPanelState extends State<SystemCheckPanel> {
             ],
           );
         },
-      ),
-    );
-  }
-}
-
-class _Row extends StatelessWidget {
-  const _Row({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: OrSpacing.x1),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 96,
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.metadataSize,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              key: ValueKey('system-check-${label.toLowerCase()}'),
-              style: const TextStyle(
-                color: OrColors.text,
-                fontSize: OrType.bodySize,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

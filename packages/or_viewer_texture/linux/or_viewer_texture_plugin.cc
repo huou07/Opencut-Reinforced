@@ -14,12 +14,12 @@
 #include "../native/viewer_texture_ffi.h"
 
 namespace {
-constexpr size_t kMaxRetainedFrames = 3;
+// Bound the shared pixel leases held for Flutter's raster thread. Flutter
+// promises to copy the buffer before its next render tick; keeping two covers
+// that tick and the one in flight, without copying or swapping a full 1080p
+// frame on the Linux render thread.
+constexpr size_t kMaxRetainedFrames = 2;
 constexpr size_t kMaxFrameBytes = 256 * 1024 * 1024;
-
-struct RetainedFrame {
-  std::vector<uint8_t> rgba;
-};
 
 typedef struct _OrViewerTexture OrViewerTexture;
 typedef struct _OrViewerTextureClass OrViewerTextureClass;
@@ -27,7 +27,9 @@ typedef struct _OrViewerTextureClass OrViewerTextureClass;
 struct _OrViewerTexture {
   FlPixelBufferTexture parent_instance;
   std::mutex* mutex;
-  std::vector<RetainedFrame>* retained;
+  std::vector<OrViewerPixelBuffer>* retained;
+  OrViewerFfiApi api{};
+  bool api_loaded = false;
 };
 
 struct _OrViewerTextureClass {
@@ -60,47 +62,75 @@ bool load_ffi(OrViewerFfiApi* api) {
   return found;
 }
 
+void set_copy_error(GError** error, const char* message) {
+  if (error != nullptr && *error == nullptr) {
+    *error = g_error_new_literal(
+        g_quark_from_static_string("or-viewer-texture"), 1, message);
+  }
+}
+
+void release_retained(OrViewerFfiApi* api, OrViewerPixelBuffer* frame) {
+  if (frame->release_context != nullptr) {
+    api->release_frame(frame->release_context);
+    frame->release_context = nullptr;
+  }
+}
+
 gboolean copy_pixels(FlPixelBufferTexture* texture,
                      const uint8_t** pixels,
                      uint32_t* width,
                      uint32_t* height,
-                     GError**) {
+                     GError** error) {
   auto* self = reinterpret_cast<_OrViewerTexture*>(texture);
   std::lock_guard<std::mutex> guard(*self->mutex);
-  if (self->retained->size() >= kMaxRetainedFrames) {
+  if (!self->api_loaded) {
+    if (!load_ffi(&self->api)) {
+      set_copy_error(error, "the OR viewer texture bridge is unavailable");
+      return FALSE;
+    }
+    self->api_loaded = true;
+  }
+  while (self->retained->size() >= kMaxRetainedFrames) {
+    release_retained(&self->api, &self->retained->front());
     self->retained->erase(self->retained->begin());
   }
-
-  OrViewerFfiApi api{};
-  if (!load_ffi(&api)) return FALSE;
-  RetainedFrame frame;
   OrViewerPixelBuffer lease{};
-  if (!api.acquire_latest(&lease)) return FALSE;
-  if (lease.pixels == nullptr || lease.width == 0 || lease.height == 0 ||
-      lease.width > UINT32_MAX || lease.height > UINT32_MAX ||
-      lease.width > SIZE_MAX / lease.height / 4 ||
-      lease.width * lease.height * 4 > kMaxFrameBytes) {
-    api.release_frame(lease.release_context);
-    return FALSE;
+  if (self->api.acquire_latest(&lease)) {
+    if (lease.pixels == nullptr || lease.width == 0 || lease.height == 0 ||
+        lease.width > UINT32_MAX || lease.height > UINT32_MAX ||
+        lease.width > SIZE_MAX / lease.height / 4 ||
+        lease.width * lease.height * 4 > kMaxFrameBytes) {
+      self->api.release_frame(lease.release_context);
+      set_copy_error(error, "the preview frame has invalid dimensions");
+      return FALSE;
+    }
+    *pixels = lease.pixels;
+    *width = static_cast<uint32_t>(lease.width);
+    *height = static_cast<uint32_t>(lease.height);
+    self->retained->push_back(lease);
+    return TRUE;
   }
-  const size_t byte_count = lease.width * lease.height * 4;
-  frame.rgba.resize(byte_count);
-  for (size_t i = 0; i < byte_count; i += 4) {
-    frame.rgba[i] = lease.pixels[i + 2];
-    frame.rgba[i + 1] = lease.pixels[i + 1];
-    frame.rgba[i + 2] = lease.pixels[i];
-    frame.rgba[i + 3] = lease.pixels[i + 3];
+  if (!self->retained->empty()) {
+    // A preview update can be marked before the host publishes the frame.
+    // Re-serving the last retained lease avoids a warning on every raster tick;
+    // only a request before any frame has ever been drawn fails.
+    const OrViewerPixelBuffer& last = self->retained->back();
+    *pixels = last.pixels;
+    *width = static_cast<uint32_t>(last.width);
+    *height = static_cast<uint32_t>(last.height);
+    return TRUE;
   }
-  api.release_frame(lease.release_context);
-  *pixels = frame.rgba.data();
-  *width = static_cast<uint32_t>(lease.width);
-  *height = static_cast<uint32_t>(lease.height);
-  self->retained->push_back(std::move(frame));
-  return TRUE;
+  set_copy_error(error, "no preview frame is ready yet");
+  return FALSE;
 }
 
 void finalize(GObject* object) {
   auto* self = reinterpret_cast<_OrViewerTexture*>(object);
+  if (self->api_loaded && self->retained != nullptr) {
+    for (OrViewerPixelBuffer& frame : *self->retained) {
+      release_retained(&self->api, &frame);
+    }
+  }
   delete self->retained;
   delete self->mutex;
   G_OBJECT_CLASS(or_viewer_texture_parent_class)->finalize(object);
@@ -113,7 +143,7 @@ void or_viewer_texture_class_init(_OrViewerTextureClass* klass) {
 
 void or_viewer_texture_init(_OrViewerTexture* self) {
   self->mutex = new std::mutex();
-  self->retained = new std::vector<RetainedFrame>();
+  self->retained = new std::vector<OrViewerPixelBuffer>();
 }
 
 struct PluginState {

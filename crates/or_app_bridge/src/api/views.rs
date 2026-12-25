@@ -36,6 +36,57 @@ pub struct ProjectActionResult {
     pub view: Option<ProjectView>,
 }
 
+/// One clip's full serialized content and settings, as a clipboard carries it.
+///
+/// The two JSON strings are the core's own wire shapes for `ClipContent` and
+/// `ClipSettings`: a paste hands them back unchanged so every clip-level
+/// property survives, and a bridge cannot silently drop a field it did not
+/// enumerate.
+#[derive(Clone, Debug)]
+pub struct ProjectTimelineClipSnapshotView {
+    pub content_json: String,
+    pub settings_json: String,
+    pub timeline_duration_numerator: i64,
+    pub timeline_duration_denominator: u32,
+}
+
+/// What an OpenTimelineIO import added.
+///
+/// `unresolved` names the references whose files are not on this host: their
+/// clips are skipped rather than placed against the wrong reel, and the surface
+/// repeats them so the person can relink or find the media.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectOtioImportView {
+    pub tracks: u32,
+    pub clips: u32,
+    pub skipped: u32,
+    pub unresolved: Vec<String>,
+    /// References that resolved to a file the named track cannot carry.
+    ///
+    /// A timeline can name a sound file on a Video track, or the reverse; the
+    /// clip is skipped and named rather than inserted somewhere it cannot play.
+    pub mismatched: Vec<String>,
+}
+
+/// What an OpenTimelineIO export produced.
+///
+/// `skipped` is not a failure: OTIO has no title tool and no compound clip, so
+/// those clips are reported instead of being dropped in silence. `complete` is
+/// the one flag a surface needs to say whether the file carries the whole cut.
+pub struct ProjectOtioExportView {
+    pub json: String,
+    pub clips: u32,
+    pub gaps: u32,
+    pub complete: bool,
+    pub skipped: Vec<ProjectOtioSkippedView>,
+}
+
+/// One clip OTIO could not carry, named by its track and kind.
+pub struct ProjectOtioSkippedView {
+    pub track: String,
+    pub content: String,
+}
+
 /// What a batch relink did, file by file.
 ///
 /// `succeeded` says the batch RAN, not that every file was fixed: a folder that
@@ -91,23 +142,15 @@ pub struct ProjectExportJobView {
     pub failure_message: Option<String>,
 }
 
+/// One speech model, as the app's picker and the chosen model both read it.
+///
+/// There used to be a second type beside this one — `ProjectTranscriptionModelOptionView` —
+/// with the same ten fields and its own conversion function, because the picker
+/// reads a LIST and the selection reads ONE. The Dart side folded both into the
+/// same `ProjectTranscriptionModel`, so the second type only ever existed in the
+/// bindings; one type answers both questions (evidence §119).
 #[derive(Clone, Debug)]
 pub struct ProjectTranscriptionModelView {
-    pub model_id: String,
-    pub label: String,
-    pub version: String,
-    pub license: String,
-    pub language: String,
-    pub size_bytes: u64,
-    pub source: String,
-    pub installed: bool,
-    pub provider_available: bool,
-    pub active: bool,
-}
-
-/// One selectable speech model in the app's picker.
-#[derive(Clone, Debug)]
-pub struct ProjectTranscriptionModelOptionView {
     pub model_id: String,
     pub label: String,
     pub version: String,
@@ -179,23 +222,6 @@ pub(crate) fn transcription_model_view(
     }
 }
 
-pub(crate) fn transcription_model_option_view(
-    info: TranscriptionModelInfo,
-) -> ProjectTranscriptionModelOptionView {
-    ProjectTranscriptionModelOptionView {
-        model_id: info.model_id,
-        label: info.label,
-        version: info.version,
-        license: info.license,
-        language: info.language,
-        size_bytes: info.size_bytes,
-        source: info.source,
-        installed: info.installed,
-        provider_available: info.provider_available,
-        active: info.active,
-    }
-}
-
 pub(crate) fn model_download_view(download: ModelDownload) -> ProjectModelDownloadView {
     ProjectModelDownloadView {
         download_id: download.download_id,
@@ -217,14 +243,13 @@ pub(crate) fn transcription_job_view(job: JobSnapshot) -> ProjectTranscriptionJo
     }
 }
 
+/// The job state's name, for the callers inside this crate that used to spell it.
+///
+/// Kept as a function rather than deleted so the two modules that already import
+/// it (`project_transcription.rs`) keep their call sites; the arms live in
+/// `or_core::JobState::name`.
 pub(crate) fn job_state_name(state: JobState) -> &'static str {
-    match state {
-        JobState::Queued => "queued",
-        JobState::Running => "running",
-        JobState::Succeeded => "succeeded",
-        JobState::Failed => "failed",
-        JobState::Cancelled => "cancelled",
-    }
+    state.name()
 }
 
 pub(crate) fn transcription_proposal_view(
@@ -343,6 +368,40 @@ pub struct ProjectTimelineSequenceSettingsView {
 pub struct SequenceCanvasView {
     pub width: u32,
     pub height: u32,
+}
+
+/// The project-level AI video generation settings, plus every generated asset's
+/// compatibility with them.
+#[derive(Clone, Debug)]
+pub struct ProjectAiGenerationView {
+    pub project_id: String,
+    pub project_instance_id: String,
+    pub project_revision: u64,
+    /// Whether the project file stores an explicit value (false means the 1920×
+    /// 1080 @ 30 default every surface already used).
+    pub stored: bool,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate_numerator: u32,
+    pub frame_rate_denominator: u32,
+    pub generated_assets: Vec<ProjectGeneratedAssetView>,
+    /// A sentence shown at export when regenerating a slower source is needed
+    /// for true motion at the sequence frame rate.
+    pub export_warning: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectGeneratedAssetView {
+    pub media_id: String,
+    pub kind: String,
+    pub source: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate_numerator: u32,
+    pub frame_rate_denominator: u32,
+    pub compatible: bool,
+    pub differences: Vec<String>,
+    pub export_needs_regeneration: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -786,6 +845,7 @@ pub struct ExportCapabilityView {
     pub mp4_available: bool,
     pub webm_available: bool,
     pub lossless_available: bool,
+    pub prores_available: bool,
     /// The profile a new export dialog should select, by wire name.
     pub preferred_profile: String,
 }
@@ -991,6 +1051,14 @@ pub struct ProjectTimelineVisualSettingsView {
     pub key_smoothness_basis_points: u16,
     pub key_spill_basis_points: u16,
     pub update_chroma_key: bool,
+    /// Model-assisted alpha matting for this layer. `background_removal_model`
+    /// is empty when absent; `update_background_removal` decides whether an
+    /// update writes it, so a caller that only moves the picture cannot erase it.
+    pub background_removal_present: bool,
+    pub background_removal_model: String,
+    pub background_removal_edge_shift_basis_points: i16,
+    pub background_removal_feather_basis_points: u16,
+    pub update_background_removal: bool,
     /// Whether the clip's corners are pinned. The eight numbers below carry the
     /// identity when there is no pin, so a reader that skipped this flag could
     /// not tell "no pin" from "a pin exactly on the frame".
@@ -1506,4 +1574,41 @@ pub struct ProjectLoudnessCorrectionView {
     pub actionable: bool,
     /// The one sentence a surface shows before a person presses it.
     pub summary: String,
+}
+
+/// Metadata shown before a GIF is converted to an ordinary video.
+#[derive(Clone, Debug)]
+pub struct GifInfoView {
+    pub succeeded: bool,
+    pub error_code: String,
+    pub message: String,
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+    pub duration_ms: u64,
+    pub loop_count: u32,
+    pub loop_infinite: bool,
+    pub has_transparency: bool,
+    pub webm_alpha_supported: bool,
+    pub matroska_alpha_supported: bool,
+}
+
+/// The ordinary video produced from a GIF.
+#[derive(Clone, Debug)]
+pub struct GifConversionView {
+    pub succeeded: bool,
+    pub error_code: String,
+    pub message: String,
+    pub source: String,
+    pub destination: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub frames: u64,
+    pub duration_ms: u64,
+    pub plays: u32,
+    pub has_transparency: bool,
+    pub transparency_preserved: bool,
+    pub transparent_background: bool,
+    pub format: String,
 }

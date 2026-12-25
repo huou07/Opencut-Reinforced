@@ -357,7 +357,12 @@ fn software_video_session_reuses_sequential_decode_and_seeks_on_discontinuity() 
 fn still_images_hold_the_first_frame_for_any_source_time() {
     let cancellation = CancellationToken::new();
     let mut decoded = 0;
-    for fixture in ["tiny_still.png", "tiny_still.jpg"] {
+    for fixture in [
+        "tiny_still.png",
+        "tiny_still.jpg",
+        "tiny_still.tiff",
+        "tiny_still.exr",
+    ] {
         // Release builds are deliberately minimal; a format whose decoder was
         // compiled out must not turn this into a false failure.
         let Ok(decoder) = SoftwareMediaDecoder::new(&still_image_source(fixture), budgets()) else {

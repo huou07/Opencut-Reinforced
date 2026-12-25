@@ -473,22 +473,25 @@ fn slide_backwards_pulls_the_clip_earlier_when_the_material_allows_it() {
 }
 
 #[test]
-fn slide_needs_touching_neighbours_on_both_sides() {
+fn slide_needs_both_neighbours_and_they_must_touch() {
     let mut session = session_with_state("slide-edges", 0);
     seed_three_adjacent_clips(&mut session);
-    // The first and last clip of a track have no neighbour to borrow from.
+    // The first and last clip of a track have no neighbour to borrow from. Their
+    // own code, because the shared "operation arguments are invalid" sent a caller
+    // to check the delta — the one argument that was right.
     let error = slide_clip(&mut session, CLIP_A, (1, 4)).unwrap_err();
     assert_eq!(
         error.code,
-        super::super::OperationErrorCode::InvalidArguments
+        super::super::OperationErrorCode::TimelineSlideNeedsBothNeighbours
     );
     let error = slide_clip(&mut session, CLIP_C, (1, 4)).unwrap_err();
     assert_eq!(
         error.code,
-        super::super::OperationErrorCode::InvalidArguments
+        super::super::OperationErrorCode::TimelineSlideNeedsBothNeighbours
     );
 
-    // And a gap means there is nothing to borrow either.
+    // A gap is a different problem with a different fix: the clip has neighbours,
+    // and the edge it would borrow from is not shared.
     let mut gapped = session_with_state("slide-gap", 0);
     seed_media_and_track(&mut gapped, MEDIA_A, TRACK_A);
     insert_clip_at(&mut gapped, CLIP_A, TRACK_A, MEDIA_A, (0, 1), (1, 1));
@@ -497,7 +500,7 @@ fn slide_needs_touching_neighbours_on_both_sides() {
     let error = slide_clip(&mut gapped, CLIP_B, (1, 4)).unwrap_err();
     assert_eq!(
         error.code,
-        super::super::OperationErrorCode::InvalidArguments
+        super::super::OperationErrorCode::TimelineSlideNeighboursMustTouch
     );
     let spans = clip_spans(&gapped, TRACK_A);
     assert_eq!(spans[1].1, RationalTime::new(2, 1).unwrap());
@@ -508,15 +511,18 @@ fn slide_that_would_consume_a_neighbour_is_refused() {
     let mut session = session_with_state("slide-bounds", 0);
     seed_three_adjacent_clips(&mut session);
 
+    // Every edge here touches, so the clip is fine and the AMOUNT is what cannot
+    // be done: one direction consumes the clip on the right, the other the one on
+    // the left.
     let error = slide_clip(&mut session, CLIP_B, (2, 1)).unwrap_err();
     assert_eq!(
         error.code,
-        super::super::OperationErrorCode::InvalidArguments
+        super::super::OperationErrorCode::TimelineSlideWouldEmptyNeighbour
     );
     let error = slide_clip(&mut session, CLIP_B, (-2, 1)).unwrap_err();
     assert_eq!(
         error.code,
-        super::super::OperationErrorCode::InvalidArguments
+        super::super::OperationErrorCode::TimelineSlideWouldEmptyNeighbour
     );
     let spans = clip_spans(&session, TRACK_A);
     assert_eq!(spans[0].2, RationalTime::new(1, 1).unwrap());

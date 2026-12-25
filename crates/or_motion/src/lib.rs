@@ -732,6 +732,45 @@ pub struct MotionSceneInspection {
     pub validation: MotionValidation,
 }
 
+/// The files a linked composition's source reads besides itself.
+///
+/// A scene names image assets, and the renderer reads each one from the scene's own
+/// folder, so editing an image changes the picture without changing one byte of the
+/// scene. A code artefact is executed as text and reads nothing, so its own file is
+/// the only thing to watch — reporting its absent list as "nothing to watch" would
+/// be true by accident rather than by design.
+///
+/// A scene that does not parse names nothing rather than failing: the caller's job
+/// is to write the link, and a scene the renderer would refuse is a failure the
+/// render path already reports with the format's own code. Refusing here would make
+/// `record` the place a broken scene is discovered, which is not where the person
+/// was looking.
+///
+/// It lives here, beside the parser, because both writers of a link need it — the
+/// CLI's `composition record` and the app's render path — and the two copies that
+/// grew instead had to be kept in step by hand (evidence §116).
+pub fn source_dependency_roots(
+    source: &std::path::Path,
+    kind: or_core::CompositionSourceKind,
+    bytes: &[u8],
+) -> Vec<String> {
+    match kind {
+        or_core::CompositionSourceKind::Scene => match parse_motion_scene(bytes) {
+            Ok(scene) => scene
+                .assets
+                .iter()
+                .map(|asset| asset.path.clone())
+                .collect(),
+            Err(_) => Vec::new(),
+        },
+        or_core::CompositionSourceKind::Code => source
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .into_iter()
+            .collect(),
+    }
+}
+
 /// Parses a scene, refusing an unreadable size, malformed JSON, an unknown format
 /// and a future schema version before anything looks at the contents.
 pub fn parse_motion_scene(bytes: &[u8]) -> Result<MotionScene, MotionSceneError> {
@@ -1048,7 +1087,14 @@ pub fn duration_milliseconds(duration: RationalTime) -> i64 {
     (numerator / denominator) as i64
 }
 
-fn node_kind_name(kind: MotionNodeKind) -> &'static str {
+/// The name a motion node's kind is written as, everywhere it is written.
+///
+/// A scene file stores it, the CLI prints it and the app draws it (through
+/// `crates/or_app_bridge/src/api/motion_library.rs`), so this string is a
+/// contract rather than a description. It was defined twice — here and in the
+/// bridge — with the same seven arms; a kind added to one copy would have been a
+/// node the bridge named `unknown` while the scene file named it properly.
+pub fn node_kind_name(kind: MotionNodeKind) -> &'static str {
     match kind {
         MotionNodeKind::Group => "group",
         MotionNodeKind::Text => "text",
@@ -1598,6 +1644,99 @@ mod schema_version_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One answer to "which files does this source read", for both writers of a link.
+    ///
+    /// A link recorded by `or composition record` and one recorded by the app's
+    /// render path have to watch the SAME files: a refresh that watched a different
+    /// set would report `current` about a picture that has moved, which is a wrong
+    /// answer rather than a missing one. The two callers each grew their own copy of
+    /// this rule until 2026-12-08 (evidence §116).
+    #[test]
+    fn a_source_names_the_files_both_writers_watch() {
+        use or_core::CompositionSourceKind;
+        // A code file names itself, whatever its bytes say: it is executed as text.
+        let roots = source_dependency_roots(
+            std::path::Path::new("/tmp/or-link/render.py"),
+            CompositionSourceKind::Code,
+            b"import palette\n",
+        );
+        assert_eq!(roots, vec!["render.py".to_owned()]);
+        // A scene names its assets, in document order.
+        let document = br#"{
+            "format": "opencut-reinforced-motion-scene",
+            "schema_version": 2,
+            "scene_id": "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+            "name": "Linked",
+            "duration": {"numerator": 2, "denominator": 1},
+            "canvas": {"width": 640, "height": 360},
+            "assets": [
+                {"asset_id": "badge", "path": "art/badge.svg"},
+                {"asset_id": "logo", "path": "art/logo.png"}
+            ],
+            "nodes": [],
+            "animations": [],
+            "camera": null
+        }"#;
+        let roots = source_dependency_roots(
+            std::path::Path::new("/tmp/or-link/scene.ormotion.json"),
+            CompositionSourceKind::Scene,
+            document,
+        );
+        assert_eq!(
+            roots,
+            vec!["art/badge.svg".to_owned(), "art/logo.png".to_owned()]
+        );
+        // A scene that does not parse names nothing rather than failing, because the
+        // render path is where a broken scene is reported.
+        let roots = source_dependency_roots(
+            std::path::Path::new("/tmp/or-link/broken.ormotion.json"),
+            CompositionSourceKind::Scene,
+            b"{ not a scene",
+        );
+        assert!(
+            roots.is_empty(),
+            "a broken scene names no dependency: {roots:?}"
+        );
+    }
+
+    /// The name a node's kind is written as, tied to the wire format it describes.
+    ///
+    /// `node_kind_name` is hand-written and the scene file's spelling comes from
+    /// `#[serde(rename_all = "snake_case")]`, so the two could disagree — a node
+    /// stored as `rectangle` and reported as `rect` is one scene described two
+    /// ways, and the bridge that draws the tree had its own copy of the seven arms
+    /// until 2026-12-08. This asserts the hand-written name IS the stored name for
+    /// every kind, which is the only thing that makes one spelling safe.
+    #[test]
+    fn every_node_kind_is_reported_the_way_it_is_stored() {
+        const KINDS: [MotionNodeKind; 7] = [
+            MotionNodeKind::Group,
+            MotionNodeKind::Text,
+            MotionNodeKind::Rectangle,
+            MotionNodeKind::Ellipse,
+            MotionNodeKind::Arrow,
+            MotionNodeKind::Image,
+            MotionNodeKind::Path,
+        ];
+        for kind in KINDS {
+            let stored = serde_json::to_string(&kind).expect("a kind serialises");
+            let stored = stored.trim_matches('"');
+            assert_eq!(
+                node_kind_name(kind),
+                stored,
+                "{kind:?} is stored as {stored} and reported as {}",
+                node_kind_name(kind)
+            );
+        }
+        let reported: Vec<&str> = KINDS.iter().map(|kind| node_kind_name(*kind)).collect();
+        let unique: std::collections::HashSet<&str> = reported.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            KINDS.len(),
+            "two kinds share a name, so a tree cannot tell them apart: {reported:?}"
+        );
+    }
 
     const SCENE_ID: &str = "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f";
 
@@ -2835,6 +2974,89 @@ pub fn evaluate_scene(
         canvas: scene.canvas,
         instructions,
     })
+}
+
+/// Evaluates a scene at one exact time into a target canvas.
+///
+/// The scene's own canvas is its authored coordinate space. When a project asks
+/// for a different output resolution, the instructions are scaled into the target
+/// canvas BEFORE rasterisation so the frame is drawn at its final size once —
+/// never rendered larger and downscaled afterwards. Motion, keyframe timing and
+/// the camera are evaluated first and scaled afterwards, so scaling changes only
+/// the pixels per unit and not the animation.
+pub fn evaluate_scene_on_canvas(
+    scene: &MotionScene,
+    time: RationalTime,
+    canvas: MotionCanvas,
+) -> Result<MotionFrame, MotionEvaluationError> {
+    let mut frame = evaluate_scene(scene, time)?;
+    scale_motion_frame_to_canvas(&mut frame, canvas);
+    Ok(frame)
+}
+
+/// Scales an evaluated frame's geometry from its current canvas to `canvas`.
+pub fn scale_motion_frame_to_canvas(frame: &mut MotionFrame, canvas: MotionCanvas) {
+    if frame.canvas == canvas || frame.canvas.width == 0 || frame.canvas.height == 0 {
+        return;
+    }
+    let scale_x = f64::from(canvas.width) / f64::from(frame.canvas.width);
+    let scale_y = f64::from(canvas.height) / f64::from(frame.canvas.height);
+    let uniform = (scale_x * scale_y).sqrt();
+    let map = |point: MotionPoint| MotionPoint {
+        x: point.x * scale_x,
+        y: point.y * scale_y,
+    };
+    for instruction in &mut frame.instructions {
+        instruction.position = map(instruction.position);
+        instruction.end = instruction.end.map(map);
+        if let Some(size) = &mut instruction.size {
+            size.width *= scale_x;
+            size.height *= scale_y;
+        }
+        if let Some(font_size) = &mut instruction.font_size {
+            *font_size *= scale_y;
+        }
+        instruction.stroke_width *= uniform;
+        if let Some(letter_spacing) = &mut instruction.letter_spacing {
+            *letter_spacing *= scale_x;
+        }
+        if let Some(radius) = &mut instruction.corner_radius {
+            *radius *= uniform;
+        }
+        if let Some(path) = &mut instruction.path {
+            for segment in &mut path.segments {
+                match segment {
+                    MotionPathSegment::MoveTo { x, y } | MotionPathSegment::LineTo { x, y } => {
+                        *x *= scale_x;
+                        *y *= scale_y;
+                    }
+                    MotionPathSegment::QuadTo { cx, cy, x, y } => {
+                        *cx *= scale_x;
+                        *cy *= scale_y;
+                        *x *= scale_x;
+                        *y *= scale_y;
+                    }
+                    MotionPathSegment::CubicTo {
+                        c1x,
+                        c1y,
+                        c2x,
+                        c2y,
+                        x,
+                        y,
+                    } => {
+                        *c1x *= scale_x;
+                        *c1y *= scale_y;
+                        *c2x *= scale_x;
+                        *c2y *= scale_y;
+                        *x *= scale_x;
+                        *y *= scale_y;
+                    }
+                    MotionPathSegment::Close => {}
+                }
+            }
+        }
+    }
+    frame.canvas = canvas;
 }
 
 /// The sentence a malformed easing curve is refused with. One string, so the
