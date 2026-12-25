@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
+import '../support/web_build_tag.dart';
 import '../support/web_low_data.dart';
 import 'project_gateway.dart';
 import 'remote_project_gateway.dart';
@@ -23,7 +24,18 @@ class WebSurfaceTransport
         RemoteBinaryPostJsonMetaTransport,
         RemoteUploadTransport,
         RemoteChunkUploadTransport {
-  WebSurfaceTransport({this.origin = ''});
+  WebSurfaceTransport({this.origin = ''}) {
+    if (!_loggedBuildTag) {
+      _loggedBuildTag = true;
+      try {
+        web.console.log('OR_WEB_BUILD $kOrBuildTag'.toJS);
+      } catch (_) {
+        // A host without console still serves the page.
+      }
+    }
+  }
+
+  static bool _loggedBuildTag = false;
 
   /// Empty means "whatever origin served this page".
   final String origin;
@@ -101,6 +113,8 @@ class WebSurfaceTransport
     final headers = <String, String>{};
     for (final name in const [
       'content-type',
+      'x-or-server-ms',
+      'server-timing',
       'x-or-preview-preset',
       'x-or-preview-width',
       'x-or-preview-height',

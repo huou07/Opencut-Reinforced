@@ -12,5 +12,9 @@ abstract interface class PreviewAudioSink {
     required double contentEndSeconds,
   });
 
+  /// Master clock from the audio element while playing, or null when no
+  /// audio clock is available (desktop/noop or before playback starts).
+  double? get playbackSeconds;
+
   void dispose();
 }

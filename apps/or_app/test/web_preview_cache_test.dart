@@ -1,0 +1,526 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/project/project_gateway.dart';
+import 'package:or_app/project/remote_project_gateway.dart';
+import 'package:or_app/support/web_media_cache_base.dart';
+import 'package:or_app/support/web_preview_cache.dart';
+import 'package:or_app/support/web_preview_quality.dart';
+import 'package:or_app/support/web_preview_ring_buffer.dart';
+
+class _FakeImageHandle implements PreviewImageHandle {
+  _FakeImageHandle({this.width = 640, this.height = 360});
+
+  @override
+  final int width;
+  @override
+  final int height;
+  int disposeCount = 0;
+
+  @override
+  ui.Image? get uiImage => null;
+
+  @override
+  void dispose() => disposeCount++;
+}
+
+class _MemoryMediaCache implements WebMediaCache {
+  final Map<String, Uint8List> values = {};
+
+  @override
+  Future<Uint8List?> get(String key) async => values[key];
+
+  @override
+  Future<void> put(
+    String key,
+    Uint8List bytes, {
+    String mimeType = 'image/png',
+  }) async {
+    values[key] = bytes;
+  }
+
+  @override
+  Future<void> remove(String key) async {
+    values.remove(key);
+  }
+
+  @override
+  Future<void> removePrefix(String prefix) async {
+    values.removeWhere((key, _) => key.startsWith(prefix));
+  }
+
+  @override
+  Future<void> clear() async => values.clear();
+}
+
+Map<String, Object?> _state({
+  required double seconds,
+  int sequence = 10,
+  bool playing = false,
+}) => {
+  'position': {'numerator': (seconds * 1000).round(), 'denominator': 1000},
+  'playing': playing,
+  'width': 1280,
+  'height': 720,
+  'generation': 1,
+  'frame_sequence': sequence,
+  'carries_sound': true,
+  'content_end': {'numerator': 30, 'denominator': 1},
+  'frame_rate': {'numerator': 24, 'denominator': 1},
+};
+
+class _FrameHost implements RemoteProjectTransport {
+  _FrameHost({this.playing = false, this.positionSeconds = 0});
+
+  final bool playing;
+  final double positionSeconds;
+  int seekFramePosts = 0;
+  int tickFramePosts = 0;
+  int stateGets = 0;
+  int frameGets = 0;
+  int tickJsonPosts = 0;
+
+  @override
+  Future<Map<String, Object?>> get(String path) async {
+    if (path == '/api/preview/state') {
+      stateGets++;
+      return _state(seconds: positionSeconds, sequence: 10, playing: playing);
+    }
+    if (path.startsWith('/api/preview/frame')) {
+      frameGets++;
+      return const {};
+    }
+    return {
+      'project_id': 'project-1',
+      'project_instance_id': 'instance-1',
+      'project_revision': 1,
+      'name': 'Fixture',
+      'dirty': false,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> post(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    if (path == '/api/preview/tick') tickJsonPosts++;
+    return _state(seconds: positionSeconds, sequence: 11, playing: playing);
+  }
+
+  @override
+  Stream<Map<String, Object?>> events() => const Stream.empty();
+}
+
+class _MetaFrameHost extends _FrameHost
+    implements
+        RemoteBinaryTransport,
+        RemoteBinaryMetaTransport,
+        RemoteBinaryPostMetaTransport,
+        RemoteBinaryPostJsonMetaTransport {
+  _MetaFrameHost({super.playing, super.positionSeconds});
+
+  final Uint8List frameBytes = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]);
+
+  RemoteBinaryReply _reply({
+    required bool playing,
+    required double seconds,
+    int sequence = 11,
+  }) {
+    return RemoteBinaryReply(
+      bytes: frameBytes,
+      headers: {
+        'content-type': 'image/jpeg',
+        'x-or-preview-width': '640',
+        'x-or-preview-height': '360',
+        'x-or-preview-sequence': '$sequence',
+        'x-or-preview-cached': '0',
+        'x-or-preview-state-playing': playing ? '1' : '0',
+        'x-or-preview-position-numerator': '${(seconds * 1000).round()}',
+        'x-or-preview-position-denominator': '1000',
+        'x-or-preview-generation': '1',
+        'x-or-preview-carries-sound': '1',
+        'x-or-preview-content-end-numerator': '30',
+        'x-or-preview-content-end-denominator': '1',
+        'x-or-preview-frame-rate-numerator': '24',
+        'x-or-preview-frame-rate-denominator': '1',
+        'x-or-server-ms': '8.0',
+      },
+    );
+  }
+
+  @override
+  Future<RemoteBinaryReply> postBytesJsonWithMeta(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    seekFramePosts++;
+    final position = body['position'] as Map<String, Object?>?;
+    final rawNumerator = position?['numerator'];
+    final rawDenominator = position?['denominator'];
+    final numerator = rawNumerator is BigInt
+        ? rawNumerator.toDouble()
+        : (rawNumerator as num?)?.toDouble() ?? 0;
+    final denominator = rawDenominator is BigInt
+        ? rawDenominator.toDouble()
+        : (rawDenominator as num?)?.toDouble() ?? 1;
+    return _reply(playing: false, seconds: numerator / denominator);
+  }
+
+  @override
+  Future<RemoteBinaryReply> postBytesWithMeta(String path) async {
+    tickFramePosts++;
+    return _reply(playing: true, seconds: 1 / 24, sequence: 12);
+  }
+
+  @override
+  Future<RemoteBinaryReply> getBytesWithMeta(String path) async {
+    frameGets++;
+    return _reply(playing: false, seconds: positionSeconds);
+  }
+
+  @override
+  Future<Uint8List> getBytes(String path) async {
+    frameGets++;
+    return frameBytes;
+  }
+}
+
+class _AdaptiveHost extends _FrameHost
+    implements RemoteBinaryPostMetaTransport, RemoteBinaryTransport {
+  _AdaptiveHost() : super(playing: true, positionSeconds: 0);
+
+  final List<Completer<RemoteBinaryReply>> requests = [];
+
+  @override
+  Future<Uint8List> getBytes(String path) async => Uint8List.fromList([99]);
+
+  @override
+  Future<RemoteBinaryReply> postBytesWithMeta(String path) {
+    final completer = Completer<RemoteBinaryReply>();
+    requests.add(completer);
+    return completer.future;
+  }
+
+  RemoteBinaryReply reply({
+    required int sequence,
+    required double seconds,
+    required int byteValue,
+  }) {
+    return RemoteBinaryReply(
+      bytes: Uint8List.fromList([byteValue, byteValue, byteValue]),
+      headers: {
+        'content-type': 'image/jpeg',
+        'x-or-preview-width': '640',
+        'x-or-preview-height': '360',
+        'x-or-preview-sequence': '$sequence',
+        'x-or-preview-cached': '0',
+        'x-or-preview-state-playing': '1',
+        'x-or-preview-position-numerator': '${(seconds * 1000).round()}',
+        'x-or-preview-position-denominator': '1000',
+        'x-or-preview-generation': '1',
+        'x-or-preview-carries-sound': '1',
+        'x-or-preview-content-end-numerator': '30',
+        'x-or-preview-content-end-denominator': '1',
+        'x-or-preview-frame-rate-numerator': '24',
+        'x-or-preview-frame-rate-denominator': '1',
+        'x-or-server-ms': '5.0',
+      },
+    );
+  }
+}
+
+Future<void> _settle() => Future<void>.delayed(Duration.zero);
+
+void main() {
+  setUp(() async {
+    await webPreviewQuality().setPreset(RemotePreviewPreset.p360);
+    await webPreviewQuality().setFpsOverride(null);
+  });
+
+  tearDown(() async {
+    await webPreviewQuality().setPreset(RemotePreviewPreset.p720);
+    await webPreviewQuality().setFpsOverride(null);
+  });
+
+  test('snapped cache key treats millisecond jitter as the same frame', () {
+    final a = previewFrameIndexForSeconds(0.504, 24);
+    final b = previewFrameIndexForSeconds(0.507, 24);
+    final c = previewFrameIndexForSeconds(0.55, 24);
+    expect(a, b);
+    expect(c, greaterThan(a));
+    expect(
+      previewFrameCacheKey(
+        projectKey: 'p',
+        revision: 3,
+        preset: '360p',
+        frameIndex: a,
+      ),
+      'frame:p:3:360p:$a',
+    );
+  });
+
+  test(
+    'a scrub within the same frame costs zero extra HTTP frame requests',
+    () async {
+      final host = _MetaFrameHost(playing: false);
+      final persistent = _MemoryMediaCache();
+      final cache = WebPreviewCache(
+        persistent: persistent,
+        lowData: () => false,
+        decode: (bytes) async => _FakeImageHandle(),
+      );
+      final gateway = RemoteProjectGateway(
+        transport: host,
+        previewCache: cache,
+      );
+      final session = await gateway.openProject('');
+      final first = await gateway.previewSeekFrame(
+        session,
+        ProjectRationalTime(BigInt.from(500), 1000),
+      );
+      expect(first, isNotNull);
+      expect(host.seekFramePosts, 1);
+
+      // Same frame index (12) with a few milliseconds of jitter.
+      final second = await gateway.previewSeekFrame(
+        session,
+        ProjectRationalTime(BigInt.from(504), 1000),
+      );
+      expect(second, isNotNull);
+      expect(second!.bytes, first!.bytes);
+      expect(host.seekFramePosts, 1, reason: 'snapped frame cache hit');
+      expect(gateway.previewStats?.cacheHits, greaterThan(0));
+      expect(gateway.previewStats?.kbps, 0);
+
+      // Tier 3 survives clearing both RAM tiers and still hits with zero HTTP.
+      cache.clearImages();
+      cache.clearBytes();
+      final third = await gateway.previewSeekFrame(
+        session,
+        ProjectRationalTime(BigInt.from(501), 1000),
+      );
+      expect(third!.bytes, first.bytes);
+      expect(host.seekFramePosts, 1, reason: 'IndexedDB hit must not fetch');
+      expect(cache.persistentCacheHits, greaterThan(0));
+    },
+  );
+
+  test('play checks the three-tier cache before sending tick-frame', () async {
+    final host = _MetaFrameHost(playing: true, positionSeconds: 0);
+    final persistent = _MemoryMediaCache();
+    final cache = WebPreviewCache(
+      persistent: persistent,
+      lowData: () => false,
+      decode: (bytes) async => _FakeImageHandle(),
+    );
+    final gateway = RemoteProjectGateway(transport: host, previewCache: cache);
+    final session = await gateway.openProject('');
+    // Seed the playing state through the cheap state read path.
+    final state = await gateway.previewTick(session);
+    expect(state.playing, isTrue);
+    expect(host.tickFramePosts, 0);
+
+    // Cache the next frame (index 1 at 24 fps) locally.
+    final key = previewFrameCacheKey(
+      projectKey: 'instance-1',
+      revision: 1,
+      preset: '360p',
+      frameIndex: 1,
+    );
+    await cache.store(
+      key,
+      Uint8List.fromList(List<int>.filled(256, 7)),
+      width: 640,
+      height: 360,
+    );
+    await _settle();
+
+    var now = DateTime(2026, 1, 1, 12);
+    gateway.now = () => now;
+    now = now.add(const Duration(milliseconds: 50));
+    final ticked = await gateway.previewTick(session);
+    expect(
+      host.tickFramePosts,
+      0,
+      reason: 'cached play frame must not hit HTTP',
+    );
+    expect(ticked.frameSequence, BigInt.from(11));
+    expect(ticked.position.numerator, BigInt.one);
+    expect(ticked.position.denominator, 24);
+    expect(gateway.previewStats?.cacheHits, greaterThan(0));
+    expect(gateway.previewStats?.kbps, 0);
+
+    final bytes = await gateway.previewFramePng(
+      session,
+      ticked.position,
+      cache: false,
+    );
+    expect(bytes.length, 256);
+    expect(host.frameGets, 0);
+  });
+
+  test(
+    'LRU tiers stay bounded and dispose every evicted decoded image',
+    () async {
+      final handles = <_FakeImageHandle>[];
+      final cache = WebPreviewCache(
+        persistent: _MemoryMediaCache(),
+        lowData: () => false,
+        decode: (bytes) async {
+          final handle = _FakeImageHandle(width: 4, height: 4);
+          handles.add(handle);
+          return handle;
+        },
+        imageMaxFrames: 2,
+        imageMaxBytes: 1 << 20,
+        maxBytes: 12,
+        lowDataMaxBytes: 8,
+      );
+      for (var i = 0; i < 4; i++) {
+        await cache.store(
+          'frame:p:1:360p:$i',
+          Uint8List.fromList(List<int>.filled(8, i)),
+          width: 640,
+          height: 360,
+        );
+        await _settle();
+      }
+      await _settle();
+      expect(cache.imageEntries, 2);
+      expect(cache.ramBytes, lessThanOrEqualTo(12));
+      expect(
+        handles.where((h) => h.disposeCount > 0).length,
+        greaterThanOrEqualTo(2),
+      );
+
+      cache.clearImages();
+      expect(cache.imageEntries, 0);
+      expect(handles.every((h) => h.disposeCount > 0), isTrue);
+    },
+  );
+
+  test(
+    'invalidating a project disposes images and removes its persistent keys',
+    () async {
+      final handle = _FakeImageHandle();
+      final persistent = _MemoryMediaCache();
+      final cache = WebPreviewCache(
+        persistent: persistent,
+        lowData: () => false,
+        decode: (bytes) async => handle,
+      );
+      final key = previewFrameCacheKey(
+        projectKey: 'instance-1',
+        revision: 1,
+        preset: '360p',
+        frameIndex: 0,
+      );
+      await cache.store(key, Uint8List.fromList([1, 2, 3]));
+      await _settle();
+      expect(persistent.values.containsKey(key), isTrue);
+      cache.invalidateProject('instance-1');
+      await _settle();
+      expect(handle.disposeCount, 1);
+      expect(cache.imageEntries, 0);
+      expect(cache.byteEntries, 0);
+      expect(persistent.values.containsKey(key), isFalse);
+    },
+  );
+
+  test('ring buffer orders frames, drops late ones and honours capacity', () {
+    final dropped = <String>[];
+    final ring = PreviewRingBuffer(capacity: 3);
+    ring.add(
+      PreviewPlaybackFrame(key: 'b', bytes: Uint8List(0), timestampSeconds: 2),
+    );
+    ring.add(
+      PreviewPlaybackFrame(key: 'a', bytes: Uint8List(0), timestampSeconds: 1),
+    );
+    expect(
+      ring.add(
+        PreviewPlaybackFrame(
+          key: 'c',
+          bytes: Uint8List(0),
+          timestampSeconds: 3,
+        ),
+      ),
+      isNull,
+    );
+    expect(ring.frames.map((f) => f.key).toList(), ['a', 'b', 'c']);
+    expect(
+      ring
+          .add(
+            PreviewPlaybackFrame(
+              key: 'd',
+              bytes: Uint8List(0),
+              timestampSeconds: 4,
+            ),
+          )
+          ?.key,
+      'a',
+    );
+    final first = ring.takeDue(2.0, onDrop: (f) => dropped.add(f.key));
+    expect(first?.key, 'b');
+    expect(ring.takeDue(10.0, onDrop: (f) => dropped.add(f.key)), isNull);
+    expect(dropped, containsAll(['c', 'd']));
+  });
+
+  test('scrub mailbox drops an old response once a newer scrub starts', () {
+    final mailbox = PreviewMailbox();
+    final old = mailbox.begin();
+    final fresh = mailbox.begin();
+    expect(mailbox.isLatest(old), isFalse);
+    expect(mailbox.isLatest(fresh), isTrue);
+    mailbox.reset();
+    expect(mailbox.isLatest(fresh), isFalse);
+  });
+  test('two ticks may overlap only when server_ms is under the frame budget', () async {
+    final host = _AdaptiveHost();
+    final gateway = RemoteProjectGateway(transport: host);
+    var now = DateTime(2026, 1, 1, 12);
+    gateway.now = () => now;
+    final session = await gateway.openProject('');
+    // Seed the playing state without a video request.
+    await gateway.previewTick(session);
+    now = now.add(const Duration(milliseconds: 50));
+
+    final first = gateway.previewTick(session);
+    await _settle();
+    expect(host.requests.length, 1);
+    host.requests[0].complete(
+      host.reply(sequence: 11, seconds: 1 / 24, byteValue: 1),
+    );
+    await first;
+
+    now = now.add(const Duration(milliseconds: 50));
+    final second = gateway.previewTick(session);
+    await _settle();
+    expect(host.requests.length, 2);
+    now = now.add(const Duration(milliseconds: 50));
+    final third = gateway.previewTick(session);
+    await _settle();
+    expect(host.requests.length, 3, reason: 'low server_ms opens 2 in flight');
+
+    // The newer response arrives first; the older one must not rewind state or
+    // replace the stream bytes.
+    host.requests[2].complete(
+      host.reply(sequence: 13, seconds: 3 / 24, byteValue: 3),
+    );
+    final newest = await third;
+    host.requests[1].complete(
+      host.reply(sequence: 12, seconds: 2 / 24, byteValue: 2),
+    );
+    final late = await second;
+    expect(newest.frameSequence, BigInt.from(13));
+    expect(late.frameSequence, BigInt.from(13));
+    final bytes = await gateway.previewFramePng(
+      session,
+      newest.position,
+      cache: false,
+    );
+    expect(bytes.first, 3);
+  });
+}

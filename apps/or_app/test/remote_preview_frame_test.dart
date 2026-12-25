@@ -137,7 +137,7 @@ void main() {
     expect(RemotePreviewPreset.p720.shortSide, 720);
     expect(RemotePreviewPreset.p1080.shortSide, 1080);
     expect(RemotePreviewPreset.p144.maxFps, 12);
-    expect(RemotePreviewPreset.p360.maxFps, 15);
+    expect(RemotePreviewPreset.p360.maxFps, 24);
     expect(RemotePreviewPreset.p720.maxFps, 24);
     expect(RemotePreviewPreset.p360.wireName, '360p');
   });

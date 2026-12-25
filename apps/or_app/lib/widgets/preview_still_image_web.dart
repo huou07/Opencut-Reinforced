@@ -104,6 +104,15 @@ class _BrowserStillImageState extends State<_BrowserStillImage> {
     if (image == null) return;
     final frame = widget.bytes.value;
     final bytes = frame?.bytes;
+    if (frame?.image != null) {
+      _requestedKey = null;
+      image.style.display = 'none';
+      image.removeAttribute('src');
+      final old = _objectUrl;
+      _objectUrl = null;
+      if (old != null) web.URL.revokeObjectURL(old);
+      return;
+    }
     if (bytes == null || bytes.isEmpty) {
       _requestedKey = null;
       _displayedKey = null;
@@ -137,11 +146,25 @@ class _BrowserStillImageState extends State<_BrowserStillImage> {
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      IgnorePointer(child: widget.placeholder),
-      _view,
-    ],
-  );
+  Widget build(BuildContext context) =>
+      ValueListenableBuilder<PreviewStillFrame?>(
+        valueListenable: widget.bytes,
+        builder: (context, frame, _) {
+          final decoded = frame?.image;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              IgnorePointer(child: widget.placeholder),
+              if (decoded != null)
+                RawImage(
+                  image: decoded,
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium,
+                )
+              else
+                _view,
+            ],
+          );
+        },
+      );
 }

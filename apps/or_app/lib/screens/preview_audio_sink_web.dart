@@ -293,6 +293,14 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
   }
 
   @override
+  double? get playbackSeconds {
+    final audio = _audio;
+    if (!_wantPlaying || audio == null) return null;
+    final value = _chunkStart + audio.currentTime;
+    return value.isFinite ? value : null;
+  }
+
+  @override
   void dispose() {
     _stop();
   }

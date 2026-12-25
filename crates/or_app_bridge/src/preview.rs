@@ -396,9 +396,6 @@ mod desktop {
     }
 
     impl ViewerDemand {
-        pub(crate) fn new_for_test() -> Self {
-            Self::default()
-        }
         pub(crate) fn note_desktop(&self) {
             lock(&self.state).desktop_last = Some(std::time::Instant::now());
         }
@@ -2097,12 +2094,15 @@ mod desktop {
             if !self.request_is_current(request, external_generation, &cancellation) {
                 return;
             }
+            let frame_started = std::time::Instant::now();
+            or_render::trace::begin_frame(external_generation);
             let trace_render = or_render::trace::start();
             let rendered = {
                 let _decode_threads = PreviewDecodeThreadsGuard::apply();
                 self.render_at(&program, request.time, external_generation, &cancellation)
             };
             or_render::trace::record_at("preview_render", trace_render);
+            or_render::trace::end_frame(frame_started.elapsed());
             match rendered {
                 Ok(mut presentation) => {
                     let current = host.describe().ok().map(|result| result.summary);

@@ -48,6 +48,7 @@ class EditorTimelinePanel extends StatefulWidget {
     this.guidance,
     this.onMotionAssetDropped,
     required this.previewState,
+    this.playheadListenable,
     this.onScrubTo,
     required this.isProjectWorkspace,
     required this.project,
@@ -143,6 +144,10 @@ class EditorTimelinePanel extends StatefulWidget {
   final Future<void> Function(MotionAssetDragData)? onMotionAssetDropped;
 
   final ValueListenable<ProjectPreviewState?> previewState;
+
+  /// Optional lightweight playhead clock for smooth Web playback updates
+  /// without rebuilding the whole editor shell at the frame rate.
+  final ValueListenable<ProjectRationalTime?>? playheadListenable;
 
   /// Moves the playhead from a ruler scrub gesture.
   ///
@@ -480,10 +485,12 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _playhead.value = widget.previewState.value?.position;
+    _playhead.value =
+        widget.playheadListenable?.value ?? widget.previewState.value?.position;
     _lastPreviewContentEnd =
         widget.previewState.value?.contentEnd?.secondsForDisplay;
     widget.previewState.addListener(_onPreviewStateChanged);
+    widget.playheadListenable?.addListener(_onPlayheadNotifierChanged);
     _horizontalController.addListener(_onHorizontalScroll);
   }
 
@@ -620,8 +627,16 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
     scroll.jumpTo(next);
   }
 
+  void _onPlayheadNotifierChanged() {
+    _syncPlayhead();
+    _followPlayheadIfPlaying();
+  }
+
   void _syncPlayhead() {
-    final next = _scrubPosition ?? widget.previewState.value?.position;
+    final next =
+        _scrubPosition ??
+        widget.playheadListenable?.value ??
+        widget.previewState.value?.position;
     final current = _playhead.value;
     if (current == null && next == null) return;
     if (current != null &&
@@ -635,6 +650,11 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
   @override
   void didUpdateWidget(covariant EditorTimelinePanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.playheadListenable != widget.playheadListenable) {
+      oldWidget.playheadListenable?.removeListener(_onPlayheadNotifierChanged);
+      widget.playheadListenable?.addListener(_onPlayheadNotifierChanged);
+      _syncPlayhead();
+    }
     if (oldWidget.previewState != widget.previewState) {
       oldWidget.previewState.removeListener(_onPreviewStateChanged);
       widget.previewState.addListener(_onPreviewStateChanged);
@@ -684,6 +704,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
     _viewReportTimer?.cancel();
     _viewReportTimer = null;
     widget.previewState.removeListener(_onPreviewStateChanged);
+    widget.playheadListenable?.removeListener(_onPlayheadNotifierChanged);
     _playhead.dispose();
     _gestureTick.dispose();
     _gestureToken++;

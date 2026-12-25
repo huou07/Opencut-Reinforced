@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'project_error_message.dart';
 import 'track_effect_fields.dart';
 import '../support/file_name.dart';
+import '../support/web_preview_cache.dart';
 
 abstract interface class ProjectSessionHandle {}
 
@@ -734,10 +735,15 @@ class ProjectPreviewSeekFrameReply {
   const ProjectPreviewSeekFrameReply({
     required this.state,
     required this.bytes,
+    this.decodedImage,
   });
 
   final ProjectPreviewState state;
   final Uint8List bytes;
+
+  /// Tier-1 decoded image when the cached frame was warm; the browser viewer can
+  /// present it without decoding the JPEG again.
+  final PreviewImageHandle? decodedImage;
 }
 
 /// Optional capability for a remote gateway that can seek and return the
@@ -981,6 +987,9 @@ class ProjectPreviewStats {
     required this.totalBytes,
     required this.frames,
     this.displayedFps,
+    this.cacheHits = 0,
+    this.cacheMisses = 0,
+    this.cacheSavedBytes = 0,
   });
 
   final String preset;
@@ -994,6 +1003,13 @@ class ProjectPreviewStats {
   /// Frames this browser actually loaded and presented, when it can observe
   /// presentation. A fetch is not a displayed frame.
   final double? displayedFps;
+
+  /// Client cache hits (RAM image + RAM bytes + IndexedDB) and misses.
+  final int cacheHits;
+  final int cacheMisses;
+
+  /// Network bytes the client cache avoided by serving a frame locally.
+  final int cacheSavedBytes;
 }
 
 /// Optional preview diagnostics a browser gateway can expose.
@@ -1005,6 +1021,14 @@ abstract interface class ProjectPreviewStatsGateway {
 abstract interface class ProjectPreviewDisplayGateway {
   /// One preview frame finished loading and reached a presentation frame.
   void recordPreviewFrameDisplayed(String frameKey);
+}
+
+/// Optional cache control exposed by a browser gateway so the viewer can drop
+/// decoded images on pause/tab hide without throwing away compressed frames.
+abstract interface class ProjectPreviewCacheGateway {
+  void clearPreviewDecodedCache();
+
+  void invalidatePreviewCache();
 }
 
 /// One frame's histogram, waveform and vectorscope, as the panel draws them.

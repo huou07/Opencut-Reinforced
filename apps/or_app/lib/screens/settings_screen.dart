@@ -17,6 +17,7 @@ import '../assistant/assistant_settings_dialog.dart';
 import '../assistant/assistant_settings.dart';
 import '../project/ai_models.dart';
 import '../project/project_gateway.dart';
+import '../support/web_build_tag.dart';
 import '../support/web_low_data.dart';
 import '../support/web_preview_quality.dart';
 import '../updates/export_capability_panel.dart';
@@ -743,6 +744,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: webLowDataMode().enabled,
                   onChanged: (value) =>
                       unawaited(webLowDataMode().setEnabled(value)),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Web build $kOrBuildTag',
+                key: const ValueKey('settings-web-build-tag'),
+                style: const TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontFamily: 'monospace',
                 ),
               ),
             ),

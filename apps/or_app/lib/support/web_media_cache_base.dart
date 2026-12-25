@@ -12,6 +12,10 @@ abstract interface class WebMediaCache {
 
   Future<void> remove(String key);
 
+  /// Removes every entry whose key starts with [prefix], used to invalidate a
+  /// project/revision's frame cache without touching thumbnails or other tabs.
+  Future<void> removePrefix(String prefix);
+
   Future<void> clear();
 }
 
@@ -30,6 +34,9 @@ class NoWebMediaCache implements WebMediaCache {
 
   @override
   Future<void> remove(String key) async {}
+
+  @override
+  Future<void> removePrefix(String prefix) async {}
 
   @override
   Future<void> clear() async {}

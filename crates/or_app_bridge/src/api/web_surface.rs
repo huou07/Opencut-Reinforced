@@ -2357,6 +2357,13 @@ impl PreviewFrameHandler for HostFrameRelay {
             .note_web_viewer(preset.map(PreviewPreset::short_side));
     }
 
+    fn trace_web_frame(&self, label: &str) {
+        if or_render::trace::enabled() {
+            or_render::trace::report(label);
+            or_render::trace::reset();
+        }
+    }
+
     fn tick_frame_shared(
         &self,
         preset: Option<PreviewPreset>,

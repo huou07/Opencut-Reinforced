@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
@@ -11,10 +13,15 @@ import 'preview_still_image_stub.dart'
 /// report a frame as displayed only after the image element has loaded and
 /// reached a presentation frame, instead of counting a fetch as a shown frame.
 class PreviewStillFrame {
-  const PreviewStillFrame({required this.bytes, required this.key});
+  const PreviewStillFrame({required this.bytes, required this.key, this.image});
 
   final Uint8List bytes;
   final String key;
+
+  /// Pre-decoded image from the play ring/cache. When present the Web layer
+  /// paints it directly instead of constructing an object URL and waiting for
+  /// an `<img>` load.
+  final ui.Image? image;
 }
 
 /// Draws one remote preview still.

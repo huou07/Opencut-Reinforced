@@ -879,6 +879,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
   void toggleSnapping() => setState(() => _snapEnabled = !_snapEnabled);
   bool _mobileSheetRefreshScheduled = false;
   late final ValueNotifier<ProjectPreviewState?> _previewState;
+  final ValueNotifier<ProjectRationalTime?> _playheadNotifier = ValueNotifier(
+    null,
+  );
   final ValueNotifier<int> _mobileSheetRevision = ValueNotifier(0);
   late final MotionLibraryController _motionLibrary;
 
@@ -1174,6 +1177,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
     }
     if (projectIdentityChanged) {
       _previewState.value = null;
+      _playheadNotifier.value = null;
     }
     if (projectIdentityChanged ||
         oldWidget.project?.revision != widget.project?.revision) {
@@ -1312,6 +1316,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
     _compositionWatch.stop();
     _mediaSearchController.dispose();
     _previewState.dispose();
+    _playheadNotifier.dispose();
     _motionLibrary.dispose();
     _mobileSheetRevision.dispose();
     super.dispose();
@@ -1818,6 +1823,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
 
   void _onPreviewStateChanged(ProjectPreviewState state) {
     final previous = _previewState.value;
+    _playheadNotifier.value = state.position;
     _previewState.value = state;
     _syncAssistantContext();
     if (mounted &&
@@ -3390,6 +3396,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
                   previewSeekPosition: widget.previewSeekPosition,
                   onPreviewSeekConsumed: widget.onPreviewSeekConsumed,
                   onStateChanged: _onPreviewStateChanged,
+                  onPlayheadChanged: (position) {
+                    _playheadNotifier.value = position;
+                  },
                   onProjectChanged: widget.onProjectChanged,
                   selectedVisualSettings: _selectedVisualSettings,
                   onCommitTransform: _commitSelectedTransform,
@@ -3516,6 +3525,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
             gateway: widget.projectGateway,
             session: widget.projectSession,
             previewState: _previewState,
+            playheadListenable: _playheadNotifier,
             followPlayheadSuppressed: _viewerTransformEditing,
             onScrubTo: widget.projectSession == null ? null : scrubPreviewTo,
             isProjectWorkspace: widget.isProjectWorkspace,
@@ -3778,6 +3788,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
                       previewSeekPosition: widget.previewSeekPosition,
                       onPreviewSeekConsumed: widget.onPreviewSeekConsumed,
                       onStateChanged: _onPreviewStateChanged,
+                      onPlayheadChanged: (position) {
+                        _playheadNotifier.value = position;
+                      },
                       onProjectChanged: widget.onProjectChanged,
                       selectedTextClip: _selectedTextClip,
                       onEditText: _editSelectedTextClip,
@@ -3839,6 +3852,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
                       gateway: widget.projectGateway,
                       session: widget.projectSession,
                       previewState: _previewState,
+                      playheadListenable: _playheadNotifier,
                       followPlayheadSuppressed: _viewerTransformEditing,
                       onScrubTo: widget.projectSession == null
                           ? null

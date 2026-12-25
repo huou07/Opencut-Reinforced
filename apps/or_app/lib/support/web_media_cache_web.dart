@@ -78,20 +78,18 @@ class _BrowserWebMediaCache implements WebMediaCache {
 
   Future<void> _trim(web.IDBDatabase database) async {
     final lowData = webLowDataMode().enabled;
-    final maxEntries = lowData ? 64 : 256;
-    final maxBytes = lowData ? 8 * 1024 * 1024 : 24 * 1024 * 1024;
+    // Byte budgets are the real limit; the old 64-entry low-data cap was only
+    // four seconds of 15 fps p360 and evicted frames that were still useful.
+    final maxBytes = lowData ? 32 * 1024 * 1024 : 64 * 1024 * 1024;
     var entries = _index().toList();
-    if (entries.length <= maxEntries) {
-      final total = entries.fold<int>(0, (sum, entry) => sum + entry.size);
-      if (total <= maxBytes) return;
-    }
+    final total = entries.fold<int>(0, (sum, entry) => sum + entry.size);
+    if (total <= maxBytes) return;
     final kept = <({String key, int size})>[];
-    var total = 0;
+    var keptBytes = 0;
     for (final entry in entries.reversed) {
-      if (kept.length >= maxEntries) break;
-      if (total + entry.size > maxBytes && kept.isNotEmpty) break;
+      if (keptBytes + entry.size > maxBytes && kept.isNotEmpty) break;
       kept.add(entry);
-      total += entry.size;
+      keptBytes += entry.size;
     }
     final keptKeys = kept.map((entry) => entry.key).toSet();
     final removed = entries
@@ -119,6 +117,10 @@ class _BrowserWebMediaCache implements WebMediaCache {
         if (completer.isCompleted) return;
         final value = request.result?.dartify();
         if (value is Uint8List) {
+          // Reading refreshes LRU order so a replayed range stays warm.
+          final entries = _index().where((entry) => entry.key != key).toList();
+          entries.add((key: key, size: value.length));
+          _saveIndex(entries);
           completer.complete(value);
         } else {
           completer.complete(null);
@@ -169,6 +171,28 @@ class _BrowserWebMediaCache implements WebMediaCache {
       final transaction = database.transaction(_storeName.toJS, 'readwrite');
       transaction.objectStore(_storeName).delete(key.toJS);
       _saveIndex(_index().where((entry) => entry.key != key).toList());
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> removePrefix(String prefix) async {
+    try {
+      final entries = _index().toList();
+      final removed = entries
+          .where((entry) => entry.key.startsWith(prefix))
+          .toList(growable: false);
+      if (removed.isEmpty) return;
+      final database = await _open();
+      final transaction = database.transaction(_storeName.toJS, 'readwrite');
+      final store = transaction.objectStore(_storeName);
+      for (final entry in removed) {
+        store.delete(entry.key.toJS);
+      }
+      _saveIndex(
+        entries
+            .where((entry) => !entry.key.startsWith(prefix))
+            .toList(growable: false),
+      );
     } catch (_) {}
   }
 

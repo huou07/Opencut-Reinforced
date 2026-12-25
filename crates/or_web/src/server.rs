@@ -998,7 +998,7 @@ impl PreviewPreset {
     pub const fn max_fps(self) -> u32 {
         match self {
             Self::P144 => 12,
-            Self::P360 => 15,
+            Self::P360 => 24,
             Self::P720 => 24,
             Self::P1080 => 24,
         }
@@ -1260,6 +1260,10 @@ pub trait PreviewFrameHandler: Send + Sync {
     /// or render call, so the runtime can choose a Web-sized frame when Desktop
     /// is not actively viewing.
     fn note_web_preview(&self, _preset: Option<PreviewPreset>) {}
+
+    /// Flushes opt-in render stage timings after one Web frame when
+    /// `OR_RENDER_TRACE=1` is set. A no-op otherwise.
+    fn trace_web_frame(&self, _label: &str) {}
 
     /// Advances the runtime and returns the encoded picture for the new snapshot.
     ///
@@ -5841,7 +5845,10 @@ fn preview_seek_frame(request: &Request, context: &Context) -> Response {
         max_width: 3840,
         preset: Some(preset),
     }) {
-        Ok(frame) => preview_frame_response(preset, state, frame),
+        Ok(frame) => {
+            frames.trace_web_frame(&format!("web-seek-frame-{}", preset.as_str()));
+            preview_frame_response(preset, state, frame)
+        }
         Err(error) => Response::error(409, &error.code, &error.message),
     }
 }
@@ -5870,7 +5877,10 @@ fn preview_tick_frame(request: &Request, context: &Context) -> Response {
     };
     frames.note_web_preview(Some(preset));
     match frames.tick_frame_shared(Some(preset), 3840) {
-        Ok(reply) => preview_frame_response(preset, reply.state, reply.frame),
+        Ok(reply) => {
+            frames.trace_web_frame(&format!("web-tick-frame-{}", preset.as_str()));
+            preview_frame_response(preset, reply.state, reply.frame)
+        }
         Err(error) => Response::error(409, &error.code, &error.message),
     }
 }

@@ -12,5 +12,8 @@ class _NoopPreviewAudioSink implements PreviewAudioSink {
   }) {}
 
   @override
+  double? get playbackSeconds => null;
+
+  @override
   void dispose() {}
 }
