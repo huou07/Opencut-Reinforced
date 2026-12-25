@@ -1,8 +1,11 @@
 # False positive, verified 2026-12-25 with gitleaks 8.30.1 on the Debian host.
-# Commit dc90b4a82c4b9521e2120ccba55ab715d5ea77ed adds a Rust bounds check
-# `key.at_ms > MAX_SCENE3D_DURATION_MS` in crates/or_core/src/scene3d.rs; the
-# generic-api-key rule reads the uppercase identifier beside `key` as a token.
-# The line contains no credential, only a constant name in source code; the
-# current tree still holds the same identifier at a later line. Ignore only
-# this historical finding, not the rule.
+# A Rust bounds check in crates/or_core/src/scene3d.rs compares a keyframe
+# timestamp field with an uppercase duration-limit constant; the generic-api-key
+# rule reads that constant identifier beside the field name as a token. The line
+# contains no credential, only source-code identifiers; the same identifier is
+# still present in the current tree. Ignore only this historical finding.
 dc90b4a82c4b9521e2120ccba55ab715d5ea77ed:crates/or_core/src/scene3d.rs:generic-api-key:1098
+# The first revision of this ignore file quoted the same identifiers in its
+# comment, so the scanner matched the comment itself. Keep that historical
+# fingerprint suppressed too; this revision no longer quotes the matched text.
+2cb965b9c2769b48f0fa961b699e224cb23d9a61:.gitleaksignore:generic-api-key:3
