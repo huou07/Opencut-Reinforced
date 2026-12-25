@@ -97,6 +97,19 @@ String previewFrameCacheKey({
   required int frameIndex,
 }) => 'frame:$projectKey:$revision:$preset:$frameIndex';
 
+/// Prefix shared by one project/revision/preset's snapped frame keys.
+String previewFrameKeyPrefix({
+  required String projectKey,
+  required int revision,
+  required String preset,
+}) => 'frame:$projectKey:$revision:$preset:';
+
+/// Parses the lattice frame index back out of a snapped cache key.
+int? previewFrameIndexFromKey(String key, String prefix) {
+  if (!key.startsWith(prefix)) return null;
+  return int.tryParse(key.substring(prefix.length));
+}
+
 int previewFrameIndexForSeconds(double seconds, int fps) {
   if (!seconds.isFinite || seconds <= 0) return 0;
   final rate = fps.clamp(1, 120);
@@ -289,6 +302,45 @@ class WebPreviewCache {
     } catch (_) {
       // A malformed frame simply is not cached as a decoded image.
     }
+  }
+
+  /// Finds the nearest cached frame at or after [fromIndex] (up to
+  /// [maxAdvance] lattice indices ahead) for [prefix].
+  ///
+  /// Playback stores frames at the host's wall-clock positions on the project
+  /// lattice. A 24 fps client tick therefore skips some slots of a 30 fps
+  /// lattice, and a replay must present the same sparse sequence instead of
+  /// demanding every integer index (which missed ~21-29% of cached 3D frames
+  /// and re-rendered them over the network).
+  Future<PreviewFramePayload?> getNext(
+    String prefix,
+    int fromIndex, {
+    int maxAdvance = 15,
+  }) async {
+    final maxIndex = fromIndex + maxAdvance;
+    int? bestIndex;
+    void considerKeys(Iterable<String> keys) {
+      for (final key in keys) {
+        final index = previewFrameIndexFromKey(key, prefix);
+        if (index == null || index < fromIndex || index > maxIndex) continue;
+        if (bestIndex == null || index < bestIndex!) bestIndex = index;
+      }
+    }
+
+    considerKeys(_images.keys);
+    considerKeys(_bytes.keys);
+    if (bestIndex == null) {
+      try {
+        considerKeys(await _persistent.keysWithPrefix(prefix));
+      } catch (_) {
+        // Persistent storage is optional; RAM lookup still runs.
+      }
+    }
+    if (bestIndex == null) {
+      _misses++;
+      return null;
+    }
+    return get('$prefix$bestIndex');
   }
 
   Future<PreviewFramePayload?> get(String key) async {

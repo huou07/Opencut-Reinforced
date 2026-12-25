@@ -6491,38 +6491,52 @@ class RemoteProjectGateway
     final preset = webPreviewQuality().preset;
     // Cache is checked before the next HTTP tick: replaying a previously
     // loaded range costs zero frame bytes and zero host renders.
-    final fps = _effectivePreviewFps();
-    final currentIndex = previewFrameIndexForSeconds(
-      cached.position.secondsForDisplay,
-      fps,
-    );
-    final nextIndex = currentIndex + 1;
-    final nextKey = previewFrameCacheKey(
+    //
+    // A played-through range stores frames at the host wall-clock positions on
+    // the project lattice (e.g. 30 fps). Because the browser ticks at the
+    // preset rate (24 fps), the stored keys skip some lattice slots. Advance
+    // the synthetic clock by one client frame interval and take the nearest
+    // stored key at/after that instant instead of demanding every integer
+    // index — demanding them missed ~21% (p360) to ~29% (p720 3D) of frames and
+    // triggered network re-renders during a supposedly cached replay.
+    final latticeFps = _effectivePreviewFps();
+    final desiredFps = _desiredPreviewFps();
+    final targetSeconds =
+        cached.position.secondsForDisplay + 1.0 / desiredFps.clamp(1, 120);
+    final fromIndex = previewFrameIndexForSeconds(targetSeconds, latticeFps);
+    final prefix = previewFrameKeyPrefix(
       projectKey: _previewCacheProject,
       revision: revision,
       preset: preset.wireName,
-      frameIndex: nextIndex,
     );
-    final hit = await previewFrameCache.get(nextKey);
+    final maxAdvance = (latticeFps / 2).ceil().clamp(2, 30);
+    final hit = await previewFrameCache.getNext(
+      prefix,
+      fromIndex,
+      maxAdvance: maxAdvance,
+    );
     if (hit != null) {
-      final at = now();
-      final state = _cachedPreviewState(
-        previous: cached,
-        position: ProjectRationalTime(BigInt.from(nextIndex), fps),
-        playing: true,
-        width: hit.width,
-        height: hit.height,
-        frameSequence: cached.frameSequence + BigInt.one,
-      );
-      _recordCacheHit(hit, preset, state.position);
-      _lastPreviewState = state;
-      _lastPreviewAt = at;
-      _lastPreviewTickRequestAt = at;
-      _streamFrame = RemoteBinaryReply(bytes: hit.bytes, headers: const {});
-      _streamFrameKey = '${state.generation}:${state.frameSequence}';
-      _streamPreset = preset.wireName;
-      _maybeSyncCachedPlaybackState();
-      return state;
+      final hitIndex = previewFrameIndexFromKey(hit.key, prefix);
+      if (hitIndex != null) {
+        final at = now();
+        final state = _cachedPreviewState(
+          previous: cached,
+          position: ProjectRationalTime(BigInt.from(hitIndex), latticeFps),
+          playing: true,
+          width: hit.width,
+          height: hit.height,
+          frameSequence: cached.frameSequence + BigInt.one,
+        );
+        _recordCacheHit(hit, preset, state.position);
+        _lastPreviewState = state;
+        _lastPreviewAt = at;
+        _lastPreviewTickRequestAt = at;
+        _streamFrame = RemoteBinaryReply(bytes: hit.bytes, headers: const {});
+        _streamFrameKey = '${state.generation}:${state.frameSequence}';
+        _streamPreset = preset.wireName;
+        _maybeSyncCachedPlaybackState();
+        return state;
+      }
     }
 
     _lastPreviewTickRequestAt = current;

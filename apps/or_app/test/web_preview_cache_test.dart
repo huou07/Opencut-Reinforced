@@ -52,6 +52,12 @@ class _MemoryMediaCache implements WebMediaCache {
   }
 
   @override
+  Future<List<String>> keysWithPrefix(String prefix) async => [
+    for (final key in values.keys)
+      if (key.startsWith(prefix)) key,
+  ];
+
+  @override
   Future<void> clear() async => values.clear();
 }
 
@@ -59,6 +65,7 @@ Map<String, Object?> _state({
   required double seconds,
   int sequence = 10,
   bool playing = false,
+  int frameRate = 24,
 }) => {
   'position': {'numerator': (seconds * 1000).round(), 'denominator': 1000},
   'playing': playing,
@@ -68,14 +75,19 @@ Map<String, Object?> _state({
   'frame_sequence': sequence,
   'carries_sound': true,
   'content_end': {'numerator': 30, 'denominator': 1},
-  'frame_rate': {'numerator': 24, 'denominator': 1},
+  'frame_rate': {'numerator': frameRate, 'denominator': 1},
 };
 
 class _FrameHost implements RemoteProjectTransport {
-  _FrameHost({this.playing = false, this.positionSeconds = 0});
+  _FrameHost({
+    this.playing = false,
+    this.positionSeconds = 0,
+    this.frameRate = 24,
+  });
 
   final bool playing;
   final double positionSeconds;
+  final int frameRate;
   int seekFramePosts = 0;
   int tickFramePosts = 0;
   int stateGets = 0;
@@ -86,7 +98,12 @@ class _FrameHost implements RemoteProjectTransport {
   Future<Map<String, Object?>> get(String path) async {
     if (path == '/api/preview/state') {
       stateGets++;
-      return _state(seconds: positionSeconds, sequence: 10, playing: playing);
+      return _state(
+        seconds: positionSeconds,
+        sequence: 10,
+        playing: playing,
+        frameRate: frameRate,
+      );
     }
     if (path.startsWith('/api/preview/frame')) {
       frameGets++;
@@ -107,7 +124,12 @@ class _FrameHost implements RemoteProjectTransport {
     Map<String, Object?> body,
   ) async {
     if (path == '/api/preview/tick') tickJsonPosts++;
-    return _state(seconds: positionSeconds, sequence: 11, playing: playing);
+    return _state(
+      seconds: positionSeconds,
+      sequence: 11,
+      playing: playing,
+      frameRate: frameRate,
+    );
   }
 
   @override
@@ -120,7 +142,7 @@ class _MetaFrameHost extends _FrameHost
         RemoteBinaryMetaTransport,
         RemoteBinaryPostMetaTransport,
         RemoteBinaryPostJsonMetaTransport {
-  _MetaFrameHost({super.playing, super.positionSeconds});
+  _MetaFrameHost({super.playing, super.positionSeconds, super.frameRate});
 
   final Uint8List frameBytes = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]);
 
@@ -144,7 +166,7 @@ class _MetaFrameHost extends _FrameHost
         'x-or-preview-carries-sound': '1',
         'x-or-preview-content-end-numerator': '30',
         'x-or-preview-content-end-denominator': '1',
-        'x-or-preview-frame-rate-numerator': '24',
+        'x-or-preview-frame-rate-numerator': '$frameRate',
         'x-or-preview-frame-rate-denominator': '1',
         'x-or-server-ms': '8.0',
       },
@@ -429,6 +451,68 @@ void main() {
       expect(persistent.values.containsKey(key), isFalse);
     },
   );
+
+  test('cached replay takes sparse 30 fps saves from a 24 fps client without misses', () async {
+    final host = _MetaFrameHost(
+      playing: true,
+      positionSeconds: 0,
+      frameRate: 30,
+    );
+    final persistent = _MemoryMediaCache();
+    final cache = WebPreviewCache(
+      persistent: persistent,
+      lowData: () => false,
+      decode: (bytes) async => _FakeImageHandle(),
+    );
+    final gateway = RemoteProjectGateway(transport: host, previewCache: cache);
+    final session = await gateway.openProject('');
+    // Seed the playing state through the cheap state read path.
+    await gateway.previewTick(session);
+    expect(host.tickFramePosts, 0);
+
+    const saved = [1, 2, 4, 5, 6, 8, 9, 11];
+    final prefix = previewFrameKeyPrefix(
+      projectKey: 'instance-1',
+      revision: 1,
+      preset: '360p',
+    );
+    for (final index in saved) {
+      await cache.store(
+        '$prefix$index',
+        Uint8List.fromList(List<int>.filled(16, index)),
+        width: 640,
+        height: 360,
+      );
+    }
+    await _settle();
+
+    var now = DateTime(2026, 1, 1, 12);
+    gateway.now = () => now;
+    final played = <int>[];
+    for (var i = 0; i < saved.length; i++) {
+      now = now.add(const Duration(milliseconds: 50));
+      final state = await gateway.previewTick(session);
+      played.add(
+        previewFrameIndexForSeconds(state.position.secondsForDisplay, 30),
+      );
+    }
+    expect(played, saved);
+    expect(
+      host.tickFramePosts,
+      0,
+      reason: 'every sparse cached frame must replay without HTTP',
+    );
+    expect(gateway.previewStats?.cacheHits, saved.length);
+    expect(gateway.previewStats?.cacheMisses, 0);
+
+    // Tier 3 lookup also finds the next sparse key after RAM is cleared.
+    cache.clearImages();
+    cache.clearBytes();
+    final next = await cache.getNext(prefix, 10, maxAdvance: 4);
+    expect(next, isNotNull);
+    expect(next!.key, '${prefix}11');
+    expect(next.source, PreviewCacheSource.indexedDb);
+  });
 
   test('ring buffer orders frames, drops late ones and honours capacity', () {
     final dropped = <String>[];

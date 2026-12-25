@@ -2259,6 +2259,24 @@ fn preview_audio_negotiates_opus_and_falls_back_to_wav() {
     );
     assert_eq!(ranged2.status, 206);
     assert_eq!(ranged2.body, vec![0xDF, 0xA3, 1, 2]);
+    let ranged3 = request(
+        server.address(),
+        &format!("GET {query}&format=opus HTTP/1.1\r\nHost: x\r\nRange: bytes=4-7\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(ranged3.status, 206);
+    assert_eq!(
+        ranged3.header("Content-Range"),
+        Some("bytes 4-7/8"),
+        "a split range must report the full representation length"
+    );
+    let mut joined = ranged.body.clone();
+    joined.extend_from_slice(&ranged3.body);
+    assert_eq!(
+        joined,
+        vec![0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4],
+        "concatenating 206 pieces must equal the 200 body byte for byte"
+    );
     let wav = request(
         server.address(),
         &format!("GET {query} HTTP/1.1\r\nHost: x\r\n\r\n"),

@@ -3,6 +3,7 @@ import 'dart:js_interop';
 
 import 'package:web/web.dart' as web;
 
+import 'preview_audio_guard.dart';
 import 'preview_audio_sink_base.dart';
 
 PreviewAudioSink createPreviewAudioSink() => _WebPreviewAudioSink();
@@ -35,6 +36,9 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
   int _lastCorrectionMs = 0;
   Timer? _clockTimer;
   int _driftCount = 0;
+  final PreviewAudioFailureGuard _failureGuard = PreviewAudioFailureGuard();
+  final PreviewAudioFailureGuard _prefetchGuard = PreviewAudioFailureGuard();
+  bool _elementFailed = false;
 
   @override
   void sync({
@@ -107,20 +111,60 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
 
   /// Advances the ping-pong from the audio element's own clock, independent of
   /// how slowly video tick-frame responses arrive.
+  int _nowMs() => DateTime.now().millisecondsSinceEpoch;
+
   void _onAudioClock() {
     if (!_wantPlaying) return;
     final audio = _audio;
     if (audio == null) return;
     final end = _contentEnd.isFinite ? _contentEnd : double.infinity;
-    final absolute = _chunkStart + audio.currentTime;
-    final remaining = _chunkEnd - absolute;
+    final hasClock = _elementClock(audio);
+    if (hasClock == null) {
+      if (audio.error != null ||
+          (audio.readyState >= 1 && !_durationLooksValid(audio))) {
+        _handleFailure(audio);
+      }
+      return;
+    }
+    final remaining = _chunkEnd - hasClock;
     final hasMore = !end.isFinite || _chunkEnd < end - 0.05;
     if (hasMore && remaining <= _swapLeadSeconds && _nextAudio != null) {
-      _promoteNext(absolute, end);
+      _promoteNext(hasClock, end);
     } else if (hasMore &&
         remaining <= _prefetchLeadSeconds &&
         _nextAudio == null) {
       _prefetchNext(_chunkEnd, end);
+    }
+  }
+
+  double? _elementClock(web.HTMLAudioElement audio) {
+    if (audio.error != null) return null;
+    return checkedAudioPlaybackSeconds(
+      currentTime: audio.currentTime,
+      duration: audio.duration,
+      chunkStart: _chunkStart,
+      chunkEnd: _chunkEnd,
+    );
+  }
+
+  bool _durationLooksValid(web.HTMLAudioElement audio) {
+    final duration = audio.duration;
+    if (!duration.isFinite || duration <= 0) return false;
+    final chunk = _chunkEnd - _chunkStart;
+    if (chunk <= 0.001) return true;
+    final tolerance = chunk * 0.5 > 2.0 ? chunk * 0.5 : 2.0;
+    return duration <= chunk + tolerance && duration >= chunk * 0.25;
+  }
+
+  void _handleFailure(web.HTMLAudioElement audio) {
+    if (identical(audio, _audio)) {
+      _failureGuard.noteFailure(_nowMs());
+      _elementFailed = true;
+      _wantPlaying = false;
+      _stopAudio();
+    } else if (identical(audio, _nextAudio)) {
+      _prefetchGuard.noteFailure(_nowMs());
+      _discardNext();
     }
   }
 
@@ -144,12 +188,17 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
   }
 
   web.HTMLAudioElement _makeAudio(String url) {
-    return web.HTMLAudioElement()
+    final audio = web.HTMLAudioElement()
       ..src = url
       ..preload = 'auto';
+    audio.onerror = ((web.Event _) {
+      _handleFailure(audio);
+    }).toJS;
+    return audio;
   }
 
   void _prefetchNext(double startSeconds, double endSeconds) {
+    if (!_prefetchGuard.canAttempt(_nowMs())) return;
     _discardNext();
     final remaining = endSeconds.isFinite
         ? endSeconds - startSeconds
@@ -174,6 +223,7 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
           next.play().toDart.then<void>(
             (_) {
               if (!identical(_nextAudio, next)) return;
+              _prefetchGuard.noteHealthy();
               try {
                 next.pause();
                 next.currentTime = 0;
@@ -200,6 +250,9 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
     final old = _audio;
     _audio = next;
     _nextAudio = null;
+    _elementFailed = false;
+    _failureGuard.noteHealthy();
+    _prefetchGuard.noteHealthy();
     _chunkStart = _nextChunkStart;
     _chunkEnd = _nextChunkEnd;
     _lastCorrectionMs = 0;
@@ -239,6 +292,8 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
   }
 
   void _start(double positionSeconds) {
+    if (!_failureGuard.canAttempt(_nowMs())) return;
+    _elementFailed = false;
     _stopAudio();
     final end = _contentEnd.isFinite ? _contentEnd : double.infinity;
     final remaining = end - positionSeconds;
@@ -295,9 +350,8 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
   @override
   double? get playbackSeconds {
     final audio = _audio;
-    if (!_wantPlaying || audio == null) return null;
-    final value = _chunkStart + audio.currentTime;
-    return value.isFinite ? value : null;
+    if (!_wantPlaying || audio == null || _elementFailed) return null;
+    return _elementClock(audio);
   }
 
   @override

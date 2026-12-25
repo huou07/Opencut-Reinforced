@@ -197,6 +197,12 @@ class _BrowserWebMediaCache implements WebMediaCache {
   }
 
   @override
+  Future<List<String>> keysWithPrefix(String prefix) async => [
+    for (final entry in _index())
+      if (entry.key.startsWith(prefix)) entry.key,
+  ];
+
+  @override
   Future<void> clear() async {
     try {
       final database = await _open();

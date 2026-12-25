@@ -23,6 +23,7 @@ import 'editor_frame_rate.dart';
 import 'editor_labels.dart';
 import 'editor_panel_header.dart';
 import 'editor_rational_time.dart';
+import 'preview_audio_guard.dart';
 import 'preview_audio_sink.dart';
 import 'viewer_caption_overlay.dart';
 import 'viewer_corner_pin_overlay.dart';
@@ -244,6 +245,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   final PreviewMailbox _scrubMailbox = PreviewMailbox();
   Timer? _paceTimer;
   PreviewImageHandle? _displayedPlaybackImage;
+  final PreviewPlaybackClockGuard _playbackClockGuard =
+      PreviewPlaybackClockGuard();
   double _playbackAnchorSeconds = 0;
   DateTime _playbackAnchorAt = DateTime.now();
   late final void Function() _visibilityDisposer;
@@ -896,6 +899,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     final seconds = state.position.secondsForDisplay;
     if (!seconds.isFinite) return;
     if (restart || !state.playing) {
+      _playbackClockGuard.reset();
       _playbackAnchorSeconds = seconds;
       _playbackAnchorAt = DateTime.now();
     } else if ((seconds - _playbackAnchorSeconds).abs() > 0.75) {
@@ -968,8 +972,12 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       _clearPlaybackPipeline();
       return;
     }
-    final audioClock = _previewAudio.playbackSeconds;
-    final clock = audioClock ?? _localPlaybackSeconds();
+    final localClock = _localPlaybackSeconds();
+    final clock = _playbackClockGuard.select(
+      audioSeconds: _previewAudio.playbackSeconds,
+      localSeconds: localClock,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
     final frame = _playRing.takeDue(clock, onDrop: _disposeRingFrame);
     if (frame == null) return;
     _displayPlaybackFrame(frame);
@@ -1011,6 +1019,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   }) {
     _paceTimer?.cancel();
     _paceTimer = null;
+    _playbackClockGuard.reset();
     _playRing.clear(onDrop: _disposeRingFrame);
     final displayed = _displayedPlaybackImage;
     _displayedPlaybackImage = null;

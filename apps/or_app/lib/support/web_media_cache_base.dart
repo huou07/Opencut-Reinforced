@@ -16,6 +16,10 @@ abstract interface class WebMediaCache {
   /// project/revision's frame cache without touching thumbnails or other tabs.
   Future<void> removePrefix(String prefix);
 
+  /// Every cached key starting with [prefix], for nearest-frame lookup on a
+  /// sparse playback cache where 24 fps ticks skip some 30 fps lattice slots.
+  Future<List<String>> keysWithPrefix(String prefix);
+
   Future<void> clear();
 }
 
@@ -37,6 +41,9 @@ class NoWebMediaCache implements WebMediaCache {
 
   @override
   Future<void> removePrefix(String prefix) async {}
+
+  @override
+  Future<List<String>> keysWithPrefix(String prefix) async => const [];
 
   @override
   Future<void> clear() async {}

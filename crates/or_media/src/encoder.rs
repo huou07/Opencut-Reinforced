@@ -1943,7 +1943,7 @@ pub fn keyframe_interval_frames(frame_rate_numerator: u32, frame_rate_denominato
 ///
 /// This is a preview transport encoding only: the mix, DSP, limiter and master
 /// clock stay on the host and are unchanged. The linked FFmpeg writes a small
-/// temporary Ogg file and reads it back, keeping the API byte-oriented for the
+/// temporary WebM file and reads it back, keeping the API byte-oriented for the
 /// HTTP surface.
 pub fn encode_ogg_opus(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, String> {
     if sample_rate != 48_000 {
@@ -1990,6 +1990,17 @@ pub fn encode_ogg_opus(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, Str
             index
         };
         output.write_header().map_err(|error| error.to_string())?;
+        // Matroska/WebM forces its stream time base to milliseconds (1/1000)
+        // inside write_header, ignoring the 1/48000 basis we asked for. The
+        // encoder still emits packet timestamps in `time_base`, so every
+        // packet must be rescaled to the muxer's real stream basis. Writing
+        // 48 kHz sample counts as milliseconds made a 6 s window report a
+        // 288 s duration with one 20 ms packet every ~0.96 s, which browsers
+        // play as isolated clicks instead of continuous audio.
+        let output_time_base = output
+            .stream(audio_stream)
+            .map(|stream| stream.time_base())
+            .unwrap_or(time_base);
         let total_frames = samples.len() / 2;
         let mut submitted = 0usize;
         let mut offset = 0usize;
@@ -2037,6 +2048,7 @@ pub fn encode_ogg_opus(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, Str
                 match audio_encoder.receive_packet(&mut packet) {
                     Ok(()) => {
                         packet.set_stream(audio_stream);
+                        packet.rescale_ts(time_base, output_time_base);
                         packet
                             .write_interleaved(&mut output)
                             .map_err(|error| error.to_string())?;
@@ -2057,7 +2069,47 @@ pub fn encode_ogg_opus(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, Str
 
 #[cfg(test)]
 mod preview_opus_tests {
-    use super::encode_ogg_opus;
+    use super::{encode_ogg_opus, ffmpeg};
+
+    #[test]
+    fn preview_opus_writes_unit_consistent_webm_timestamps() {
+        let frames = 48_000usize; // exactly one second
+        let mut samples = Vec::with_capacity(frames * 2);
+        for index in 0..frames {
+            let value = (std::f32::consts::TAU * 440.0 * index as f32 / 48_000.0).sin() * 0.25;
+            samples.push(value);
+            samples.push(value);
+        }
+        let encoded = encode_ogg_opus(&samples, 48_000).expect("Opus encodes");
+        let scratch = or_scratch::Scratch::new("preview-opus-timestamps");
+        let path = scratch.join("tone.webm");
+        std::fs::write(&path, &encoded).expect("fixture writes");
+        let mut input = ffmpeg::format::input(&path).expect("WebM demuxes");
+        let stream = input
+            .streams()
+            .best(ffmpeg::media::Type::Audio)
+            .expect("audio stream exists");
+        let stream_index = stream.index();
+        let time_base = stream.time_base();
+        let mut last_end = 0.0_f64;
+        let mut packet_count = 0usize;
+        for packet in input.packets() {
+            let (packet_stream, packet) = packet.expect("packet reads");
+            if packet_stream.index() != stream_index {
+                continue;
+            }
+            let pts = packet.pts().or_else(|| packet.dts()).unwrap_or(0) as f64;
+            let seconds =
+                pts * f64::from(time_base.numerator()) / f64::from(time_base.denominator());
+            last_end = last_end.max(seconds);
+            packet_count += 1;
+        }
+        assert!(packet_count > 10, "one second is many Opus packets");
+        assert!(
+            last_end > 0.8 && last_end < 1.2,
+            "one second of audio must stay near 1.0 s, not 48x; last packet at {last_end:.3}s"
+        );
+    }
 
     #[test]
     fn preview_opus_encodes_a_small_webm_silence_and_tone() {

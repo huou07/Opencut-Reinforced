@@ -3936,12 +3936,91 @@ fn web_error(code: &str, message: &str) -> ProjectBridgeError {
 #[cfg(test)]
 mod tests {
     use super::{
-        FrameEncodeCache, FrameEncodeKey, FrameEncoding, preset_dimensions, reachable_address,
-        scale_bgra_premultiplied_to_rgb, scale_premultiplied_to_rgb, scaled_content_hash,
-        unpremultiply,
+        FrameEncodeCache, FrameEncodeKey, FrameEncoding, encode_pcm_wav, preset_dimensions,
+        reachable_address, scale_bgra_premultiplied_to_rgb, scale_premultiplied_to_rgb,
+        scaled_content_hash, unpremultiply,
     };
+    use or_core::{MediaSourceRef, ProjectDocument, RationalTime, TimeRange};
+    use or_media::{SnapshotQueue, SoftwareMediaDecoder};
+    use or_runtime::{BudgetLimits, CancellationToken, RenderSnapshot, RuntimeBudgets};
     use or_web::PreviewPreset;
     use std::sync::Arc;
+
+    #[test]
+    fn preview_wav_and_webm_opus_decode_to_clean_audible_one_second_audio() {
+        let frames = 48_000usize;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for index in 0..frames {
+            let value = (std::f32::consts::TAU * 440.0 * index as f32 / 48_000.0).sin() * 0.25;
+            samples.push(value);
+            samples.push(value);
+        }
+        let wav = encode_pcm_wav(&samples, 48_000, 2);
+        let opus = or_media::encode_ogg_opus(&samples, 48_000).expect("Opus encodes");
+        let scratch = or_scratch::Scratch::new("preview-audio-signal");
+        for (name, bytes) in [("tone.wav", wav), ("tone.webm", opus)] {
+            let path = scratch.join(name);
+            std::fs::write(&path, &bytes).expect("fixture writes");
+            let source = MediaSourceRef::from_file_path(&path).expect("local file uri");
+            let budgets = RuntimeBudgets::new(
+                BudgetLimits::new(64, 32 * 1024 * 1024).unwrap(),
+                BudgetLimits::new(64, 32 * 1024 * 1024).unwrap(),
+                BudgetLimits::new(64, 32 * 1024 * 1024).unwrap(),
+            );
+            let decoder = SoftwareMediaDecoder::new(&source, budgets).expect("decoder opens");
+            let project = ProjectDocument::new("preview audio signal");
+            let snapshot = RenderSnapshot::from_project(
+                &project,
+                TimeRange::new(
+                    RationalTime::new(0, 1).unwrap(),
+                    RationalTime::new(1, 1).unwrap(),
+                )
+                .unwrap(),
+            );
+            let queue = SnapshotQueue::new(snapshot, 64).unwrap();
+            decoder
+                .decode_audio(snapshot, &queue, &CancellationToken::new())
+                .expect("audio decodes");
+            let mut decoded = Vec::new();
+            while let Some(item) = queue.try_pop_current().unwrap() {
+                decoded.extend_from_slice(item.into_value().samples());
+            }
+            let sample_frames = decoded.len() / 2;
+            assert!(
+                sample_frames >= 44_000 && sample_frames <= 52_000,
+                "{name}: expected about one second of stereo frames, got {sample_frames}"
+            );
+            let rms = (decoded.iter().map(|s| s * s).sum::<f32>() / decoded.len() as f32).sqrt();
+            assert!(
+                rms > 0.08,
+                "{name}: 440 Hz tone must stay audible, RMS was {rms:.4}"
+            );
+            let peak = decoded.iter().fold(0.0_f32, |max, s| max.max(s.abs()));
+            assert!(peak > 0.15 && peak < 0.45, "{name}: clean peak {peak:.3}");
+            let max_jump = decoded
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .fold(0.0_f32, f32::max);
+            assert!(
+                max_jump < 0.2,
+                "{name}: unexpected click/discontinuity jump {max_jump:.3}"
+            );
+            let zero_run = decoded
+                .iter()
+                .fold((0usize, 0usize), |(run, max), sample| {
+                    if *sample == 0.0 {
+                        (run + 1, max.max(run + 1))
+                    } else {
+                        (0, max)
+                    }
+                })
+                .1;
+            assert!(
+                zero_run < 512,
+                "{name}: {zero_run} consecutive zero samples means broken audio"
+            );
+        }
+    }
 
     /// Times the backend-only web encode stages on a dense 1080p frame.
     #[test]
