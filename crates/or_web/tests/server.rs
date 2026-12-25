@@ -2130,6 +2130,67 @@ fn a_project_snapshot_returns_tracks_clips_markers_and_media_in_one_compressed_r
 }
 
 #[test]
+fn preview_audio_negotiates_opus_and_falls_back_to_wav() {
+    struct Audio;
+    impl PreviewFrameHandler for Audio {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            unreachable!()
+        }
+
+        fn audio_wav(&self, _sn: i64, _sd: i64, _dn: i64, _dd: i64) -> Result<Vec<u8>, FrameError> {
+            Ok(b"RIFFwav".to_vec())
+        }
+
+        fn audio_opus(
+            &self,
+            _sn: i64,
+            _sd: i64,
+            _dn: i64,
+            _dd: i64,
+        ) -> Result<Vec<u8>, FrameError> {
+            Ok(vec![0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4])
+        }
+    }
+    let fixture = Fixture::new("web-audio-opus");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        Some(Arc::new(Audio)),
+    )
+    .unwrap();
+    let query = "/api/preview/audio?start_numerator=0&start_denominator=1&duration_numerator=1&duration_denominator=1";
+    let webm = request(
+        server.address(),
+        &format!("GET {query}&format=opus HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(webm.status, 200);
+    assert_eq!(webm.header("Content-Type"), Some("audio/webm"));
+    assert_eq!(webm.header("X-OR-Audio-Format"), Some("opus"));
+    assert!(webm.header("Content-Length").is_some());
+    assert_eq!(webm.body, vec![0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4]);
+    let ranged = request(
+        server.address(),
+        &format!("GET {query}&format=opus HTTP/1.1\r\nHost: x\r\nRange: bytes=0-3\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(ranged.status, 206);
+    assert_eq!(ranged.body, vec![0x1A, 0x45, 0xDF, 0xA3]);
+    let wav = request(
+        server.address(),
+        &format!("GET {query} HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(wav.status, 200);
+    assert_eq!(wav.header("Content-Type"), Some("audio/wav"));
+    assert_eq!(wav.body, b"RIFFwav");
+}
+
+#[test]
 fn a_frame_request_needs_a_time() {
     let fixture = Fixture::new("web-bad-time");
     let server = start(&fixture);

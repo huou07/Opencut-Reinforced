@@ -1228,6 +1228,21 @@ pub trait PreviewFrameHandler: Send + Sync {
         })
     }
 
+    /// Compressed preview audio (WebM/Opus). The default refuses so callers fall
+    /// back to the compatible WAV window.
+    fn audio_opus(
+        &self,
+        _start_numerator: i64,
+        _start_denominator: i64,
+        _duration_numerator: i64,
+        _duration_denominator: i64,
+    ) -> Result<Vec<u8>, FrameError> {
+        Err(FrameError {
+            code: "WEB_AUDIO_OPUS_UNSUPPORTED".to_owned(),
+            message: "this surface cannot encode Opus preview audio".to_owned(),
+        })
+    }
+
     /// Starts playback with the host audio device left silent.
     ///
     /// A browser page plays the mix through [`Self::audio_wav`]; letting the
@@ -6216,40 +6231,69 @@ fn preview_audio(request: &Request, context: &Context) -> Response {
             "the window needs a positive duration and denominators, up to 60 seconds",
         );
     }
-    match frames.audio_wav(
-        start_numerator,
-        start_denominator,
-        duration_numerator,
-        duration_denominator,
-    ) {
-        Ok(bytes) => {
+    let audio = if request
+        .param("format")
+        .is_some_and(|value| value.eq_ignore_ascii_case("opus"))
+    {
+        match frames.audio_opus(
+            start_numerator,
+            start_denominator,
+            duration_numerator,
+            duration_denominator,
+        ) {
+            Ok(bytes) => Some((
+                "audio/webm",
+                bytes,
+                Some(("X-OR-Audio-Format", "opus".to_owned())),
+            )),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let audio = match audio {
+        Some(audio) => Some(audio),
+        None => match frames.audio_wav(
+            start_numerator,
+            start_denominator,
+            duration_numerator,
+            duration_denominator,
+        ) {
+            Ok(bytes) => Some(("audio/wav", bytes, None)),
+            Err(error) => return Response::error(503, &error.code, &error.message),
+        },
+    };
+    match audio {
+        Some((content_type, bytes, extra_header)) => {
             // A media element anchors to the host playhead by seeking inside the
-            // WAV it fetched; without byte ranges the browser cannot seek and the
+            // audio it fetched; without byte ranges the browser cannot seek and the
             // sound falls behind the picture for the whole window.
             let length = bytes.len() as u64;
+            let mut header_list = vec![("Accept-Ranges", "bytes".to_owned())];
+            if let Some(extra) = extra_header {
+                header_list.push(extra);
+            }
             match request
                 .header("range")
                 .map(|header| parse_range(header, length))
             {
                 None => Response::WithHeaders {
                     status: 200,
-                    content_type: "audio/wav",
-                    headers: vec![("Accept-Ranges", "bytes".to_owned())],
+                    content_type,
+                    headers: header_list,
                     body: bytes,
                 },
                 Some(Ok(range)) => {
                     let start = range.start as usize;
                     let end = (range.end as usize + 1).min(bytes.len());
+                    header_list.push((
+                        "Content-Range",
+                        format!("bytes {}-{}/{}", range.start, range.end, length),
+                    ));
                     Response::WithHeaders {
                         status: 206,
-                        content_type: "audio/wav",
-                        headers: vec![
-                            ("Accept-Ranges", "bytes".to_owned()),
-                            (
-                                "Content-Range",
-                                format!("bytes {}-{}/{}", range.start, range.end, length),
-                            ),
-                        ],
+                        content_type,
+                        headers: header_list,
                         body: bytes[start..end].to_vec(),
                     }
                 }
@@ -6277,7 +6321,7 @@ fn preview_audio(request: &Request, context: &Context) -> Response {
                 }
             }
         }
-        Err(error) => Response::error(503, &error.code, &error.message),
+        None => unreachable!("the audio branch always returns a response"),
     }
 }
 

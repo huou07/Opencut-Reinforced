@@ -10680,6 +10680,100 @@ mod desktop {
         true
     }
 
+    struct AudioSessionEntry {
+        key: (ProgramKey, String, String),
+        session: or_media::AudioDecodeSession,
+        last_used: u64,
+    }
+
+    thread_local! {
+        /// Persistent audio sessions belong to the worker/connection thread that
+        /// owns the sequential blocks. Keeping the pool thread-local also keeps
+        /// FFmpeg's non-Send decoder handles off a global mutex.
+        static AUDIO_SESSIONS: std::cell::RefCell<(VecDeque<AudioSessionEntry>, u64)> =
+            const { std::cell::RefCell::new((VecDeque::new(), 0)) };
+    }
+
+    thread_local! {
+        #[cfg(test)]
+        static AUDIO_SESSION_OPENS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    fn decode_clip_via_session(
+        clip: &AudioClip,
+        key: ProgramKey,
+        range: TimeRange,
+        budgets: &RuntimeBudgets,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<or_media::AudioChunk>, String> {
+        let session_key = (key, clip.id.clone(), clip.source.uri().to_owned());
+        let max_sessions = usize::try_from(budgets.decode().limits().max_in_flight())
+            .unwrap_or(1)
+            .clamp(1, 8);
+        let existing = AUDIO_SESSIONS.with(|cell| {
+            let mut guard = cell.borrow_mut();
+            guard.1 = guard.1.wrapping_add(1);
+            let clock = guard.1;
+            let index = guard.0.iter().position(|entry| entry.key == session_key);
+            index.map(|index| {
+                let mut entry = guard.0.remove(index).expect("index came from position");
+                entry.last_used = clock;
+                entry
+            })
+        });
+        let mut entry = match existing {
+            Some(entry) => {
+                or_render::trace::count("audio_session_hits", 1);
+                entry
+            }
+            None => {
+                or_render::trace::count("audio_decoders_opened", 1);
+                #[cfg(test)]
+                AUDIO_SESSION_OPENS.with(|opens| opens.set(opens.get().saturating_add(1)));
+                let session = media_decoder(&clip.source, budgets.clone())
+                    .map_err(|error| error.to_string())?
+                    .open_audio_session(cancellation)
+                    .map_err(|error| error.to_string())?;
+                AudioSessionEntry {
+                    key: session_key,
+                    session,
+                    last_used: 0,
+                }
+            }
+        };
+        let snapshot = RenderSnapshot::new(key.project_id, key.revision, range);
+        let queue = SnapshotQueue::new(snapshot, AUDIO_DECODE_QUEUE_CAPACITY)
+            .map_err(|error| error.to_string())?;
+        let decoded = entry
+            .session
+            .decode_audio(snapshot, &queue, cancellation, budgets);
+        let mut chunks = Vec::new();
+        while let Ok(Some(item)) = queue.try_pop_current() {
+            chunks.push(item.into_value());
+        }
+        // Always keep the session (even on a decode error it stays usable after
+        // the next seek/flush) and evict the least recently used beyond the bound.
+        AUDIO_SESSIONS.with(|cell| {
+            let mut guard = cell.borrow_mut();
+            guard.1 = guard.1.wrapping_add(1);
+            entry.last_used = guard.1;
+            guard.0.push_back(entry);
+            while guard.0.len() > max_sessions {
+                let Some((index, _)) = guard
+                    .0
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, entry)| entry.last_used)
+                else {
+                    break;
+                };
+                guard.0.remove(index);
+            }
+        });
+        decoded.map_err(|error| error.to_string())?;
+        Ok(chunks)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn mix_audio_window_bussed(
         output: &mut [f32],
@@ -10734,77 +10828,37 @@ mod desktop {
                 .map_err(|_| "audio source duration overflowed".to_owned())?;
             let range = TimeRange::new(source_start, source_duration)
                 .map_err(|_| "audio source range is invalid".to_owned())?;
-            let snapshot = RenderSnapshot::new(key.project_id, key.revision, range);
-            let queue = SnapshotQueue::new(snapshot, AUDIO_DECODE_QUEUE_CAPACITY)
-                .map_err(|error| error.to_string())?;
-            let decoder = match media_decoder(&clip.source, budgets.clone()) {
-                Ok(decoder) => decoder,
-                Err(decode_error) => {
-                    set_audio_error(error, AudioFailure::decode(decode_error.to_string()));
-                    continue;
-                }
-            };
-            let decoder_queue = queue.clone();
-            or_render::trace::count("audio_decoders_opened", 1);
-            or_render::trace::count("audio_threads_spawned", 1);
-            let decode_result = thread::scope(|scope| {
-                let decode = scope
-                    .spawn(move || decoder.decode_audio(snapshot, &decoder_queue, cancellation));
-                let mut mix_error = None;
-                loop {
-                    if let Some(item) =
-                        queue.try_pop_current().map_err(|error| error.to_string())?
-                    {
-                        if !cancellation.is_cancelled() {
-                            let mixed = buses.mix_into(
-                                clip.bus,
-                                clip.bus_send_basis_points,
-                                clip.bus_send_is_pre_fader,
-                                output,
-                                |target, tap| {
-                                    mix_audio_chunk(
-                                        target,
-                                        tap,
-                                        clip,
-                                        gates,
-                                        block_start,
-                                        item.into_value(),
-                                    )
-                                },
-                            );
-                            match mixed {
-                                Ok(levels) => {
-                                    merge_track_level(track_levels, clip.track_id, levels);
-                                }
-                                Err(message) => {
-                                    mix_error.get_or_insert(message);
-                                }
+            match decode_clip_via_session(clip, key, range, &budgets, cancellation) {
+                Ok(chunks) => {
+                    for chunk in chunks {
+                        if cancellation.is_cancelled() {
+                            break;
+                        }
+                        let mixed = buses.mix_into(
+                            clip.bus,
+                            clip.bus_send_basis_points,
+                            clip.bus_send_is_pre_fader,
+                            output,
+                            |target, tap| {
+                                mix_audio_chunk(target, tap, clip, gates, block_start, chunk)
+                            },
+                        );
+                        match mixed {
+                            Ok(levels) => {
+                                merge_track_level(track_levels, clip.track_id, levels);
+                            }
+                            Err(message) => {
+                                set_audio_error(error, AudioFailure::decode(message));
                             }
                         }
-                    } else if decode.is_finished() {
-                        break;
-                    } else {
-                        thread::sleep(Duration::from_millis(1));
                     }
                 }
-                let decoded = decode
-                    .join()
-                    .map_err(|_| "audio decoder worker panicked".to_owned())?;
-                if let Err(decode_error) = decoded
-                    && !cancellation.is_cancelled()
-                {
-                    mix_error.get_or_insert_with(|| decode_error.to_string());
-                }
-                if let Some(message) = mix_error {
+                Err(message) => {
+                    if cancellation.is_cancelled() {
+                        break;
+                    }
                     set_audio_error(error, AudioFailure::decode(message));
                 }
-                Ok::<(), String>(())
-            });
-            if let Err(message) = decode_result {
-                if cancellation.is_cancelled() {
-                    break;
-                }
-                set_audio_error(error, AudioFailure::decode(message));
             }
         }
         // After every clip, never during: a bus processes the SUM of what fed it.
@@ -11640,6 +11694,80 @@ mod desktop {
         /// passage reopens it at its own level while the file has it held down.
         /// Measured before the fix on a 1 s burst followed by 3 s of hiss, the
         /// tail came back 38x louder in preview than in the export.
+        #[test]
+        fn long_streaming_playback_reuses_persistent_decoder_sessions() {
+            const SECONDS: usize = 8;
+            const BLOCK: usize = 12_000;
+            let mut clips = Vec::new();
+            for index in 0..2 {
+                let path = std::env::temp_dir()
+                    .join(format!("or-session-{}-{index}.wav", std::process::id()));
+                std::fs::write(&path, burst_then_hiss(SECONDS * 48_000, 48_000))
+                    .expect("fixture writes");
+                let source =
+                    MediaSourceRef::from_file_path(&path).expect("the fixture is a file URI");
+                clips.push(AudioClip {
+                    id: format!("clip-{index}"),
+                    source,
+                    timeline_start: RationalTime::ZERO,
+                    source_start: RationalTime::ZERO,
+                    duration: RationalTime::new(SECONDS as i64, 1).expect("seconds"),
+                    playback_rate: RationalRate::new(1, 1).expect("rate"),
+                    settings: AudioSettings::DEFAULT,
+                    track_gain_millidecibels: 0,
+                    track_pan_basis_points: 0,
+                    track_id: or_core::TrackId::generate(),
+                    bus: None,
+                    bus_send_basis_points: 10_000,
+                    bus_send_is_pre_fader: false,
+                });
+            }
+            let key = ProgramKey {
+                project_id: or_core::ProjectId::generate(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: or_core::ProjectRevision::INITIAL,
+            };
+            let budgets = RuntimeBudgets::new(
+                BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                    .expect("audio budget"),
+                BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+            );
+            let cancellation = CancellationToken::new();
+            let before = AUDIO_SESSION_OPENS.with(std::cell::Cell::get);
+            let mut gates = HashMap::new();
+            let mut bus_mixer = BusMixer::default();
+            let mut mixed = vec![0.0_f32; BLOCK * 2];
+            for block in 0..12_u64 {
+                mixed.fill(0.0);
+                let block_start = audio_time_for_frames(block * BLOCK as u64).expect("block time");
+                mix_audio_window_bussed(
+                    &mut mixed,
+                    &clips,
+                    &mut gates,
+                    key,
+                    block_start,
+                    budgets.clone(),
+                    &cancellation,
+                    &Mutex::new(None),
+                    true,
+                    &mut std::collections::HashMap::new(),
+                    &mut bus_mixer,
+                )
+                .expect("streaming mix runs");
+            }
+            let opened = AUDIO_SESSION_OPENS.with(std::cell::Cell::get) - before;
+            for clip in &clips {
+                if let Ok(path) = clip.source.to_file_path() {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+            assert_eq!(
+                opened, 2,
+                "one persistent decoder per active clip, not per block"
+            );
+        }
+
         #[test]
         fn playback_that_starts_inside_a_gated_clip_hears_the_same_tail_as_the_export() {
             const SECONDS: usize = 4;

@@ -520,13 +520,56 @@ fn diag(msg: impl Into<String>) -> String {
     msg.into()
 }
 
-fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<LoadedModel, String> {
+struct ParsedGltf {
+    root: serde_json::Value,
+    buffers: Vec<Vec<u8>>,
+    base_dir: PathBuf,
+    warnings: Vec<String>,
+    texture_cache: Mutex<HashMap<usize, Option<Arc<CpuTexture>>>>,
+}
+
+#[derive(Default)]
+struct ParsedGltfCache {
+    entries: HashMap<(PathBuf, u128, u64), (Arc<ParsedGltf>, u64)>,
+    clock: u64,
+}
+
+const PARSED_GLTF_CACHE_ENTRIES: usize = 8;
+static GLTF_STATIC_PARSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn parsed_gltf_cache() -> &'static Mutex<ParsedGltfCache> {
+    static CACHE: OnceLock<Mutex<ParsedGltfCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(ParsedGltfCache::default()))
+}
+
+fn parse_gltf_static(path: &Path) -> Result<Arc<ParsedGltf>, String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|e| format!("cannot read model {}: {e}", path.display()))?;
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let key = (path.to_path_buf(), modified, metadata.len());
+    if let Ok(mut cache) = parsed_gltf_cache().lock() {
+        cache.clock = cache.clock.wrapping_add(1);
+        let clock = cache.clock;
+        if let Some((parsed, last_used)) = cache.entries.get_mut(&key) {
+            *last_used = clock;
+            crate::trace::count("gltf_static_parse_cache_hit", 1);
+            return Ok(Arc::clone(parsed));
+        }
+    }
     let bytes =
         std::fs::read(path).map_err(|e| format!("cannot read model {}: {e}", path.display()))?;
     let (json_bytes, bin_chunk) = gltf_parts(&bytes)?;
     let root: serde_json::Value =
         serde_json::from_slice(json_bytes).map_err(|e| format!("bad glTF JSON: {e}"))?;
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let base_dir = path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
     let mut warnings = Vec::new();
     let buffers_json = array_of(&root, "buffers");
     let mut buffers = Vec::with_capacity(buffers_json.len());
@@ -540,7 +583,7 @@ fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<Lo
             let payload = rest.split_once(',').map(|(_, p)| p).unwrap_or("");
             decode_base64(payload).map_err(|e| format!("bad embedded buffer: {e}"))?
         } else {
-            match resolve_external(base_dir, uri) {
+            match resolve_external(&base_dir, uri) {
                 Ok(file) => std::fs::read(&file)
                     .map_err(|e| format!("cannot read glTF buffer {uri}: {e}"))?,
                 Err(error) => {
@@ -551,7 +594,6 @@ fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<Lo
         };
         buffers.push(data);
     }
-    let root_clone = root.clone();
     let extensions_used = string_array(&root, "extensionsUsed");
     let extensions_required = string_array(&root, "extensionsRequired");
     for extension in &extensions_used {
@@ -566,9 +608,48 @@ fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<Lo
             )));
         }
     }
-    let mut ctx = GltfCtx {
-        base_dir,
+    let parsed = Arc::new(ParsedGltf {
+        root,
         buffers,
+        base_dir,
+        warnings,
+        texture_cache: Mutex::new(HashMap::new()),
+    });
+    crate::trace::count("gltf_static_parse", 1);
+    GLTF_STATIC_PARSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut cache) = parsed_gltf_cache().lock() {
+        cache.clock = cache.clock.wrapping_add(1);
+        let clock = cache.clock;
+        cache
+            .entries
+            .insert(key.clone(), (Arc::clone(&parsed), clock));
+        while cache.entries.len() > PARSED_GLTF_CACHE_ENTRIES {
+            let Some(oldest) = cache
+                .entries
+                .iter()
+                .filter(|(entry_key, _)| **entry_key != key)
+                .min_by_key(|(_, (_, last_used))| *last_used)
+                .map(|(entry_key, _)| entry_key.clone())
+            else {
+                break;
+            };
+            cache.entries.remove(&oldest);
+        }
+    }
+    Ok(parsed)
+}
+
+fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<LoadedModel, String> {
+    let parsed = parse_gltf_static(path)?;
+    let root_clone = parsed.root.clone();
+    let texture_cache = parsed
+        .texture_cache
+        .lock()
+        .map(|cache| cache.clone())
+        .unwrap_or_default();
+    let mut ctx = GltfCtx {
+        base_dir: &parsed.base_dir,
+        buffers: parsed.buffers.clone(),
         accessors: array_of(&root_clone, "accessors"),
         views: array_of(&root_clone, "bufferViews"),
         meshes: array_of(&root_clone, "meshes"),
@@ -582,8 +663,8 @@ fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<Lo
         node_globals: HashMap::new(),
         node_morph_counts: Vec::new(),
         has_animation: false,
-        warnings,
-        texture_cache: HashMap::new(),
+        warnings: parsed.warnings.clone(),
+        texture_cache,
     };
     ctx.compute_node_morph_counts();
     ctx.sample_animations(&root_clone);
@@ -607,6 +688,11 @@ fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<Lo
     let mut out = Vec::new();
     for node_index in roots {
         ctx.visit_node(node_index, mat4_identity(), 0, &mut out);
+    }
+    if let Ok(mut cache) = parsed.texture_cache.lock() {
+        for (index, texture) in ctx.texture_cache.drain() {
+            cache.entry(index).or_insert(texture);
+        }
     }
     Ok(LoadedModel {
         meshes: Arc::new(out),
@@ -3706,6 +3792,31 @@ pub(crate) fn inspect_model(path: &Path) -> Result<serde_json::Value, String> {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn animated_gltf_reuses_static_parse_across_ten_timestamps() {
+        let scratch = or_scratch::Scratch::new("gltf-static-parse");
+        let path = fixture_gltf(scratch.path(), false);
+        let before = GLTF_STATIC_PARSES.load(std::sync::atomic::Ordering::Relaxed);
+        let mut first_z = None;
+        let mut last_z = None;
+        for index in 0..10 {
+            let time_ms = index as f64 * 100.0;
+            let model = load_model_cached(&path, time_ms, None).unwrap();
+            let z = model.meshes[0].vertices[0].position[2];
+            if index == 0 {
+                first_z = Some(z);
+            }
+            last_z = Some(z);
+        }
+        let after = GLTF_STATIC_PARSES.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            after.saturating_sub(before) <= 1,
+            "static glTF parse must not repeat per frame: {} parses",
+            after.saturating_sub(before)
+        );
+        assert_ne!(first_z, last_z, "pose evaluation must follow time");
+    }
 
     fn write_red_png(path: &Path) {
         image::save_buffer(path, &[255, 0, 0, 255], 1, 1, image::ColorType::Rgba8).unwrap();

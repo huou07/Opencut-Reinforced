@@ -2174,6 +2174,45 @@ impl PreviewFrameHandler for HostFrameRelay {
         Ok(wav)
     }
 
+    fn audio_opus(
+        &self,
+        start_numerator: i64,
+        start_denominator: i64,
+        duration_numerator: i64,
+        duration_denominator: i64,
+    ) -> Result<Vec<u8>, or_web::FrameError> {
+        let invalid = |message: String| or_web::FrameError {
+            code: "WEB_INVALID_TIME".to_owned(),
+            message,
+        };
+        let start_denominator = u32::try_from(start_denominator)
+            .map_err(|_| invalid("the start denominator is out of range".to_owned()))?;
+        let duration_denominator = u32::try_from(duration_denominator)
+            .map_err(|_| invalid("the duration denominator is out of range".to_owned()))?;
+        let start = or_core::RationalTime::new(start_numerator, start_denominator)
+            .map_err(|error| invalid(error.to_string()))?;
+        let duration = or_core::RationalTime::new(duration_numerator, duration_denominator)
+            .map_err(|error| invalid(error.to_string()))?;
+        let borrowed = self.session.borrowed_host();
+        let trace_audio = or_render::trace::start();
+        let samples = self
+            .runtime
+            .render_audio_window(&borrowed, start, duration)
+            .map_err(|error| or_web::FrameError {
+                code: error.code,
+                message: error.message,
+            })?;
+        let encoded =
+            or_media::encode_ogg_opus(&samples, 48_000).map_err(|message| or_web::FrameError {
+                code: "WEB_AUDIO_ENCODE_FAILED".to_owned(),
+                message,
+            })?;
+        or_render::trace::record_at("audio_window", trace_audio);
+        or_render::trace::sample("opus_bytes", encoded.len() as f64);
+        or_render::trace::sample("audio_samples", samples.len() as f64);
+        Ok(encoded)
+    }
+
     fn play_muted(&self) -> Result<or_web::PreviewStateSnapshot, or_web::FrameError> {
         let borrowed = self.session.borrowed_host();
         self.runtime

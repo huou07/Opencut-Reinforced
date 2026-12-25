@@ -1939,6 +1939,152 @@ pub fn keyframe_interval_frames(frame_rate_numerator: u32, frame_rate_denominato
     frames.clamp(1, MAX)
 }
 
+/// Encodes interleaved stereo F32 preview samples as WebM/Opus for the browser.
+///
+/// This is a preview transport encoding only: the mix, DSP, limiter and master
+/// clock stay on the host and are unchanged. The linked FFmpeg writes a small
+/// temporary Ogg file and reads it back, keeping the API byte-oriented for the
+/// HTTP surface.
+pub fn encode_ogg_opus(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, String> {
+    if sample_rate != 48_000 {
+        return Err("preview Opus encoding requires 48 kHz samples".to_owned());
+    }
+    if !samples.len().is_multiple_of(2) {
+        return Err("preview Opus encoding requires interleaved stereo frames".to_owned());
+    }
+    let codec = codec::encoder::find_by_name("libopus")
+        .ok_or_else(|| "linked FFmpeg has no libopus encoder".to_owned())?;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "or-preview-audio-{}-{}.webm",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| -> Result<Vec<u8>, String> {
+        let mut output = format::output_as(&path, "webm").map_err(|error| error.to_string())?;
+        let time_base = ffmpeg::Rational::new(1, AUDIO_RATE as i32);
+        let mut audio_context = codec::context::Context::new_with_codec(codec)
+            .encoder()
+            .audio()
+            .map_err(|error| error.to_string())?;
+        audio_context.set_rate(AUDIO_RATE as i32);
+        audio_context.set_format(Sample::I16(Type::Packed));
+        audio_context.set_ch_layout(ffmpeg::ChannelLayout::STEREO);
+        audio_context.set_bit_rate(112_000);
+        audio_context.set_time_base(time_base);
+        let mut audio_encoder = audio_context
+            .open_as(codec)
+            .map_err(|error| error.to_string())?;
+        let frame_size = usize::try_from(audio_encoder.frame_size())
+            .map_err(|_| "Opus frame size is invalid".to_owned())?;
+        if frame_size == 0 || frame_size > AUDIO_RATE as usize {
+            return Err("Opus frame size is outside the preview limit".to_owned());
+        }
+        let audio_stream = {
+            let mut stream = output
+                .add_stream(codec)
+                .map_err(|error| error.to_string())?;
+            let index = stream.index();
+            stream.set_time_base(time_base);
+            stream.set_parameters(codec::Parameters::from(&audio_encoder));
+            index
+        };
+        output.write_header().map_err(|error| error.to_string())?;
+        let total_frames = samples.len() / 2;
+        let mut submitted = 0usize;
+        let mut offset = 0usize;
+        loop {
+            if offset < total_frames {
+                let count = (total_frames - offset).min(frame_size);
+                let mut encoded = frame::Audio::new(
+                    Sample::I16(Type::Packed),
+                    count,
+                    ffmpeg::ChannelLayoutMask::STEREO,
+                );
+                encoded.set_rate(AUDIO_RATE);
+                let byte_count = count * 2 * std::mem::size_of::<i16>();
+                let data = encoded.data_mut(0);
+                if data.len() < byte_count {
+                    return Err("FFmpeg allocated a short Opus frame".to_owned());
+                }
+                let (chunks, _) = data[..byte_count].as_chunks_mut::<2>();
+                for (index, bytes) in chunks.iter_mut().enumerate() {
+                    let sample = samples[offset * 2 + index];
+                    let pcm = (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+                    bytes.copy_from_slice(&pcm.to_le_bytes());
+                }
+                encoded.set_pts(Some(
+                    i64::try_from(submitted)
+                        .map_err(|_| "Opus frame timestamp overflowed".to_owned())?,
+                ));
+                audio_encoder
+                    .send_frame(&encoded)
+                    .map_err(|error| error.to_string())?;
+                submitted = submitted
+                    .checked_add(count)
+                    .ok_or_else(|| "Opus sample count overflowed".to_owned())?;
+                offset += count;
+            } else if offset == total_frames {
+                audio_encoder
+                    .send_eof()
+                    .map_err(|error| error.to_string())?;
+                offset += 1;
+            } else {
+                break;
+            }
+            loop {
+                let mut packet = ffmpeg::Packet::empty();
+                match audio_encoder.receive_packet(&mut packet) {
+                    Ok(()) => {
+                        packet.set_stream(audio_stream);
+                        packet
+                            .write_interleaved(&mut output)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    Err(ffmpeg::Error::Eof) => break,
+                    Err(error) if is_again(error) => break,
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+        }
+        output.write_trailer().map_err(|error| error.to_string())?;
+        drop(output);
+        std::fs::read(&path).map_err(|error| error.to_string())
+    })();
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
+#[cfg(test)]
+mod preview_opus_tests {
+    use super::encode_ogg_opus;
+
+    #[test]
+    fn preview_opus_encodes_a_small_webm_silence_and_tone() {
+        for frequency in [0.0_f32, 440.0_f32] {
+            let frames = 4_800usize;
+            let mut samples = Vec::with_capacity(frames * 2);
+            for index in 0..frames {
+                let value = if frequency == 0.0 {
+                    0.0
+                } else {
+                    (std::f32::consts::TAU * frequency * index as f32 / 48_000.0).sin() * 0.25
+                };
+                samples.push(value);
+                samples.push(value);
+            }
+            let encoded = encode_ogg_opus(&samples, 48_000).expect("Opus encodes");
+            assert_eq!(
+                &encoded[..4],
+                &[0x1A, 0x45, 0xDF, 0xA3],
+                "the payload is WebM"
+            );
+            assert!(!encoded.starts_with(b"RIFF"));
+            assert!(encoded.len() > 32);
+        }
+    }
+}
+
 #[cfg(test)]
 mod container_name_tests {
     use super::FfmpegExportProfile;
