@@ -5865,9 +5865,8 @@ class MotionMaterializationOutcome {
 /// What the embedded web surface is doing, as the Settings row draws it.
 ///
 /// The address is the one a person can open, which is not the bind address when
-/// the surface listens on every interface: `0.0.0.0` pasted into a browser means
-/// "this machine", so the host reports the address it would actually be reached
-/// on instead.
+/// the surface listens on the safe auto set (loopback + active VPN interfaces):
+/// the host reports the VPN address it would actually be reached on instead.
 class ProjectWebSurfaceState {
   const ProjectWebSurfaceState({
     required this.running,
@@ -5882,7 +5881,7 @@ class ProjectWebSurfaceState {
   const ProjectWebSurfaceState.stopped()
     : running = false,
       address = null,
-      host = '0.0.0.0',
+      host = 'auto',
       port = 8737,
       connections = 0;
 

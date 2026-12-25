@@ -204,6 +204,76 @@ fn post(address: std::net::SocketAddr, path: &str, body: &[u8]) -> Reply {
 }
 
 #[test]
+fn wildcard_bind_is_refused_and_auto_avoids_lan_interfaces() {
+    let fixture = Fixture::new("web-safe-bind");
+    let wildcard = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "0.0.0.0".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        None,
+    );
+    let error = match wildcard {
+        Ok(_) => panic!("wildcard bind must be refused without explicit opt-in"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "WEB_INVALID_ADDRESS");
+    let v6 = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "::".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        None,
+    );
+    assert!(v6.is_err(), "IPv6 wildcard bind must also be refused");
+    let auto = or_web::default_web_bind_addresses();
+    assert!(auto.contains(&std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
+    for address in auto {
+        if address.is_loopback() {
+            continue;
+        }
+        let text = address.to_string();
+        assert!(
+            !text.starts_with("192.168.") && !text.starts_with("172.17."),
+            "auto bind must only add VPN interfaces, not LAN/docker: {text}"
+        );
+    }
+    let parsed = or_web::resolve_web_bind_addresses("127.0.0.1").unwrap();
+    assert_eq!(
+        parsed,
+        vec![std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)]
+    );
+}
+
+#[test]
+fn multiple_explicit_bind_addresses_share_one_port() {
+    let fixture = Fixture::new("web-multi-bind");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1,127.0.0.2".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        None,
+    )
+    .unwrap();
+    let port = server.address().port();
+    for ip in ["127.0.0.1", "127.0.0.2"] {
+        let reply = request(
+            std::net::SocketAddr::new(ip.parse().unwrap(), port),
+            "GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n",
+            b"",
+        );
+        assert_eq!(reply.status, 200);
+    }
+}
+
+#[test]
 fn the_server_answers_health_and_the_app_facts() {
     let fixture = Fixture::new("web-health");
     let server = start(&fixture);

@@ -126,7 +126,7 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
       final state = start
           ? await widget.gateway.startWebSurface(
               session,
-              host: '0.0.0.0',
+              host: 'auto',
               port: asked,
             )
           : await widget.gateway.stopWebSurface(session);

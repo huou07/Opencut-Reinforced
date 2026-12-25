@@ -499,7 +499,7 @@ void main() {
     // preference file), so the lane gives it the frame it needs and then holds
     // what only the core could have said.
     await tester.pump(const Duration(milliseconds: 50));
-    expect(gateway.webSurfaceStarts, [('0.0.0.0', 8737)]);
+    expect(gateway.webSurfaceStarts, [('auto', 8737)]);
     expect(gateway.webSurface.running, isTrue);
 
     // Opening a recent project lands in the editor, and the editor draws no
@@ -534,7 +534,7 @@ void main() {
     // Turning it off is a decision, not a moment: the port is released rather than
     // merely hidden behind a false switch, and no second start was invented.
     expect(gateway.webSurface.running, isFalse);
-    expect(gateway.webSurfaceStarts, [('0.0.0.0', 8737)]);
+    expect(gateway.webSurfaceStarts, [('auto', 8737)]);
     // The cloud-voice panel on the same section asks the platform keychain for
     // each configured key, and an unmocked channel never answers: its 10 s
     // timer would otherwise still be pending when the lane ends. Drained here

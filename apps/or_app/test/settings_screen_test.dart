@@ -216,7 +216,7 @@ void main() {
     final gateway = _StubProjectGateway(
       startAnswer: const ProjectWebSurfaceState(
         running: true,
-        host: '0.0.0.0',
+        host: 'auto',
         port: 8737,
         address: '192.168.1.20:8737',
         connections: 0,
@@ -234,7 +234,7 @@ void main() {
     await tester.pumpAndSettle();
     // Wildcard, not loopback: the point of the row is that a machine on the VPN
     // can reach it.
-    expect(gateway.starts, [('0.0.0.0', 8737)]);
+    expect(gateway.starts, [('auto', 8737)]);
     expect(
       find.textContaining('http://192.168.1.20:8737/', skipOffstage: false),
       findsOneWidget,

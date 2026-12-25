@@ -27,5 +27,6 @@ pub use server::{
     PreviewTrackingHandler, PreviewTransitionHandler, SharedFrameReply, SharedTickFrameReply,
     TickFrameReply, TransportAction, WebProjectActions, WebProjectHosting, WebProjectSurface,
     WebServer, WebServerConfig, WebServerError, WebServerStatus, WebTranscriptionControl,
-    notify_workspace_changed, workspace_generation,
+    default_web_bind_addresses, notify_workspace_changed, resolve_web_bind_addresses,
+    vpn_ipv4_addresses, workspace_generation,
 };

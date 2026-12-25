@@ -67,8 +67,8 @@ void main() {
       expect(state.address, isNull);
       expect(
         state.host,
-        '0.0.0.0',
-        reason: 'the same defaults the core would use',
+        'auto',
+        reason: 'the same safe defaults the core would use',
       );
       expect(state.port, 8737);
     },

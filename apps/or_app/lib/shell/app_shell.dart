@@ -4968,7 +4968,7 @@ class _AppShellState extends State<AppShell> {
       if (!settings.remoteWebAutoStart) return;
       if (!mounted) return;
       final state = await detached.startDetachedWebSurface(
-        host: '0.0.0.0',
+        host: 'auto',
         port: settings.remoteWebPort,
       );
       if (!mounted || !state.running) return;
@@ -4991,7 +4991,7 @@ class _AppShellState extends State<AppShell> {
       // the core still answers with the port it actually bound.
       await widget.projectGateway.startWebSurface(
         session,
-        host: '0.0.0.0',
+        host: 'auto',
         port: settings.remoteWebPort,
       );
     } on ProjectGatewayException {

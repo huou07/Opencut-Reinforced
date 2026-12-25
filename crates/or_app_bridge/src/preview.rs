@@ -174,6 +174,7 @@ pub(crate) enum PreviewPreparationAction {
     target_os = "android"
 ))]
 pub(crate) use desktop::render_adapter_info;
+pub(crate) use desktop::web_preview_low_msaa;
 #[cfg(any(
     target_os = "macos",
     target_os = "linux",
@@ -245,6 +246,32 @@ mod desktop {
 
     const PAGE_SIZE: usize = 100;
     const MAX_VIEWER_WIDTH: u32 = 1920;
+
+    thread_local! {
+        static WEB_PREVIEW_LOW_MSAA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(crate) struct WebPreviewQualityGuard(bool);
+    impl Drop for WebPreviewQualityGuard {
+        fn drop(&mut self) {
+            WEB_PREVIEW_LOW_MSAA.with(|flag| flag.set(self.0));
+        }
+    }
+
+    /// Marks the current thread as a Web preset preview render: 3D uses 1x MSAA
+    /// instead of 4x. Desktop and Export never set this flag.
+    pub(crate) fn web_preview_low_msaa() -> WebPreviewQualityGuard {
+        let previous = WEB_PREVIEW_LOW_MSAA.with(|flag| flag.replace(true));
+        WebPreviewQualityGuard(previous)
+    }
+
+    fn preview_scene3d_samples() -> u32 {
+        if WEB_PREVIEW_LOW_MSAA.with(std::cell::Cell::get) {
+            1
+        } else {
+            4
+        }
+    }
     const MAX_VIEWER_HEIGHT: u32 = 1080;
     const MAX_BLANK_WIDTH: u32 = 640;
     const MAX_BLANK_HEIGHT: u32 = 360;
@@ -2782,7 +2809,14 @@ mod desktop {
                         / f64::from(source_time.denominator().max(1));
                     let base_dir = scene3d_base_dir(program.key.project_id);
                     let pixels = renderer()?
-                        .render_scene3d(scene, seconds, frame_w, frame_h, base_dir.as_deref())
+                        .render_scene3d_with_samples(
+                            scene,
+                            seconds,
+                            frame_w,
+                            frame_h,
+                            base_dir.as_deref(),
+                            preview_scene3d_samples(),
+                        )
                         .map_err(|error| {
                             PreviewError::new("SCENE3D_RENDER_FAILED", error.to_string())
                         })?;

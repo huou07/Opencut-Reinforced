@@ -2609,6 +2609,7 @@ pub fn render_scene_json(
         height,
         base_dir,
         Scene3dOptions::default(),
+        4,
     )
 }
 
@@ -2631,6 +2632,31 @@ pub fn render_scene_json_with_options(
         height,
         base_dir,
         options,
+        4,
+    )
+}
+
+/// Render with an explicit MSAA sample count, used by the Web preview relay so
+/// small preset frames do not pay 4x MSAA while export and Desktop keep 4x.
+pub fn render_scene_json_with_samples(
+    device: &RenderDevice,
+    scene_json: &str,
+    time_seconds: f64,
+    width: u32,
+    height: u32,
+    base_dir: Option<&std::path::Path>,
+    options: Scene3dOptions,
+    sample_count: u32,
+) -> Result<Vec<u8>, RenderError> {
+    render_scene_json_impl(
+        device,
+        scene_json,
+        time_seconds,
+        width,
+        height,
+        base_dir,
+        options,
+        sample_count.max(1),
     )
 }
 
@@ -2643,6 +2669,7 @@ fn render_scene_json_impl(
     height: u32,
     base_dir: Option<&std::path::Path>,
     options: Scene3dOptions,
+    sample_count: u32,
 ) -> Result<Vec<u8>, RenderError> {
     let trace = crate::trace::start();
     let scene = parse_scene_cached(scene_json)
@@ -2655,7 +2682,6 @@ fn render_scene_json_impl(
     let environment = scene.environment_at(time_ms);
     crate::trace::record_at("scene3d_parse", trace);
 
-    let sample_count = 4;
     let fully_static = scene_geometry_is_static(&scene, base_dir);
     let mesh_key = SceneMeshKey {
         device: &device.device as *const wgpu::Device as usize,
@@ -3184,6 +3210,28 @@ impl RenderDevice {
             height,
             base_dir,
             options,
+        )
+    }
+
+    /// Render with an explicit MSAA sample count (Web preview quality switch).
+    pub fn render_scene3d_with_samples(
+        &self,
+        scene_json: &str,
+        time_seconds: f64,
+        width: u32,
+        height: u32,
+        base_dir: Option<&std::path::Path>,
+        sample_count: u32,
+    ) -> Result<Vec<u8>, RenderError> {
+        render_scene_json_with_samples(
+            self,
+            scene_json,
+            time_seconds,
+            width,
+            height,
+            base_dir,
+            Scene3dOptions::default(),
+            sample_count,
         )
     }
 }

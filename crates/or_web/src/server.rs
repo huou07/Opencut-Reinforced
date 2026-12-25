@@ -61,15 +61,143 @@ pub struct WebServerConfig {
 
 impl Default for WebServerConfig {
     fn default() -> Self {
-        // The product default: a person turns the surface on and opens it from
-        // the machine next to them. Binding loopback by default would make the
-        // feature look broken on the one network it exists for.
+        // Loopback only unless the caller asks for the safe `auto` set or names
+        // interfaces explicitly. Wildcard binds need an explicit opt-in.
         Self {
-            host: "0.0.0.0".to_owned(),
+            host: "127.0.0.1".to_owned(),
             port: 8737,
             bundle: None,
         }
     }
+}
+
+/// The IPv4 addresses of active VPN interfaces on this Linux host.
+///
+/// Only point-to-point/VPN interface names are selected; LAN, Wi-Fi, docker
+/// bridges and loopback are deliberately excluded.
+pub fn vpn_ipv4_addresses() -> Vec<IpAddr> {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(output) = std::process::Command::new("ip")
+            .args(["-4", "-o", "addr", "show"])
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !output.status.success() {
+            return Vec::new();
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut addresses = Vec::new();
+        for line in text.lines() {
+            let mut tokens = line.split_whitespace();
+            let Some(_index) = tokens.next() else {
+                continue;
+            };
+            let Some(name) = tokens.next() else {
+                continue;
+            };
+            let name = name.trim_end_matches(':');
+            let is_vpn = name.starts_with("tailscale")
+                || name.starts_with("tun")
+                || name.starts_with("wg")
+                || name.starts_with("utun")
+                || name.starts_with("zt");
+            if !is_vpn {
+                continue;
+            }
+            let Some(kind) = tokens.next() else { continue };
+            if kind != "inet" {
+                continue;
+            }
+            let Some(cidr) = tokens.next() else {
+                continue;
+            };
+            let Some(ip) = cidr.split('/').next() else {
+                continue;
+            };
+            if let Ok(address) = ip.parse::<IpAddr>()
+                && !address.is_loopback()
+                && !address.is_unspecified()
+                && !addresses.contains(&address)
+            {
+                addresses.push(address);
+            }
+        }
+        addresses.sort_by_key(|address| address.to_string());
+        addresses
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
+/// The safe default bind list: loopback plus every active VPN IPv4 address.
+pub fn default_web_bind_addresses() -> Vec<IpAddr> {
+    let mut addresses = vec![IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)];
+    for address in vpn_ipv4_addresses() {
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    addresses
+}
+
+/// Resolves `WebServerConfig::host` into concrete bind addresses.
+///
+/// `auto` selects loopback plus active VPN interfaces (or `OR_WEB_BIND` when
+/// set). Wildcard addresses are refused unless
+/// `OR_WEB_ALLOW_INSECURE_LAN_BIND=1` is explicitly present.
+pub fn resolve_web_bind_addresses(host: &str) -> Result<Vec<IpAddr>, WebServerError> {
+    let allow_wildcard = std::env::var("OR_WEB_ALLOW_INSECURE_LAN_BIND")
+        .ok()
+        .is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            )
+        });
+    let raw = host.trim();
+    let env_bind = std::env::var("OR_WEB_BIND")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let entries: Vec<String> = if raw.is_empty() || raw.eq_ignore_ascii_case("auto") {
+        if let Some(env_bind) = env_bind {
+            env_bind
+                .split([',', ' ', ';'])
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_owned)
+                .collect()
+        } else {
+            return Ok(default_web_bind_addresses());
+        }
+    } else {
+        raw.split([',', ' ', ';'])
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    if entries.is_empty() {
+        return Err(WebServerError::InvalidAddress(host.to_owned()));
+    }
+    let mut addresses = Vec::new();
+    for entry in entries {
+        let address: IpAddr = entry
+            .parse()
+            .map_err(|_| WebServerError::InvalidAddress(entry.clone()))?;
+        if address.is_unspecified() && !allow_wildcard {
+            return Err(WebServerError::InvalidAddress(format!(
+                "{address} (wildcard bind refused; use 127.0.0.1, 'auto', a VPN IP list, or opt in with OR_WEB_ALLOW_INSECURE_LAN_BIND=1)"
+            )));
+        }
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    Ok(addresses)
 }
 
 /// Failures from starting, stopping or addressing the server.
@@ -1328,8 +1456,9 @@ pub struct PreviewStateSnapshot {
 /// The running server: a listener thread and the state its routes read.
 pub struct WebServer {
     address: SocketAddr,
+    addresses: Vec<SocketAddr>,
     stopping: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
+    workers: Vec<JoinHandle<()>>,
     connections: Arc<std::sync::atomic::AtomicU64>,
 }
 
@@ -1412,13 +1541,25 @@ impl WebServer {
         projects: Arc<dyn WebProjectHosting>,
         config: &WebServerConfig,
     ) -> Result<Self, WebServerError> {
-        let ip: IpAddr = config
-            .host
-            .parse()
-            .map_err(|_| WebServerError::InvalidAddress(config.host.clone()))?;
-        let listener =
-            TcpListener::bind(SocketAddr::new(ip, config.port)).map_err(WebServerError::Bind)?;
-        let address = listener.local_addr().map_err(WebServerError::Bind)?;
+        let bind_ips = resolve_web_bind_addresses(&config.host)?;
+        let mut listeners = Vec::new();
+        let mut actual_port = config.port;
+        for (index, ip) in bind_ips.iter().enumerate() {
+            let port = if index == 0 { config.port } else { actual_port };
+            let listener =
+                TcpListener::bind(SocketAddr::new(*ip, port)).map_err(WebServerError::Bind)?;
+            if index == 0 {
+                actual_port = listener.local_addr().map_err(WebServerError::Bind)?.port();
+            }
+            listeners.push(listener);
+        }
+        let addresses: Vec<SocketAddr> = listeners
+            .iter()
+            .map(|listener| listener.local_addr().map_err(WebServerError::Bind))
+            .collect::<Result<_, _>>()?;
+        let address = *addresses
+            .first()
+            .ok_or_else(|| WebServerError::InvalidAddress(config.host.clone()))?;
         let stopping = Arc::new(AtomicBool::new(false));
         let connections = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let context = Arc::new(Context {
@@ -1430,31 +1571,37 @@ impl WebServer {
             assistant: Arc::new(AssistantService::new()),
             audio_cache: std::sync::Mutex::new(AudioWindowCache::default()),
         });
-        let worker_stopping = Arc::clone(&stopping);
-        let worker_connections = Arc::clone(&connections);
-        let worker = thread::Builder::new()
-            .name("or-web-accept".to_owned())
-            .spawn(move || {
-                for stream in listener.incoming() {
-                    if worker_stopping.load(Ordering::SeqCst) {
-                        break;
+        let mut workers = Vec::new();
+        for listener in listeners {
+            let worker_stopping = Arc::clone(&stopping);
+            let worker_connections = Arc::clone(&connections);
+            let worker_context = Arc::clone(&context);
+            let worker = thread::Builder::new()
+                .name("or-web-accept".to_owned())
+                .spawn(move || {
+                    for stream in listener.incoming() {
+                        if worker_stopping.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let Ok(stream) = stream else { continue };
+                        worker_connections.fetch_add(1, Ordering::SeqCst);
+                        let context = Arc::clone(&worker_context);
+                        // One thread per connection: a request holds the project
+                        // lock while it runs, so a second connection waits on the
+                        // lock rather than on the accept loop.
+                        let _ = thread::Builder::new()
+                            .name("or-web-connection".to_owned())
+                            .spawn(move || serve_connection(stream, &context));
                     }
-                    let Ok(stream) = stream else { continue };
-                    worker_connections.fetch_add(1, Ordering::SeqCst);
-                    let context = Arc::clone(&context);
-                    // One thread per connection: a request holds the project
-                    // lock while it runs, so a second connection waits on the
-                    // lock rather than on the accept loop.
-                    let _ = thread::Builder::new()
-                        .name("or-web-connection".to_owned())
-                        .spawn(move || serve_connection(stream, &context));
-                }
-            })
-            .map_err(WebServerError::Bind)?;
+                })
+                .map_err(WebServerError::Bind)?;
+            workers.push(worker);
+        }
         Ok(Self {
             address,
+            addresses,
             stopping,
-            worker: Some(worker),
+            workers,
             connections,
         })
     }
@@ -1476,12 +1623,14 @@ impl WebServer {
     /// Stops accepting and waits for the listener thread.
     pub fn stop(&mut self) {
         self.stopping.store(true, Ordering::SeqCst);
-        // A blocking `accept` is released by connecting to ourselves once; the
-        // loop then sees the flag on its next iteration and exits.
-        if let Ok(probe) = std::net::TcpStream::connect(self.address) {
-            drop(probe);
+        // A blocking `accept` is released by connecting to ourselves once per
+        // listener; each loop then sees the flag on its next iteration and exits.
+        for address in &self.addresses {
+            if let Ok(probe) = std::net::TcpStream::connect(*address) {
+                drop(probe);
+            }
         }
-        if let Some(worker) = self.worker.take() {
+        for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
     }

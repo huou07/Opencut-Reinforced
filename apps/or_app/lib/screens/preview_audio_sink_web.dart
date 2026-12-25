@@ -7,21 +7,29 @@ import 'preview_audio_sink_base.dart';
 
 PreviewAudioSink createPreviewAudioSink() => _WebPreviewAudioSink();
 
-/// Plays the programme mix the host mixes and sends in WAV windows.
+/// Plays the programme mix the host mixes and sends in compressed audio windows.
 ///
 /// The host clock is the only clock: a window starts at the host playhead, the
 /// element is anchored to that playhead once its decode begins, and a long drift
 /// re-anchors it — a seek per frame stalls the element instead of fixing it.
+///
+/// The next window is prefetched into a second element and swapped in just before
+/// the current one ends, so a window boundary no longer tears down the only
+/// element and re-buffers from the network.
 class _WebPreviewAudioSink implements PreviewAudioSink {
-  static const double _windowSeconds = 4;
-  static const double _driftSeconds = 1.0;
-  static const double _nextWindowLead = 1.25;
-  static const int _correctionCooldownMs = 2000;
+  static const double _windowSeconds = 6;
+  static const double _driftSeconds = 1.25;
+  static const double _swapLeadSeconds = 0.15;
+  static const double _prefetchLeadSeconds = 1.0;
+  static const int _correctionCooldownMs = 2500;
 
   web.HTMLAudioElement? _audio;
+  web.HTMLAudioElement? _nextAudio;
   bool _wantPlaying = false;
   double _chunkStart = 0;
   double _chunkEnd = 0;
+  double _nextChunkStart = 0;
+  double _nextChunkEnd = 0;
   double _contentEnd = 0;
   double _lastPosition = 0;
   int _lastCorrectionMs = 0;
@@ -50,15 +58,23 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
       return;
     }
     final beforeWindow = positionSeconds < _chunkStart - _driftSeconds;
-    final hasMore = !end.isFinite || _chunkEnd < end - 0.05;
-    final lead = _nextWindowLead.clamp(
-      0.35,
-      ((_chunkEnd - _chunkStart) * 0.5).clamp(0.35, _nextWindowLead),
-    );
-    final nearEnd = hasMore && positionSeconds >= _chunkEnd - lead;
-    if (beforeWindow || nearEnd) {
+    if (beforeWindow || positionSeconds >= _chunkEnd + 0.05) {
       _start(positionSeconds);
       return;
+    }
+    final remaining = _chunkEnd - positionSeconds;
+    final hasMore = !end.isFinite || _chunkEnd < end - 0.05;
+    if (hasMore && remaining <= _swapLeadSeconds) {
+      final next = _nextAudio;
+      if (next != null) {
+        _promoteNext(positionSeconds, end);
+        return;
+      }
+      _start(positionSeconds);
+      return;
+    }
+    if (hasMore && remaining <= _prefetchLeadSeconds && _nextAudio == null) {
+      _prefetchNext(_chunkEnd, end);
     }
     final audio = _audio;
     if (audio == null) return;
@@ -87,29 +103,68 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
     }
   }
 
-  void _start(double positionSeconds) {
-    _stopAudio();
-    final end = _contentEnd.isFinite ? _contentEnd : double.infinity;
-    final remaining = end - positionSeconds;
+  String _windowUrl(double startSeconds, double durationSeconds) {
+    final startUnits = (startSeconds * 48000).round();
+    final durationUnits = (durationSeconds * 48000).round();
+    final format = _opusSupported() ? '&format=opus' : '';
+    return '/api/preview/audio'
+        '?start_numerator=$startUnits&start_denominator=48000'
+        '&duration_numerator=$durationUnits&duration_denominator=48000$format';
+  }
+
+  web.HTMLAudioElement _makeAudio(String url) {
+    return web.HTMLAudioElement()
+      ..src = url
+      ..preload = 'auto';
+  }
+
+  void _prefetchNext(double startSeconds, double endSeconds) {
+    _discardNext();
+    final remaining = endSeconds.isFinite
+        ? endSeconds - startSeconds
+        : double.infinity;
     final duration = remaining.isFinite
         ? (remaining < _windowSeconds ? remaining : _windowSeconds)
         : _windowSeconds;
     if (duration <= 0.001) return;
-    final startUnits = (positionSeconds * 48000).round();
-    final durationUnits = (duration * 48000).round();
-    final format = _opusSupported() ? '&format=opus' : '';
-    final url =
-        '/api/preview/audio'
-        '?start_numerator=$startUnits&start_denominator=48000'
-        '&duration_numerator=$durationUnits&duration_denominator=48000$format';
-    final audio = web.HTMLAudioElement()
-      ..src = url
-      ..preload = 'auto';
-    _audio = audio;
-    _wantPlaying = true;
-    _chunkStart = positionSeconds;
-    _chunkEnd = positionSeconds + duration;
+    final next = _makeAudio(_windowUrl(startSeconds, duration));
+    try {
+      next.load();
+    } catch (_) {}
+    _nextAudio = next;
+    _nextChunkStart = startSeconds;
+    _nextChunkEnd = startSeconds + duration;
+  }
+
+  void _promoteNext(double positionSeconds, double endSeconds) {
+    final next = _nextAudio;
+    if (next == null) {
+      _start(positionSeconds);
+      return;
+    }
+    final old = _audio;
+    _audio = next;
+    _nextAudio = null;
+    _chunkStart = _nextChunkStart;
+    _chunkEnd = _nextChunkEnd;
     _lastCorrectionMs = 0;
+    if (old != null) {
+      try {
+        old.pause();
+        old.removeAttribute('src');
+        old.load();
+      } catch (_) {}
+    }
+    final hasMore = !endSeconds.isFinite || _chunkEnd < endSeconds - 0.05;
+    if (hasMore) _prefetchNext(_chunkEnd, endSeconds);
+    final target = _lastPosition - _chunkStart;
+    try {
+      if (target > 0.02) next.currentTime = target;
+    } catch (_) {}
+    _play(next);
+  }
+
+  void _play(web.HTMLAudioElement audio) {
     try {
       unawaited(
         audio.play().toDart.then<void>((_) {
@@ -128,9 +183,40 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
     }
   }
 
+  void _start(double positionSeconds) {
+    _stopAudio();
+    final end = _contentEnd.isFinite ? _contentEnd : double.infinity;
+    final remaining = end - positionSeconds;
+    final duration = remaining.isFinite
+        ? (remaining < _windowSeconds ? remaining : _windowSeconds)
+        : _windowSeconds;
+    if (duration <= 0.001) return;
+    final audio = _makeAudio(_windowUrl(positionSeconds, duration));
+    _audio = audio;
+    _wantPlaying = true;
+    _chunkStart = positionSeconds;
+    _chunkEnd = positionSeconds + duration;
+    _lastCorrectionMs = 0;
+    final hasMore = !end.isFinite || _chunkEnd < end - 0.05;
+    if (hasMore) _prefetchNext(_chunkEnd, end);
+    _play(audio);
+  }
+
+  void _discardNext() {
+    final next = _nextAudio;
+    _nextAudio = null;
+    if (next == null) return;
+    try {
+      next.pause();
+      next.removeAttribute('src');
+      next.load();
+    } catch (_) {}
+  }
+
   void _stopAudio() {
     final audio = _audio;
     _audio = null;
+    _discardNext();
     if (audio == null) return;
     try {
       audio.pause();

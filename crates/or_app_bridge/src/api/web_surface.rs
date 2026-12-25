@@ -391,18 +391,30 @@ pub struct WebSurfaceState {
 /// VPN peer can actually reach, and reporting it is the difference between a toggle
 /// that helps and a toggle that makes a person go read `ip addr`.
 fn reachable_address(host: &str, port: u16) -> String {
-    if host != "0.0.0.0" && host != "::" {
+    let host = host.trim();
+    if !host.is_empty()
+        && !host.eq_ignore_ascii_case("auto")
+        && host != "0.0.0.0"
+        && host != "::"
+        && !host.contains(',')
+    {
         return format!("{host}:{port}");
     }
-    // A UDP "connect" to a documentation-range address sends nothing; it only makes
-    // the kernel choose the interface it would route by.
-    let chosen = std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|socket| {
-            socket.connect("192.0.2.1:9")?;
-            socket.local_addr()
-        })
-        .map(|address| address.ip().to_string())
-        .unwrap_or_else(|_| "127.0.0.1".to_owned());
+    if host.contains(',') {
+        if let Some(first) = host
+            .split(',')
+            .map(str::trim)
+            .find(|entry| !entry.is_empty() && *entry != "0.0.0.0" && *entry != "::")
+        {
+            return format!("{first}:{port}");
+        }
+    }
+    // Prefer a VPN address for the copyable URL; fall back to loopback.
+    let chosen = or_web::default_web_bind_addresses()
+        .into_iter()
+        .find(|address| !address.is_loopback())
+        .map(|address| address.to_string())
+        .unwrap_or_else(|| "127.0.0.1".to_owned());
     format!("{chosen}:{port}")
 }
 
@@ -2237,6 +2249,7 @@ impl PreviewFrameHandler for HostFrameRelay {
         action: TransportAction,
     ) -> Result<or_web::PreviewStateSnapshot, FrameError> {
         let borrowed = self.session.borrowed_host();
+        let _quality = crate::preview::web_preview_low_msaa();
         let driven = match action {
             TransportAction::Play => self.runtime.play(&borrowed).map(|_| ()),
             TransportAction::Pause => self.runtime.pause(&borrowed).map(|_| ()),
@@ -2340,10 +2353,13 @@ impl PreviewFrameHandler for HostFrameRelay {
         max_width: u32,
     ) -> Result<or_web::SharedTickFrameReply, FrameError> {
         let borrowed = self.session.borrowed_host();
-        let snapshot = self.runtime.tick(&borrowed).map_err(|error| FrameError {
-            code: error.code,
-            message: error.message,
-        })?;
+        let snapshot = {
+            let _quality = crate::preview::web_preview_low_msaa();
+            self.runtime.tick(&borrowed).map_err(|error| FrameError {
+                code: error.code,
+                message: error.message,
+            })?
+        };
         let state = preview_state_snapshot(snapshot);
         let frame = self.frame_shared_inner(FrameRequest {
             numerator: state.position_numerator,
@@ -2424,6 +2440,7 @@ impl HostFrameRelay {
         // for a time the runtime has not published seeks. Running playback is a
         // live picture and never seeks the transport.
         if !playing && status.playback.presented_time != Some(time) {
+            let _quality = crate::preview::web_preview_low_msaa();
             let rendered = self
                 .runtime
                 .seek(&borrowed, time)
@@ -3756,7 +3773,7 @@ impl WebSurfaceRuntime {
     fn stopped() -> Self {
         Self {
             server: None,
-            host: "0.0.0.0".to_owned(),
+            host: "auto".to_owned(),
             port: 8737,
             address: None,
             workspace: Arc::new(WebProjectWorkspace::new()),
