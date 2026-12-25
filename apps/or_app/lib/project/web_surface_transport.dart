@@ -20,6 +20,7 @@ class WebSurfaceTransport
         RemoteBinaryTransport,
         RemoteBinaryMetaTransport,
         RemoteBinaryPostMetaTransport,
+        RemoteBinaryPostJsonMetaTransport,
         RemoteUploadTransport,
         RemoteChunkUploadTransport {
   WebSurfaceTransport({this.origin = ''});
@@ -54,6 +55,25 @@ class WebSurfaceTransport
             headers:
                 {'content-type': 'application/json'}.jsify() as web.HeadersInit,
             body: '{}'.toJS,
+          ),
+        )
+        .toDart;
+    return _binaryReply(response, path);
+  }
+
+  @override
+  Future<RemoteBinaryReply> postBytesJsonWithMeta(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    final response = await web.window
+        .fetch(
+          '$origin$path'.toJS,
+          web.RequestInit(
+            method: 'POST',
+            headers:
+                {'content-type': 'application/json'}.jsify() as web.HeadersInit,
+            body: jsonEncode(body).toJS,
           ),
         )
         .toDart;

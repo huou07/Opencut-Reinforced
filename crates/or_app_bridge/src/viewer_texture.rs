@@ -53,6 +53,20 @@ pub(crate) fn publish_rgba_frame(
     adapter().publish_rgba_ordered(generation, width, height, timestamp, rgba, order)
 }
 
+pub(crate) fn publish_rgba_frame_shared(
+    generation: u64,
+    width: u32,
+    height: u32,
+    timestamp: RationalTime,
+    rgba: std::sync::Arc<Vec<u8>>,
+) -> Result<(), or_runtime::ViewerTextureError> {
+    #[cfg(target_os = "linux")]
+    let order = ViewerPixelOrder::Rgba;
+    #[cfg(not(target_os = "linux"))]
+    let order = ViewerPixelOrder::Bgra;
+    adapter().publish_rgba_shared_ordered(generation, width, height, timestamp, rgba, order)
+}
+
 /// C ABI pixel data held until the Flutter platform release callback.
 #[repr(C)]
 pub struct OrViewerPixelBuffer {

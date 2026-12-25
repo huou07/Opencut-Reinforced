@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::sync::Arc;
 
 /// The largest request line and header block this server accepts.
 pub const MAX_HEAD_BYTES: usize = 64 * 1024;
@@ -306,6 +307,13 @@ pub enum Response {
         headers: Vec<(&'static str, String)>,
         body: Vec<u8>,
     },
+    /// A shared body written without copying it out of its cache.
+    Shared {
+        status: u16,
+        content_type: &'static str,
+        headers: Vec<(&'static str, String)>,
+        body: Arc<Vec<u8>>,
+    },
     /// A held-open event stream.
     Stream {
         status: u16,
@@ -391,6 +399,19 @@ pub fn write_response(
             headers,
             body,
         } => write_head_and_body(stream, status, content_type, &headers, &body, close),
+        Response::Shared {
+            status,
+            content_type,
+            headers,
+            body,
+        } => write_head_and_body(
+            stream,
+            status,
+            content_type,
+            &headers,
+            body.as_slice(),
+            close,
+        ),
         Response::Stream {
             status,
             content_type,

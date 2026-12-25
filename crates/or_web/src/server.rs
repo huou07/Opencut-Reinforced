@@ -900,6 +900,16 @@ pub struct FrameReply {
     pub cached: bool,
 }
 
+/// One encoded preview frame whose bytes are shared with the relay's cache.
+pub struct SharedFrameReply {
+    pub bytes: Arc<Vec<u8>>,
+    pub content_type: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub frame_sequence: u64,
+    pub cached: bool,
+}
+
 /// One transport tick plus the encoded picture for it, from one request.
 ///
 /// Browser playback used to read `/api/preview/state`, post `/api/preview/tick`
@@ -911,6 +921,12 @@ pub struct FrameReply {
 pub struct TickFrameReply {
     pub state: PreviewStateSnapshot,
     pub frame: FrameReply,
+}
+
+/// A combined tick/frame reply whose picture is shared with the frame cache.
+pub struct SharedTickFrameReply {
+    pub state: PreviewStateSnapshot,
+    pub frame: SharedFrameReply,
 }
 
 /// Why a frame could not be produced.
@@ -1095,6 +1111,23 @@ pub trait PreviewFrameHandler: Send + Sync {
         })
     }
 
+    /// Renders one frame, keeping cached bytes shared instead of copying them.
+    ///
+    /// The default wraps [`Self::frame`] for harnesses that only implement it; the
+    /// production relay shares its cache entry directly so a cache hit writes the
+    /// same buffer to the socket with no full-frame allocation.
+    fn frame_shared(&self, request: FrameRequest) -> Result<SharedFrameReply, FrameError> {
+        let frame = self.frame(request)?;
+        Ok(SharedFrameReply {
+            bytes: Arc::new(frame.bytes),
+            content_type: frame.content_type,
+            width: frame.width,
+            height: frame.height,
+            frame_sequence: frame.frame_sequence,
+            cached: frame.cached,
+        })
+    }
+
     /// Advances the runtime and returns the encoded picture for the new snapshot.
     ///
     /// The default keeps frame-only harnesses working: it asks each existing
@@ -1114,6 +1147,26 @@ pub trait PreviewFrameHandler: Send + Sync {
             preset,
         })?;
         Ok(TickFrameReply { state, frame })
+    }
+
+    /// Shared-buffer form of [`Self::tick_frame`].
+    fn tick_frame_shared(
+        &self,
+        preset: Option<PreviewPreset>,
+        max_width: u32,
+    ) -> Result<SharedTickFrameReply, FrameError> {
+        let reply = self.tick_frame(preset, max_width)?;
+        Ok(SharedTickFrameReply {
+            state: reply.state,
+            frame: SharedFrameReply {
+                bytes: Arc::new(reply.frame.bytes),
+                content_type: reply.frame.content_type,
+                width: reply.frame.width,
+                height: reply.frame.height,
+                frame_sequence: reply.frame.frame_sequence,
+                cached: reply.frame.cached,
+            },
+        })
     }
 
     /// What the runtime is showing right now, or `None` when it has published nothing.
@@ -1875,39 +1928,104 @@ fn finalize_api_response(
     if !request.path.starts_with("/api/") {
         return response;
     }
-    let (status, content_type, mut headers, body) = match response {
+    let (status, content_type, headers, body) = match response {
         Response::Body {
             status,
             content_type,
             body,
-        } => (status, content_type, Vec::new(), body),
+        } => return finalize_api_parts(request, status, content_type, Vec::new(), body, elapsed),
         Response::WithHeaders {
             status,
             content_type,
             headers,
             body,
         } => (status, content_type, headers, body),
+        Response::Shared {
+            status,
+            content_type,
+            headers,
+            body,
+        } => {
+            let mut headers = headers;
+            let elapsed_ms = elapsed.as_secs_f64() * 1_000.0;
+            headers.push(("X-OR-Server-Ms", format!("{elapsed_ms:.3}")));
+            if matches!(
+                request.path.as_str(),
+                "/api/preview/frame" | "/api/preview/tick-frame" | "/api/preview/seek-frame"
+            ) {
+                headers.push((
+                    "Server-Timing",
+                    format!("preview_frame;dur={elapsed_ms:.3}"),
+                ));
+            }
+            return Response::Shared {
+                status,
+                content_type,
+                headers,
+                body,
+            };
+        }
         other => return other,
     };
+    finalize_api_parts(request, status, content_type, headers, body, elapsed)
+}
+
+fn finalize_api_parts(
+    request: &Request,
+    status: u16,
+    content_type: &'static str,
+    mut headers: Vec<(&'static str, String)>,
+    body: Vec<u8>,
+    elapsed: std::time::Duration,
+) -> Response {
     // Lightweight timing header on every API answer, including mutations and
     // errors: a VPN client can read the host-side cost without a second call.
     let elapsed_ms = elapsed.as_secs_f64() * 1_000.0;
     headers.push(("X-OR-Server-Ms", format!("{elapsed_ms:.3}")));
     let route_stage = match request.path.as_str() {
         "/api/preview/transport" => Some("preview_transport"),
-        "/api/preview/frame" | "/api/preview/tick-frame" => Some("preview_frame"),
+        "/api/preview/seek-frame" | "/api/preview/frame" | "/api/preview/tick-frame" => {
+            Some("preview_frame")
+        }
         "/api/query" => Some("query"),
         "/api/command" => Some("command"),
+        "/api/project/snapshot" => Some("snapshot"),
         _ => None,
     };
     if let Some(stage) = route_stage {
         headers.push(("Server-Timing", format!("{stage};dur={elapsed_ms:.3}")));
     }
-    if request.method != "GET"
+    let cacheable = request.method == "GET";
+    let compressible_post = request.method == "POST" && request.path == "/api/project/snapshot";
+    if (!cacheable && !compressible_post)
         || request.path == "/api/health"
         || request.path == "/api/events"
         || request.path == "/api/workspace/events"
     {
+        if status == 200 && compressible_post && content_type.starts_with("application/json") {
+            let accept = request.header("accept-encoding");
+            let encoding = if accepts_encoding(accept, "br") {
+                Some("br")
+            } else if accepts_encoding(accept, "gzip") {
+                Some("gzip")
+            } else {
+                None
+            };
+            if body.len() >= 1024
+                && let Some(encoding) = encoding
+                && let Some(compressed) = compress_bytes(&body, encoding)
+                && compressed.len() < body.len()
+            {
+                headers.push(("Content-Encoding", encoding.to_owned()));
+                headers.push(("Vary", "Accept-Encoding".to_owned()));
+                return Response::WithHeaders {
+                    status,
+                    content_type,
+                    headers,
+                    body: compressed,
+                };
+            }
+        }
         return Response::WithHeaders {
             status,
             content_type,
@@ -2196,7 +2314,9 @@ fn route(request: &Request, context: &Context) -> Route {
             }
             "/api/query" => Route::Respond(application(request, context)),
             "/api/command" => Route::Respond(application(request, context)),
+            "/api/project/snapshot" => Route::Respond(project_snapshot(request, context)),
             "/api/preview/transport" => Route::Respond(preview_transport(request, context)),
+            "/api/preview/seek-frame" => Route::Respond(preview_seek_frame(request, context)),
             "/api/preview/tick" => Route::Respond(preview_tick(context)),
             "/api/preview/tick-frame" => Route::Respond(preview_tick_frame(request, context)),
             "/api/preview/meters" => Route::Respond(preview_meters(context)),
@@ -5355,6 +5475,173 @@ fn preview_tick(context: &Context) -> Response {
     }
 }
 
+/// Header builder shared by the combined state+frame preview routes.
+fn preview_frame_headers(
+    preset: PreviewPreset,
+    state: &PreviewStateSnapshot,
+    frame: &SharedFrameReply,
+) -> Vec<(&'static str, String)> {
+    let mut headers = vec![
+        ("X-OR-Preview-Preset", preset.as_str().to_owned()),
+        ("X-OR-Preview-Width", frame.width.to_string()),
+        ("X-OR-Preview-Height", frame.height.to_string()),
+        ("X-OR-Preview-Sequence", frame.frame_sequence.to_string()),
+        (
+            "X-OR-Preview-Cached",
+            if frame.cached { "1" } else { "0" }.to_owned(),
+        ),
+        ("X-OR-Preview-Max-Fps", preset.max_fps().to_string()),
+        (
+            "X-OR-Preview-State-Playing",
+            if state.playing { "1" } else { "0" }.to_owned(),
+        ),
+        (
+            "X-OR-Preview-Position-Numerator",
+            state.position_numerator.to_string(),
+        ),
+        (
+            "X-OR-Preview-Position-Denominator",
+            state.position_denominator.to_string(),
+        ),
+        ("X-OR-Preview-Generation", state.generation.to_string()),
+        (
+            "X-OR-Preview-Carries-Sound",
+            if state.carries_sound { "1" } else { "0" }.to_owned(),
+        ),
+    ];
+    if let Some(numerator) = state.content_end_numerator {
+        headers.push(("X-OR-Preview-Content-End-Numerator", numerator.to_string()));
+    }
+    if let Some(denominator) = state.content_end_denominator {
+        headers.push((
+            "X-OR-Preview-Content-End-Denominator",
+            denominator.to_string(),
+        ));
+    }
+    if let Some(numerator) = state.frame_rate_numerator {
+        headers.push(("X-OR-Preview-Frame-Rate-Numerator", numerator.to_string()));
+    }
+    if let Some(denominator) = state.frame_rate_denominator {
+        headers.push((
+            "X-OR-Preview-Frame-Rate-Denominator",
+            denominator.to_string(),
+        ));
+    }
+    headers
+}
+
+fn preview_frame_response(
+    preset: PreviewPreset,
+    state: PreviewStateSnapshot,
+    frame: SharedFrameReply,
+) -> Response {
+    let headers = preview_frame_headers(preset, &state, &frame);
+    Response::Shared {
+        status: 200,
+        content_type: frame.content_type,
+        headers,
+        body: frame.bytes,
+    }
+}
+
+fn parse_preview_preset(request: &Request) -> Result<PreviewPreset, Response> {
+    let Some(raw) = request.param("preset") else {
+        return Err(Response::error(
+            400,
+            "WEB_INVALID_PRESET",
+            "the frame route needs a preset",
+        ));
+    };
+    PreviewPreset::parse(raw).ok_or_else(|| {
+        Response::error(
+            400,
+            "WEB_INVALID_PRESET",
+            "preview preset must be 144p, 360p, 720p or 1080p",
+        )
+    })
+}
+
+fn parse_position(body: &serde_json::Value) -> Result<(i64, u32), Response> {
+    let Some(position) = body.get("position") else {
+        return Err(Response::error(
+            400,
+            "WEB_INVALID_TIME",
+            "a seek needs a position",
+        ));
+    };
+    let numerator = position
+        .get("numerator")
+        .and_then(serde_json::Value::as_i64);
+    let denominator = position
+        .get("denominator")
+        .and_then(serde_json::Value::as_u64);
+    let (Some(numerator), Some(denominator)) = (numerator, denominator) else {
+        return Err(Response::error(
+            400,
+            "WEB_INVALID_TIME",
+            "a seek needs an integer numerator and denominator",
+        ));
+    };
+    let denominator = u32::try_from(denominator).map_err(|_| {
+        Response::error(
+            400,
+            "WEB_INVALID_TIME",
+            "the denominator must be a positive 32-bit value",
+        )
+    })?;
+    Ok((numerator, denominator))
+}
+
+/// Seeks and returns the preset picture in the same response.
+///
+/// Scrubbing on a distant Web client used to chain `POST /api/preview/transport`
+/// and `GET /api/preview/frame`, paying two VPN round trips per pause position.
+/// This route performs the same seek and frame render in one HTTP round trip.
+fn preview_seek_frame(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(frames) = surface.frames.as_ref() else {
+        return Response::error(
+            503,
+            "WEB_PREVIEW_ABSENT",
+            "this host has no preview runtime to drive",
+        );
+    };
+    let preset = match parse_preview_preset(request) {
+        Ok(preset) => preset,
+        Err(response) => return response,
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must be a JSON object with a position",
+        );
+    };
+    let (numerator, denominator) = match parse_position(&body) {
+        Ok(position) => position,
+        Err(response) => return response,
+    };
+    let state = match frames.transport(TransportAction::Seek {
+        numerator,
+        denominator,
+    }) {
+        Ok(state) => state,
+        Err(error) => return Response::error(409, &error.code, &error.message),
+    };
+    match frames.frame_shared(FrameRequest {
+        numerator: state.position_numerator,
+        denominator: i64::from(state.position_denominator),
+        max_width: 3840,
+        preset: Some(preset),
+    }) {
+        Ok(frame) => preview_frame_response(preset, state, frame),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
 /// Advances the transport and returns the preset picture in the same response.
 ///
 /// This is the browser playback loop's hot path: one request per displayed frame,
@@ -5373,84 +5660,217 @@ fn preview_tick_frame(request: &Request, context: &Context) -> Response {
             "this host has no preview runtime to drive",
         );
     };
-    let preset = match request.param("preset") {
-        None => {
-            return Response::error(
-                400,
-                "WEB_INVALID_PRESET",
-                "the tick-frame route needs a preset",
-            );
-        }
-        Some(raw) => match PreviewPreset::parse(raw) {
-            Some(preset) => preset,
-            None => {
-                return Response::error(
-                    400,
-                    "WEB_INVALID_PRESET",
-                    "preview preset must be 144p, 360p, 720p or 1080p",
-                );
-            }
-        },
+    let preset = match parse_preview_preset(request) {
+        Ok(preset) => preset,
+        Err(response) => return response,
     };
-    match frames.tick_frame(Some(preset), 3840) {
-        Ok(reply) => {
-            let state = reply.state;
-            let frame = reply.frame;
-            let mut headers = vec![
-                ("X-OR-Preview-Preset", preset.as_str().to_owned()),
-                ("X-OR-Preview-Width", frame.width.to_string()),
-                ("X-OR-Preview-Height", frame.height.to_string()),
-                ("X-OR-Preview-Sequence", frame.frame_sequence.to_string()),
-                (
-                    "X-OR-Preview-Cached",
-                    if frame.cached { "1" } else { "0" }.to_owned(),
-                ),
-                ("X-OR-Preview-Max-Fps", preset.max_fps().to_string()),
-                (
-                    "X-OR-Preview-State-Playing",
-                    if state.playing { "1" } else { "0" }.to_owned(),
-                ),
-                (
-                    "X-OR-Preview-Position-Numerator",
-                    state.position_numerator.to_string(),
-                ),
-                (
-                    "X-OR-Preview-Position-Denominator",
-                    state.position_denominator.to_string(),
-                ),
-                ("X-OR-Preview-Generation", state.generation.to_string()),
-                (
-                    "X-OR-Preview-Carries-Sound",
-                    if state.carries_sound { "1" } else { "0" }.to_owned(),
-                ),
-            ];
-            if let Some(numerator) = state.content_end_numerator {
-                headers.push(("X-OR-Preview-Content-End-Numerator", numerator.to_string()));
-            }
-            if let Some(denominator) = state.content_end_denominator {
-                headers.push((
-                    "X-OR-Preview-Content-End-Denominator",
-                    denominator.to_string(),
-                ));
-            }
-            if let Some(numerator) = state.frame_rate_numerator {
-                headers.push(("X-OR-Preview-Frame-Rate-Numerator", numerator.to_string()));
-            }
-            if let Some(denominator) = state.frame_rate_denominator {
-                headers.push((
-                    "X-OR-Preview-Frame-Rate-Denominator",
-                    denominator.to_string(),
-                ));
-            }
-            Response::WithHeaders {
-                status: 200,
-                content_type: frame.content_type,
-                headers,
-                body: frame.bytes,
-            }
-        }
+    match frames.tick_frame_shared(Some(preset), 3840) {
+        Ok(reply) => preview_frame_response(preset, reply.state, reply.frame),
         Err(error) => Response::error(409, &error.code, &error.message),
     }
+}
+
+/// One combined refresh snapshot: media page, track list, first clip pages and
+/// markers in one compressed HTTP response.
+fn project_snapshot(request: &Request, context: &Context) -> Response {
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must be a JSON snapshot request",
+        );
+    };
+    let project_id = body
+        .get("project_id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let project_instance_id = body
+        .get("project_instance_id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let surface_id = if project_instance_id.is_empty() {
+        &project_id
+    } else {
+        &project_instance_id
+    };
+    let surface = match project_surface_for(context, surface_id) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let media_offset = body
+        .get("media_offset")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0) as usize;
+    let media_limit = body
+        .get("media_limit")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(100)
+        .clamp(1, 200) as usize;
+    let media_query = body
+        .get("media_query")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.trim().is_empty());
+    let clip_limit = body
+        .get("clip_limit")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(100)
+        .clamp(1, 200) as usize;
+    let marker_limit = body
+        .get("marker_limit")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(100)
+        .clamp(1, 200) as usize;
+
+    let summary = match surface.host.describe() {
+        Ok(described) => described.summary,
+        Err(error) => return host_error(error),
+    };
+    let query_json = |envelope: QueryEnvelope| -> Result<serde_json::Value, Response> {
+        let response = surface
+            .host
+            .application(ApplicationRequest::Query(envelope))
+            .map_err(host_error)?;
+        match response {
+            ApplicationResponse::Query(result) => serde_json::to_value(result)
+                .map_err(|error| Response::error(500, "WEB_ENCODE_FAILED", &error.to_string())),
+            other => serde_json::to_value(other)
+                .map_err(|error| Response::error(500, "WEB_ENCODE_FAILED", &error.to_string())),
+        }
+    };
+
+    let tracks = match query_json(QueryEnvelope::timeline_tracks_v2(
+        summary.project_id,
+        summary.project_instance_id,
+    )) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let mut clips = serde_json::Map::new();
+    if let Some(items) = tracks
+        .get("timeline_tracks_v2")
+        .and_then(serde_json::Value::as_array)
+    {
+        for track in items {
+            let Some(track_id_value) = track.get("track_id").cloned() else {
+                continue;
+            };
+            let Ok(track_id) = serde_json::from_value::<or_core::TrackId>(track_id_value) else {
+                continue;
+            };
+            let clip_count = track
+                .get("clip_count")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let result = if clip_count == 0 {
+                serde_json::json!({
+                    "query_id": "timeline.clips",
+                    "schema_version": 2,
+                    "project_id": summary.project_id,
+                    "project_instance_id": summary.project_instance_id,
+                    "project_revision": summary.project_revision.value(),
+                    "timeline_clip_page_v2": {
+                        "project_id": summary.project_id,
+                        "project_instance_id": summary.project_instance_id,
+                        "project_revision": summary.project_revision.value(),
+                        "track_id": track_id,
+                        "items": [],
+                        "total_count": 0,
+                        "offset": 0,
+                        "limit": clip_limit,
+                        "next_offset": null
+                    }
+                })
+            } else {
+                match query_json(QueryEnvelope::timeline_clips_v2(
+                    summary.project_id,
+                    summary.project_instance_id,
+                    track_id,
+                    0,
+                    clip_limit,
+                )) {
+                    Ok(value) => value,
+                    Err(response) => return response,
+                }
+            };
+            clips.insert(track_id.to_string(), result);
+        }
+    }
+    let markers = match query_json(QueryEnvelope::timeline_markers(
+        summary.project_id,
+        summary.project_instance_id,
+        0,
+        marker_limit,
+    )) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let media = match query_json(QueryEnvelope::media_list(
+        summary.project_id,
+        summary.project_instance_id,
+        media_offset,
+        media_limit,
+        media_query,
+    )) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    // All media items are included once so clip parsing does not fan out into one
+    // media.list per track on a remote page.
+    let mut media_items: Vec<serde_json::Value> = Vec::new();
+    let mut next_media = media
+        .pointer("/media_page/next_offset")
+        .and_then(serde_json::Value::as_u64);
+    if let Some(items) = media
+        .pointer("/media_page/items")
+        .and_then(serde_json::Value::as_array)
+    {
+        media_items.extend(items.iter().cloned());
+    }
+    let mut guard_pages = 0;
+    while let Some(offset) = next_media {
+        guard_pages += 1;
+        if guard_pages > 200 {
+            break;
+        }
+        let page = match query_json(QueryEnvelope::media_list(
+            summary.project_id,
+            summary.project_instance_id,
+            offset as usize,
+            200,
+            None,
+        )) {
+            Ok(value) => value,
+            Err(_) => break,
+        };
+        if let Some(items) = page
+            .pointer("/media_page/items")
+            .and_then(serde_json::Value::as_array)
+        {
+            media_items.extend(items.iter().cloned());
+        }
+        next_media = page
+            .pointer("/media_page/next_offset")
+            .and_then(serde_json::Value::as_u64);
+    }
+    let sequences = query_json(QueryEnvelope::project_sequences(
+        summary.project_id,
+        summary.project_instance_id,
+    ))
+    .unwrap_or_else(|_| serde_json::json!({ "project_sequences": [] }));
+    let payload = serde_json::json!({
+        "timeline_tracks": tracks,
+        "clips": clips,
+        "timeline_markers": markers,
+        "media_page": media,
+        "media_items": media_items,
+        "project_sequences": sequences.get("project_sequences").cloned().unwrap_or(serde_json::Value::Array(Vec::new())),
+    });
+    Response::json(
+        200,
+        serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec()),
+    )
 }
 
 /// The transport's numbers as the page reads them.
@@ -6039,7 +6459,7 @@ fn preview_frame(request: &Request, context: &Context) -> Response {
             .unwrap_or(1280)
             .clamp(64, 3840)
     };
-    match frames.frame(FrameRequest {
+    match frames.frame_shared(FrameRequest {
         numerator,
         denominator,
         max_width,
@@ -6065,7 +6485,7 @@ fn preview_frame(request: &Request, context: &Context) -> Response {
             if let Some(preset) = preset {
                 headers.push(("X-OR-Preview-Max-Fps", preset.max_fps().to_string()));
             }
-            Response::WithHeaders {
+            Response::Shared {
                 status: 200,
                 content_type: reply.content_type,
                 headers,

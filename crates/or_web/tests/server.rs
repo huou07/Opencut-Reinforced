@@ -2005,6 +2005,131 @@ fn a_combined_tick_frame_request_returns_state_headers_and_the_picture() {
 }
 
 #[test]
+fn a_seek_frame_request_seeks_and_answers_the_picture_in_one_round_trip() {
+    struct Seeker(std::sync::Arc<std::sync::Mutex<Vec<TransportAction>>>);
+    impl PreviewFrameHandler for Seeker {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            unreachable!("the shared frame reply is overridden")
+        }
+
+        fn frame(&self, _request: FrameRequest) -> Result<FrameReply, FrameError> {
+            unreachable!("the shared frame reply is overridden")
+        }
+
+        fn frame_shared(
+            &self,
+            request: FrameRequest,
+        ) -> Result<or_web::SharedFrameReply, FrameError> {
+            assert_eq!(request.numerator, 3);
+            assert_eq!(request.denominator, 2);
+            assert_eq!(request.preset, Some(PreviewPreset::P360));
+            Ok(or_web::SharedFrameReply {
+                bytes: Arc::new(vec![9, 8, 7]),
+                content_type: "image/jpeg",
+                width: 640,
+                height: 360,
+                frame_sequence: 19,
+                cached: true,
+            })
+        }
+
+        fn state(&self) -> Option<PreviewStateSnapshot> {
+            Some(PreviewStateSnapshot {
+                position_numerator: 3,
+                position_denominator: 2,
+                playing: false,
+                width: 1920,
+                height: 1080,
+                generation: 4,
+                frame_sequence: 19,
+                carries_sound: false,
+                content_end_numerator: None,
+                content_end_denominator: None,
+                frame_rate_numerator: None,
+                frame_rate_denominator: None,
+            })
+        }
+
+        fn transport(&self, action: TransportAction) -> Result<PreviewStateSnapshot, FrameError> {
+            self.0.lock().unwrap().push(action);
+            Ok(self.state().unwrap())
+        }
+    }
+
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture = Fixture::new("web-seek-frame");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        Some(Arc::new(Seeker(Arc::clone(&seen)))),
+    )
+    .unwrap();
+    let reply = post(
+        server.address(),
+        "/api/preview/seek-frame?preset=360p",
+        br#"{"position":{"numerator":3,"denominator":2}}"#,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    assert_eq!(reply.header("Content-Type"), Some("image/jpeg"));
+    assert_eq!(reply.header("X-OR-Preview-Preset"), Some("360p"));
+    assert_eq!(reply.header("X-OR-Preview-Width"), Some("640"));
+    assert_eq!(reply.header("X-OR-Preview-Height"), Some("360"));
+    assert_eq!(reply.header("X-OR-Preview-Position-Numerator"), Some("3"));
+    assert_eq!(reply.header("X-OR-Preview-Position-Denominator"), Some("2"));
+    assert_eq!(reply.header("X-OR-Preview-Cached"), Some("1"));
+    assert!(reply.header("X-OR-Server-Ms").is_some());
+    assert_eq!(reply.body, vec![9, 8, 7]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![TransportAction::Seek {
+            numerator: 3,
+            denominator: 2
+        }]
+    );
+}
+
+#[test]
+fn a_project_snapshot_returns_tracks_clips_markers_and_media_in_one_compressed_reply() {
+    let fixture = Fixture::new("web-snapshot");
+    let media_path = fixture.scratch.join("clip.bin");
+    std::fs::write(&media_path, b"x").unwrap();
+    fixture.add_media(&media_path, 0);
+    let server = start(&fixture);
+    let reply = post(
+        server.address(),
+        "/api/project/snapshot",
+        br#"{"media_limit":10,"clip_limit":10,"marker_limit":10}"#,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert!(decoded.get("timeline_tracks").is_some());
+    assert!(
+        decoded
+            .pointer("/timeline_tracks/timeline_tracks_v2")
+            .is_some()
+    );
+    assert!(decoded.get("clips").is_some());
+    assert!(decoded.get("timeline_markers").is_some());
+    assert!(decoded.pointer("/media_page/media_page/items").is_some());
+    assert!(decoded.get("media_items").is_some());
+    assert!(reply.header("X-OR-Server-Ms").is_some());
+}
+
+#[test]
 fn a_frame_request_needs_a_time() {
     let fixture = Fixture::new("web-bad-time");
     let server = start(&fixture);

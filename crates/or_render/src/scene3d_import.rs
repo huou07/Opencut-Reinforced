@@ -59,23 +59,47 @@ pub(crate) fn load_model_cached(
         time_key,
         scene_index.unwrap_or(0),
     );
-    type Cache = Mutex<HashMap<(PathBuf, u128, u64, u64, usize), LoadedModel>>;
+    type Cache = Mutex<LoadedModelCache>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(found) = cache.lock().ok().and_then(|map| map.get(&key).cloned()) {
-        return Ok(found);
+    let cache = CACHE.get_or_init(|| Mutex::new(LoadedModelCache::default()));
+    if let Ok(mut cache) = cache.lock() {
+        cache.clock = cache.clock.wrapping_add(1);
+        let clock = cache.clock;
+        if let Some((entry, last_used)) = cache.entries.get_mut(&key) {
+            *last_used = clock;
+            return Ok(entry.clone());
+        }
     }
     let mut loaded = load_model_uncached(path, time_ms, scene_index)?;
     if !animated {
         loaded.has_animation = false;
     }
-    if let Ok(mut map) = cache.lock() {
-        if map.len() >= 16 {
-            map.clear();
+    if let Ok(mut cache) = cache.lock() {
+        cache.clock = cache.clock.wrapping_add(1);
+        let clock = cache.clock;
+        cache.entries.insert(key.clone(), (loaded.clone(), clock));
+        while cache.entries.len() > LOADED_MODEL_CACHE_ENTRIES {
+            let Some(oldest) = cache
+                .entries
+                .iter()
+                .filter(|(entry_key, _)| **entry_key != key)
+                .min_by_key(|(_, (_, last_used))| *last_used)
+                .map(|(entry_key, _)| entry_key.clone())
+            else {
+                break;
+            };
+            cache.entries.remove(&oldest);
         }
-        map.insert(key, loaded.clone());
     }
     Ok(loaded)
+}
+
+const LOADED_MODEL_CACHE_ENTRIES: usize = 32;
+
+#[derive(Default)]
+struct LoadedModelCache {
+    entries: HashMap<(PathBuf, u128, u64, u64, usize), (LoadedModel, u64)>,
+    clock: u64,
 }
 
 const CONVERTED_MODEL_EXTENSIONS: [&str; 2] = ["fbx", "abc"];
@@ -358,12 +382,24 @@ pub(crate) fn model_is_animated(path: &Path) -> bool {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    type Cache = Mutex<HashMap<(PathBuf, u128, u64), bool>>;
+    type Cache = Mutex<HashMap<(PathBuf, u128, u64), (bool, u64)>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
+    static CLOCK: OnceLock<Mutex<u64>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let key = (path.to_path_buf(), modified, len);
-    if let Some(found) = cache.lock().ok().and_then(|map| map.get(&key).copied()) {
-        return found;
+    if let Ok(mut map) = cache.lock() {
+        let clock = CLOCK
+            .get_or_init(|| Mutex::new(0))
+            .lock()
+            .map(|mut value| {
+                *value = value.wrapping_add(1);
+                *value
+            })
+            .unwrap_or(0);
+        if let Some((found, last_used)) = map.get_mut(&key) {
+            *last_used = clock;
+            return *found;
+        }
     }
     let bytes = std::fs::read(path).unwrap_or_default();
     let json = gltf_json_bytes(&bytes).unwrap_or(&bytes);
@@ -376,10 +412,26 @@ pub(crate) fn model_is_animated(path: &Path) -> bool {
         })
         .unwrap_or(false);
     if let Ok(mut map) = cache.lock() {
-        if map.len() >= 128 {
-            map.clear();
+        let clock = CLOCK
+            .get_or_init(|| Mutex::new(0))
+            .lock()
+            .map(|mut value| {
+                *value = value.wrapping_add(1);
+                *value
+            })
+            .unwrap_or(0);
+        map.insert(key.clone(), (animated, clock));
+        while map.len() > 128 {
+            let Some(oldest) = map
+                .iter()
+                .filter(|(entry_key, _)| **entry_key != key)
+                .min_by_key(|(_, (_, last_used))| *last_used)
+                .map(|(entry_key, _)| entry_key.clone())
+            else {
+                break;
+            };
+            map.remove(&oldest);
         }
-        map.insert(key, animated);
     }
     animated
 }
@@ -3837,6 +3889,21 @@ mod tests {
         let path = dir.join("tree.gltf");
         std::fs::write(&path, serde_json::to_string_pretty(&document).unwrap()).unwrap();
         path
+    }
+
+    #[test]
+    fn animated_model_cache_hits_by_identity_and_time() {
+        let scratch = or_scratch::Scratch::new("gltf-model-cache");
+        let path = fixture_gltf(scratch.path(), false);
+        let first = load_model_cached(&path, 0.0, None).unwrap();
+        let again = load_model_cached(&path, 0.0, None).unwrap();
+        assert!(
+            Arc::ptr_eq(&first.meshes, &again.meshes),
+            "same time hits the cache"
+        );
+        let later = load_model_cached(&path, 500.0, None).unwrap();
+        assert!(later.has_animation);
+        assert!(!Arc::ptr_eq(&first.meshes, &later.meshes));
     }
 
     #[test]

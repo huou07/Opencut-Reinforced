@@ -11010,6 +11010,48 @@ class _AppShellState extends State<AppShell> {
         if (_timelineTracks == null) _timelineLoading = true;
       });
       if (view.dirty) _scheduleRecoveryCheckpoint();
+      final gateway = widget.projectGateway;
+      if (gateway is ProjectRefreshSnapshotGateway) {
+        try {
+          final snapshot = await (gateway as ProjectRefreshSnapshotGateway)
+              .refreshSnapshot(
+                session,
+                mediaLimit: _mediaPageSize,
+                mediaQuery: _mediaSearchQuery,
+                clipLimit: _timelineClipPageSize,
+                markerLimit: _timelineMarkerPageSize,
+              );
+          if (!mounted ||
+              !identical(session, _activeSession) ||
+              refreshGeneration != _mediaRefreshGeneration) {
+            return;
+          }
+          if (snapshot.tracks.projectRevision == view.revision &&
+              snapshot.markers.projectRevision == view.revision &&
+              snapshot.mediaPage.projectRevision == view.revision) {
+            setState(() {
+              _activeProject = view;
+              _mediaPage = snapshot.mediaPage;
+              _mediaLoading = false;
+              _mediaLoadError = null;
+              _timelineTracks = snapshot.tracks;
+              _timelineClipPages
+                ..clear()
+                ..addAll(snapshot.clipPages);
+              _timelineMarkerPage = snapshot.markers;
+              _timelineLoading = false;
+              _timelineLoadError = null;
+              _timelineLoadingMoreTracks.clear();
+              _timelineLoadingMoreMarkers = false;
+            });
+            _queueMediaPreviews(session, snapshot.mediaPage.items);
+            return;
+          }
+        } catch (_) {
+          // Fall through to the individual reads; an older host without the
+          // snapshot route still refreshes through the compatible doors.
+        }
+      }
       await Future.wait([
         _refreshMediaPage(
           session,

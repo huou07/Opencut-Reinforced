@@ -1999,7 +1999,7 @@ mod desktop {
             };
             or_render::trace::record_at("preview_render", trace_render);
             match rendered {
-                Ok(presentation) => {
+                Ok(mut presentation) => {
                     let current = host.describe().ok().map(|result| result.summary);
                     let is_current_project = current.is_some_and(|summary| {
                         summary.project_id == program.key.project_id
@@ -2020,12 +2020,17 @@ mod desktop {
                     // measured still presents, with the panel's previous reading
                     // cleared.
                     let scopes_enabled = lock(&self.state).scopes_enabled;
+                    let pixel_slice: &[u8] = presentation
+                        .shared_pixels
+                        .as_deref()
+                        .map(Vec::as_slice)
+                        .unwrap_or(&presentation.pixels);
                     let measured = if scopes_enabled {
                         let trace_scopes = or_render::trace::start();
                         let measured = or_render::scopes::measure(
                             presentation.width,
                             presentation.height,
-                            &presentation.pixels,
+                            pixel_slice,
                         )
                         .ok()
                         .map(|scopes| crate::api::views::PreviewScopesView::from_scopes(&scopes));
@@ -2034,20 +2039,26 @@ mod desktop {
                     } else {
                         None
                     };
-                    if !presentation.pixels.is_empty() {
+                    if !pixel_slice.is_empty() {
                         or_render::trace::count("alloc_fullframe_count", 1);
-                        or_render::trace::count(
-                            "copy_fullframe_bytes",
-                            presentation.pixels.len() as u64,
-                        );
+                        or_render::trace::count("copy_fullframe_bytes", pixel_slice.len() as u64);
                     }
-                    let published = viewer_texture::publish_rgba_frame(
-                        external_generation,
-                        presentation.width,
-                        presentation.height,
-                        request.time,
-                        presentation.pixels,
-                    );
+                    let published = match presentation.shared_pixels.take() {
+                        Some(shared) => viewer_texture::publish_rgba_frame_shared(
+                            external_generation,
+                            presentation.width,
+                            presentation.height,
+                            request.time,
+                            shared,
+                        ),
+                        None => viewer_texture::publish_rgba_frame(
+                            external_generation,
+                            presentation.width,
+                            presentation.height,
+                            request.time,
+                            presentation.pixels,
+                        ),
+                    };
                     or_render::trace::record_at("preview_publish", trace_publish);
                     match published {
                         Ok(()) => {
@@ -2404,6 +2415,7 @@ mod desktop {
                     planes: None,
                     pending_planes: None,
                     pending_pixels: None,
+                    shared_pixels: None,
                     error_code: None,
                     error_message: None,
                 }),
@@ -2421,6 +2433,7 @@ mod desktop {
                         planes: Some(planes),
                         pending_planes: None,
                         pending_pixels: None,
+                        shared_pixels: None,
                         error_code: None,
                         error_message: None,
                     })
@@ -2544,6 +2557,7 @@ mod desktop {
                                 planes: Some(planes),
                                 pending_planes: None,
                                 pending_pixels: None,
+                                shared_pixels: None,
                                 error_code: None,
                                 error_message: None,
                             });
@@ -2629,6 +2643,7 @@ mod desktop {
                                         planes: Some(planes),
                                         pending_planes: None,
                                         pending_pixels: None,
+                                        shared_pixels: None,
                                         error_code: None,
                                         error_message: None,
                                     });
@@ -2640,7 +2655,11 @@ mod desktop {
                             // of the lease rather than a redundant one: the
                             // readback type's owning accessor cannot be used here.
                             let trace_copy = or_render::trace::start();
-                            let pixels = frame.pixels().to_vec();
+                            let shared = frame.shared_bytes();
+                            let (pixels, shared_pixels) = match shared {
+                                Some(shared) => (Vec::new(), Some(shared)),
+                                None => (frame.pixels().to_vec(), None),
+                            };
                             or_render::trace::record_at("direct_copy", trace_copy);
                             or_render::trace::record_at("direct_rgba", trace_direct);
                             return Ok(Presentation {
@@ -2650,6 +2669,7 @@ mod desktop {
                                 planes: None,
                                 pending_planes: None,
                                 pending_pixels: None,
+                                shared_pixels,
                                 error_code: None,
                                 error_message: None,
                             });
@@ -3337,6 +3357,7 @@ mod desktop {
                 planes,
                 pending_planes,
                 pending_pixels,
+                shared_pixels: None,
                 error_code: decode_error.as_ref().map(|failure| failure.code.to_owned()),
                 error_message: decode_error.map(|failure| failure.message()),
             };
@@ -5726,6 +5747,9 @@ mod desktop {
         /// Set instead of `pixels` when the PACKED copy was queued but not waited
         /// for. The same pipeline, for the deliveries that encode RGBA.
         pending_pixels: Option<or_render::PendingRgbaPixels>,
+        /// Shared software pixels from the decoder direct path; when set they
+        /// replace `pixels` and are published/passed without a full-frame copy.
+        shared_pixels: Option<Arc<Vec<u8>>>,
         error_code: Option<String>,
         error_message: Option<String>,
     }
@@ -8986,10 +9010,18 @@ mod desktop {
         /// colours. Resolving here makes that impossible to forget.
         fn into_export_frame(mut self) -> Result<ExportFrame, PreviewError> {
             self.resolve_planes()?;
+            let pixels = if self.pixels.is_empty() {
+                self.shared_pixels
+                    .as_ref()
+                    .map(|pixels| (**pixels).clone())
+                    .unwrap_or(self.pixels)
+            } else {
+                self.pixels
+            };
             Ok(ExportFrame {
                 width: self.width,
                 height: self.height,
-                pixels: self.pixels,
+                pixels,
                 planes: self.planes,
             })
         }
@@ -9064,11 +9096,17 @@ mod desktop {
         _budgets: &RuntimeBudgets,
         cancellation: &CancellationToken,
     ) -> Result<Vec<CachedAudioClip>, ExportFailure> {
-        let clips = &program.audio_clips;
+        prepare_audio_clips_cache(&program.audio_clips, program.key, cancellation)
+    }
+
+    fn prepare_audio_clips_cache(
+        clips: &[AudioClip],
+        key: ProgramKey,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<CachedAudioClip>, ExportFailure> {
         if clips.is_empty() {
             return Ok(Vec::new());
         }
-        let key = program.key;
         let requested = std::env::var("OR_EXPORT_AUDIO_WORKERS")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
@@ -10436,15 +10474,40 @@ mod desktop {
         // clips, not the program, so the buses are the ones those clips name —
         // a bus nothing feeds never gets a buffer and never runs.
         let mut bus_mixer = BusMixer::new(buses.clone());
-        prime_clip_dsp(
-            clips,
-            key,
-            origin,
-            budgets.clone(),
-            cancellation,
-            &mut noise_gates,
-            error,
-        );
+        let cache_cap = usize::try_from(budgets.audio().limits().max_bytes())
+            .unwrap_or(usize::MAX)
+            .min(8 * 1024 * 1024);
+        let estimated: usize = clips
+            .iter()
+            .filter_map(|clip| estimated_audio_clip_bytes(clip).ok())
+            .fold(0usize, usize::saturating_add);
+        let cached_clips = if estimated <= cache_cap {
+            prepare_audio_clips_cache(clips, key, cancellation)
+                .ok()
+                .map(Arc::new)
+                .filter(|clips| {
+                    let bytes: usize = clips.iter().map(CachedAudioClip::bytes).sum();
+                    if bytes <= cache_cap {
+                        or_render::trace::sample("audio_cache_bytes", bytes as f64);
+                        true
+                    } else {
+                        false
+                    }
+                })
+        } else {
+            None
+        };
+        if cached_clips.is_none() {
+            prime_clip_dsp(
+                clips,
+                key,
+                origin,
+                budgets.clone(),
+                cancellation,
+                &mut noise_gates,
+                error,
+            );
+        }
         let mut samples = Vec::new();
         let mut ready = Some(ready);
         let mut track_levels: std::collections::HashMap<or_core::TrackId, Levels> =
@@ -10466,19 +10529,30 @@ mod desktop {
                     break;
                 }
             };
-            if let Err(message) = mix_audio_window_bussed(
-                &mut samples,
-                clips,
-                &mut noise_gates,
-                key,
-                block_start,
-                budgets.clone(),
-                cancellation,
-                error,
-                false,
-                &mut track_levels,
-                &mut bus_mixer,
-            ) {
+            let mixed = match &cached_clips {
+                Some(cached) => mix_audio_window_cached_bussed(
+                    &mut samples,
+                    clips,
+                    cached,
+                    block_start,
+                    &mut track_levels,
+                    &mut bus_mixer,
+                ),
+                None => mix_audio_window_bussed(
+                    &mut samples,
+                    clips,
+                    &mut noise_gates,
+                    key,
+                    block_start,
+                    budgets.clone(),
+                    cancellation,
+                    error,
+                    false,
+                    &mut track_levels,
+                    &mut bus_mixer,
+                ),
+            };
+            if let Err(message) = mixed {
                 set_audio_error(error, AudioFailure::decode(message));
             }
             // Measured BEFORE the clamp: the sum that goes over full scale is
@@ -20120,6 +20194,7 @@ mod desktop {
                 planes: None,
                 pending_planes: None,
                 pending_pixels: None,
+                shared_pixels: None,
                 error_code: None,
                 error_message: None,
             }

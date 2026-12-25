@@ -216,7 +216,7 @@ fn rasterize_impl(
     ))
 }
 
-use crate::text::TextRasterizer;
+use crate::text::{RenderScale, TextRasterizer};
 
 pub(crate) struct Canvas {
     width: u32,
@@ -819,8 +819,16 @@ fn draw_instruction(
                 })
                 .collect::<Vec<_>>();
             let layer = text
-                .rasterize_spans(content, &spans, formatting, box_width, box_height)
+                .rasterize_spans_cached(
+                    content,
+                    &spans,
+                    formatting,
+                    box_width,
+                    box_height,
+                    RenderScale::UNITY,
+                )
                 .map_err(|_| MotionRasterError::InvalidTextSize)?;
+            let layer = &layer.pixels;
             let center_x = instruction.position.x + box_width as f64 / 2.0;
             let center_y = instruction.position.y + box_height as f64 / 2.0;
             let min_x = instruction.position.x.floor() as i64;

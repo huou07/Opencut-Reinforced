@@ -24,8 +24,8 @@ pub use server::{
     AssistantTarget, FrameError, FrameReply, FrameRequest, LoudnessCorrectionSnapshot,
     MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome, MediaImportHandler,
     MediaImportOutcome, PreviewFrameHandler, PreviewPreset, PreviewStateSnapshot,
-    PreviewTrackingHandler, PreviewTransitionHandler, TickFrameReply, TransportAction,
-    WebProjectActions, WebProjectHosting, WebProjectSurface, WebServer, WebServerConfig,
-    WebServerError, WebServerStatus, WebTranscriptionControl, notify_workspace_changed,
-    workspace_generation,
+    PreviewTrackingHandler, PreviewTransitionHandler, SharedFrameReply, SharedTickFrameReply,
+    TickFrameReply, TransportAction, WebProjectActions, WebProjectHosting, WebProjectSurface,
+    WebServer, WebServerConfig, WebServerError, WebServerStatus, WebTranscriptionControl,
+    notify_workspace_changed, workspace_generation,
 };

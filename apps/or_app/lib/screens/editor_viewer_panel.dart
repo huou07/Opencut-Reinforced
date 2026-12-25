@@ -333,9 +333,22 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     }
     final epoch = _epoch;
     try {
-      final state = await gateway.previewSeek(session, target);
+      final combined =
+          _textureId == null && gateway is ProjectPreviewSeekFrameGateway
+          ? await (gateway as ProjectPreviewSeekFrameGateway).previewSeekFrame(
+              session,
+              target,
+            )
+          : null;
+      final state =
+          combined?.state ?? await gateway.previewSeek(session, target);
       if (!_isCurrent(epoch)) return;
-      _acceptState(state, epoch, acceptRewind: true);
+      _acceptState(
+        state,
+        epoch,
+        acceptRewind: true,
+        suppliedStill: combined?.bytes,
+      );
       widget.onPreviewSeekConsumed?.call();
     } catch (error) {
       if (_isCurrent(epoch)) setState(() => _error = _errorMessage(error));
@@ -435,6 +448,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     ProjectPreviewState state,
     int epoch, {
     bool acceptRewind = false,
+    Uint8List? suppliedStill,
   }) {
     if (!_isCurrent(epoch)) return;
     if (acceptRewind ? _isStaleGeneration(state) : _isOlder(state)) return;
@@ -459,7 +473,18 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
             state.frameSequence > previous.frameSequence)) {
       unawaited(OrViewerTexture.frameAvailable());
     } else if (_textureId == null) {
-      unawaited(_refreshStill(epoch));
+      if (suppliedStill != null) {
+        final key = _stillKey(state);
+        _stillRetry?.cancel();
+        _still = suppliedStill;
+        _stillFor = key;
+        _stillNotifier.value = PreviewStillFrame(
+          bytes: suppliedStill,
+          key: key,
+        );
+      } else {
+        unawaited(_refreshStill(epoch));
+      }
     }
     if (state.playing) {
       _startTimer(epoch);
@@ -765,6 +790,16 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       while (_pendingScrubTarget != null) {
         final target = _pendingScrubTarget!;
         _pendingScrubTarget = null;
+        final combined =
+            _textureId == null && gateway is ProjectPreviewSeekFrameGateway
+            ? await (gateway as ProjectPreviewSeekFrameGateway)
+                  .previewSeekFrame(session, target)
+            : null;
+        if (combined != null) {
+          if (!_isCurrent(epoch)) return;
+          _acceptState(combined.state, epoch, suppliedStill: combined.bytes);
+          continue;
+        }
         final state = await gateway.previewSeek(session, target);
         if (!_isCurrent(epoch)) return;
         _acceptState(state, epoch);

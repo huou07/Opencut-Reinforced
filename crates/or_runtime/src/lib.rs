@@ -596,6 +596,30 @@ impl FrameLease {
         })
     }
 
+    /// Wraps an already shared software buffer without copying it.
+    pub fn from_shared_software(
+        descriptor: FrameDescriptor,
+        bytes: Arc<Vec<u8>>,
+    ) -> Result<Self, FrameLeaseError> {
+        if descriptor.memory_domain() != FrameMemoryDomain::Software {
+            return Err(FrameLeaseError::SoftwareStorageRequiresSoftwareDomain);
+        }
+        let expected = descriptor
+            .pixel_format()
+            .packed_len(descriptor.width(), descriptor.height())
+            .ok_or(FrameLeaseError::FrameBytesOverflow)?;
+        if bytes.len() < expected {
+            return Err(FrameLeaseError::FrameBytesTooShort {
+                expected,
+                found: bytes.len(),
+            });
+        }
+        Ok(Self {
+            descriptor,
+            storage: Some(FrameLeaseStorage::Software(bytes)),
+        })
+    }
+
     pub fn with_release<F>(descriptor: FrameDescriptor, release: F) -> Self
     where
         F: FnOnce() + Send + 'static,
@@ -879,6 +903,88 @@ impl ViewerTextureAdapter {
             .map_err(|_| ViewerTextureError::InvalidSize)?;
         let frame = FrameLease::from_software(descriptor, pixels)
             .map_err(|_| ViewerTextureError::InvalidPixels)?;
+        let mut state = lock(&self.state);
+        if state.generation.is_some_and(|current| generation < current) {
+            return Err(ViewerTextureError::StaleGeneration);
+        }
+        state.generation = Some(generation);
+        state.latest = Some(frame);
+        Ok(())
+    }
+
+    /// Publishes shared RGBA pixels without copying when no channel/pixel
+    /// conversion is required (opaque RGBA, as on Linux).
+    pub fn publish_rgba_shared_ordered(
+        &self,
+        generation: u64,
+        width: u32,
+        height: u32,
+        timestamp: RationalTime,
+        pixels: Arc<Vec<u8>>,
+        order: ViewerPixelOrder,
+    ) -> Result<(), ViewerTextureError> {
+        let byte_count = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .filter(|bytes| *bytes <= VIEWER_MAX_FRAME_BYTES)
+            .ok_or(ViewerTextureError::InvalidSize)?;
+        if width == 0 || height == 0 || pixels.len() != byte_count {
+            return Err(ViewerTextureError::InvalidPixels);
+        }
+        {
+            let state = lock(&self.state);
+            if state.generation.is_some_and(|current| generation < current) {
+                return Err(ViewerTextureError::StaleGeneration);
+            }
+        }
+        let format = match order {
+            ViewerPixelOrder::Bgra => FramePixelFormat::Bgra8,
+            ViewerPixelOrder::Rgba => FramePixelFormat::Rgba8,
+        };
+        let descriptor = FrameDescriptor::software(width, height, format, timestamp)
+            .map_err(|_| ViewerTextureError::InvalidSize)?;
+        let needs_mutation = match order {
+            ViewerPixelOrder::Bgra => true,
+            ViewerPixelOrder::Rgba => pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 255),
+        };
+        let frame = if needs_mutation {
+            let mut owned = Arc::try_unwrap(pixels).unwrap_or_else(|shared| (*shared).clone());
+            match order {
+                ViewerPixelOrder::Bgra => {
+                    for pixel in owned.as_chunks_mut::<4>().0 {
+                        let alpha = u32::from(pixel[3]);
+                        if alpha == 255 {
+                            pixel.swap(0, 2);
+                        } else {
+                            let (red, green, blue) = (pixel[0], pixel[1], pixel[2]);
+                            pixel[0] = premultiply_channel(blue, alpha);
+                            pixel[1] = premultiply_channel(green, alpha);
+                            pixel[2] = premultiply_channel(red, alpha);
+                        }
+                    }
+                }
+                ViewerPixelOrder::Rgba => {
+                    for pixel in owned.as_chunks_mut::<4>().0 {
+                        let alpha = u32::from(pixel[3]);
+                        if alpha != 255 {
+                            let (red, green, blue) = (pixel[0], pixel[1], pixel[2]);
+                            pixel[0] = premultiply_channel(red, alpha);
+                            pixel[1] = premultiply_channel(green, alpha);
+                            pixel[2] = premultiply_channel(blue, alpha);
+                        }
+                    }
+                }
+            }
+            FrameLease::from_shared_software(descriptor, Arc::new(owned))
+                .map_err(|_| ViewerTextureError::InvalidPixels)?
+        } else {
+            FrameLease::from_shared_software(descriptor, pixels)
+                .map_err(|_| ViewerTextureError::InvalidPixels)?
+        };
         let mut state = lock(&self.state);
         if state.generation.is_some_and(|current| generation < current) {
             return Err(ViewerTextureError::StaleGeneration);
