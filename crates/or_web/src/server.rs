@@ -1428,6 +1428,7 @@ impl WebServer {
             exports: std::sync::Mutex::new(std::collections::VecDeque::new()),
             uploads: std::sync::Mutex::new(HashMap::new()),
             assistant: Arc::new(AssistantService::new()),
+            audio_cache: std::sync::Mutex::new(AudioWindowCache::default()),
         });
         let worker_stopping = Arc::clone(&stopping);
         let worker_connections = Arc::clone(&connections);
@@ -1512,7 +1513,20 @@ struct Context {
     uploads: std::sync::Mutex<HashMap<String, UploadSession>>,
     /// The host-owned ACP session the browser assistant panel talks to.
     assistant: Arc<AssistantService>,
+    /// Encoded WebM/Opus preview windows keyed by project revision and window
+    /// time, so repeated Range requests do not re-mix/re-encode the same window.
+    audio_cache: std::sync::Mutex<AudioWindowCache>,
 }
+
+#[derive(Default)]
+struct AudioWindowCache {
+    entries: std::collections::VecDeque<(String, Arc<Vec<u8>>, u64)>,
+    clock: u64,
+    bytes: usize,
+}
+
+const AUDIO_WINDOW_CACHE_BUDGET_BYTES: usize = 16 * 1024 * 1024;
+const AUDIO_WINDOW_CACHE_ENTRIES: usize = 64;
 
 #[derive(Clone)]
 struct UploadSession {
@@ -1978,6 +1992,26 @@ fn finalize_api_response(
                 content_type,
                 headers,
                 body,
+            };
+        }
+        Response::SharedRange {
+            status,
+            content_type,
+            headers,
+            body,
+            offset,
+            length,
+        } => {
+            let mut headers = headers;
+            let elapsed_ms = elapsed.as_secs_f64() * 1_000.0;
+            headers.push(("X-OR-Server-Ms", format!("{elapsed_ms:.3}")));
+            return Response::SharedRange {
+                status,
+                content_type,
+                headers,
+                body,
+                offset,
+                length,
             };
         }
         other => return other,
@@ -6181,6 +6215,13 @@ fn preview_transport(request: &Request, context: &Context) -> Response {
     }
 }
 
+fn lock_audio_cache(context: &Context) -> std::sync::MutexGuard<'_, AudioWindowCache> {
+    context
+        .audio_cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// A window of the programme mix, for the browser's own audio sink.
 ///
 /// The host mixes through the same path as preview playback and export; the
@@ -6231,21 +6272,78 @@ fn preview_audio(request: &Request, context: &Context) -> Response {
             "the window needs a positive duration and denominators, up to 60 seconds",
         );
     }
-    let audio = if request
+    let opus_requested = request
         .param("format")
-        .is_some_and(|value| value.eq_ignore_ascii_case("opus"))
-    {
+        .is_some_and(|value| value.eq_ignore_ascii_case("opus"));
+    let describe = surface.host.describe().ok().map(|d| d.summary);
+    let audio_key = describe.map(|summary| {
+        format!(
+            "{}:{}:{}:{}:{}:{}:{}",
+            summary.project_instance_id,
+            summary.project_revision.value(),
+            start_numerator,
+            start_denominator,
+            duration_numerator,
+            duration_denominator,
+            "opus"
+        )
+    });
+    let cached_opus = if opus_requested {
+        let mut cache = lock_audio_cache(context);
+        cache.clock = cache.clock.wrapping_add(1);
+        let clock = cache.clock;
+        audio_key.as_ref().and_then(|key| {
+            let index = cache
+                .entries
+                .iter()
+                .position(|(entry_key, _, _)| entry_key == key)?;
+            let mut entry = cache.entries.remove(index)?;
+            entry.2 = clock;
+            let bytes = Arc::clone(&entry.1);
+            cache.entries.push_back(entry);
+            Some(bytes)
+        })
+    } else {
+        None
+    };
+    let audio = if let Some(bytes) = cached_opus {
+        Some((
+            "audio/webm",
+            bytes,
+            Some(("X-OR-Audio-Format", "opus".to_owned())),
+        ))
+    } else if opus_requested {
         match frames.audio_opus(
             start_numerator,
             start_denominator,
             duration_numerator,
             duration_denominator,
         ) {
-            Ok(bytes) => Some((
-                "audio/webm",
-                bytes,
-                Some(("X-OR-Audio-Format", "opus".to_owned())),
-            )),
+            Ok(bytes) => {
+                let shared = Arc::new(bytes);
+                if let Some(key) = audio_key {
+                    let mut cache = lock_audio_cache(context);
+                    cache.clock = cache.clock.wrapping_add(1);
+                    let clock = cache.clock;
+                    let size = shared.len();
+                    cache.bytes = cache.bytes.saturating_add(size);
+                    cache.entries.push_back((key, Arc::clone(&shared), clock));
+                    while cache.entries.len() > AUDIO_WINDOW_CACHE_ENTRIES
+                        || (cache.bytes > AUDIO_WINDOW_CACHE_BUDGET_BYTES
+                            && cache.entries.len() > 1)
+                    {
+                        let Some((_, removed_bytes, _)) = cache.entries.pop_front() else {
+                            break;
+                        };
+                        cache.bytes = cache.bytes.saturating_sub(removed_bytes.len());
+                    }
+                }
+                Some((
+                    "audio/webm",
+                    shared,
+                    Some(("X-OR-Audio-Format", "opus".to_owned())),
+                ))
+            }
             Err(_) => None,
         }
     } else {
@@ -6259,69 +6357,66 @@ fn preview_audio(request: &Request, context: &Context) -> Response {
             duration_numerator,
             duration_denominator,
         ) {
-            Ok(bytes) => Some(("audio/wav", bytes, None)),
+            Ok(bytes) => Some(("audio/wav", Arc::new(bytes), None)),
             Err(error) => return Response::error(503, &error.code, &error.message),
         },
     };
-    match audio {
-        Some((content_type, bytes, extra_header)) => {
-            // A media element anchors to the host playhead by seeking inside the
-            // audio it fetched; without byte ranges the browser cannot seek and the
-            // sound falls behind the picture for the whole window.
-            let length = bytes.len() as u64;
-            let mut header_list = vec![("Accept-Ranges", "bytes".to_owned())];
-            if let Some(extra) = extra_header {
-                header_list.push(extra);
-            }
-            match request
-                .header("range")
-                .map(|header| parse_range(header, length))
-            {
-                None => Response::WithHeaders {
-                    status: 200,
-                    content_type,
-                    headers: header_list,
-                    body: bytes,
-                },
-                Some(Ok(range)) => {
-                    let start = range.start as usize;
-                    let end = (range.end as usize + 1).min(bytes.len());
-                    header_list.push((
-                        "Content-Range",
-                        format!("bytes {}-{}/{}", range.start, range.end, length),
-                    ));
-                    Response::WithHeaders {
-                        status: 206,
-                        content_type,
-                        headers: header_list,
-                        body: bytes[start..end].to_vec(),
-                    }
-                }
-                Some(Err(RangeError::Unsupported)) => Response::error(
-                    416,
-                    "WEB_RANGE_UNSUPPORTED",
-                    "this surface serves one range at a time; retry without a multi-range header",
-                ),
-                Some(Err(RangeError::Malformed)) => Response::error(
-                    400,
-                    "WEB_RANGE_MALFORMED",
-                    "the Range header is not a byte range",
-                ),
-                Some(Err(RangeError::Unsatisfiable)) => {
-                    let body = serde_json::json!({
-                        "code": "WEB_RANGE_UNSATISFIABLE",
-                        "message": format!("the audio window is {length} bytes and the range is outside it"),
-                    });
-                    Response::WithHeaders {
-                        status: 416,
-                        content_type: "application/json; charset=utf-8",
-                        headers: vec![("Content-Range", format!("bytes */{length}"))],
-                        body: body.to_string().into_bytes(),
-                    }
-                }
+    let Some((content_type, bytes, extra_header)) = audio else {
+        return Response::error(503, "WEB_AUDIO_UNSUPPORTED", "audio window unavailable");
+    };
+    let length = bytes.len() as u64;
+    let mut header_list = vec![("Accept-Ranges", "bytes".to_owned())];
+    if let Some(extra) = extra_header {
+        header_list.push(extra);
+    }
+    match request
+        .header("range")
+        .map(|header| parse_range(header, length))
+    {
+        None => Response::Shared {
+            status: 200,
+            content_type,
+            headers: header_list,
+            body: bytes,
+        },
+        Some(Ok(range)) => {
+            let start = range.start as usize;
+            let end = (range.end as usize + 1).min(bytes.len());
+            header_list.push((
+                "Content-Range",
+                format!("bytes {}-{}/{}", range.start, range.end, length),
+            ));
+            Response::SharedRange {
+                status: 206,
+                content_type,
+                headers: header_list,
+                body: bytes,
+                offset: start,
+                length: end.saturating_sub(start),
             }
         }
-        None => unreachable!("the audio branch always returns a response"),
+        Some(Err(RangeError::Unsupported)) => Response::error(
+            416,
+            "WEB_RANGE_UNSUPPORTED",
+            "this surface serves one range at a time; retry without a multi-range header",
+        ),
+        Some(Err(RangeError::Malformed)) => Response::error(
+            400,
+            "WEB_RANGE_MALFORMED",
+            "the Range header is not a byte range",
+        ),
+        Some(Err(RangeError::Unsatisfiable)) => {
+            let body = serde_json::json!({
+                "code": "WEB_RANGE_UNSATISFIABLE",
+                "message": format!("the audio window is {length} bytes and the range is outside it"),
+            });
+            Response::WithHeaders {
+                status: 416,
+                content_type: "application/json; charset=utf-8",
+                headers: vec![("Content-Range", format!("bytes */{length}"))],
+                body: body.to_string().into_bytes(),
+            }
+        }
     }
 }
 

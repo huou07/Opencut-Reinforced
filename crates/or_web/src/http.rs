@@ -314,6 +314,15 @@ pub enum Response {
         headers: Vec<(&'static str, String)>,
         body: Arc<Vec<u8>>,
     },
+    /// A shared body slice for a byte-range reply, written without copying.
+    SharedRange {
+        status: u16,
+        content_type: &'static str,
+        headers: Vec<(&'static str, String)>,
+        body: Arc<Vec<u8>>,
+        offset: usize,
+        length: usize,
+    },
     /// A held-open event stream.
     Stream {
         status: u16,
@@ -412,6 +421,18 @@ pub fn write_response(
             body.as_slice(),
             close,
         ),
+        Response::SharedRange {
+            status,
+            content_type,
+            headers,
+            body,
+            offset,
+            length,
+        } => {
+            let end = offset.saturating_add(length).min(body.len());
+            let slice = body.get(offset.min(body.len())..end).unwrap_or(&[]);
+            write_head_and_body(stream, status, content_type, &headers, slice, close)
+        }
         Response::Stream {
             status,
             content_type,

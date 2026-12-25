@@ -15,7 +15,7 @@ PreviewAudioSink createPreviewAudioSink() => _WebPreviewAudioSink();
 class _WebPreviewAudioSink implements PreviewAudioSink {
   static const double _windowSeconds = 4;
   static const double _driftSeconds = 1.0;
-  static const double _nextWindowLead = 0.35;
+  static const double _nextWindowLead = 1.25;
   static const int _correctionCooldownMs = 2000;
 
   web.HTMLAudioElement? _audio;
@@ -50,7 +50,12 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
       return;
     }
     final beforeWindow = positionSeconds < _chunkStart - _driftSeconds;
-    final nearEnd = positionSeconds >= _chunkEnd - _nextWindowLead;
+    final hasMore = !end.isFinite || _chunkEnd < end - 0.05;
+    final lead = _nextWindowLead.clamp(
+      0.35,
+      ((_chunkEnd - _chunkStart) * 0.5).clamp(0.35, _nextWindowLead),
+    );
+    final nearEnd = hasMore && positionSeconds >= _chunkEnd - lead;
     if (beforeWindow || nearEnd) {
       _start(positionSeconds);
       return;

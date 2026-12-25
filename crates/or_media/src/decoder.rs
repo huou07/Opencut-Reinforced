@@ -447,6 +447,11 @@ pub struct AudioDecodeSession {
     preroll: RationalTime,
 }
 
+// SAFETY: `AudioDecodeSession` exclusively owns its FFmpeg format/decoder
+// contexts. Those C contexts are safe to move to another thread; they are never
+// accessed concurrently because the preview pool wraps the session in a Mutex.
+unsafe impl Send for AudioDecodeSession {}
+
 impl AudioDecodeSession {
     /// Decodes one requested range using the already-open demuxer and decoder.
     pub fn decode_audio(

@@ -10006,6 +10006,8 @@ mod desktop {
         // and through the same helper. A master that only existed in the preview
         // would be a fader that changes what you hear but not what you ship.
         let mut limiter = or_audio::Limiter::OPEN;
+        let mut mixed = Vec::new();
+        let mut pcm = Vec::new();
         while *audio_cursor < audio_until {
             if job.is_cancelled() || cancellation.is_cancelled() {
                 return Err(ExportFailure::cancelled());
@@ -10020,7 +10022,8 @@ mod desktop {
                         "audio block exceeds the memory limit",
                     )
                 })?;
-            let mut mixed = vec![0.0_f32; sample_count];
+            mixed.clear();
+            mixed.resize(sample_count, 0.0_f32);
             let block_start = audio_time_for_frames(*audio_cursor).map_err(|_| {
                 ExportFailure::new(
                     "EXPORT_DURATION_INVALID",
@@ -10070,7 +10073,8 @@ mod desktop {
                 return Err(ExportFailure::cancelled());
             }
             apply_master_bus(&mut mixed, &program.master, &mut limiter);
-            let pcm: Vec<i16> = mixed.into_iter().map(float_to_s16).collect();
+            pcm.clear();
+            pcm.extend(mixed.iter().copied().map(float_to_s16));
             write_frames(&pcm, *audio_cursor)?;
             *audio_cursor += frame_count;
         }
@@ -10686,17 +10690,38 @@ mod desktop {
         last_used: u64,
     }
 
-    thread_local! {
-        /// Persistent audio sessions belong to the worker/connection thread that
-        /// owns the sequential blocks. Keeping the pool thread-local also keeps
-        /// FFmpeg's non-Send decoder handles off a global mutex.
-        static AUDIO_SESSIONS: std::cell::RefCell<(VecDeque<AudioSessionEntry>, u64)> =
-            const { std::cell::RefCell::new((VecDeque::new(), 0)) };
+    static AUDIO_SESSIONS: std::sync::OnceLock<Mutex<(VecDeque<AudioSessionEntry>, u64)>> =
+        std::sync::OnceLock::new();
+
+    fn audio_session_pool() -> &'static Mutex<(VecDeque<AudioSessionEntry>, u64)> {
+        AUDIO_SESSIONS.get_or_init(|| Mutex::new((VecDeque::new(), 0)))
     }
 
-    thread_local! {
-        #[cfg(test)]
-        static AUDIO_SESSION_OPENS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    #[cfg(test)]
+    static AUDIO_SESSION_OPENS: std::sync::OnceLock<
+        Mutex<Vec<(or_core::ProjectId, or_core::ProjectInstanceId)>>,
+    > = std::sync::OnceLock::new();
+
+    #[cfg(test)]
+    fn record_audio_session_open(key: ProgramKey) {
+        AUDIO_SESSION_OPENS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((key.project_id, key.project_instance_id));
+    }
+
+    #[cfg(test)]
+    fn audio_session_opens_for(key: ProgramKey) -> usize {
+        AUDIO_SESSION_OPENS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(project, instance)| {
+                *project == key.project_id && *instance == key.project_instance_id
+            })
+            .count()
     }
 
     fn decode_clip_via_session(
@@ -10710,8 +10735,15 @@ mod desktop {
         let max_sessions = usize::try_from(budgets.decode().limits().max_in_flight())
             .unwrap_or(1)
             .clamp(1, 8);
-        let existing = AUDIO_SESSIONS.with(|cell| {
-            let mut guard = cell.borrow_mut();
+        let existing = {
+            let mut guard = lock(audio_session_pool());
+            // A program/revision change retires every session from the old
+            // revision immediately, so old file descriptors cannot linger.
+            guard.0.retain(|entry| {
+                entry.key.0.project_id == key.project_id
+                    && entry.key.0.project_instance_id == key.project_instance_id
+                    && entry.key.0.revision == key.revision
+            });
             guard.1 = guard.1.wrapping_add(1);
             let clock = guard.1;
             let index = guard.0.iter().position(|entry| entry.key == session_key);
@@ -10720,7 +10752,7 @@ mod desktop {
                 entry.last_used = clock;
                 entry
             })
-        });
+        };
         let mut entry = match existing {
             Some(entry) => {
                 or_render::trace::count("audio_session_hits", 1);
@@ -10729,7 +10761,7 @@ mod desktop {
             None => {
                 or_render::trace::count("audio_decoders_opened", 1);
                 #[cfg(test)]
-                AUDIO_SESSION_OPENS.with(|opens| opens.set(opens.get().saturating_add(1)));
+                record_audio_session_open(key);
                 let session = media_decoder(&clip.source, budgets.clone())
                     .map_err(|error| error.to_string())?
                     .open_audio_session(cancellation)
@@ -10753,8 +10785,8 @@ mod desktop {
         }
         // Always keep the session (even on a decode error it stays usable after
         // the next seek/flush) and evict the least recently used beyond the bound.
-        AUDIO_SESSIONS.with(|cell| {
-            let mut guard = cell.borrow_mut();
+        {
+            let mut guard = lock(audio_session_pool());
             guard.1 = guard.1.wrapping_add(1);
             entry.last_used = guard.1;
             guard.0.push_back(entry);
@@ -10769,7 +10801,7 @@ mod desktop {
                 };
                 guard.0.remove(index);
             }
-        });
+        }
         decoded.map_err(|error| error.to_string())?;
         Ok(chunks)
     }
@@ -11734,7 +11766,7 @@ mod desktop {
                 BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
             );
             let cancellation = CancellationToken::new();
-            let before = AUDIO_SESSION_OPENS.with(std::cell::Cell::get);
+            let before = audio_session_opens_for(key);
             let mut gates = HashMap::new();
             let mut bus_mixer = BusMixer::default();
             let mut mixed = vec![0.0_f32; BLOCK * 2];
@@ -11756,7 +11788,7 @@ mod desktop {
                 )
                 .expect("streaming mix runs");
             }
-            let opened = AUDIO_SESSION_OPENS.with(std::cell::Cell::get) - before;
+            let opened = audio_session_opens_for(key) - before;
             for clip in &clips {
                 if let Ok(path) = clip.source.to_file_path() {
                     let _ = std::fs::remove_file(path);
@@ -11766,6 +11798,82 @@ mod desktop {
                 opened, 2,
                 "one persistent decoder per active clip, not per block"
             );
+        }
+
+        #[test]
+        fn persistent_audio_session_is_shared_across_os_threads() {
+            const SECONDS: usize = 4;
+            const BLOCK: usize = 12_000;
+            let path = std::env::temp_dir().join(format!(
+                "or-session-cross-thread-{}.wav",
+                std::process::id()
+            ));
+            std::fs::write(&path, burst_then_hiss(SECONDS * 48_000, 48_000))
+                .expect("fixture writes");
+            let source = MediaSourceRef::from_file_path(&path).expect("the fixture is a file URI");
+            let clip = AudioClip {
+                id: "shared-session".to_owned(),
+                source,
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(SECONDS as i64, 1).expect("seconds"),
+                playback_rate: RationalRate::new(1, 1).expect("rate"),
+                settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
+                bus: None,
+                bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
+            };
+            let key = ProgramKey {
+                project_id: or_core::ProjectId::generate(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: or_core::ProjectRevision::INITIAL,
+            };
+            let budgets = RuntimeBudgets::new(
+                BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                    .expect("audio budget"),
+                BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+            );
+            let before = audio_session_opens_for(key);
+            let mut heard = Vec::new();
+            for block in 0..2_u64 {
+                let clip = clip.clone();
+                let thread_budgets = budgets.clone();
+                let block_start = audio_time_for_frames(block * BLOCK as u64).expect("block time");
+                let samples = std::thread::spawn(move || {
+                    let cancellation = CancellationToken::new();
+                    let mut gates = HashMap::new();
+                    let mut bus_mixer = BusMixer::default();
+                    let mut mixed = vec![0.0_f32; BLOCK * 2];
+                    mix_audio_window_bussed(
+                        &mut mixed,
+                        std::slice::from_ref(&clip),
+                        &mut gates,
+                        key,
+                        block_start,
+                        thread_budgets,
+                        &cancellation,
+                        &Mutex::new(None),
+                        true,
+                        &mut std::collections::HashMap::new(),
+                        &mut bus_mixer,
+                    )
+                    .expect("thread mix runs");
+                    mixed
+                })
+                .join()
+                .expect("thread joins");
+                heard.extend_from_slice(&samples);
+            }
+            let opened = audio_session_opens_for(key) - before;
+            if let Ok(path) = clip.source.to_file_path() {
+                let _ = std::fs::remove_file(path);
+            }
+            assert_eq!(opened, 1, "the second OS thread reuses the shared session");
+            assert!(heard.iter().any(|sample| sample.abs() > 0.01));
         }
 
         #[test]

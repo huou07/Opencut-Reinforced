@@ -498,15 +498,15 @@ impl Default for MaterialInfo {
 
 struct GltfCtx<'a> {
     base_dir: &'a Path,
-    buffers: Vec<Vec<u8>>,
-    accessors: Vec<serde_json::Value>,
-    views: Vec<serde_json::Value>,
-    meshes: Vec<serde_json::Value>,
-    materials: Vec<serde_json::Value>,
-    textures: Vec<serde_json::Value>,
-    images: Vec<serde_json::Value>,
-    nodes: Vec<serde_json::Value>,
-    skins: Vec<serde_json::Value>,
+    buffers: Arc<Vec<Vec<u8>>>,
+    accessors: Arc<Vec<serde_json::Value>>,
+    views: Arc<Vec<serde_json::Value>>,
+    meshes: Arc<Vec<serde_json::Value>>,
+    materials: Arc<Vec<serde_json::Value>>,
+    textures: Arc<Vec<serde_json::Value>>,
+    images: Arc<Vec<serde_json::Value>>,
+    nodes: Arc<Vec<serde_json::Value>>,
+    skins: Arc<Vec<serde_json::Value>>,
     time_s: f64,
     poses: HashMap<usize, NodePose>,
     node_globals: HashMap<usize, Mat4>,
@@ -521,8 +521,16 @@ fn diag(msg: impl Into<String>) -> String {
 }
 
 struct ParsedGltf {
-    root: serde_json::Value,
-    buffers: Vec<Vec<u8>>,
+    root: Arc<serde_json::Value>,
+    buffers: Arc<Vec<Vec<u8>>>,
+    accessors: Arc<Vec<serde_json::Value>>,
+    views: Arc<Vec<serde_json::Value>>,
+    meshes: Arc<Vec<serde_json::Value>>,
+    materials: Arc<Vec<serde_json::Value>>,
+    textures: Arc<Vec<serde_json::Value>>,
+    images: Arc<Vec<serde_json::Value>>,
+    nodes: Arc<Vec<serde_json::Value>>,
+    skins: Arc<Vec<serde_json::Value>>,
     base_dir: PathBuf,
     warnings: Vec<String>,
     texture_cache: Mutex<HashMap<usize, Option<Arc<CpuTexture>>>>,
@@ -608,9 +616,25 @@ fn parse_gltf_static(path: &Path) -> Result<Arc<ParsedGltf>, String> {
             )));
         }
     }
+    let accessors = Arc::new(array_of(&root, "accessors"));
+    let views = Arc::new(array_of(&root, "bufferViews"));
+    let meshes = Arc::new(array_of(&root, "meshes"));
+    let materials = Arc::new(array_of(&root, "materials"));
+    let textures = Arc::new(array_of(&root, "textures"));
+    let images = Arc::new(array_of(&root, "images"));
+    let nodes = Arc::new(array_of(&root, "nodes"));
+    let skins = Arc::new(array_of(&root, "skins"));
     let parsed = Arc::new(ParsedGltf {
-        root,
-        buffers,
+        root: Arc::new(root),
+        buffers: Arc::new(buffers),
+        accessors,
+        views,
+        meshes,
+        materials,
+        textures,
+        images,
+        nodes,
+        skins,
         base_dir,
         warnings,
         texture_cache: Mutex::new(HashMap::new()),
@@ -641,7 +665,6 @@ fn parse_gltf_static(path: &Path) -> Result<Arc<ParsedGltf>, String> {
 
 fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<LoadedModel, String> {
     let parsed = parse_gltf_static(path)?;
-    let root_clone = parsed.root.clone();
     let texture_cache = parsed
         .texture_cache
         .lock()
@@ -649,15 +672,15 @@ fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<Lo
         .unwrap_or_default();
     let mut ctx = GltfCtx {
         base_dir: &parsed.base_dir,
-        buffers: parsed.buffers.clone(),
-        accessors: array_of(&root_clone, "accessors"),
-        views: array_of(&root_clone, "bufferViews"),
-        meshes: array_of(&root_clone, "meshes"),
-        materials: array_of(&root_clone, "materials"),
-        textures: array_of(&root_clone, "textures"),
-        images: array_of(&root_clone, "images"),
-        nodes: array_of(&root_clone, "nodes"),
-        skins: array_of(&root_clone, "skins"),
+        buffers: Arc::clone(&parsed.buffers),
+        accessors: Arc::clone(&parsed.accessors),
+        views: Arc::clone(&parsed.views),
+        meshes: Arc::clone(&parsed.meshes),
+        materials: Arc::clone(&parsed.materials),
+        textures: Arc::clone(&parsed.textures),
+        images: Arc::clone(&parsed.images),
+        nodes: Arc::clone(&parsed.nodes),
+        skins: Arc::clone(&parsed.skins),
         time_s: time_ms / 1000.0,
         poses: HashMap::new(),
         node_globals: HashMap::new(),
@@ -667,9 +690,9 @@ fn load_gltf(path: &Path, time_ms: f64, scene_index: Option<usize>) -> Result<Lo
         texture_cache,
     };
     ctx.compute_node_morph_counts();
-    ctx.sample_animations(&root_clone);
+    ctx.sample_animations(&parsed.root);
     ctx.compute_node_globals();
-    let scenes = array_of(&root_clone, "scenes");
+    let scenes = array_of(&parsed.root, "scenes");
     let mut roots: Vec<usize> = Vec::new();
     let chosen = scene_index.unwrap_or(0);
     if let Some(scene) = scenes.get(chosen) {
@@ -1308,7 +1331,7 @@ impl GltfCtx<'_> {
             visiting.remove(&node_index);
         }
         let mut child_set = HashSet::new();
-        for node in &self.nodes {
+        for node in self.nodes.iter() {
             for child in unsigned_array(node, "children") {
                 child_set.insert(child);
             }
