@@ -39,6 +39,12 @@ abstract interface class PreviewAudioSink {
   /// gesture gate can ignore it.
   void unlock();
 
+  /// Temporarily pauses/mutes audio while video is buffering after a stall.
+  void setBuffering(bool buffering);
+
+  /// Stops the current audio session immediately (seek, scrub, stop, cache/reset).
+  void reset();
+
   /// Matches the sink to the transport state the viewer just accepted.
   void sync({
     required bool playing,

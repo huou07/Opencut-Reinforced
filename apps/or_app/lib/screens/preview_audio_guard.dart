@@ -138,3 +138,47 @@ class PreviewPlaybackClockGuard {
     _stalledMs = 0;
   }
 }
+
+/// Holds playback when video frames stop arriving while audio keeps running.
+///
+/// Play is allowed to continue for a short network/render jitter window; once
+/// no frame has been presented for [stallMs] the viewer holds the playhead and
+/// pauses/mutes audio until a frame near the live playhead is ready again.
+class PreviewPlaybackBufferGuard {
+  PreviewPlaybackBufferGuard({this.stallMs = 300});
+
+  final int stallMs;
+  int? _lastFrameAtMs;
+  bool _buffering = false;
+
+  bool get buffering => _buffering;
+
+  void reset({int? nowMs, bool buffering = false}) {
+    _lastFrameAtMs = nowMs;
+    _buffering = buffering;
+  }
+
+  /// Records a presented frame and leaves buffering.
+  void noteFrame(int nowMs) {
+    _lastFrameAtMs = nowMs;
+    _buffering = false;
+  }
+
+  /// Records a tick where no frame was presented; enters buffering once the
+  /// stall window elapses.
+  bool noteStarved(int nowMs) {
+    final last = _lastFrameAtMs;
+    if (last == null) {
+      _lastFrameAtMs = nowMs;
+      return _buffering;
+    }
+    if (nowMs - last >= stallMs) {
+      _buffering = true;
+    }
+    return _buffering;
+  }
+
+  void hold() {
+    _buffering = true;
+  }
+}

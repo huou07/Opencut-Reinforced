@@ -31,6 +31,7 @@ class PreviewRingBuffer {
 
   final int capacity;
   final List<PreviewPlaybackFrame> _frames = <PreviewPlaybackFrame>[];
+  double? _lastTakenTimestamp;
 
   int get length => _frames.length;
   bool get isEmpty => _frames.isEmpty;
@@ -53,26 +54,71 @@ class PreviewRingBuffer {
   }
 
   /// Returns the next due frame, dropping frames late beyond [lateTolerance].
+  bool _shouldDrop(
+    PreviewPlaybackFrame frame,
+    double clockSeconds,
+    double lateTolerance,
+  ) {
+    if (frame.timestampSeconds < clockSeconds - lateTolerance) return true;
+    final lastTaken = _lastTakenTimestamp;
+    return lastTaken != null && frame.timestampSeconds < lastTaken - 1e-9;
+  }
+
   PreviewPlaybackFrame? takeDue(
     double clockSeconds, {
     double leadSeconds = 0.08,
     double lateTolerance = 0.35,
     void Function(PreviewPlaybackFrame frame)? onDrop,
   }) {
-    final late = _frames
-        .where((frame) => frame.timestampSeconds < clockSeconds - lateTolerance)
+    final stale = _frames
+        .where((frame) => _shouldDrop(frame, clockSeconds, lateTolerance))
         .toList(growable: false);
-    for (final frame in late) {
+    for (final frame in stale) {
       if (onDrop != null) onDrop(frame);
     }
     _frames.removeWhere(
-      (frame) => frame.timestampSeconds < clockSeconds - lateTolerance,
+      (frame) => _shouldDrop(frame, clockSeconds, lateTolerance),
     );
     if (_frames.isEmpty) return null;
     if (_frames.first.timestampSeconds > clockSeconds + leadSeconds) {
       return null;
     }
-    return _frames.removeAt(0);
+    final next = _frames.removeAt(0);
+    final lastTaken = _lastTakenTimestamp;
+    if (lastTaken == null || next.timestampSeconds > lastTaken) {
+      _lastTakenTimestamp = next.timestampSeconds;
+    }
+    return next;
+  }
+
+  /// Drops queued frames older than [timestamp], e.g. after buffering resumes on
+  /// a newer frame. Does not rewind the monotonic display mark.
+  void dropBefore(
+    double timestamp, {
+    void Function(PreviewPlaybackFrame frame)? onDrop,
+  }) {
+    final stale = _frames
+        .where((frame) => frame.timestampSeconds < timestamp - 1e-9)
+        .toList(growable: false);
+    for (final frame in stale) {
+      if (onDrop != null) onDrop(frame);
+    }
+    _frames.removeWhere((frame) => frame.timestampSeconds < timestamp - 1e-9);
+  }
+
+  /// Removes one specific frame by key (used when resuming after buffering).
+  PreviewPlaybackFrame? takeByKey(
+    String key, {
+    void Function(PreviewPlaybackFrame frame)? onDrop,
+  }) {
+    final index = _frames.indexWhere((frame) => frame.key == key);
+    if (index < 0) return null;
+    final frame = _frames.removeAt(index);
+    final lastTaken = _lastTakenTimestamp;
+    if (lastTaken == null || frame.timestampSeconds > lastTaken) {
+      _lastTakenTimestamp = frame.timestampSeconds;
+    }
+    return frame;
   }
 
   void clear({void Function(PreviewPlaybackFrame frame)? onDrop}) {
@@ -82,6 +128,7 @@ class PreviewRingBuffer {
       }
     }
     _frames.clear();
+    _lastTakenTimestamp = null;
   }
 }
 

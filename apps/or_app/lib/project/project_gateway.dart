@@ -755,6 +755,25 @@ abstract interface class ProjectPreviewSeekFrameGateway {
   );
 }
 
+/// One playback frame and the state snapshot that produced it.
+class ProjectPreviewFramePayload {
+  const ProjectPreviewFramePayload({required this.bytes, required this.state});
+
+  final Uint8List bytes;
+  final ProjectPreviewState state;
+}
+
+/// Optional capability exposing a playback frame and its state atomically, so
+/// the viewer never labels a newer stream picture with an older frame key.
+abstract interface class ProjectPreviewFrameGateway {
+  Future<ProjectPreviewFramePayload> previewFrameWithState(
+    ProjectSessionHandle session,
+    ProjectRationalTime position, {
+    int maxWidth = 1280,
+    bool cache = true,
+  });
+}
+
 class ProjectPreviewState {
   const ProjectPreviewState({
     required this.position,

@@ -12,6 +12,7 @@ import '../design/or_typography.dart';
 import '../support/byte_size.dart';
 import '../support/editable_focus.dart';
 import '../support/web_low_data.dart';
+import '../support/web_audio_quality.dart';
 import '../support/web_preview_cache.dart';
 import '../support/web_preview_quality.dart';
 import '../support/web_preview_ring_buffer.dart';
@@ -247,6 +248,11 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   PreviewImageHandle? _displayedPlaybackImage;
   final PreviewPlaybackClockGuard _playbackClockGuard =
       PreviewPlaybackClockGuard();
+  final PreviewPlaybackBufferGuard _bufferGuard = PreviewPlaybackBufferGuard();
+  bool _videoBuffering = false;
+  double _lastDisplayedTimestamp = -double.infinity;
+  double? _lastPublishedPlayheadSeconds;
+  String? _lastRemotePreset;
   double _playbackAnchorSeconds = 0;
   DateTime _playbackAnchorAt = DateTime.now();
   late final void Function() _visibilityDisposer;
@@ -258,11 +264,35 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _playRing = PreviewRingBuffer(capacity: webLowDataMode().enabled ? 4 : 5);
+    _lastRemotePreset = webPreviewQuality().preset.wireName;
     _visibilityDisposer = addWebVisibilityListener((visible) {
       if (!visible) _clearPlaybackPipeline();
     });
+    if (kIsWeb) {
+      webPreviewQuality().addListener(_onRemotePreviewOptionChanged);
+      webAudioQuality().addListener(_onRemotePreviewOptionChanged);
+    }
     _configurePreviewAudio();
     unawaited(_initialize());
+  }
+
+  void _onRemotePreviewOptionChanged() {
+    if (!mounted) return;
+    final preset = webPreviewQuality().preset.wireName;
+    final presetChanged = preset != _lastRemotePreset;
+    _lastRemotePreset = preset;
+    if (presetChanged || kIsWeb) {
+      _clearPlaybackPipeline();
+      if (presetChanged) {
+        final gateway = widget.gateway;
+        if (gateway is ProjectPreviewCacheGateway) {
+          (gateway as ProjectPreviewCacheGateway).invalidatePreviewCache();
+        }
+        if (kIsWeb && (_playbackState?.playing ?? false)) {
+          unawaited(_refreshStill(_epoch));
+        }
+      }
+    }
   }
 
   void _configurePreviewAudio() {
@@ -429,6 +459,10 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   @override
   void dispose() {
     _stillRun++;
+    if (kIsWeb) {
+      webPreviewQuality().removeListener(_onRemotePreviewOptionChanged);
+      webAudioQuality().removeListener(_onRemotePreviewOptionChanged);
+    }
     _visibilityDisposer();
     _clearPlaybackPipeline(keepStill: false);
     _paceTimer?.cancel();
@@ -531,16 +565,22 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     if (acceptRewind ? _isStaleGeneration(state) : _isOlder(state)) return;
     final previous = _preview;
     if (previous != null && _samePreviewState(previous, state)) return;
+    final wasPlaying = previous?.playing ?? false;
     _playbackState = state;
-    _syncPlaybackAnchor(state);
+    if (!state.playing) {
+      _videoBuffering = false;
+      _previewAudio.setBuffering(false);
+    } else if (!wasPlaying) {
+      _startPlaybackDisplayWindow();
+    }
+    _syncPlaybackAnchor(state, restart: state.playing && !wasPlaying);
     setState(() {
       _preview = state;
       _scrubPosition = null;
       _error = previewErrorMessage(state.errorCode, state.errorMessage);
     });
     _previewNotifier.value = state;
-    _playheadNotifier.value = state.position;
-    widget.onPlayheadChanged?.call(state.position);
+    _publishPlayhead(state.position);
     if (!state.playing) {
       _clearPlaybackPipeline();
     }
@@ -549,6 +589,9 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       positionSeconds: state.position.secondsForDisplay,
       contentEndSeconds: state.contentEnd?.secondsForDisplay ?? double.infinity,
     );
+    if (kIsWeb && state.playing && _textureId == null && !_videoBuffering) {
+      _ensurePaceTimer();
+    }
     widget.onStateChanged(state);
     if (_textureId != null &&
         (previous == null ||
@@ -589,24 +632,43 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     _stillLoading = true;
     var failed = false;
     try {
-      while (_isCurrent(epoch) && run == _stillRun && _textureId == null) {
+      var loops = 0;
+      while (_isCurrent(epoch) &&
+          run == _stillRun &&
+          _textureId == null &&
+          loops++ < 8) {
         final gateway = widget.gateway;
         final session = widget.session;
         final preview = _playbackState ?? _preview;
         if (gateway == null || session == null || preview == null) break;
-        final key = _stillKey(preview);
-        if (key == _stillFor) break;
+        final initialKey = _stillKey(preview);
+        if (initialKey == _stillFor) break;
         final Uint8List bytes;
+        ProjectPreviewState frameState = preview;
         try {
-          bytes = await gateway.previewFramePng(
-            session,
-            preview.position,
-            maxWidth: _stillMaxWidth(preview),
-            cache: !preview.playing,
-          );
+          if (gateway is ProjectPreviewFrameGateway) {
+            final payload = await (gateway as ProjectPreviewFrameGateway)
+                .previewFrameWithState(
+                  session,
+                  preview.position,
+                  maxWidth: _stillMaxWidth(preview),
+                  cache: !preview.playing,
+                );
+            bytes = payload.bytes;
+            frameState = payload.state;
+          } else {
+            bytes = await gateway.previewFramePng(
+              session,
+              preview.position,
+              maxWidth: _stillMaxWidth(preview),
+              cache: !preview.playing,
+            );
+          }
         } catch (_) {
           failed = true;
-          if (_isCurrent(epoch) && _textureId == null && _stillFor != key) {
+          if (_isCurrent(epoch) &&
+              _textureId == null &&
+              _stillFor != initialKey) {
             _scheduleStillRetry(epoch);
           }
           break;
@@ -614,11 +676,14 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
         if (!_isCurrent(epoch) || run != _stillRun || _textureId != null) {
           return;
         }
+        final key = frameState.playing
+            ? _stillKey(frameState)
+            : _stillKey(preview);
         _stillRetry?.cancel();
-        if (kIsWeb && preview.playing && _textureId == null) {
+        if (kIsWeb && frameState.playing && _textureId == null) {
           _still = bytes;
           _stillFor = key;
-          unawaited(_enqueuePlaybackFrame(epoch, preview, bytes, key));
+          unawaited(_enqueuePlaybackFrame(epoch, frameState, bytes, key));
           final latestPlay = _playbackState ?? _preview;
           if (latestPlay == null || _stillKey(latestPlay) == key) break;
           continue;
@@ -763,10 +828,10 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       final previous = _playbackState;
       _playbackState = state;
       final startedPlaying = previous?.playing != true && state.playing;
+      if (startedPlaying) _startPlaybackDisplayWindow();
       _syncPlaybackAnchor(state, restart: startedPlaying);
       if (kIsWeb) {
-        _playheadNotifier.value = state.position;
-        widget.onPlayheadChanged?.call(state.position);
+        _publishPlayhead(state.position);
       }
       if (kIsWeb && state.playing && _textureId == null) {
         final advanced =
@@ -774,6 +839,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
             previous.generation != state.generation ||
             previous.frameSequence != state.frameSequence;
         if (advanced) unawaited(_refreshStill(epoch));
+        if (!_videoBuffering) _ensurePaceTimer();
         _previewAudio.sync(
           playing: state.playing,
           positionSeconds: state.position.secondsForDisplay,
@@ -924,6 +990,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   void _syncPlaybackAnchor(ProjectPreviewState state, {bool restart = false}) {
     final seconds = state.position.secondsForDisplay;
     if (!seconds.isFinite) return;
+    if (_videoBuffering && !restart) return;
     if (restart || !state.playing) {
       _playbackClockGuard.reset();
       _playbackAnchorSeconds = seconds;
@@ -952,6 +1019,40 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     _paceTimer = Timer.periodic(interval, (_) => _presentDuePlaybackFrame());
   }
 
+  void _startPlaybackDisplayWindow() {
+    _videoBuffering = false;
+    _lastDisplayedTimestamp = -double.infinity;
+    _lastPublishedPlayheadSeconds = null;
+    _bufferGuard.reset(nowMs: DateTime.now().millisecondsSinceEpoch);
+    _previewAudio.setBuffering(false);
+  }
+
+  void _publishPlayhead(ProjectRationalTime? position, {bool force = false}) {
+    if (position == null) return;
+    final seconds = position.secondsForDisplay;
+    if (!force) {
+      if (_videoBuffering) return;
+      final last = _lastPublishedPlayheadSeconds;
+      if (kIsWeb &&
+          last != null &&
+          (_playbackState?.playing ?? false) &&
+          seconds < last - 0.05) {
+        return;
+      }
+    }
+    _lastPublishedPlayheadSeconds = seconds;
+    _playheadNotifier.value = position;
+    widget.onPlayheadChanged?.call(position);
+  }
+
+  void _disposeDeferred(PreviewImageHandle handle) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        handle.release();
+      });
+    });
+  }
+
   Future<void> _enqueuePlaybackFrame(
     int epoch,
     ProjectPreviewState state,
@@ -960,34 +1061,38 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   ) async {
     final image = await decodePreviewImage(bytes);
     if (!_isCurrent(epoch) || image == null) {
-      image?.dispose();
+      image?.release();
       return;
     }
     final current = _playbackState ?? _preview;
-    if (current == null || !current.playing) {
-      image.dispose();
+    if (current == null ||
+        !current.playing ||
+        current.generation != state.generation) {
+      image.release();
+      return;
+    }
+    final timestamp = state.position.secondsForDisplay;
+    if (timestamp < _lastDisplayedTimestamp - 1e-9) {
+      image.release();
       return;
     }
     final frame = PreviewPlaybackFrame(
       key: key,
       bytes: bytes,
-      timestampSeconds: state.position.secondsForDisplay,
-      frameIndex: previewFrameIndexForSeconds(
-        state.position.secondsForDisplay,
-        _desiredPreviewFps(),
-      ),
+      timestampSeconds: timestamp,
+      frameIndex: previewFrameIndexForSeconds(timestamp, _desiredPreviewFps()),
       image: image,
     );
     final dropped = _playRing.add(frame);
     if (dropped != null) _disposeRingFrame(dropped);
-    _ensurePaceTimer();
+    if (!_videoBuffering) _ensurePaceTimer();
   }
 
   void _disposeRingFrame(PreviewPlaybackFrame frame) {
     final handle = frame.image;
     if (handle is PreviewImageHandle &&
         !identical(handle, _displayedPlaybackImage)) {
-      handle.dispose();
+      handle.release();
     }
   }
 
@@ -995,21 +1100,90 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     if (!mounted) return;
     final preview = _playbackState ?? _preview;
     if (preview == null || !preview.playing) {
+      _exitBuffering(restart: false);
       _clearPlaybackPipeline();
+      return;
+    }
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (_videoBuffering) {
+      _tryResumeFromBuffering(preview, nowMs);
       return;
     }
     final localClock = _localPlaybackSeconds();
     final clock = _playbackClockGuard.select(
       audioSeconds: _previewAudio.playbackSeconds,
       localSeconds: localClock,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
+      nowMs: nowMs,
     );
     final frame = _playRing.takeDue(clock, onDrop: _disposeRingFrame);
-    if (frame == null) return;
+    if (frame == null) {
+      if (_playRing.isEmpty) {
+        if (_bufferGuard.noteStarved(nowMs)) _enterBuffering();
+      } else {
+        _bufferGuard.noteFrame(nowMs);
+      }
+      return;
+    }
+    _bufferGuard.noteFrame(nowMs);
     _displayPlaybackFrame(frame);
   }
 
+  void _enterBuffering() {
+    if (_videoBuffering) return;
+    _videoBuffering = true;
+    _bufferGuard.hold();
+    _previewAudio.setBuffering(true);
+  }
+
+  void _exitBuffering({required bool restart}) {
+    final wasBuffering = _videoBuffering;
+    _videoBuffering = false;
+    _bufferGuard.reset(
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+      buffering: false,
+    );
+    if (wasBuffering || restart) _previewAudio.setBuffering(false);
+  }
+
+  void _tryResumeFromBuffering(ProjectPreviewState preview, int nowMs) {
+    final target = preview.position.secondsForDisplay;
+    PreviewPlaybackFrame? chosen;
+    var bestDelta = double.infinity;
+    for (final frame in _playRing.frames) {
+      final delta = (frame.timestampSeconds - target).abs();
+      if (delta <= 0.35 && delta < bestDelta) {
+        bestDelta = delta;
+        chosen = frame;
+      }
+    }
+    if (chosen == null) return;
+    final key = chosen.key;
+    final timestamp = chosen.timestampSeconds;
+    _playRing.dropBefore(timestamp - 1e-6, onDrop: _disposeRingFrame);
+    final taken = _playRing.takeByKey(key, onDrop: _disposeRingFrame);
+    if (taken == null) return;
+    _videoBuffering = false;
+    _bufferGuard.noteFrame(nowMs);
+    _previewAudio.setBuffering(false);
+    _playbackClockGuard.reset();
+    _playbackAnchorSeconds = timestamp;
+    _playbackAnchorAt = DateTime.now();
+    _previewAudio.sync(
+      playing: true,
+      positionSeconds: timestamp,
+      contentEndSeconds:
+          preview.contentEnd?.secondsForDisplay ?? double.infinity,
+    );
+    _displayPlaybackFrame(taken);
+  }
+
   void _displayPlaybackFrame(PreviewPlaybackFrame frame) {
+    final seconds = frame.timestampSeconds;
+    if (seconds < _lastDisplayedTimestamp - 1e-9) {
+      _disposeRingFrame(frame);
+      return;
+    }
+    _lastDisplayedTimestamp = seconds;
     final handle = frame.image is PreviewImageHandle
         ? frame.image as PreviewImageHandle
         : null;
@@ -1023,14 +1197,13 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       image: handle?.uiImage,
     );
     if (previous != null && !identical(previous, handle)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+      _disposeDeferred(previous);
     }
     final playhead = ProjectRationalTime(
       BigInt.from((frame.timestampSeconds * 1000).round()),
       1000,
     );
-    _playheadNotifier.value = playhead;
-    widget.onPlayheadChanged?.call(playhead);
+    _publishPlayhead(playhead, force: true);
     final gateway = widget.gateway;
     if (gateway is ProjectPreviewDisplayGateway) {
       (gateway as ProjectPreviewDisplayGateway).recordPreviewFrameDisplayed(
@@ -1046,14 +1219,20 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     _paceTimer?.cancel();
     _paceTimer = null;
     _playbackClockGuard.reset();
+    _bufferGuard.reset(nowMs: DateTime.now().millisecondsSinceEpoch);
+    _videoBuffering = false;
+    _lastDisplayedTimestamp = -double.infinity;
+    _lastPublishedPlayheadSeconds = null;
     _playRing.clear(onDrop: _disposeRingFrame);
+    _previewAudio.reset();
+    _previewAudio.setBuffering(false);
     final displayed = _displayedPlaybackImage;
     _displayedPlaybackImage = null;
     if (keepStill && _still != null && _stillFor != null) {
       _stillNotifier.value = PreviewStillFrame(bytes: _still!, key: _stillFor!);
     }
     if (displayed != null && disposeDisplayed) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => displayed.dispose());
+      _disposeDeferred(displayed);
     }
   }
 

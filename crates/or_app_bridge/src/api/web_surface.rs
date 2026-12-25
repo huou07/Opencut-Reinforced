@@ -427,6 +427,12 @@ struct HostFrameRelay {
     runtime: Arc<crate::preview::PreviewRuntime>,
     session: or_ipc::SharedProjectHost,
     frame_cache: std::sync::Mutex<FrameEncodeCache>,
+    /// Serialises one seek/tick + capture + encode transaction across concurrent
+    /// HTTP connections. Without it, a second thread's seek can publish a new
+    /// frame between the first thread's tick/seek and its `acquire_latest`,
+    /// returning a picture belonging to another timestamp (tearing/jumping on
+    /// busy 3D scenes).
+    relay_lock: std::sync::Mutex<()>,
 }
 
 /// How one remote preview frame is encoded. The same frame and encoding asked
@@ -2144,6 +2150,7 @@ impl PreviewFrameHandler for HostFrameRelay {
     }
 
     fn tick(&self) -> Result<or_web::PreviewStateSnapshot, or_web::FrameError> {
+        let _relay = lock_relay(&self.relay_lock);
         let borrowed = self.session.borrowed_host();
         self.runtime
             .tick(&borrowed)
@@ -2255,6 +2262,7 @@ impl PreviewFrameHandler for HostFrameRelay {
     }
 
     fn play_muted(&self) -> Result<or_web::PreviewStateSnapshot, or_web::FrameError> {
+        let _relay = lock_relay(&self.relay_lock);
         let borrowed = self.session.borrowed_host();
         self.runtime
             .play_without_audio(&borrowed)
@@ -2274,6 +2282,115 @@ impl PreviewFrameHandler for HostFrameRelay {
     /// them: `set_speed` takes a rate, and a page that invented a seventh would be a
     /// second product with a different idea of what a speed is.
     fn transport(
+        &self,
+        action: TransportAction,
+    ) -> Result<or_web::PreviewStateSnapshot, FrameError> {
+        let _relay = lock_relay(&self.relay_lock);
+        self.transport_unlocked(action)
+    }
+
+    fn frame_png(&self, request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+        self.frame(request).map(|reply| reply.bytes)
+    }
+
+    fn frame(&self, request: FrameRequest) -> Result<FrameReply, FrameError> {
+        self.frame_shared_inner(request).map(|reply| FrameReply {
+            bytes: (*reply.bytes).clone(),
+            content_type: reply.content_type,
+            width: reply.width,
+            height: reply.height,
+            frame_sequence: reply.frame_sequence,
+            cached: reply.cached,
+        })
+    }
+
+    fn frame_shared(&self, request: FrameRequest) -> Result<or_web::SharedFrameReply, FrameError> {
+        self.frame_shared_inner(request)
+    }
+
+    fn tick_frame(
+        &self,
+        preset: Option<PreviewPreset>,
+        max_width: u32,
+    ) -> Result<TickFrameReply, FrameError> {
+        self.tick_frame_shared(preset, max_width)
+            .map(|reply| TickFrameReply {
+                state: reply.state,
+                frame: FrameReply {
+                    bytes: (*reply.frame.bytes).clone(),
+                    content_type: reply.frame.content_type,
+                    width: reply.frame.width,
+                    height: reply.frame.height,
+                    frame_sequence: reply.frame.frame_sequence,
+                    cached: reply.frame.cached,
+                },
+            })
+    }
+
+    fn note_web_preview(&self, preset: Option<PreviewPreset>) {
+        self.runtime
+            .note_web_viewer(preset.map(PreviewPreset::short_side));
+    }
+
+    fn trace_web_frame(&self, label: &str) {
+        if or_render::trace::enabled() {
+            or_render::trace::report(label);
+            or_render::trace::reset();
+        }
+    }
+
+    fn seek_frame_shared(
+        &self,
+        action: TransportAction,
+        preset: Option<PreviewPreset>,
+        max_width: u32,
+    ) -> Result<or_web::SharedTickFrameReply, FrameError> {
+        self.note_web_preview(preset);
+        let _relay = lock_relay(&self.relay_lock);
+        let state = self.transport_unlocked(action)?;
+        let frame = self.frame_shared_unlocked(FrameRequest {
+            numerator: state.position_numerator,
+            denominator: i64::from(state.position_denominator),
+            max_width,
+            preset,
+        })?;
+        Ok(or_web::SharedTickFrameReply { state, frame })
+    }
+
+    fn tick_frame_shared(
+        &self,
+        preset: Option<PreviewPreset>,
+        max_width: u32,
+    ) -> Result<or_web::SharedTickFrameReply, FrameError> {
+        self.note_web_preview(preset);
+        let borrowed = self.session.borrowed_host();
+        let _relay = lock_relay(&self.relay_lock);
+        let snapshot = {
+            let _quality =
+                (!self.runtime.desktop_viewer_active()).then(crate::preview::web_preview_low_msaa);
+            self.runtime.tick(&borrowed).map_err(|error| FrameError {
+                code: error.code,
+                message: error.message,
+            })?
+        };
+        let state = preview_state_snapshot(snapshot);
+        let frame = self.frame_shared_unlocked(FrameRequest {
+            numerator: state.position_numerator,
+            denominator: i64::from(state.position_denominator),
+            max_width,
+            preset,
+        })?;
+        Ok(or_web::SharedTickFrameReply { state, frame })
+    }
+}
+
+fn lock_relay(lock: &std::sync::Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
+    lock.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl HostFrameRelay {
+    fn transport_unlocked(
         &self,
         action: TransportAction,
     ) -> Result<or_web::PreviewStateSnapshot, FrameError> {
@@ -2339,84 +2456,15 @@ impl PreviewFrameHandler for HostFrameRelay {
         })
     }
 
-    fn frame_png(&self, request: FrameRequest) -> Result<Vec<u8>, FrameError> {
-        self.frame(request).map(|reply| reply.bytes)
-    }
-
-    fn frame(&self, request: FrameRequest) -> Result<FrameReply, FrameError> {
-        self.frame_shared_inner(request).map(|reply| FrameReply {
-            bytes: (*reply.bytes).clone(),
-            content_type: reply.content_type,
-            width: reply.width,
-            height: reply.height,
-            frame_sequence: reply.frame_sequence,
-            cached: reply.cached,
-        })
-    }
-
-    fn frame_shared(&self, request: FrameRequest) -> Result<or_web::SharedFrameReply, FrameError> {
-        self.frame_shared_inner(request)
-    }
-
-    fn tick_frame(
-        &self,
-        preset: Option<PreviewPreset>,
-        max_width: u32,
-    ) -> Result<TickFrameReply, FrameError> {
-        self.tick_frame_shared(preset, max_width)
-            .map(|reply| TickFrameReply {
-                state: reply.state,
-                frame: FrameReply {
-                    bytes: (*reply.frame.bytes).clone(),
-                    content_type: reply.frame.content_type,
-                    width: reply.frame.width,
-                    height: reply.frame.height,
-                    frame_sequence: reply.frame.frame_sequence,
-                    cached: reply.frame.cached,
-                },
-            })
-    }
-
-    fn note_web_preview(&self, preset: Option<PreviewPreset>) {
-        self.runtime
-            .note_web_viewer(preset.map(PreviewPreset::short_side));
-    }
-
-    fn trace_web_frame(&self, label: &str) {
-        if or_render::trace::enabled() {
-            or_render::trace::report(label);
-            or_render::trace::reset();
-        }
-    }
-
-    fn tick_frame_shared(
-        &self,
-        preset: Option<PreviewPreset>,
-        max_width: u32,
-    ) -> Result<or_web::SharedTickFrameReply, FrameError> {
-        self.note_web_preview(preset);
-        let borrowed = self.session.borrowed_host();
-        let snapshot = {
-            let _quality =
-                (!self.runtime.desktop_viewer_active()).then(crate::preview::web_preview_low_msaa);
-            self.runtime.tick(&borrowed).map_err(|error| FrameError {
-                code: error.code,
-                message: error.message,
-            })?
-        };
-        let state = preview_state_snapshot(snapshot);
-        let frame = self.frame_shared_inner(FrameRequest {
-            numerator: state.position_numerator,
-            denominator: i64::from(state.position_denominator),
-            max_width,
-            preset,
-        })?;
-        Ok(or_web::SharedTickFrameReply { state, frame })
-    }
-}
-
-impl HostFrameRelay {
     fn frame_shared_inner(
+        &self,
+        request: FrameRequest,
+    ) -> Result<or_web::SharedFrameReply, FrameError> {
+        let _relay = lock_relay(&self.relay_lock);
+        self.frame_shared_unlocked(request)
+    }
+
+    fn frame_shared_unlocked(
         &self,
         request: FrameRequest,
     ) -> Result<or_web::SharedFrameReply, FrameError> {
@@ -3053,6 +3101,7 @@ impl ProjectHostHandle {
             runtime: Arc::clone(&self.preview_runtime),
             session: self.host.shared_handle(),
             frame_cache: std::sync::Mutex::new(FrameEncodeCache::default()),
+            relay_lock: std::sync::Mutex::new(()),
         });
         let imports = Arc::new(SurfaceMediaImport {
             session: self.host.shared_handle(),

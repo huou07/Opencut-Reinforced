@@ -16,6 +16,15 @@ abstract class PreviewImageHandle {
   /// The image a Flutter painter may draw, or null for a test double.
   ui.Image? get uiImage;
 
+  /// Adds an owner. Cache eviction releases its own reference; a displayed
+  /// frame that retained the handle keeps the underlying image alive until its
+  /// deferred release runs.
+  void retain();
+
+  /// Drops an owner; the final release disposes the underlying image.
+  void release();
+
+  /// Releases one owner (same as [release], kept for older callers).
   void dispose();
 }
 
@@ -30,14 +39,26 @@ class UiPreviewImageHandle implements PreviewImageHandle {
   final int width;
   @override
   final int height;
+  int _refs = 1;
   bool _disposed = false;
 
   @override
-  void dispose() {
+  void retain() {
     if (_disposed) return;
+    _refs++;
+  }
+
+  @override
+  void release() {
+    if (_disposed) return;
+    _refs--;
+    if (_refs > 0) return;
     _disposed = true;
     uiImage.dispose();
   }
+
+  @override
+  void dispose() => release();
 }
 
 /// Decodes one JPEG/PNG into a [ui.Image] off the viewer's paint path.
@@ -361,7 +382,7 @@ class WebPreviewCache {
     final previous = _images.remove(key);
     if (previous != null) {
       _imageBytes -= previous.size;
-      if (!identical(previous.handle, handle)) previous.handle.dispose();
+      if (!identical(previous.handle, handle)) previous.handle.release();
     }
     final entry = _ImageEntry(
       handle: handle,
@@ -378,7 +399,7 @@ class WebPreviewCache {
       final oldest = _images.remove(oldestKey);
       if (oldest != null) {
         _imageBytes -= oldest.size;
-        oldest.handle.dispose();
+        oldest.handle.release();
       }
     }
   }
@@ -650,7 +671,7 @@ class WebPreviewCache {
 
   void clearImages() {
     for (final entry in _images.values) {
-      entry.handle.dispose();
+      entry.handle.release();
     }
     _images.clear();
     _imageBytes = 0;

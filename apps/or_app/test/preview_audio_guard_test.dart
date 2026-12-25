@@ -129,4 +129,17 @@ void main() {
     expect(presented, 20);
     expect(dropped, isEmpty);
   });
+
+  test('video starvation guard enters buffering after the stall window', () {
+    final guard = PreviewPlaybackBufferGuard(stallMs: 300);
+    guard.reset(nowMs: 1000);
+    expect(guard.noteStarved(1100), isFalse);
+    expect(guard.noteStarved(1299), isFalse);
+    expect(guard.noteStarved(1300), isTrue);
+    expect(guard.buffering, isTrue);
+    guard.noteFrame(1350);
+    expect(guard.buffering, isFalse);
+    guard.reset(nowMs: 2000, buffering: true);
+    expect(guard.buffering, isTrue);
+  });
 }

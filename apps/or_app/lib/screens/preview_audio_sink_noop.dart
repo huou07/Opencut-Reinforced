@@ -11,6 +11,12 @@ class _NoopPreviewAudioSink implements PreviewAudioSink {
   void unlock() {}
 
   @override
+  void setBuffering(bool buffering) {}
+
+  @override
+  void reset() {}
+
+  @override
   void sync({
     required bool playing,
     required double positionSeconds,

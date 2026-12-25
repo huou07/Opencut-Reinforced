@@ -1390,6 +1390,27 @@ pub trait PreviewFrameHandler: Send + Sync {
         })
     }
 
+    /// Runs one transport action and captures its picture as one transaction.
+    ///
+    /// Production serialises the pair so two concurrent seek requests cannot
+    /// publish between one request's seek and its capture. Default keeps
+    /// frame-only harnesses working with the two existing calls.
+    fn seek_frame_shared(
+        &self,
+        action: TransportAction,
+        preset: Option<PreviewPreset>,
+        max_width: u32,
+    ) -> Result<SharedTickFrameReply, FrameError> {
+        let state = self.transport(action)?;
+        let frame = self.frame_shared(FrameRequest {
+            numerator: state.position_numerator,
+            denominator: i64::from(state.position_denominator),
+            max_width,
+            preset,
+        })?;
+        Ok(SharedTickFrameReply { state, frame })
+    }
+
     /// What the runtime is showing right now, or `None` when it has published nothing.
     ///
     /// Defaulted rather than required: a test harness that only answers frames does not
@@ -5936,22 +5957,17 @@ fn preview_seek_frame(request: &Request, context: &Context) -> Response {
         Err(response) => return response,
     };
     frames.note_web_preview(Some(preset));
-    let state = match frames.transport(TransportAction::Seek {
-        numerator,
-        denominator,
-    }) {
-        Ok(state) => state,
-        Err(error) => return Response::error(409, &error.code, &error.message),
-    };
-    match frames.frame_shared(FrameRequest {
-        numerator: state.position_numerator,
-        denominator: i64::from(state.position_denominator),
-        max_width: 3840,
-        preset: Some(preset),
-    }) {
-        Ok(frame) => {
+    match frames.seek_frame_shared(
+        TransportAction::Seek {
+            numerator,
+            denominator,
+        },
+        Some(preset),
+        3840,
+    ) {
+        Ok(reply) => {
             frames.trace_web_frame(&format!("web-seek-frame-{}", preset.as_str()));
-            preview_frame_response(preset, state, frame)
+            preview_frame_response(preset, reply.state, reply.frame)
         }
         Err(error) => Response::error(409, &error.code, &error.message),
     }

@@ -28,6 +28,7 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
   bool _wantPlaying = false;
   bool _unlocked = false;
   bool _fallbackActive = false;
+  bool _buffering = false;
   double _position = 0;
   double _contentEnd = double.infinity;
   _WebAudioBackend? _webAudio;
@@ -43,7 +44,7 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
     _fallbackActive = true;
     _webAudio?.dispose();
     _webAudio = null;
-    if (_wantPlaying && _quality.enabled && _config != null) {
+    if (!_buffering && _wantPlaying && _quality.enabled && _config != null) {
       final html = _htmlBackend ??= _HtmlPingPongBackend();
       html.sync(
         config: _config!,
@@ -76,6 +77,7 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
   @override
   void unlock() {
     _unlocked = true;
+    if (_buffering) return;
     if (webAudioQuality().quality.enabled && !_fallbackActive) {
       try {
         _ensureWebBackend().unlock();
@@ -83,6 +85,22 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
         _switchToFallback();
       }
     }
+  }
+
+  @override
+  void setBuffering(bool buffering) {
+    if (_buffering == buffering) return;
+    _buffering = buffering;
+    if (buffering) {
+      _wantPlaying = false;
+      _stopBackends();
+    }
+  }
+
+  @override
+  void reset() {
+    _wantPlaying = false;
+    _stopBackends();
   }
 
   @override
@@ -94,6 +112,11 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
     _quality = webAudioQuality().quality;
     _contentEnd = contentEndSeconds;
     final config = _config;
+    if (_buffering) {
+      _wantPlaying = false;
+      _stopBackends();
+      return;
+    }
     if (!playing ||
         !_quality.enabled ||
         config == null ||
@@ -152,6 +175,8 @@ class _WebPreviewAudioSink implements PreviewAudioSink {
 
 class _AudioDecodeFailure implements Exception {}
 
+class _StaleAudioLoad implements Exception {}
+
 class _DecodedAudioWindow {
   _DecodedAudioWindow({
     required this.key,
@@ -191,7 +216,6 @@ class _WebAudioBackend {
   web.AudioContext? _context;
   PreviewAudioConfig? _config;
   RemoteAudioQuality _quality = RemoteAudioQuality.standard;
-  double _windowSeconds = 6;
   bool _lowData = false;
   bool _playing = false;
   double _position = 0;
@@ -199,6 +223,8 @@ class _WebAudioBackend {
   String? _preferredFormat;
   PreviewAudioScheduler _scheduler = PreviewAudioScheduler();
   final List<_ScheduledNode> _nodes = <_ScheduledNode>[];
+  final Set<web.AudioBufferSourceNode> _liveSources =
+      <web.AudioBufferSourceNode>{};
   final Map<String, Future<_DecodedAudioWindow>> _loading =
       <String, Future<_DecodedAudioWindow>>{};
   int _generation = 0;
@@ -206,6 +232,8 @@ class _WebAudioBackend {
   double? _anchorContextTime;
   Timer? _pumpTimer;
   bool _failed = false;
+
+  double get _windowSeconds => _quality.windowSeconds;
 
   static bool? _opusSupportedCache;
 
@@ -271,19 +299,16 @@ class _WebAudioBackend {
     final scopeChanged =
         _config?.projectKey != config.projectKey ||
         _config?.revision != config.revision;
-    final qualityChanged =
-        _quality != quality ||
-        _windowSeconds != quality.windowSeconds ||
-        _lowData != lowData;
+    final qualityChanged = _quality != quality || _lowData != lowData;
     _config = config;
     _quality = quality;
-    _windowSeconds = quality.windowSeconds;
     _lowData = lowData;
     _contentEnd = contentEndSeconds;
     if (scopeChanged || qualityChanged) {
+      _generation++;
       _resetPlayback();
       _loading.clear();
-      _generation++;
+      if (scopeChanged) _preferredFormat = null;
     }
     if (!playing) {
       stop();
@@ -296,22 +321,34 @@ class _WebAudioBackend {
       unawaited(context.resume().toDart.catchError((Object _) => null));
     }
     final expected = playbackSeconds;
-    if (expected != null && (positionSeconds - expected).abs() > 0.35) {
+    if (expected != null && (positionSeconds - expected).abs() > 0.75) {
+      _generation++;
       _resetPlayback();
       _loading.clear();
-      _generation++;
     }
     _ensurePump();
     _pump();
   }
 
+  void _stopSource(web.AudioBufferSourceNode source) {
+    try {
+      source.stop();
+    } catch (_) {}
+    try {
+      source.disconnect();
+    } catch (_) {}
+    _liveSources.remove(source);
+  }
+
   void _resetPlayback() {
-    for (final node in _nodes) {
-      try {
-        node.source.stop();
-        node.source.disconnect();
-      } catch (_) {}
+    final sources = <web.AudioBufferSourceNode>{
+      for (final node in _nodes) node.source,
+      ..._liveSources,
+    };
+    for (final source in sources) {
+      _stopSource(source);
     }
+    _liveSources.clear();
     _nodes.clear();
     _scheduler = PreviewAudioScheduler();
     _anchorHostSeconds = null;
@@ -354,17 +391,20 @@ class _WebAudioBackend {
     final context = _context;
     if (config == null || context == null) throw _AudioDecodeFailure();
     final format = _format;
+    final requestedQuality = _quality;
     final payload = await config.loadWindow(
       PreviewAudioWindowRequest(
         projectKey: config.projectKey,
         revision: config.revision,
-        quality: _quality.wireName,
+        quality: requestedQuality.wireName,
         format: format,
         startMs: bounds.startMs,
         durationMs: bounds.durationMs,
       ),
     );
-    if (generation != _generation) throw _AudioDecodeFailure();
+    if (generation != _generation || requestedQuality != _quality) {
+      throw _StaleAudioLoad();
+    }
     if (payload.format != format) _preferredFormat = payload.format;
     final cached = payload.buffer;
     if (cached != null) {
@@ -388,13 +428,29 @@ class _WebAudioBackend {
     } catch (_) {
       throw _AudioDecodeFailure();
     }
-    if (generation != _generation) throw _AudioDecodeFailure();
+    if (generation != _generation || requestedQuality != _quality) {
+      throw _StaleAudioLoad();
+    }
     config.storeDecodedBuffer(payload.key, buffer);
     return _DecodedAudioWindow(
       key: payload.key,
       buffer: buffer,
       format: payload.format,
     );
+  }
+
+  double _currentHostSeconds(double now) {
+    final anchorHost = _anchorHostSeconds;
+    final anchorCtx = _anchorContextTime;
+    final context = _context;
+    if (anchorHost != null &&
+        anchorCtx != null &&
+        context != null &&
+        context.state == 'running') {
+      final value = anchorHost + (now - anchorCtx);
+      if (value.isFinite && value >= 0) return value;
+    }
+    return _position;
   }
 
   void _pump() {
@@ -404,23 +460,25 @@ class _WebAudioBackend {
     if (context == null || config == null) return;
     final now = context.currentTime;
     _nodes.removeWhere((node) {
-      if (node.endWhen < now - 0.5) {
-        try {
-          node.source.disconnect();
-        } catch (_) {}
+      if (node.endWhen < now - 0.25) {
+        _stopSource(node.source);
         return true;
       }
       return false;
     });
+    final currentHost = _currentHostSeconds(now);
+    if (_contentEnd.isFinite && currentHost >= _contentEnd) {
+      return;
+    }
     var bounds = alignedPreviewAudioWindow(
-      positionSeconds: _position,
+      positionSeconds: currentHost,
       contentEndSeconds: _contentEnd,
       windowSeconds: _windowSeconds,
     );
     // A playhead in the last few milliseconds of a window belongs to the next
     // window once the 50 ms scheduling lead is included; otherwise the offset
     // would consume the whole window and schedule silence.
-    if (bounds.startSeconds + bounds.durationSeconds - _position <= 0.06) {
+    if (bounds.startSeconds + bounds.durationSeconds - currentHost <= 0.06) {
       final next = _nextBounds(bounds);
       if (next != null) bounds = next;
     }
@@ -481,6 +539,7 @@ class _WebAudioBackend {
         onError: (Object error, StackTrace stack) {
           if (generation != _generation) return;
           _loading.remove(id);
+          if (error is _StaleAudioLoad) return;
           if (error is _AudioDecodeFailure) {
             _failed = true;
             onFallback();
@@ -497,6 +556,11 @@ class _WebAudioBackend {
     final context = _context;
     if (context == null || !_playing) return;
     final now = context.currentTime;
+    final currentHost = _currentHostSeconds(now);
+    final boundsEnd = bounds.startSeconds + bounds.durationSeconds;
+    // A decode that completes after its window has already passed must never
+    // rewind audio and overlap the window that is playing now.
+    if (boundsEnd <= currentHost + 0.005) return;
     final last = _scheduler.last;
     final followPrevious =
         last != null &&
@@ -506,7 +570,7 @@ class _WebAudioBackend {
     final window = _scheduler.schedule(
       startMs: bounds.startMs,
       durationMs: bounds.durationMs,
-      positionSeconds: _position + lead,
+      positionSeconds: currentHost + lead,
       earliestWhen: now + lead,
       followPrevious: followPrevious,
       nowWhen: now,
@@ -521,6 +585,7 @@ class _WebAudioBackend {
       source.buffer = decoded.buffer;
       source.connect(context.destination);
       source.start(window.when, window.offset, window.duration);
+      _liveSources.add(source);
       _nodes.add(
         _ScheduledNode(
           startMs: bounds.startMs,
@@ -575,7 +640,7 @@ class _HtmlWindow {
 class _HtmlPingPongBackend {
   PreviewAudioConfig? _config;
   RemoteAudioQuality _quality = RemoteAudioQuality.standard;
-  double _windowSeconds = 6;
+  bool _prefetchInFlight = false;
   double _contentEnd = double.infinity;
   bool _playing = false;
   bool _elementFailed = false;
@@ -605,6 +670,8 @@ class _HtmlPingPongBackend {
 
   int _nowMs() => DateTime.now().millisecondsSinceEpoch;
 
+  double get _windowSeconds => _quality.windowSeconds;
+
   String get _format => _preferredFormat ?? (_opusSupported() ? 'opus' : 'wav');
 
   void sync({
@@ -618,15 +685,13 @@ class _HtmlPingPongBackend {
     final scopeChanged =
         _config?.projectKey != config.projectKey ||
         _config?.revision != config.revision;
-    final qualityChanged =
-        _quality != quality || _windowSeconds != quality.windowSeconds;
+    final qualityChanged = _quality != quality;
     _config = config;
     _quality = quality;
-    _windowSeconds = quality.windowSeconds;
     _contentEnd = contentEndSeconds;
     if (scopeChanged || qualityChanged) {
-      stop();
       _generation++;
+      stop();
     }
     if (!playing) {
       stop();
@@ -717,6 +782,7 @@ class _HtmlPingPongBackend {
   ) {
     if (!_failureGuard.canAttempt(_nowMs())) return;
     _generation++;
+    _prefetchInFlight = false;
     _disposeCurrent();
     _disposeNext();
     _elementFailed = false;
@@ -748,7 +814,11 @@ class _HtmlPingPongBackend {
     PreviewAudioConfig config,
     PreviewAudioWindowBounds bounds,
   ) {
-    if (_next != null || !_prefetchGuard.canAttempt(_nowMs())) return;
+    if (_next != null ||
+        _prefetchInFlight ||
+        !_prefetchGuard.canAttempt(_nowMs())) {
+      return;
+    }
     final startMs = bounds.endMs;
     if (_contentEnd.isFinite && startMs >= (_contentEnd * 1000).ceil()) return;
     final nextBounds = alignedPreviewAudioWindow(
@@ -758,12 +828,14 @@ class _HtmlPingPongBackend {
     );
     if (nextBounds.startMs != startMs || nextBounds.durationMs <= 0) return;
     final generation = _generation;
+    _prefetchInFlight = true;
     _prepareWindow(config, nextBounds).then<void>(
       (window) {
         if (generation != _generation || !_playing) {
           _disposeWindow(window);
           return;
         }
+        _prefetchInFlight = false;
         if (_next != null) {
           _disposeWindow(window);
           return;
@@ -773,6 +845,7 @@ class _HtmlPingPongBackend {
       },
       onError: (Object error, StackTrace stack) {
         if (generation == _generation) {
+          _prefetchInFlight = false;
           _prefetchGuard.noteFailure(_nowMs());
         }
       },
@@ -882,6 +955,7 @@ class _HtmlPingPongBackend {
   void stop() {
     _playing = false;
     _generation++;
+    _prefetchInFlight = false;
     _clockTimer?.cancel();
     _clockTimer = null;
     _disposeCurrent();

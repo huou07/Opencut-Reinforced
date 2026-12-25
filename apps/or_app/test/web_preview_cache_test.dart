@@ -18,12 +18,29 @@ class _FakeImageHandle implements PreviewImageHandle {
   @override
   final int height;
   int disposeCount = 0;
+  int _refs = 1;
+  bool _disposed = false;
 
   @override
   ui.Image? get uiImage => null;
 
   @override
-  void dispose() => disposeCount++;
+  void retain() {
+    if (_disposed) return;
+    _refs++;
+  }
+
+  @override
+  void release() {
+    if (_disposed) return;
+    _refs--;
+    if (_refs > 0) return;
+    _disposed = true;
+    disposeCount++;
+  }
+
+  @override
+  void dispose() => release();
 }
 
 class _MemoryMediaCache implements WebMediaCache {
@@ -248,6 +265,87 @@ class _AudioHost extends _FrameHost
   @override
   Future<Uint8List> getBytes(String path) async =>
       (await getBytesWithMeta(path)).bytes;
+}
+
+class _SeekRaceHost extends _FrameHost
+    implements RemoteBinaryPostMetaTransport, RemoteBinaryTransport {
+  _SeekRaceHost() : super(playing: true, positionSeconds: 0) {
+    _stateMap = _state(
+      seconds: 0,
+      sequence: 10,
+      playing: true,
+      frameRate: 30,
+    ).map((key, value) => MapEntry(key, value));
+    _stateMap['generation'] = 1;
+  }
+
+  late Map<String, Object?> _stateMap;
+  final List<Completer<RemoteBinaryReply>> ticks = [];
+
+  @override
+  Future<Map<String, Object?>> get(String path) async {
+    if (path == '/api/preview/state') {
+      return Map<String, Object?>.from(_stateMap);
+    }
+    return super.get(path);
+  }
+
+  @override
+  Future<Map<String, Object?>> post(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    if (path == '/api/preview/transport') {
+      final action = body['action'];
+      if (action == 'seek') {
+        final position = body['position'] as Map<String, Object?>;
+        double number(Object? value) =>
+            value is BigInt ? value.toDouble() : (value as num).toDouble();
+        final numerator = number(position['numerator']);
+        final denominator = number(position['denominator']);
+        _stateMap = _state(
+          seconds: numerator / denominator,
+          sequence: 30,
+          playing: false,
+          frameRate: 30,
+        ).map((key, value) => MapEntry(key, value));
+        _stateMap['generation'] = 2;
+        return Map<String, Object?>.from(_stateMap);
+      }
+    }
+    return Map<String, Object?>.from(_stateMap);
+  }
+
+  @override
+  Future<Uint8List> getBytes(String path) async => Uint8List.fromList([1]);
+
+  @override
+  Future<RemoteBinaryReply> postBytesWithMeta(String path) {
+    final completer = Completer<RemoteBinaryReply>();
+    ticks.add(completer);
+    return completer.future;
+  }
+
+  RemoteBinaryReply staleReply({int sequence = 11}) => RemoteBinaryReply(
+    bytes: Uint8List.fromList([9, 9, 9]),
+    headers: {
+      'content-type': 'image/jpeg',
+      'x-or-preview-width': '640',
+      'x-or-preview-height': '360',
+      'x-or-preview-sequence': '$sequence',
+      'x-or-preview-cached': '0',
+      'x-or-preview-state-playing': '1',
+      'x-or-preview-position-numerator': '42',
+      'x-or-preview-position-denominator': '1000',
+      'x-or-preview-generation': '1',
+      'x-or-preview-carries-sound': '1',
+      'x-or-preview-content-end-numerator': '30',
+      'x-or-preview-content-end-denominator': '1',
+      'x-or-preview-frame-rate-numerator': '30',
+      'x-or-preview-frame-rate-denominator': '1',
+      'x-or-server-ms': '5.0',
+    },
+  );
 }
 
 class _AdaptiveHost extends _FrameHost
@@ -528,19 +626,28 @@ void main() {
 
     var now = DateTime(2026, 1, 1, 12);
     gateway.now = () => now;
-    final played = <int>[];
+    final playedSeconds = <double>[];
     for (var i = 0; i < saved.length; i++) {
       now = now.add(const Duration(milliseconds: 50));
       final state = await gateway.previewTick(session);
-      played.add(
-        previewFrameIndexForSeconds(state.position.secondsForDisplay, 30),
+      playedSeconds.add(state.position.secondsForDisplay);
+    }
+    for (var i = 1; i < playedSeconds.length; i++) {
+      expect(
+        playedSeconds[i],
+        greaterThan(playedSeconds[i - 1]),
+        reason: 'cached replay timeline must advance monotonically',
+      );
+      expect(
+        playedSeconds[i] - playedSeconds[i - 1],
+        closeTo(1 / 24, 1e-6),
+        reason: 'synthetic timeline advances one client interval, no jumps',
       );
     }
-    expect(played, saved);
     expect(
       host.tickFramePosts,
       0,
-      reason: 'every sparse cached frame must replay without HTTP',
+      reason: 'every sparse cached frame replays without HTTP',
     );
     expect(gateway.previewStats?.cacheHits, saved.length);
     expect(gateway.previewStats?.cacheMisses, 0);
@@ -820,4 +927,195 @@ void main() {
     expect(normal.imageMaxFrames, 60);
     expect(normal.audioBufferMaxEntries, 6);
   });
+
+  test('a stale tick-frame response after seek cannot overwrite the new state or picture', () async {
+    final host = _SeekRaceHost();
+    final gateway = RemoteProjectGateway(transport: host);
+    var clock = DateTime(2026, 1, 1, 12);
+    gateway.now = () => clock;
+    final session = await gateway.openProject('');
+    await gateway.previewTick(session);
+    clock = clock.add(const Duration(milliseconds: 50));
+    final oldTick = gateway.previewTick(session);
+    await _settle();
+    expect(host.ticks, hasLength(1));
+
+    await gateway.previewSeek(session, ProjectRationalTime(BigInt.from(5), 1));
+    host.ticks.single.complete(host.staleReply());
+    final result = await oldTick;
+    expect(result.playing, isFalse);
+    expect(result.generation, BigInt.from(2));
+    expect(result.position.secondsForDisplay, 5.0);
+
+    final frame = await gateway.previewFrameWithState(
+      session,
+      result.position,
+      cache: false,
+    );
+    expect(frame.bytes, isNot([9, 9, 9]));
+    expect(frame.state.playing, isFalse);
+  });
+
+  test(
+    'a cache hit carries its state atomically and advances one interval',
+    () async {
+      final host = _SeekRaceHost();
+      final persistent = _MemoryMediaCache();
+      final cache = WebPreviewCache(
+        persistent: persistent,
+        lowData: () => false,
+        decode: (bytes) async => _FakeImageHandle(),
+      );
+      final gateway = RemoteProjectGateway(
+        transport: host,
+        previewCache: cache,
+      );
+      var clock = DateTime(2026, 1, 1, 12);
+      gateway.now = () => clock;
+      final session = await gateway.openProject('');
+      await gateway.previewTick(session);
+      final key = previewFrameCacheKey(
+        projectKey: 'instance-1',
+        revision: 1,
+        preset: '360p',
+        frameIndex: previewFrameIndexForSeconds(1 / 24, 30),
+      );
+      await cache.store(
+        key,
+        Uint8List.fromList([7, 7, 7]),
+        width: 640,
+        height: 360,
+      );
+      clock = clock.add(const Duration(milliseconds: 50));
+      final cached = await gateway.previewTick(session);
+      expect(cached.position.secondsForDisplay, closeTo(1 / 24, 1e-9));
+      final payload = await gateway.previewFrameWithState(
+        session,
+        cached.position,
+        cache: false,
+      );
+      expect(payload.bytes, [7, 7, 7]);
+      expect(payload.state.frameSequence, cached.frameSequence);
+      expect(payload.state.position.secondsForDisplay, closeTo(1 / 24, 1e-9));
+    },
+  );
+
+  test(
+    'ring buffer never displays a frame older than an already displayed one',
+    () {
+      final dropped = <String>[];
+      final ring = PreviewRingBuffer(capacity: 4);
+      ring.add(
+        PreviewPlaybackFrame(
+          key: 'newer',
+          bytes: Uint8List(0),
+          timestampSeconds: 2.0,
+        ),
+      );
+      expect(ring.takeDue(2.0)?.key, 'newer');
+      ring.add(
+        PreviewPlaybackFrame(
+          key: 'late-older',
+          bytes: Uint8List(0),
+          timestampSeconds: 1.8,
+        ),
+      );
+      expect(
+        ring.takeDue(
+          2.05,
+          lateTolerance: 0.35,
+          onDrop: (f) => dropped.add(f.key),
+        ),
+        isNull,
+      );
+      expect(dropped, contains('late-older'));
+      ring.clear();
+      ring.add(
+        PreviewPlaybackFrame(
+          key: 'seek-back',
+          bytes: Uint8List(0),
+          timestampSeconds: 0.5,
+        ),
+      );
+      expect(ring.takeDue(0.5)?.key, 'seek-back');
+    },
+  );
+
+  test(
+    'cache eviction keeps a retained displayed image alive until release',
+    () async {
+      final handle = _FakeImageHandle(width: 4, height: 4);
+      final cache = WebPreviewCache(
+        persistent: _MemoryMediaCache(),
+        lowData: () => false,
+        decode: (bytes) async => handle,
+        imageMaxFrames: 1,
+      );
+      await cache.store(
+        'frame:p:1:360p:0',
+        Uint8List.fromList([1]),
+        width: 4,
+        height: 4,
+      );
+      await _settle();
+      final shown = (await cache.get('frame:p:1:360p:0'))!.image!;
+      shown.retain();
+      await cache.store(
+        'frame:p:1:360p:1',
+        Uint8List.fromList([2]),
+        width: 4,
+        height: 4,
+      );
+      await _settle();
+      expect(cache.imageEntries, 1);
+      expect(
+        handle.disposeCount,
+        0,
+        reason: 'the displayed frame still holds a reference',
+      );
+      shown.release();
+      expect(handle.disposeCount, 1);
+    },
+  );
+
+  test(
+    'out-of-order delivery across 20 scrub cycles never displays backwards',
+    () {
+      for (var cycle = 0; cycle < 20; cycle++) {
+        final ring = PreviewRingBuffer(capacity: 8);
+        // Frames arrive shuffled and with gaps; the ring only exposes them in
+        // monotonic presentation order.
+        final order = [4, 0, 6, 2, 5, 1, 7, 3];
+        final displayed = <double>[];
+        var added = 0;
+        for (var step = 0; step < 16; step++) {
+          if (added < order.length) {
+            final index = order[(added + cycle) % order.length];
+            ring.add(
+              PreviewPlaybackFrame(
+                key: 'c$cycle-$index',
+                bytes: Uint8List(0),
+                timestampSeconds: index / 24,
+              ),
+            );
+            added++;
+          }
+          final frame = ring.takeDue(step / 24);
+          if (frame != null) displayed.add(frame.timestampSeconds);
+        }
+        for (var i = 1; i < displayed.length; i++) {
+          expect(displayed[i], greaterThan(displayed[i - 1]));
+        }
+        ring.clear();
+        ring.add(
+          PreviewPlaybackFrame(
+            key: 'seek-$cycle',
+            bytes: Uint8List(0),
+            timestampSeconds: cycle / 10,
+          ),
+        );
+        expect(ring.takeDue(cycle / 10)?.timestampSeconds, cycle / 10);
+      }
+    },
+  );
 }

@@ -311,6 +311,7 @@ class RemoteProjectGateway
         GifConversionGateway,
         TimelineBusLevelGateway,
         ProjectPreviewSeekFrameGateway,
+        ProjectPreviewFrameGateway,
         ProjectPreviewCacheGateway,
         ProjectRemoteCacheGateway,
         ProjectPreviewAudioGateway,
@@ -1551,6 +1552,10 @@ class RemoteProjectGateway
     final state = _previewStateFrom(
       await transport.post('/api/preview/transport', _wire(body)),
     );
+    // Any tick-frame already in flight belongs to the pre-seek/play generation
+    // and must not overwrite this state or stream picture when it returns.
+    _tickRequestSeq++;
+    _lastAppliedTickSeq = _tickRequestSeq;
     _lastPreviewState = state;
     _lastPreviewAt = now();
     _lastPreviewTickRequestAt = null;
@@ -1577,6 +1582,11 @@ class RemoteProjectGateway
 
   @override
   void invalidatePreviewCache() {
+    _tickRequestSeq++;
+    _lastAppliedTickSeq = _tickRequestSeq;
+    _streamFrame = null;
+    _streamFrameKey = null;
+    _lastRequestedPreset = null;
     if (_previewCacheProject.isNotEmpty) {
       previewFrameCache.invalidateProject(_previewCacheProject);
     } else {
@@ -1591,7 +1601,13 @@ class RemoteProjectGateway
   Future<PreviewCacheUsage> remoteCacheUsage() => previewFrameCache.usage();
 
   @override
-  Future<void> clearRemoteCache() => previewFrameCache.clear();
+  Future<void> clearRemoteCache() async {
+    _tickRequestSeq++;
+    _lastAppliedTickSeq = _tickRequestSeq;
+    _streamFrame = null;
+    _streamFrameKey = null;
+    await previewFrameCache.clear();
+  }
 
   @override
   Future<PreviewAudioPayload> previewAudioWindow(
@@ -6584,6 +6600,14 @@ class RemoteProjectGateway
     await ensureAttached();
     _syncPreviewCacheScope();
     final preset = webPreviewQuality().preset;
+    if (_lastRequestedPreset != preset.wireName) {
+      _lastRequestedPreset = preset.wireName;
+      _tickRequestSeq++;
+      _lastAppliedTickSeq = _tickRequestSeq;
+      _streamFrame = null;
+      _streamFrameKey = null;
+    }
+    final seq = ++_tickRequestSeq;
     // Cache is checked before the next HTTP tick: replaying a previously
     // loaded range costs zero frame bytes and zero host renders.
     //
@@ -6596,32 +6620,43 @@ class RemoteProjectGateway
     // triggered network re-renders during a supposedly cached replay.
     final latticeFps = _effectivePreviewFps();
     final desiredFps = _desiredPreviewFps();
-    final targetSeconds =
-        cached.position.secondsForDisplay + 1.0 / desiredFps.clamp(1, 120);
+    final frameInterval = 1.0 / desiredFps.clamp(1, 120);
+    final targetSeconds = cached.position.secondsForDisplay + frameInterval;
+    final targetPosition = cached.position.add(
+      ProjectRationalTime(BigInt.one, desiredFps.clamp(1, 120)),
+    );
     final fromIndex = previewFrameIndexForSeconds(targetSeconds, latticeFps);
     final prefix = previewFrameKeyPrefix(
       projectKey: _previewCacheProject,
       revision: revision,
       preset: preset.wireName,
     );
-    final maxAdvance = (latticeFps / 2).ceil().clamp(2, 30);
+    final maxAdvance = ((latticeFps / desiredFps.clamp(1, 120)).ceil() + 1)
+        .clamp(2, 3);
     final hit = await previewFrameCache.getNext(
       prefix,
       fromIndex,
       maxAdvance: maxAdvance,
     );
+    if (seq != _tickRequestSeq) {
+      return _lastPreviewState ?? cached;
+    }
     if (hit != null) {
       final hitIndex = previewFrameIndexFromKey(hit.key, prefix);
       if (hitIndex != null) {
         final at = now();
         final state = _cachedPreviewState(
           previous: cached,
-          position: ProjectRationalTime(BigInt.from(hitIndex), latticeFps),
+          // Advance the synthetic timeline by exactly one client interval.
+          // Snapping to a sparse key could jump up to 0.5 s forward and then
+          // back when the next HTTP tick returned host wall time.
+          position: targetPosition,
           playing: true,
           width: hit.width,
           height: hit.height,
           frameSequence: cached.frameSequence + BigInt.one,
         );
+        _lastAppliedTickSeq = seq;
         _recordCacheHit(hit, preset, state.position);
         _lastPreviewState = state;
         _lastPreviewAt = at;
@@ -6635,7 +6670,7 @@ class RemoteProjectGateway
     }
 
     _lastPreviewTickRequestAt = current;
-    final seq = ++_tickRequestSeq;
+    final requestGeneration = cached.generation;
     late final Future<ProjectPreviewState> tick;
     final binary = transport;
     if (binary is RemoteBinaryPostMetaTransport && !_tickFrameUnsupported) {
@@ -6653,9 +6688,11 @@ class RemoteProjectGateway
           final height =
               int.tryParse(reply.headers['x-or-preview-height'] ?? '') ?? 0;
           _recordServerMs(reply.headers);
-          if (seq < _lastAppliedTickSeq) {
-            // An older response arrived after a newer one: do not let it move
-            // the stream picture or the cached state backwards.
+          if (seq < _lastAppliedTickSeq ||
+              seq != _tickRequestSeq ||
+              state.generation != requestGeneration) {
+            // A stale tick (older request, newer seek/play, or changed
+            // transport generation) must never move state or picture backwards.
             return _lastPreviewState ?? state;
           }
           _lastAppliedTickSeq = seq;
@@ -6842,6 +6879,7 @@ class RemoteProjectGateway
   final Map<int, Future<ProjectPreviewState>> _tickFlights = {};
   int _tickRequestSeq = 0;
   int _lastAppliedTickSeq = 0;
+  String? _lastRequestedPreset;
   int _maxTickInFlight = 1;
   DateTime? _lastCacheSyncAt;
   ProjectPreviewState? _lastPreviewState;
@@ -7003,6 +7041,47 @@ class RemoteProjectGateway
   /// way to read; the surface's own frame route is what a page can draw. Rendering is
   /// a read — it does not move the project revision — so asking for a frame twice at
   /// one position is wasted work rather than a second edit.
+  @override
+  Future<ProjectPreviewFramePayload> previewFrameWithState(
+    ProjectSessionHandle session,
+    ProjectRationalTime position, {
+    int maxWidth = 1280,
+    bool cache = true,
+  }) async {
+    await ensureAttached();
+    _syncPreviewCacheScope();
+    final preset = webPreviewQuality().preset;
+    final streamFrame = _streamFrame;
+    final streamState = _lastPreviewState;
+    if (streamFrame != null &&
+        streamState != null &&
+        streamState.playing &&
+        _streamPreset == preset.wireName &&
+        _streamFrameKey ==
+            '${streamState.generation}:${streamState.frameSequence}') {
+      return ProjectPreviewFramePayload(
+        bytes: streamFrame.bytes,
+        state: streamState,
+      );
+    }
+    final bytes = await previewFramePng(
+      session,
+      position,
+      maxWidth: maxWidth,
+      cache: cache,
+    );
+    final state =
+        _lastPreviewState ??
+        _cachedPreviewState(
+          previous: null,
+          position: position,
+          playing: false,
+          width: 0,
+          height: 0,
+        );
+    return ProjectPreviewFramePayload(bytes: bytes, state: state);
+  }
+
   @override
   Future<Uint8List> previewFramePng(
     ProjectSessionHandle session,
