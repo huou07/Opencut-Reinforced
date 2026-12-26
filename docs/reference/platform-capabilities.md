@@ -16,6 +16,21 @@ Adapter crates: `crates/or_platform` (contract), `crates/or_os_adapter_deb_x86`
 | `macos` | **unverified-on-host** | No macOS host in this session; do not claim as tested |
 | `windows` | **unverified-on-host** | No Windows host in this session; do not claim as tested |
 
+### MachineProfile verification matrix (2026-12-26)
+
+`MachineProfile` is built once at startup (`or_platform::machine_profile_or_init`), frozen for the process, and read by media/render/export plus the Settings **This machine** card (desktop FFI `machine_profile()`, Web `GET /api/machine/profile`, Dart `MachineProfileCache` one fetch per session). Pure planner: `crates/or_os_adapter_deb_x86/src/machine.rs`; live snapshots: same crate `probe::machine_snapshots`.
+
+| Hardware/OS configuration | Status | Evidence |
+|---|---|---|
+| Intel i5-13500T + UHD 770 + Debian + X11 | **verified-on-host** | unit fixture + live Web Settings card; H.264 8-bit `h264_vaapi`, H.264 10-bit `libx264` fallback, HEVC 10-bit `hevc_vaapi` |
+| AMD Ryzen + AMD Radeon (`amdgpu`/VAAPI) | **mock-tested / unverified-on-real-hw** | planner + encoder probe table fixtures only |
+| Intel/AMD + NVIDIA dGPU (`nvenc`, Vulkan) | **mock-tested / unverified-on-real-hw** | planner fixture only |
+| Multi-GPU (Intel iGPU + NVIDIA dGPU; AMD iGPU + dGPU) | **mock-tested / unverified-on-real-hw** | per-codec/node planner fixtures (dGPU render preference, iGPU 10-bit fallback) |
+| No GPU / headless / no `/dev/dri` R/W | **mock-tested / unverified-on-real-hw** | llvmpipe + software encoder lanes + warning fixture |
+| Wayland + KDE/Qt, X11 + GNOME/GTK | **mock-tested / unverified-on-real-hw** | session/DE/portal/toolkit snapshot fixtures |
+| Flatpak sandbox (`/.flatpak-info`, no DRI, read-only `/app`) | **mock-tested / unverified-on-real-hw** | sandbox warning fixture; real Flatpak runtime remains blocked on this lab |
+| Env overrides (`OR_RENDER_GPU`, `OR_ENCODE_DEVICE`, `OR_DISABLE_HW_ENCODE=1`, `OR_PROFILE_DEBUG=1`) | **mock-tested / unverified-on-real-hw** | pin/disable/missing-node warning fixtures; render override wired in `RenderDevice::new_with_backends` |
+
 ## Seam matrix
 
 Values: `required` (shared contract), `optional-hw` (runtime probe, never
@@ -33,12 +48,15 @@ hardcoded to host name), `os-specific` (adapter implements), `unsupported-by-os`
 | GPU backend | optional-hw (Vulkan/GLES via wgpu probe) | optional-hw (Metal) | optional-hw (DX12) | deb-x86 | `or_render::RenderDevice::compiled_backends` (runtime probe) |
 | Hardware encoders | optional-hw (VAAPI/NVENC runtime probe; candidate list from adapter) | optional-hw (VideoToolbox) | optional-hw (Media Foundation/NVENC) | deb-x86 | `or_media::probe_h264_encoders` / `describe_export_capability`; candidates via `host().encoder_candidates`, opens remain runtime probes |
 | DRM render node hint | optional-hw (`/dev/dri/renderD*`) | unsupported-by-os | unsupported-by-os | deb-x86 | adapter `hardware_hints`; actual VAAPI opens via FFmpeg probe |
+| Machine profile (detect-once) | os-specific snapshots + pure planner | fallback profile (unverified) | fallback profile (unverified) | deb-x86 | `or_platform::MachineProfile`; adapter `machine::plan_machine_profile` / `probe::machine_snapshots`; `or_app_bridge::platform::ensure_machine_profile`; FFI `machine_profile()` + Web `GET /api/machine/profile` |
+| Hardware encoder open probe | one frozen `EncoderProbeTable` per process | one-time probe | one-time probe | deb-x86 | `or_media::encoder_probe_table` / `describe_export_capability`; `MachineProfile.encoders` per codec/bit-depth; runtime failure falls back to the frozen software lane with one `OR_ENCODE_FALLBACK` line |
 | Font discovery | **decided bundled-only** (system discovery seam exists but is not wired) | **decided bundled-only** | **decided bundled-only** | deb-x86 | `or_render::text::TextRasterizer` loads only bundled Inter/BeVietnamPro for byte-identical layout/metrics across 3 OS; open system fallback only for missing glyphs as a future explicit feature |
 | Process spawn / signal cleanup | os-specific (`kill -0`, `pgrep`, `kill -TERM`) | os-specific (POSIX) | os-specific (`tasklist`, `taskkill`) | deb-x86 | `or_tools::process` → `host().process_is_alive`/`terminate_child_processes`/`terminate_process`; adapter `posix` |
 | Viewer pixel order | os-specific (RGBA) | os-specific (BGRA) | os-specific (BGRA) | deb-x86 | `or_platform::PixelOrder`; `or_app_bridge::platform::viewer_pixel_order` |
 | Web bind/VPN discovery | os-specific (`ip`, VPN interfaces only; never opens LAN bind) | os-specific | os-specific | deb-x86 | `or_web::server::vpn_ipv4_addresses` → adapter `probe::vpn_ipv4_addresses` |
 | File picker / menu / shortcuts | os-specific UI plugin | os-specific UI plugin | os-specific UI plugin | deb-x86 | Flutter plugins; host capabilities come from backend, no Dart adapter layer |
 | Web capability fallback | required | required | required | deb-x86 | `GET /api/export/capabilities` returns `ExportCapabilityView` (same fields as desktop bridge, incl. `h264_10bit_hardware`/`h265_10bit_hardware`), auth/CORS/bind unchanged; Dart `ExportCapabilityCache` fetches once per session and falls back to `assumed()` **only on request/network failure**, malformed payloads are refused |
+| Web machine profile | required (`/api/machine/profile`, same JSON as FFI `MachineProfileView`) | same contract when adapter lands | same contract when adapter lands | deb-x86 | `or_web::server` read-only route; `or_app_bridge::api::web_surface::machine_profile`; Dart `MachineProfileCache` caches one result/error per session; `SystemCheckPanel` never touches `dart:io` |
 
 ## Cross-OS traps (do not hardcode away)
 
@@ -63,7 +81,8 @@ hardcoded to host name), `os-specific` (adapter implements), `unsupported-by-os`
 | Filesystem | `create_private_dir`, `open_private_file`, `write_private_file`, `restrict_private_file`, `replace_file`, `sync_parent`, `replace_failure_is_destination_busy`, `set_executable` | POSIX `0700/0600/0755`; Drop guards stay in owner modules; Windows busy codes isolated legacy until Windows adapter |
 | Process | `process_is_alive`, `terminate_process`, `terminate_child_processes`, `kill_process_tree` | same commands as existing POSIX path; Windows adapter maps to tasklist/taskkill/Job Object |
 | FFmpeg | `encoder_candidates`, `helper_binary_name`, `dynamic_library_search_paths`, `packaged_library_dir`, `loaded_library_path`, `loader_hints` | Linux lists: VAAPI→NVENC→OpenH264→x264; HEVC/AV1 analog; `LoaderHints` carries search paths/rpath/loaded map path as values |
-| Hardware / fonts | `hardware_hints`, `system_font_directories` | hints/probe metadata only; the real capability is opened by `or_media`/`or_render`; font directories not wired (bundled-only decision) |
+| Hardware / fonts | `hardware_hints`, `system_font_directories`, `machine_profile(encoders, wgpu)` | profile parsed from CPU/sysfs/env snapshots and the frozen encoder/wgpu probe tables; overrides read once at startup and invalid values add clean warnings |
+| Mutable probe lifecycle | `machine_profile_or_init`, `installed_machine_profile`, `machine_profile_probe_count` | frozen once per process; tests use pure planner inputs / local `OnceLock`, never mutate the global profile |
 | Network/programs | `vpn_ipv4_addresses`, `program_search_directories`, `find_program` | VPN-only bind discovery; espeak/ffmpeg program search shared |
 | Portable helpers | `portable_file_name_is_safe`, `portable_relative_path` | cross-OS filename/path validation and `/` normalization |
 

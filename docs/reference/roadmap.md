@@ -38,11 +38,12 @@ command, screenshot or successful build alone is not a completed journey.
 
 | Item | Status |
 |---|---|
-| `deb-x86` adapter (`or_os_adapter_deb_x86`) | implemented + verified-on-host; wired at `or_app_bridge/src/platform.rs` and installed into `or_platform::host()` by composition root/CLI |
+| `deb-x86` adapter (`or_os_adapter_deb_x86`) | implemented + verified-on-host; wired at `or_app_bridge/src/platform.rs` and installed into `or_platform::host()` by composition root/CLI; generic Linux x86_64 pure planner in `machine.rs` (Intel/AMD/NVIDIA/multi-GPU/headless/Wayland-KDE/X11-GNOME/Flatpak/overrides unit fixtures; only Intel+UHD770 Debian X11 is verified-on-host) |
 | `macos` / `windows` adapters | not implemented; both hosts **unverified-on-host**; legacy branches isolated in allowlist |
 | Capability matrix + traps | [platform-capabilities.md](platform-capabilities.md), ADR 0029 |
 | OS-leak guard | `scripts/check_os_boundary.py` (cfg target_os, loader env, production `/tmp/`/`/usr/bin/`, Dart `Process.run` OS hardcodes) + labelled 3-category `scripts/os-boundary-allowlist.txt` |
 | Debian seam cleanup (post-`cd8230ea`) | moved project storage atomic replace/sync, encoder candidates/loader hints, staging/private dirs, IPC temp/descriptor/socket modes, process signals, Web VPN discovery/espeak/ffmpeg discovery, Dart open/chmod/temp; Web `GET /api/export/capabilities` + `ExportCapabilityCache` network-only fallback verified |
+| MachineProfile detect-once + This machine | `or_platform::MachineProfile` frozen once at startup; `or_media::encoder_probe_table` + `describe_export_capability` cached; thread budgets read from profile; FFI `machine_profile()` and Web `GET /api/machine/profile`; Settings **This machine** no longer calls `dart:io` on Web (`_Namespace` fixed); env overrides `OR_RENDER_GPU`/`OR_ENCODE_DEVICE`/`OR_DISABLE_HW_ENCODE=1`/`OR_PROFILE_DEBUG=1`; runtime fallback line `OR_ENCODE_FALLBACK` |
 | Allowlisted legacy (32 files: 9 leaf / 3 mac-win / 20 tool-script) | Flutter bridge platform gating, legacy macOS IPC/test branches, build/CI/packaging scripts (`LD_LIBRARY_PATH`); see platform-capabilities.md |
 
 ## Open architecture items
@@ -51,7 +52,7 @@ command, screenshot or successful build alone is not a completed journey.
 |---|---|
 | `crates/or_app_bridge/src/preview.rs` (>23k lines) | matte cache extracted to `preview/desktop/matte.rs`; next seams: export trace/publishing, audio cache, session caches |
 | `crates/or_render/src/lib.rs` (>14k lines) | shaders extracted to `shaders.rs`, readback pools to `readback.rs`; render graph / compositor helpers next |
-| `crates/or_media/src/encoder.rs` (>4k lines) | destination/staging is `export_destination.rs`; next seams: encoder probe ladder, SWS scaler, Opus preview |
+| `crates/or_media/src/encoder.rs` (>4k lines) | destination/staging is `export_destination.rs`; encoder probes now freeze once in `encoder_probe_table`; next seams: SWS scaler, Opus preview |
 | `crates/or_app_bridge/src/api/project.rs`, `crates/or_web/src/server.rs`, `crates/or_core/src/timeline.rs` | roadmap: split only when a task must edit them |
 | `apps/or_app/lib/shell/app_shell.dart` | roadmap: extract only along ownership seams with tests |
 | Android packaging | paused; hermetic gates remain behind `OR_SKIP_ANDROID` switch |

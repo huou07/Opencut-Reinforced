@@ -69,6 +69,20 @@ hardcoded by adapter name.
   `GET /api/export/capabilities` route with network-only `assumed()` fallback.
 - `or_render::text` remains bundled-fonts-only by decision (identical metrics on
   3 hosts); system font directories are discovery hints only and not wired.
+- **Detect-once machine profile (post-`eff4d7ec`):** `or_platform::MachineProfile`
+  (CPU/GPU/render selection/per-codec encode lane/thread budgets/session/sandbox/
+  overrides/warnings) is built once from raw snapshots by the adapter's pure
+  planner and frozen via `machine_profile_or_init`; the composition root seeds
+  it with the single encoder open-probe table (`or_media::encoder_probe_table`)
+  and wgpu adapter snapshot (`or_render::RenderDevice::probe_adapter_snapshot`).
+  Media/export reads the frozen thread budgets and encoder lanes instead of
+  re-probing per job; only one runtime safety net remains (a failed frozen
+  hardware lane goes directly to its software lane with one `OR_ENCODE_FALLBACK`
+  line). Desktop FFI `machine_profile()` and Web `GET /api/machine/profile`
+  carry the same `MachineProfileView` JSON; Dart `MachineProfileCache` fetches
+  once per session and `SystemCheckPanel` reads it instead of `dart:io`.
+  Overrides (`OR_RENDER_GPU`, `OR_ENCODE_DEVICE`, `OR_DISABLE_HW_ENCODE=1`,
+  `OR_PROFILE_DEBUG=1`) are read once at startup; unknown targets warn cleanly.
 - New boundary guard patterns: production `/tmp/`/`/usr/bin/` literals in shared
   crates, Dart `Process.run('open'|'chmod'|'xdg-open')` in `apps/or_app/lib`, in
   addition to `cfg(target_os)`/`LD_LIBRARY_PATH`. Allowlist rows carry one of
