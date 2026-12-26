@@ -1,0 +1,15 @@
+[package]
+name = "or_os_adapter_deb_x86"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+or_platform = { path = "../or_platform" }
+
+[dev-dependencies]
+or_scratch = { path = "../or_scratch" }
+
+[lints]
+workspace = true
