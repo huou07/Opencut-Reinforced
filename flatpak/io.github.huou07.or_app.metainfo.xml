@@ -26,6 +26,11 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.33" date="2026-12-27">
+      <description>
+        <p>Linux x86_64 release: detect-once MachineProfile (CPU/GPU/render/encode plans and thread budgets), faster export pipeline phases 1–3, Web Settings This machine fixed (read-only host profile endpoint), unavailable software encoder lanes marked honestly, and refreshed Debian/Flatpak packages with the shared 1-second CI smoke fixture.</p>
+      </description>
+    </release>
     <release version="0.1.32" date="2026-12-25">
       <description>
         <p>Linux-only release: the 1-second sample project, fresh-machine install smoke test, updated assistant and editor input handling, and the GPL-3.0-or-later licence.</p>
