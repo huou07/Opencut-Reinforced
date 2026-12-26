@@ -125,7 +125,7 @@ jobs:
           # is involved: the question here is whether the bundle installs and starts.
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           bundle="$(ls download/*.flatpak)"
-          flatpak install --user --noninteractive --assumeyes flathub org.gnome.Platform//48 org.gnome.Sdk//48 || true
+          flatpak install --user --noninteractive --assumeyes flathub org.gnome.Platform//49 org.gnome.Sdk//49 || true
           flatpak install --user --noninteractive --assumeyes "$bundle"
           flatpak list --user --app
 
