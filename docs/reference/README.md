@@ -24,4 +24,5 @@ quality bar, tooling, release. Facts and numbers, not contracts.
 | Security policy — how to report a vulnerability and what a report must contain | You found a vulnerability, or you are checking the disclosure route | `SECURITY.md` |
 | Media fixtures — provenance, licence and SHA-256 of every committed test fixture | You are adding, replacing or auditing a committed media fixture | `crates/or_media/tests/fixtures/README.md` |
 | Technology review — dated adoption verdicts for animation, 3D, video and codec candidates | You are considering a library the review already covered | `docs/reference/technology-review.md` |
+| Platform capabilities — OS adapter seams, verified-vs-unverified host matrix, cross-OS traps | You are touching OS-specific code, paths, permissions, FFmpeg locators or claiming cross-platform parity | `docs/reference/platform-capabilities.md` |
 | Platform notes — per-OS knowledge and limits | A claim depends on one operating system's behaviour | `docs/platforms/README.md` |

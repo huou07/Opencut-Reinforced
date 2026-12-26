@@ -34,6 +34,16 @@ and keyboard interaction, with Rust-owned project state, save/reopen, actual
 preview and independently validated playable exports. A widget test, hidden
 command, screenshot or successful build alone is not a completed journey.
 
+## Cross-platform adapter status (2026-12-26)
+
+| Item | Status |
+|---|---|
+| `deb-x86` adapter (`or_os_adapter_deb_x86`) | implemented + verified-on-host; wired at `or_app_bridge/src/platform.rs` |
+| `macos` / `windows` adapters | not implemented; both hosts **unverified-on-host** |
+| Capability matrix + traps | [platform-capabilities.md](platform-capabilities.md), ADR 0029 |
+| OS-leak guard | `scripts/check_os_boundary.py` + only-shrinking `scripts/os-boundary-allowlist.txt` |
+| Allowlisted legacy seams | IPC transport, `or_core::project_storage`, `or_media::export_destination`/encoder candidates, `or_tools::process`, `or_web` bind/TTS, Flutter plugin seams |
+
 ## Open architecture items
 
 | Item | Status / trigger |

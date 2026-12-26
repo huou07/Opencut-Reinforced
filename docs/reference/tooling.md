@@ -17,6 +17,7 @@ Host commands: [operations/local-macos.md](../operations/local-macos.md),
 | `scripts/check-locks.sh` | every committed `Cargo.lock` resolves `--locked --offline` |
 | `scripts/check_doc_links.py`, `check_doc_freshness.sh`, `check_doc_routing.py`, `check_claims.py` | documentation/routing/claim gates (already run by `check-repo.sh`) |
 | `scripts/check_or_core_deps.py` | keeps `or_core` free of GPU/media/audio/text/AI deps |
+| `scripts/check_os_boundary.py` + `scripts/os-boundary-allowlist.txt` | fails new `cfg(target_os)` / `LD_LIBRARY_PATH` outside adapters/composition root; allowlist only shrinks |
 | `scripts/check-lane-attributes.py`, `check-dart-doc-comments.py` | missing `#[test]`; detached Dart `///` blocks |
 | `scripts/verify_pinned_assets.py` | pinned runtime download URL/size/SHA check; `--only`, `--check` |
 
