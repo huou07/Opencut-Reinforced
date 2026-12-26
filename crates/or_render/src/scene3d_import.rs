@@ -97,6 +97,7 @@ pub(crate) fn load_model_cached(
 const LOADED_MODEL_CACHE_ENTRIES: usize = 32;
 
 #[derive(Default)]
+#[allow(clippy::type_complexity)]
 struct LoadedModelCache {
     entries: HashMap<(PathBuf, u128, u64, u64, usize), (LoadedModel, u64)>,
     clock: u64,

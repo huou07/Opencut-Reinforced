@@ -400,14 +400,13 @@ fn reachable_address(host: &str, port: u16) -> String {
     {
         return format!("{host}:{port}");
     }
-    if host.contains(',') {
-        if let Some(first) = host
+    if host.contains(',')
+        && let Some(first) = host
             .split(',')
             .map(str::trim)
             .find(|entry| !entry.is_empty() && *entry != "0.0.0.0" && *entry != "::")
-        {
-            return format!("{first}:{port}");
-        }
+    {
+        return format!("{first}:{port}");
     }
     // Prefer a VPN address for the copyable URL; fall back to loopback.
     let chosen = or_web::default_web_bind_addresses()
@@ -4120,7 +4119,7 @@ mod tests {
             }
             let sample_frames = decoded.len() / 2;
             assert!(
-                sample_frames >= 44_000 && sample_frames <= 52_000,
+                (44_000..=52_000).contains(&sample_frames),
                 "{name}: expected about one second of stereo frames, got {sample_frames}"
             );
             let rms = (decoded.iter().map(|s| s * s).sum::<f32>() / decoded.len() as f32).sqrt();

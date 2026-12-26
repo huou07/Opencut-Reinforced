@@ -1,4 +1,5 @@
 //! The web server over a real session on a real socket.
+#![allow(clippy::type_complexity)]
 //!
 //! Everything here starts the server on port 0 and speaks to it with a plain TCP
 //! client: the point of the crate is that a browser gets the project's own
@@ -2404,9 +2405,7 @@ fn preview_audio_quality_tiers_have_separate_cache_keys_and_headers() {
 
     let duration2 = request(
         server.address(),
-        &format!(
-            "GET /api/preview/audio?start_numerator=0&start_denominator=1&duration_numerator=2&duration_denominator=1&format=opus&audio_quality=low HTTP/1.1\r\nHost: x\r\n\r\n"
-        ),
+        "GET /api/preview/audio?start_numerator=0&start_denominator=1&duration_numerator=2&duration_denominator=1&format=opus&audio_quality=low HTTP/1.1\r\nHost: x\r\n\r\n",
         b"",
     );
     assert_eq!(duration2.status, 200);

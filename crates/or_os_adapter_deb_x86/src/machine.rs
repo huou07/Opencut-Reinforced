@@ -281,10 +281,10 @@ fn vendor_from_u32(value: Option<u32>) -> GpuVendor {
 }
 
 fn gpu_for_entry<'a>(entry: &EncoderProbeEntry, gpus: &'a [GpuProfile]) -> Option<&'a GpuProfile> {
-    if let Some(device) = entry.device.as_deref() {
-        if let Some(gpu) = gpus.iter().find(|gpu| gpu.node == device) {
-            return Some(gpu);
-        }
+    if let Some(device) = entry.device.as_deref()
+        && let Some(gpu) = gpus.iter().find(|gpu| gpu.node == device)
+    {
+        return Some(gpu);
     }
     entry.vendor.and_then(|vendor| {
         gpus.iter()
@@ -526,15 +526,15 @@ pub fn plan_threads(cpu: &CpuProfile) -> ThreadBudgets {
         .map(|count| count as usize)
         .filter(|count| *count > 0)
         .unwrap_or(physical);
-    let decode = logical.min(8).max(1);
+    let decode = logical.clamp(1, 8);
     ThreadBudgets {
         decode: decode as u32,
         preview_decode: decode as u32,
         swscale: logical.clamp(1, 8) as u32,
-        png_workers: logical.min(8).max(1) as u32,
-        audio_predecode: logical.min(16).max(1) as u32,
+        png_workers: logical.clamp(1, 8) as u32,
+        audio_predecode: logical.clamp(1, 16) as u32,
         libx264: logical.max(1).min(perf * 2).max(1) as u32,
-        libvpx: logical.min(16).max(1) as u32,
+        libvpx: logical.clamp(1, 16) as u32,
     }
 }
 
@@ -590,10 +590,10 @@ pub fn plan_environment(
     let flatpak = flatpak_id.is_some() || sysfs.flatpak_info.is_some();
     let sandbox = flatpak;
     let mut toolkit = String::from("Flutter GTK3 shell; XDG desktop portal");
-    if let Some(theme) = env.vars.get("QT_QPA_PLATFORMTHEME") {
-        if !theme.is_empty() {
-            toolkit.push_str(&format!("; Qt theme {theme}"));
-        }
+    if let Some(theme) = env.vars.get("QT_QPA_PLATFORMTHEME")
+        && !theme.is_empty()
+    {
+        toolkit.push_str(&format!("; Qt theme {theme}"));
     }
     if !env.portal_available {
         toolkit.push_str("; portal unavailable");
@@ -880,38 +880,39 @@ mod tests {
 
     #[test]
     fn intel_cpu_with_uhd770_plans_vaapi_8bit_hevc10_and_libx264_for_h26410() {
-        let mut encoders = EncoderProbeTable::default();
-        encoders.entries = vec![
-            encoded(
-                "h264",
-                "h264_vaapi",
-                GpuVendor::Intel,
-                "renderD128",
-                true,
-                false,
-                4096,
-            ),
-            encoded(
-                "hevc",
-                "hevc_vaapi",
-                GpuVendor::Intel,
-                "renderD128",
-                true,
-                true,
-                8192,
-            ),
-            encoded(
-                "av1",
-                "av1_vaapi",
-                GpuVendor::Intel,
-                "renderD128",
-                false,
-                false,
-                0,
-            ),
-            software("h264", "libx264", true, true),
-            software("vp9", "libvpx-vp9", true, false),
-        ];
+        let encoders = EncoderProbeTable {
+            entries: vec![
+                encoded(
+                    "h264",
+                    "h264_vaapi",
+                    GpuVendor::Intel,
+                    "renderD128",
+                    true,
+                    false,
+                    4096,
+                ),
+                encoded(
+                    "hevc",
+                    "hevc_vaapi",
+                    GpuVendor::Intel,
+                    "renderD128",
+                    true,
+                    true,
+                    8192,
+                ),
+                encoded(
+                    "av1",
+                    "av1_vaapi",
+                    GpuVendor::Intel,
+                    "renderD128",
+                    false,
+                    false,
+                    0,
+                ),
+                software("h264", "libx264", true, true),
+                software("vp9", "libvpx-vp9", true, false),
+            ],
+        };
         let profile = plan_machine_profile(
             "deb-x86",
             &base_sysfs(),
@@ -987,27 +988,28 @@ mod tests {
             accessible_rw: true,
             ..DriNodeSnapshot::default()
         }];
-        let mut encoders = EncoderProbeTable::default();
-        encoders.entries = vec![
-            encoded(
-                "h264",
-                "h264_vaapi",
-                GpuVendor::Amd,
-                "renderD128",
-                true,
-                false,
-                4096,
-            ),
-            encoded(
-                "hevc",
-                "hevc_vaapi",
-                GpuVendor::Amd,
-                "renderD128",
-                true,
-                true,
-                8192,
-            ),
-        ];
+        let encoders = EncoderProbeTable {
+            entries: vec![
+                encoded(
+                    "h264",
+                    "h264_vaapi",
+                    GpuVendor::Amd,
+                    "renderD128",
+                    true,
+                    false,
+                    4096,
+                ),
+                encoded(
+                    "hevc",
+                    "hevc_vaapi",
+                    GpuVendor::Amd,
+                    "renderD128",
+                    true,
+                    true,
+                    8192,
+                ),
+            ],
+        };
         let profile = plan_machine_profile(
             "deb-x86",
             &sysfs,
@@ -1050,36 +1052,37 @@ mod tests {
             discrete_hint: Some(true),
             ..DriNodeSnapshot::default()
         }];
-        let mut encoders = EncoderProbeTable::default();
-        encoders.entries = vec![
-            encoded(
-                "h264",
-                "h264_nvenc",
-                GpuVendor::Nvidia,
-                "cuda",
-                true,
-                true,
-                4096,
-            ),
-            encoded(
-                "hevc",
-                "hevc_nvenc",
-                GpuVendor::Nvidia,
-                "cuda",
-                true,
-                true,
-                8192,
-            ),
-            encoded(
-                "av1",
-                "av1_nvenc",
-                GpuVendor::Nvidia,
-                "cuda",
-                true,
-                true,
-                8192,
-            ),
-        ];
+        let encoders = EncoderProbeTable {
+            entries: vec![
+                encoded(
+                    "h264",
+                    "h264_nvenc",
+                    GpuVendor::Nvidia,
+                    "cuda",
+                    true,
+                    true,
+                    4096,
+                ),
+                encoded(
+                    "hevc",
+                    "hevc_nvenc",
+                    GpuVendor::Nvidia,
+                    "cuda",
+                    true,
+                    true,
+                    8192,
+                ),
+                encoded(
+                    "av1",
+                    "av1_nvenc",
+                    GpuVendor::Nvidia,
+                    "cuda",
+                    true,
+                    true,
+                    8192,
+                ),
+            ],
+        };
         let profile = plan_machine_profile(
             "deb-x86",
             &sysfs,
@@ -1145,56 +1148,57 @@ mod tests {
                 ..DriNodeSnapshot::default()
             },
         ];
-        let mut encoders = EncoderProbeTable::default();
-        encoders.entries = vec![
-            encoded(
-                "h264",
-                "h264_vaapi",
-                GpuVendor::Intel,
-                "renderD128",
-                true,
-                false,
-                4096,
-            ),
-            encoded(
-                "h264",
-                "h264_nvenc",
-                GpuVendor::Nvidia,
-                "cuda",
-                true,
-                true,
-                4096,
-            ),
-            encoded(
-                "hevc",
-                "hevc_vaapi",
-                GpuVendor::Intel,
-                "renderD128",
-                true,
-                true,
-                8192,
-            ),
-            // The dGPU does not open 10-bit HEVC while the iGPU does.
-            encoded(
-                "hevc",
-                "hevc_nvenc",
-                GpuVendor::Nvidia,
-                "cuda",
-                true,
-                false,
-                8192,
-            ),
-            // Only the iGPU has AV1 here.
-            encoded(
-                "av1",
-                "av1_vaapi",
-                GpuVendor::Intel,
-                "renderD128",
-                true,
-                true,
-                8192,
-            ),
-        ];
+        let encoders = EncoderProbeTable {
+            entries: vec![
+                encoded(
+                    "h264",
+                    "h264_vaapi",
+                    GpuVendor::Intel,
+                    "renderD128",
+                    true,
+                    false,
+                    4096,
+                ),
+                encoded(
+                    "h264",
+                    "h264_nvenc",
+                    GpuVendor::Nvidia,
+                    "cuda",
+                    true,
+                    true,
+                    4096,
+                ),
+                encoded(
+                    "hevc",
+                    "hevc_vaapi",
+                    GpuVendor::Intel,
+                    "renderD128",
+                    true,
+                    true,
+                    8192,
+                ),
+                // The dGPU does not open 10-bit HEVC while the iGPU does.
+                encoded(
+                    "hevc",
+                    "hevc_nvenc",
+                    GpuVendor::Nvidia,
+                    "cuda",
+                    true,
+                    false,
+                    8192,
+                ),
+                // Only the iGPU has AV1 here.
+                encoded(
+                    "av1",
+                    "av1_vaapi",
+                    GpuVendor::Intel,
+                    "renderD128",
+                    true,
+                    true,
+                    8192,
+                ),
+            ],
+        };
         let mut w = wgpu(
             "NVIDIA GeForce RTX 4060",
             "vulkan",
@@ -1286,27 +1290,28 @@ mod tests {
                 ..DriNodeSnapshot::default()
             },
         ];
-        let mut encoders = EncoderProbeTable::default();
-        encoders.entries = vec![
-            encoded(
-                "h264",
-                "h264_vaapi",
-                GpuVendor::Amd,
-                "renderD128",
-                true,
-                false,
-                4096,
-            ),
-            encoded(
-                "h264",
-                "h264_vaapi",
-                GpuVendor::Amd,
-                "renderD129",
-                true,
-                true,
-                4096,
-            ),
-        ];
+        let encoders = EncoderProbeTable {
+            entries: vec![
+                encoded(
+                    "h264",
+                    "h264_vaapi",
+                    GpuVendor::Amd,
+                    "renderD128",
+                    true,
+                    false,
+                    4096,
+                ),
+                encoded(
+                    "h264",
+                    "h264_vaapi",
+                    GpuVendor::Amd,
+                    "renderD129",
+                    true,
+                    true,
+                    4096,
+                ),
+            ],
+        };
         let mut w = wgpu("AMD Radeon RX 7900 XT", "vulkan", "discrete", Some(0x1002));
         w.adapters[0].index = 0;
         w.adapters.push(WgpuAdapterInfo {
@@ -1355,19 +1360,20 @@ mod tests {
             accessible_rw: false,
             ..DriNodeSnapshot::default()
         }];
-        let mut encoders = EncoderProbeTable::default();
-        encoders.entries = vec![
-            encoded(
-                "h264",
-                "h264_vaapi",
-                GpuVendor::Intel,
-                "renderD128",
-                true,
-                false,
-                4096,
-            ),
-            software("h264", "libx264", true, true),
-        ];
+        let encoders = EncoderProbeTable {
+            entries: vec![
+                encoded(
+                    "h264",
+                    "h264_vaapi",
+                    GpuVendor::Intel,
+                    "renderD128",
+                    true,
+                    false,
+                    4096,
+                ),
+                software("h264", "libx264", true, true),
+            ],
+        };
         let profile = plan_machine_profile(
             "deb-x86",
             &sysfs,
@@ -1502,28 +1508,29 @@ mod tests {
             discrete_hint: Some(true),
             ..DriNodeSnapshot::default()
         });
-        let mut encoders = EncoderProbeTable::default();
-        encoders.entries = vec![
-            encoded(
-                "h264",
-                "h264_vaapi",
-                GpuVendor::Intel,
-                "renderD128",
-                true,
-                false,
-                4096,
-            ),
-            encoded(
-                "h264",
-                "h264_nvenc",
-                GpuVendor::Nvidia,
-                "cuda",
-                true,
-                true,
-                4096,
-            ),
-            software("h264", "libx264", true, true),
-        ];
+        let encoders = EncoderProbeTable {
+            entries: vec![
+                encoded(
+                    "h264",
+                    "h264_vaapi",
+                    GpuVendor::Intel,
+                    "renderD128",
+                    true,
+                    false,
+                    4096,
+                ),
+                encoded(
+                    "h264",
+                    "h264_nvenc",
+                    GpuVendor::Nvidia,
+                    "cuda",
+                    true,
+                    true,
+                    4096,
+                ),
+                software("h264", "libx264", true, true),
+            ],
+        };
         let mut w = wgpu(
             "Intel UHD Graphics 770",
             "vulkan",

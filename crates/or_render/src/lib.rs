@@ -569,6 +569,7 @@ enum LayerPlanStep<'a> {
 /// Whether a clip's stack can run entirely on the GPU. Exposed so the 3D route
 /// can decide before rendering whether to keep its texture or take the readback
 /// fallback.
+#[allow(clippy::too_many_arguments)]
 pub fn layer_gpu_supported(
     width: u32,
     height: u32,
@@ -5118,11 +5119,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             if !effect.changes_the_picture() {
                 continue;
             }
-            if let Some(effect_rows) = layer_pointwise_rows(effect, width, height) {
-                if count < MAX_GRADE_EFFECTS {
-                    rows[count * 3..count * 3 + 3].copy_from_slice(&effect_rows);
-                    count += 1;
-                }
+            if let Some(effect_rows) = layer_pointwise_rows(effect, width, height)
+                && count < MAX_GRADE_EFFECTS
+            {
+                rows[count * 3..count * 3 + 3].copy_from_slice(&effect_rows);
+                count += 1;
             }
         }
         let mut flags = 0_u32;
@@ -5305,9 +5306,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     });
                     let row_bytes = width as usize * 16;
                     let padded_row = row_bytes.div_ceil(256) * 256;
-                    let rows = height as usize * depth as usize;
+                    let rows = usize::try_from(u64::from(height) * u64::from(depth)).unwrap_or(0);
                     let mut upload = vec![0_u8; padded_row * rows];
-                    let texels = (size * size * if is_3d { size } else { 1 }) as usize;
+                    let texels = size * size * if is_3d { size } else { 1 };
                     if is_3d {
                         for b in 0..size {
                             for g in 0..size {
@@ -5561,6 +5562,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     return Err(error);
                 }
             };
+            #[allow(clippy::redundant_closure_call)]
             let outcome: Result<(), RenderError> = (|| {
                 let source_view = match &current {
                     Some(target) => &target.view,

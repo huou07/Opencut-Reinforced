@@ -4,6 +4,10 @@
 //! could not see another tab's render and ran two encodes at once; this module
 //! keeps every export in one bounded FIFO with one running slot, a reorderable
 //! waiting list, cancellation, and a bounded recent history.
+// Queue errors carry the latest snapshot by design: the UI updates from the
+// refusal response without a second round trip, so the `Err` may be large and
+// the type is part of the public crate API.
+#![allow(clippy::large_enum_variant, clippy::result_large_err)]
 
 use crate::jobs::{JobContext, JobFailure, JobId, JobProgress};
 use serde::{Deserialize, Serialize};
@@ -164,6 +168,10 @@ impl ExportQueueFailure {
 }
 
 /// The work a queued export will run once it reaches the single slot.
+/// Callback a queued export runs when its turn starts.
+pub type ExportQueueJob =
+    Box<dyn FnOnce(&JobContext) -> Result<(), ExportQueueFailure> + Send + 'static>;
+
 pub struct ExportQueueRequest {
     pub project_id: String,
     pub project_instance_id: String,
@@ -190,7 +198,7 @@ pub struct ExportQueueRequest {
     pub audio_bit_depth: String,
     pub audio_channels: u32,
     pub prores_profile: String,
-    pub run: Box<dyn FnOnce(&JobContext) -> Result<(), ExportQueueFailure> + Send + 'static>,
+    pub run: ExportQueueJob,
 }
 
 /// Errors from queue mutations, carrying the latest snapshot so a UI can update
@@ -287,7 +295,7 @@ struct RunningJob {
 struct WaitingJob {
     item: ExportQueueItem,
     control: JobContext,
-    run: Box<dyn FnOnce(&JobContext) -> Result<(), ExportQueueFailure> + Send + 'static>,
+    run: ExportQueueJob,
 }
 
 struct State {

@@ -109,6 +109,7 @@ impl fmt::Debug for EndpointDescriptor {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[allow(clippy::large_enum_variant)]
 pub enum IpcRequest {
     Describe,
     Application(ApplicationRequest),

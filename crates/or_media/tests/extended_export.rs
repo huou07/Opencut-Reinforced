@@ -1,3 +1,8 @@
+#![allow(
+    clippy::chunks_exact_to_as_chunks,
+    clippy::field_reassign_with_default,
+    clippy::too_many_arguments
+)]
 use or_core::{ExportQuality, ExportSettings};
 use or_media::{ExportWriterOptions, FfmpegExportProfile, FfmpegExportWriter, WavPcmExportWriter};
 use std::path::{Path, PathBuf};

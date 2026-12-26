@@ -844,9 +844,7 @@ pub fn probe_h264_encoders() -> Vec<or_core::EncoderCandidate> {
         .filter(|entry| entry.codec == "h264")
         .map(|entry| {
             let opens = entry.present && entry.opens_8bit;
-            let note = if !entry.present {
-                None
-            } else if opens {
+            let note = if !entry.present || opens {
                 None
             } else if entry.encoder == "h264_vaapi" {
                 Some("the VAAPI device or its frame pool did not open".to_owned())
@@ -1589,9 +1587,9 @@ impl FfmpegExportWriter {
         let audio = resolve_audio(profile, &settings)?;
         let staging_directory = create_staging_directory(&destination)?;
         let mut staging_guard = StagingDirectoryGuard::new(staging_directory.clone());
-        let bit_depth = if profile == FfmpegExportProfile::ProresMovPcmS16le {
-            10
-        } else if settings.video_bit_depth >= 10 {
+        let bit_depth = if profile == FfmpegExportProfile::ProresMovPcmS16le
+            || settings.video_bit_depth >= 10
+        {
             10
         } else {
             8
@@ -2110,10 +2108,8 @@ impl FfmpegExportWriter {
             .map_err(|error| {
                 encoder_open_error(profile.container_name(), video_codec.name(), error)
             });
-        let (video_encoder, hardware_frames) = match open_result {
-            Ok(encoder) => (encoder, hardware_frames.take()),
-            Err(error) => return Err(error),
-        };
+        let video_encoder = open_result?;
+        let hardware_frames = hardware_frames.take();
 
         // Audio encoder + stream, unless this job asked for No audio.
         let mut audio_encoder: Option<AudioEncoder> = None;
@@ -2611,7 +2607,7 @@ impl FfmpegExportWriter {
                 .audio_frames_submitted
                 .checked_add(frames)
                 .ok_or_else(|| ExportEncodeError("audio sample count overflowed".to_owned()))?;
-            for pair in samples.chunks_exact(2) {
+            for pair in samples.as_chunks::<2>().0 {
                 self.pending_audio_f32
                     .push_back(f32::from(pair[0]) / 32768.0);
                 self.pending_audio_f32
@@ -2673,9 +2669,8 @@ impl FfmpegExportWriter {
         if data.len() < bytes {
             return;
         }
-        for chunk in data[..bytes].chunks_exact(4) {
-            self.pending_audio_f32
-                .push_back(f32::from_ne_bytes(chunk.try_into().unwrap()));
+        for chunk in data[..bytes].as_chunks::<4>().0 {
+            self.pending_audio_f32.push_back(f32::from_ne_bytes(*chunk));
         }
     }
 

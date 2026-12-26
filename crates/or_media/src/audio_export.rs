@@ -204,7 +204,7 @@ impl WavPcmExportWriter {
             return Ok(());
         }
         if self.resampler.is_none() {
-            for pair in samples.chunks_exact(2) {
+            for pair in samples.as_chunks::<2>().0 {
                 self.pending.push_back(f32::from(pair[0]) / 32768.0);
                 self.pending.push_back(f32::from(pair[1]) / 32768.0);
             }
@@ -249,9 +249,8 @@ impl WavPcmExportWriter {
         if data.len() < bytes {
             return;
         }
-        for chunk in data[..bytes].chunks_exact(4) {
-            self.pending
-                .push_back(f32::from_ne_bytes(chunk.try_into().unwrap()));
+        for chunk in data[..bytes].as_chunks::<4>().0 {
+            self.pending.push_back(f32::from_ne_bytes(*chunk));
         }
     }
 

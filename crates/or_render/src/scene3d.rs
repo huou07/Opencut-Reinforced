@@ -2663,6 +2663,7 @@ pub fn render_scene_json_with_options(
 
 /// Render with an explicit MSAA sample count, used by the Web preview relay so
 /// small preset frames do not pay 4x MSAA while export and Desktop keep 4x.
+#[allow(clippy::too_many_arguments)]
 pub fn render_scene_json_with_samples(
     device: &RenderDevice,
     scene_json: &str,

@@ -2580,14 +2580,15 @@ mod desktop {
                 width,
                 height,
             };
-            if width != 0 && height != 0 {
-                if let Some((pixels, width, height)) = lock(&self.still_cache).get(&key) {
-                    return Ok(Some(DecodedVideoFrame::Drawn(DrawnFrame {
-                        width,
-                        height,
-                        pixels,
-                    })));
-                }
+            if width != 0
+                && height != 0
+                && let Some((pixels, width, height)) = lock(&self.still_cache).get(&key)
+            {
+                return Ok(Some(DecodedVideoFrame::Drawn(DrawnFrame {
+                    width,
+                    height,
+                    pixels,
+                })));
             }
             let Some(frame) = self.decode_video_frame(
                 program,
@@ -11685,9 +11686,7 @@ mod desktop {
         cancellation: &CancellationToken,
     ) -> Result<Vec<or_media::AudioChunk>, String> {
         let session_key = (key, clip.id.clone(), clip.source.uri().to_owned());
-        let max_sessions = usize::try_from(budgets.decode().limits().max_in_flight())
-            .unwrap_or(1)
-            .clamp(1, 8);
+        let max_sessions = budgets.decode().limits().max_in_flight().clamp(1, 8);
         let existing = {
             let mut guard = lock(audio_session_pool());
             // A program/revision change retires every session from the old
