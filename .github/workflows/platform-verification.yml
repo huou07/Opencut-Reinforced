@@ -201,11 +201,12 @@ jobs:
           # and cannot open AAC/libopus encoders the product tests exercise.
           OR_FFPROBE_PATH: ${{ runner.temp }}/ffprobe
           OR_FFMPEG_PATH: ${{ runner.temp }}/ffmpeg
-        # Most crates are independent and safe in parallel; the bridge and web
-        # suites share process-wide session/queue state, so run those two
-        # serially (and keep the rest quick).
+        # Most crates are independent and safe in parallel; the render suite
+        # counts process-wide static glTF parses, and the bridge/web suites
+        # share process-wide session/queue state, so run those serially.
         run: |
-          cargo test --workspace --exclude or_app_bridge --exclude or_web
+          cargo test --workspace --exclude or_app_bridge --exclude or_web --exclude or_render
+          cargo test -p or_render -- --test-threads=1
           cargo test -p or_app_bridge -- --test-threads=1
           cargo test -p or_web -- --test-threads=1
 
