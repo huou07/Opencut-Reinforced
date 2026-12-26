@@ -92,7 +92,8 @@ printf '   lottie companion: %s\n' "$companion"
 : > "$work/lottie.log"
 if [ "$companion" = "ready" ]; then
   "$or" tools start lottie --input "$work/badge.json" --json >"$work/lottie.log" 2>&1 || true
-  for _ in $(seq 1 60); do
+  lottie_deadline=$((SECONDS + 120))
+  while ((SECONDS < lottie_deadline)); do
     running=$("$or" tools status lottie --json 2>/dev/null |
       python3 -c "import json,sys
 try:
@@ -100,7 +101,7 @@ try:
 except Exception:
     print('False')" || echo False)
     [ "$running" = "True" ] || break
-    sleep 2
+    sleep 0.25
   done
 fi
 lottie_out=$(python3 -c "

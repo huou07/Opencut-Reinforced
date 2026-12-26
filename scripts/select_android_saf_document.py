@@ -74,7 +74,10 @@ def select(device, guest_log, output, flow="open"):
         "caption-import": "ANDROID_SAF_CAPTION_IMPORT_DOCUMENTS_UI_READY",
         "caption-export": "ANDROID_SAF_CAPTION_EXPORT_DOCUMENTS_UI_READY",
     }[flow]
+    marker_deadline = time.monotonic() + 300
     while marker not in guest_log.read_text(errors="replace"):
+        if time.monotonic() >= marker_deadline:
+            raise RuntimeError(f"The guest log never reached {marker} within the action bound")
         time.sleep(0.25)
     # Bounded, but generous: this guest is software-rendered and its first
     # DocumentsUI frame can take tens of seconds. The bound exists to fail

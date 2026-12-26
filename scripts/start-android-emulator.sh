@@ -104,12 +104,14 @@ if ! timeout 120s adb -s "$android_device_id" wait-for-device; then
   exit 1
 fi
 booted=0
-for _ in $(seq 1 120); do
+boot_deadline=$((SECONDS + 120))
+while ((SECONDS < boot_deadline)); do
   if [[ "$(adb -s "$android_device_id" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
     booted=1
     break
   fi
-  sleep 5
+  kill -0 "$emulator_pid" 2>/dev/null || break
+  sleep 1
 done
 if [[ "$booted" != 1 ]]; then
   cat "$RUNNER_TEMP/android-emulator.log" >&2 || true
