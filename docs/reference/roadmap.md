@@ -38,9 +38,9 @@ command, screenshot or successful build alone is not a completed journey.
 
 | Item | Status / trigger |
 |---|---|
-| `crates/or_app_bridge/src/preview.rs` (>20k lines) | active split: export/pipeline ownership; next seams after extraction |
-| `crates/or_render/src/lib.rs` (>17k lines) | shader data + readback pools already extractable; render graph next |
-| `crates/or_media/src/encoder.rs` | destination/staging + probe/scale seams; split when next touched |
+| `crates/or_app_bridge/src/preview.rs` (>23k lines) | matte cache extracted to `preview/desktop/matte.rs`; next seams: export trace/publishing, audio cache, session caches |
+| `crates/or_render/src/lib.rs` (>14k lines) | shaders extracted to `shaders.rs`, readback pools to `readback.rs`; render graph / compositor helpers next |
+| `crates/or_media/src/encoder.rs` (>4k lines) | destination/staging is `export_destination.rs`; next seams: encoder probe ladder, SWS scaler, Opus preview |
 | `crates/or_app_bridge/src/api/project.rs`, `crates/or_web/src/server.rs`, `crates/or_core/src/timeline.rs` | roadmap: split only when a task must edit them |
 | `apps/or_app/lib/shell/app_shell.dart` | roadmap: extract only along ownership seams with tests |
 | Android packaging | paused; hermetic gates remain behind `OR_SKIP_ANDROID` switch |

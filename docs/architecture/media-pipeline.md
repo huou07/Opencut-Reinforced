@@ -88,6 +88,13 @@ correctness.
 - Startup reconciliation repairs stale or drifted rows, because SQLite metadata
   and filesystem changes are not one atomic transaction.
 
+### Export destination ownership
+
+| Module | Owns |
+|---|---|
+| `crates/or_media/src/export_destination.rs` | `check_export_destination`, `create_staging_directory`, `StagingDirectoryGuard` (Drop cleanup), private directory permissions |
+| `crates/or_media/src/encoder.rs` | `FfmpegExportWriter`, encoder selection, frame conversion, muxing |
+
 ## Background jobs
 
 `JobManager` runs a fixed, caller-configured number of worker threads (never one

@@ -1,6 +1,6 @@
 # Real-Time Plane — Snapshots, Frames, Preview, Audio Clock
 
-Last reviewed: 2026-10-26
+Last reviewed: 2026-12-26
 
 Scope: how committed project state becomes frames and sound. Nothing here may
 mutate the project or increment `ProjectRevision`.
@@ -41,6 +41,16 @@ Rules that hold on every platform:
 RenderSnapshot → software decode (or_media) → wgpu layer evaluation (or_render)
               → bounded pixel buffer → native texture adapter → Flutter viewer
 ```
+
+### Ownership entrypoints (2026-12-26)
+
+| Module | Owns |
+|---|---|
+| `crates/or_render/src/lib.rs` | `RenderDevice`, compositor pipelines, preview/export frame paths |
+| `crates/or_render/src/shaders.rs` | WGSL shader sources (`*_SHADER` constants) |
+| `crates/or_render/src/readback.rs` | `RgbaReadbackPool`, `Nv12ScratchPool`, `PendingRgbaPixels`, `PendingNv12Planes` (Drop returns/discards lease) |
+| `crates/or_app_bridge/src/preview.rs` | `PreviewRuntime`, export pipeline, audio cache |
+| `crates/or_app_bridge/src/preview/desktop/matte.rs` | bounded matte cutout cache (`matte_cutout`, `nearly_identical_matte_input`) |
 
 `PreviewRuntime` reuses at most four source decoder sessions per project revision
 and runtime generation. Forward playback decodes from the current demux

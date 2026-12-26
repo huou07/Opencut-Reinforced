@@ -89,7 +89,7 @@ FFmpeg build; harness wall clock is not user latency (debug binding + polls).
 | Pacing budget | Engine frame timings fail `editor-frames.json` over budget, but under Flutter test binding (no vsync/GPU window budget) |
 | Hardware decode/VP9/Android audio | Not implemented; MP4 hardware encode + GPU colour conversion exist (ADR 0011) |
 | Media/library/install | Representative camera media, large libraries, physical-device performance, clean-machine install/upgrade/uninstall unverified |
-| Largest sources | Active split list in [roadmap.md](roadmap.md); `preview.rs`, `or_render/lib.rs`, `encoder.rs` first |
+| Largest sources | Active split list in [roadmap.md](roadmap.md); matte cache, render shaders/readback and export destination already extracted |
 
 ## Evidence rules
 
