@@ -127,3 +127,199 @@ pub(crate) fn program_search_directories() -> Vec<PathBuf> {
         PathBuf::from("/bin"),
     ]
 }
+
+/// Reads the raw Linux snapshots the pure machine planner parses.
+/// Called once per process through `or_platform::machine_profile_or_init`.
+pub(crate) fn machine_snapshots() -> (or_platform::SysfsSnapshot, or_platform::EnvSnapshot) {
+    use or_platform::{CpuInfoSnapshot, EnvSnapshot, SysfsSnapshot};
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    let cpuinfo = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let topology = read_cpu_topology(Path::new("/sys/devices/system/cpu"));
+    let dri_root = Path::new("/dev/dri");
+    let dri_directory_present = dri_root.is_dir();
+    let dri_nodes = drm_render_nodes_in(dri_root)
+        .into_iter()
+        .map(|path| read_dri_node(&path))
+        .collect();
+    let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map(|text| format!("Linux {}", text.trim()))
+        .unwrap_or_else(|_| format!("Linux {}", std::env::consts::OS));
+    let flatpak_info = std::fs::read_to_string("/.flatpak-info").ok();
+    let app_tree_read_only = flatpak_info.is_some();
+    let sysfs = SysfsSnapshot {
+        cpu: CpuInfoSnapshot { cpuinfo, meminfo },
+        topology,
+        dri_nodes,
+        dri_directory_present,
+        os_release,
+        kernel,
+        flatpak_info,
+        app_tree_read_only,
+    };
+
+    let mut vars = BTreeMap::new();
+    for key in [
+        "WAYLAND_DISPLAY",
+        "DISPLAY",
+        "GDK_BACKEND",
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP",
+        "QT_QPA_PLATFORMTHEME",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "FLATPAK_ID",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "HOME",
+        "OR_RENDER_GPU",
+        "OR_ENCODE_DEVICE",
+        "OR_DISABLE_HW_ENCODE",
+        "OR_PROFILE_DEBUG",
+    ] {
+        if let Some(value) = std::env::var(key).ok().filter(|value| !value.is_empty()) {
+            vars.insert(key.to_owned(), value);
+        }
+    }
+    let xdg_open_present = program_search_directories()
+        .into_iter()
+        .any(|directory| directory.join("xdg-open").is_file());
+    let portal_available = vars
+        .get("DBUS_SESSION_BUS_ADDRESS")
+        .is_some_and(|value| !value.is_empty())
+        && (Path::new("/usr/share/xdg-desktop-portal/portals").is_dir() || xdg_open_present);
+    let data_home = vars.get("XDG_DATA_HOME").map(PathBuf::from).or_else(|| {
+        vars.get("HOME")
+            .map(|home| PathBuf::from(home).join(".local/share"))
+    });
+    let cache_home = vars.get("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| {
+        vars.get("HOME")
+            .map(|home| PathBuf::from(home).join(".cache"))
+    });
+    let env = EnvSnapshot {
+        vars,
+        portal_available,
+        xdg_open_present,
+        data_home_writable: directory_writable(data_home.as_deref()),
+        cache_home_writable: directory_writable(cache_home.as_deref()),
+    };
+    (sysfs, env)
+}
+
+fn directory_writable(path: Option<&Path>) -> bool {
+    let Some(path) = path else {
+        return false;
+    };
+    let mut candidate = Some(path);
+    while let Some(current) = candidate {
+        if let Ok(metadata) = std::fs::metadata(current) {
+            if metadata.is_dir() {
+                return !metadata.permissions().readonly();
+            }
+            return false;
+        }
+        candidate = current.parent();
+    }
+    false
+}
+
+fn read_cpu_topology(root: &Path) -> or_platform::CpuTopologySnapshot {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return or_platform::CpuTopologySnapshot::default();
+    };
+    let mut logical = 0usize;
+    let mut cores_by_capacity: std::collections::BTreeMap<u64, std::collections::BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.starts_with("cpu") || !name[3..].chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        logical += 1;
+        let cpu = entry.path();
+        let core_id = std::fs::read_to_string(cpu.join("topology/core_id"))
+            .map(|value| value.trim().to_owned())
+            .unwrap_or_else(|_| name.to_owned());
+        let package = std::fs::read_to_string(cpu.join("topology/physical_package_id"))
+            .map(|value| value.trim().to_owned())
+            .unwrap_or_else(|_| "0".to_owned());
+        let capacity = std::fs::read_to_string(cpu.join("cpu_capacity"))
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        cores_by_capacity
+            .entry(capacity)
+            .or_default()
+            .insert(format!("{package}:{core_id}"));
+    }
+    let physical: usize = cores_by_capacity.values().map(|set| set.len()).sum();
+    let (performance_cores, efficiency_cores) =
+        if cores_by_capacity.len() > 1 && !cores_by_capacity.contains_key(&0) {
+            let mut counts: Vec<(u64, usize)> = cores_by_capacity
+                .iter()
+                .map(|(capacity, set)| (*capacity, set.len()))
+                .collect();
+            counts.sort_by_key(|(capacity, _)| *capacity);
+            let efficiency = counts.first().map(|(_, count)| *count);
+            let performance = counts.last().map(|(_, count)| *count);
+            (performance, efficiency)
+        } else {
+            (None, None)
+        };
+    or_platform::CpuTopologySnapshot {
+        physical_cores: (physical > 0).then_some(physical),
+        logical_cores: (logical > 0).then_some(logical),
+        performance_cores,
+        efficiency_cores,
+    }
+}
+
+fn read_trimmed(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn read_dri_node(path: &Path) -> or_platform::DriNodeSnapshot {
+    let node = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_owned();
+    let sys = Path::new("/sys/class/drm").join(&node).join("device");
+    let driver = std::fs::read_link(sys.join("driver"))
+        .ok()
+        .and_then(|target| {
+            target
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned)
+        });
+    let uevent = std::fs::read_to_string(sys.join("uevent")).unwrap_or_default();
+    let pci_bdf = uevent.lines().find_map(|line| {
+        line.strip_prefix("PCI_SLOT_NAME=")
+            .map(|value| value.trim().to_owned())
+    });
+    let accessible_rw = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .is_ok();
+    or_platform::DriNodeSnapshot {
+        node,
+        vendor_id: read_trimmed(&sys.join("vendor")),
+        device_id: read_trimmed(&sys.join("device")),
+        subsystem_vendor_id: read_trimmed(&sys.join("subsystem_vendor")),
+        subsystem_device_id: read_trimmed(&sys.join("subsystem_device")),
+        driver,
+        pci_bdf,
+        uevent,
+        accessible_rw,
+        discrete_hint: None,
+    }
+}

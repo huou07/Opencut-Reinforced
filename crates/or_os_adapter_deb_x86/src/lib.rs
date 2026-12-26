@@ -5,9 +5,12 @@
 //! A future Fedora/ARM64 adapter reuses `posix`/`paths`/`probe` and differs only
 //! in identity/packaging metadata.
 
+mod machine;
 mod paths;
 mod posix;
 mod probe;
+
+pub use machine::{parse_cpu, plan_machine_profile};
 
 use or_platform::{
     AppPaths, Architecture, EncoderFamily, FontDiscoveryKind, HardwareHints, IpcTransportKind,
@@ -135,6 +138,15 @@ impl PlatformAdapter for DebX86Adapter {
 
     fn hardware_hints(&self) -> HardwareHints {
         probe::hardware_hints()
+    }
+
+    fn machine_profile(
+        &self,
+        encoders: &or_platform::EncoderProbeTable,
+        wgpu: &or_platform::WgpuAdapterSnapshot,
+    ) -> or_platform::MachineProfile {
+        let (sysfs, env) = probe::machine_snapshots();
+        machine::plan_machine_profile(IDENTITY.adapter_id, &sysfs, &env, encoders, wgpu)
     }
 
     fn system_font_directories(&self) -> Vec<PathBuf> {
