@@ -214,7 +214,15 @@ fn decode_thread_count() -> usize {
         // wins over the frozen profile budget.
         return value;
     }
-    crate::machine_profile().threads.decode.max(1) as usize
+    // Use the frozen profile when the process has one; a bare CLI decoder
+    // command (follow-motion/steady-shot) does not trigger the full hardware
+    // encoder probe just to pick a frame-thread count.
+    if let Some(profile) = or_platform::installed_machine_profile() {
+        return profile.threads.decode.max(1) as usize;
+    }
+    std::thread::available_parallelism()
+        .map(|count| count.get().clamp(1, 8))
+        .unwrap_or(2)
 }
 
 const MAX_AUDIO_INPUT_SAMPLES: usize = 1_048_576;
