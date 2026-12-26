@@ -3355,7 +3355,12 @@ mod desktop {
             let size = RenderSize::new(width, height)
                 .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
             let trace_layers = or_render::trace::start();
-            let mut processed_video_pixels = Vec::with_capacity(frames.len());
+            enum ProcessedVideo {
+                Pixels(Vec<u8>),
+                Prepared(or_render::PreparedLayer),
+            }
+            let mut processed_video_pixels: Vec<Option<ProcessedVideo>> =
+                Vec::with_capacity(frames.len());
             let mut processed_bytes = 0usize;
             for (frame, clip) in &frames {
                 let transitions = clip_transitions(
@@ -3403,7 +3408,7 @@ mod desktop {
                         let frame_pixels: &[u8] =
                             matte_pixels.as_deref().unwrap_or(original_pixels);
                         if !rgba_frame_needs_processing(clip, &transitions) {
-                            matte_pixels
+                            matte_pixels.map(ProcessedVideo::Pixels)
                         } else {
                             // A decoded frame is not necessarily the render canvas:
                             // a source larger than the canvas stays at its own size
@@ -3420,78 +3425,158 @@ mod desktop {
                                             canvas.width(),
                                         )
                                     });
-                            // Clip stack first, then the track's, because the
-                            // track is downstream: a clip grade shapes its own
-                            // picture and the track grade shapes what the track
-                            // sends on. One call with the two stacks concatenated
-                            // would run them in that order by accident of layout;
-                            // two calls say so.
+                            let grade = or_render::GradeControls {
+                                wheels: clip.wheels.as_ref(),
+                                curves: live_curves,
+                                lut: clip
+                                    .lut
+                                    .as_ref()
+                                    .map(|(lut, amount)| (lut.as_ref(), *amount)),
+                            };
                             let trace_effects = trace_stage();
-                            let clip_grade = or_render::process_visual_rgba_fully_graded(
-                                frame_width,
-                                frame_height,
-                                frame_pixels,
-                                &clip.effects,
-                                clip.bypassed,
-                                &transitions,
-                                frame_scale,
-                                or_render::GradeControls {
-                                    wheels: clip.wheels.as_ref(),
-                                    curves: live_curves,
-                                    lut: clip
-                                        .lut
-                                        .as_ref()
-                                        .map(|(lut, amount)| (lut.as_ref(), *amount)),
-                                },
-                            )
-                            .map_err(|error| {
-                                PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
-                            })?;
-                            let pixels = if live_track_effects(clip) == 0 {
-                                clip_grade
+                            // The export path keeps the picture on the GPU: the
+                            // decoded frame is uploaded once, the effects, grade,
+                            // transitions and track effects run as device passes,
+                            // and the compositor binds the result as a texture.
+                            // A matte cutout, a user shader or an effect with no
+                            // WGSL form keeps the CPU route below unchanged.
+                            let gpu_prepared =
+                                if clip.background_removal.is_none() && clip.shader.is_none() {
+                                    let request = or_render::LayerRequest {
+                                        effects: &clip.effects,
+                                        bypassed: clip.bypassed,
+                                        transitions: &transitions,
+                                        scale: frame_scale,
+                                        grade,
+                                        track_effects: &clip.track_effects,
+                                        track_bypassed: clip.track_bypassed,
+                                    };
+                                    match renderer().map(|renderer| {
+                                        renderer.prepare_layer(
+                                            or_render::LayerImage::Pixels {
+                                                width: frame_width,
+                                                height: frame_height,
+                                                pixels: frame_pixels,
+                                            },
+                                            &request,
+                                        )
+                                    }) {
+                                        Ok(Ok(Some(prepared))) => Some(prepared),
+                                        Ok(Ok(None)) => None,
+                                        Ok(Err(error)) => {
+                                            return Err(PreviewError::new(
+                                                "VISUAL_PROCESS_FAILED",
+                                                error.to_string(),
+                                            ));
+                                        }
+                                        Err(_) => None,
+                                    }
+                                } else {
+                                    None
+                                };
+                            let processed = if let Some(prepared) = gpu_prepared {
+                                if effects_include_neighbourhood(&clip.effects, clip.bypassed)
+                                    || effects_include_neighbourhood(
+                                        &clip.track_effects,
+                                        clip.track_bypassed,
+                                    )
+                                {
+                                    trace_record(
+                                        |trace| &trace.effects_blur_clarity,
+                                        trace_effects,
+                                    );
+                                } else {
+                                    trace_record(
+                                        |trace| &trace.effects_color_curves,
+                                        trace_effects,
+                                    );
+                                }
+                                processed_bytes = processed_bytes
+                                    .checked_add(frame_pixels.len())
+                                    .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
+                                    .ok_or_else(|| {
+                                        PreviewError::new(
+                                            "VISUAL_PROCESS_LIMIT",
+                                            "active video effects exceed the preview memory limit",
+                                        )
+                                    })?;
+                                ProcessedVideo::Prepared(prepared)
                             } else {
-                                or_render::process_visual_rgba_bypassed(
+                                // Clip stack first, then the track's, because the
+                                // track is downstream: a clip grade shapes its own
+                                // picture and the track grade shapes what the track
+                                // sends on. One call with the two stacks concatenated
+                                // would run them in that order by accident of layout;
+                                // two calls say so.
+                                let clip_grade = or_render::process_visual_rgba_fully_graded(
                                     frame_width,
                                     frame_height,
-                                    &clip_grade,
-                                    &clip.track_effects,
-                                    clip.track_bypassed,
-                                    &[],
-                                    or_render::RenderScale::UNITY,
+                                    frame_pixels,
+                                    &clip.effects,
+                                    clip.bypassed,
+                                    &transitions,
+                                    frame_scale,
+                                    grade,
                                 )
                                 .map_err(|error| {
                                     PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
-                                })?
-                            };
-                            if effects_include_neighbourhood(&clip.effects, clip.bypassed)
-                                || effects_include_neighbourhood(
-                                    &clip.track_effects,
-                                    clip.track_bypassed,
-                                )
-                            {
-                                trace_record(|trace| &trace.effects_blur_clarity, trace_effects);
-                            } else {
-                                trace_record(|trace| &trace.effects_color_curves, trace_effects);
-                            }
-                            let trace_shader = trace_stage();
-                            let pixels = draw_clip_shader(
-                                renderer()?,
-                                frame_width,
-                                frame_height,
-                                pixels,
-                                clip.shader.as_ref(),
-                            )?;
-                            trace_record(|trace| &trace.other_layer_prep, trace_shader);
-                            processed_bytes = processed_bytes
-                                .checked_add(pixels.len())
-                                .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
-                                .ok_or_else(|| {
-                                    PreviewError::new(
-                                        "VISUAL_PROCESS_LIMIT",
-                                        "active video effects exceed the preview memory limit",
-                                    )
                                 })?;
-                            Some(pixels)
+                                let pixels = if live_track_effects(clip) == 0 {
+                                    clip_grade
+                                } else {
+                                    or_render::process_visual_rgba_bypassed(
+                                        frame_width,
+                                        frame_height,
+                                        &clip_grade,
+                                        &clip.track_effects,
+                                        clip.track_bypassed,
+                                        &[],
+                                        or_render::RenderScale::UNITY,
+                                    )
+                                    .map_err(|error| {
+                                        PreviewError::new(
+                                            "VISUAL_PROCESS_FAILED",
+                                            error.to_string(),
+                                        )
+                                    })?
+                                };
+                                if effects_include_neighbourhood(&clip.effects, clip.bypassed)
+                                    || effects_include_neighbourhood(
+                                        &clip.track_effects,
+                                        clip.track_bypassed,
+                                    )
+                                {
+                                    trace_record(
+                                        |trace| &trace.effects_blur_clarity,
+                                        trace_effects,
+                                    );
+                                } else {
+                                    trace_record(
+                                        |trace| &trace.effects_color_curves,
+                                        trace_effects,
+                                    );
+                                }
+                                let trace_shader = trace_stage();
+                                let pixels = draw_clip_shader(
+                                    renderer()?,
+                                    frame_width,
+                                    frame_height,
+                                    pixels,
+                                    clip.shader.as_ref(),
+                                )?;
+                                trace_record(|trace| &trace.other_layer_prep, trace_shader);
+                                processed_bytes = processed_bytes
+                                    .checked_add(pixels.len())
+                                    .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
+                                    .ok_or_else(|| {
+                                        PreviewError::new(
+                                            "VISUAL_PROCESS_LIMIT",
+                                            "active video effects exceed the preview memory limit",
+                                        )
+                                    })?;
+                                ProcessedVideo::Pixels(pixels)
+                            };
+                            Some(processed)
                         }
                     }
                     // Only plain covering clips are decoded this way, so there is
@@ -3511,10 +3596,6 @@ mod desktop {
                 .map(|((frame, clip), processed)| match frame {
                     DecodedVideoFrame::Rgba(_) | DecodedVideoFrame::Drawn(_) => {
                         let frame_size = frame.size();
-                        let pixels = processed
-                            .as_deref()
-                            .or_else(|| frame.rgba_pixels())
-                            .expect("a packed or drawn frame carries RGBA");
                         let (transform, opacity) = animated_settings(
                             &clip.animation,
                             clip.transform,
@@ -3524,17 +3605,50 @@ mod desktop {
                         );
                         let mask =
                             animated_mask(&clip.animation, clip.mask, clip.timeline_start, time);
-                        Ok((
-                            clip.layer_order,
-                            CompositorLayer::Rgba(
-                                RgbaVideoLayer::new(frame_size.0, frame_size.1, pixels)?
+                        match processed {
+                            Some(ProcessedVideo::Prepared(prepared)) => Ok((
+                                clip.layer_order,
+                                CompositorLayer::Texture(
+                                    or_render::TextureVideoLayer::new(
+                                        prepared.texture(),
+                                        frame_size.0,
+                                        frame_size.1,
+                                    )?
                                     .with_visual_settings(transform, clip.crop, opacity)?
                                     .with_blend(clip.blend)
                                     .with_mask(mask)
                                     .with_chroma_key(clip.chroma_key)
                                     .with_corner_pin(clip.corner_pin),
-                            ),
-                        ))
+                                ),
+                            )),
+                            Some(ProcessedVideo::Pixels(pixels)) => Ok((
+                                clip.layer_order,
+                                CompositorLayer::Rgba(
+                                    RgbaVideoLayer::new(frame_size.0, frame_size.1, pixels)?
+                                        .with_visual_settings(transform, clip.crop, opacity)?
+                                        .with_blend(clip.blend)
+                                        .with_mask(mask)
+                                        .with_chroma_key(clip.chroma_key)
+                                        .with_corner_pin(clip.corner_pin),
+                                ),
+                            )),
+                            None => {
+                                let pixels = frame
+                                    .rgba_pixels()
+                                    .expect("a packed or drawn frame carries RGBA");
+                                Ok((
+                                    clip.layer_order,
+                                    CompositorLayer::Rgba(
+                                        RgbaVideoLayer::new(frame_size.0, frame_size.1, pixels)?
+                                            .with_visual_settings(transform, clip.crop, opacity)?
+                                            .with_blend(clip.blend)
+                                            .with_mask(mask)
+                                            .with_chroma_key(clip.chroma_key)
+                                            .with_corner_pin(clip.corner_pin),
+                                    ),
+                                ))
+                            }
+                        }
                     }
                     DecodedVideoFrame::Nv12(nv12) => {
                         let (transform, opacity) = animated_settings(

@@ -166,6 +166,17 @@ impl ColourWheels {
         [shadows, 1.0 - shadows - highlights, highlights]
     }
 
+    /// The per-zone RGB offsets before zone weighting, in shadow/midtone/
+    /// highlight order. The GPU grade pass needs the three wheels separately
+    /// because it evaluates the same zone weights the CPU does.
+    pub fn zone_offsets(&self) -> [[f32; 3]; 3] {
+        [
+            self.shadows.channel_offsets(),
+            self.midtones.channel_offsets(),
+            self.highlights.channel_offsets(),
+        ]
+    }
+
     /// The offset this setting contributes to a pixel of the given luma.
     ///
     /// Returned in code values so the caller adds and rounds once per pixel
