@@ -231,7 +231,7 @@ void main() {
       final cache = ExportCapabilityCache(
         fetch: () async {
           calls += 1;
-          throw StateError('network down');
+          throw const ExportCapabilityRequestFailure('network down');
         },
       );
       final first = await cache.load();
@@ -245,15 +245,60 @@ void main() {
       expect(calls, 1, reason: 'no request loop after a failed fetch');
     });
 
-    test('a malformed HTTP payload falls back to the assumption', () async {
+    test('a malformed HTTP payload is refused rather than assumed', () async {
       final cache = ExportCapabilityCache(
         fetch: () async => ExportCapability.fromJson(<String, Object?>{
           'h264_10bit_hardware': false,
         }),
       );
-      final capability = await cache.load();
-      expect(capability.h26410BitHardware, isTrue);
+      await expectLater(cache.load(), throwsA(isA<FormatException>()));
     });
+
+    test(
+      'the web endpoint payload keeps the libx264 10-bit fallback flags',
+      () async {
+        final payload = <String, Object?>{
+          'h264_encoder': 'h264_vaapi',
+          'h264_hardware': true,
+          'mp4_available': true,
+          'webm_available': true,
+          'lossless_available': true,
+          'prores_available': true,
+          'preferred_profile': 'mp4_h264_aac',
+          'h265_encoder': 'hevc_vaapi',
+          'h265_available': true,
+          'av1_encoder': null,
+          'av1_available': false,
+          'webm_av1_available': false,
+          'mp4_av1_available': false,
+          'h264_max_dimension': 4096,
+          'h265_max_dimension': 8192,
+          'h264_10bit': true,
+          'h265_10bit': true,
+          'h264_10bit_hardware': false,
+          'h265_10bit_hardware': true,
+          'vp9_10bit': false,
+          'av1_10bit': false,
+          'aac_available': true,
+          'opus_available': true,
+          'flac_available': true,
+          'alac_available': false,
+          'pcm24_available': true,
+          'pcm_f32_available': true,
+          'aac_max_bitrate_bps': 512000,
+          'opus_max_bitrate_bps': 256000,
+          'aac_max_sample_rate': 96000,
+          'opus_max_sample_rate': 48000,
+        };
+        final cache = ExportCapabilityCache(
+          fetch: () async => ExportCapability.fromJson(payload),
+        );
+        final capability = await cache.load();
+        expect(capability.h26410BitHardware, isFalse);
+        expect(capability.h26510BitHardware, isTrue);
+        expect(capability.h265Encoder, 'hevc_vaapi');
+      },
+    );
 
     test('a fixed cache answers every time without the engine', () async {
       const fixed = ExportCapability(mp4Available: false, webmAvailable: true);

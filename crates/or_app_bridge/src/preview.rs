@@ -160,20 +160,10 @@ pub(crate) enum PreviewPreparationAction {
     Tick,
 }
 
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 pub(crate) use desktop::render_adapter_info;
 pub(crate) use desktop::web_preview_low_msaa;
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 pub(crate) use desktop::{graphics_preference, set_graphics_preference};
 
 pub(crate) struct PreviewPreparation {
@@ -182,12 +172,7 @@ pub(crate) struct PreviewPreparation {
     pub snapshot: PreviewSnapshot,
 }
 
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 mod desktop {
     use super::{
         ExportFailure, FrameStatus, PreviewError, PreviewPreparation, PreviewPreparationAction,
@@ -2493,7 +2478,12 @@ mod desktop {
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|value| *value > 0)
             .unwrap_or_else(|| {
-                let ceiling = if cfg!(target_os = "android") { 4 } else { 8 };
+                let ceiling = if or_platform::host().identity().os == or_platform::OsFamily::Android
+                {
+                    4
+                } else {
+                    8
+                };
                 std::thread::available_parallelism()
                     .map(|count| count.get().min(ceiling))
                     .unwrap_or(2)
@@ -22052,12 +22042,7 @@ mod desktop {
     }
 }
 
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-)))]
+#[cfg(not(any(unix, windows)))]
 mod desktop {
     use super::{PreviewError, PreviewPreparation, PreviewPreparationAction, PreviewSnapshot};
     use or_core::{

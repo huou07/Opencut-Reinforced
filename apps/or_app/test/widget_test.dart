@@ -8918,6 +8918,74 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('10-bit H.264 warns about libx264 and points at HEVC 10-bit', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/ten-bit.orproj'
+      ..exportPath = '/tmp/ten-bit.mp4';
+    final payload = <String, Object?>{
+      'h264_encoder': 'h264_vaapi',
+      'h264_hardware': true,
+      'mp4_available': true,
+      'webm_available': true,
+      'lossless_available': true,
+      'prores_available': true,
+      'preferred_profile': 'mp4_h264_aac',
+      'h265_encoder': 'hevc_vaapi',
+      'h265_available': true,
+      'av1_encoder': null,
+      'av1_available': false,
+      'webm_av1_available': false,
+      'mp4_av1_available': false,
+      'h264_max_dimension': 4096,
+      'h265_max_dimension': 8192,
+      'h264_10bit': true,
+      'h265_10bit': true,
+      'h264_10bit_hardware': false,
+      'h265_10bit_hardware': true,
+      'vp9_10bit': false,
+      'av1_10bit': false,
+      'aac_available': true,
+      'opus_available': true,
+      'flac_available': true,
+      'alac_available': false,
+      'pcm24_available': true,
+      'pcm_f32_available': true,
+      'aac_max_bitrate_bps': 512000,
+      'opus_max_bitrate_bps': 256000,
+      'aac_max_sample_rate': 96000,
+      'opus_max_sample_rate': 48000,
+    };
+    await _mount(
+      tester,
+      picker: picker,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+      exportCapabilityCache: ExportCapabilityCache(
+        fetch: () async => ExportCapability.fromJson(payload),
+      ),
+    );
+    await _createProject(tester, 'Ten bit project');
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('export-bit-depth')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-bit-depth')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('10-bit').last);
+    await tester.pumpAndSettle();
+    final warning = tester.widget<Text>(
+      find.byKey(const ValueKey('export-h264-10bit-warning')),
+    );
+    expect(warning.data, contains('libx264'));
+    expect(warning.data, contains('MP4 (H.265 / HEVC) 10-bit'));
+    expect(warning.data, contains('hevc_vaapi'));
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('export offers the platform default output profile', (
     tester,
   ) async {
