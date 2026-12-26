@@ -10869,9 +10869,9 @@ mod desktop {
     /// One PNG frame handed to an encode worker: where it goes and what to encode.
     struct PngEncodeJob {
         path: std::path::PathBuf,
-        pixels: Vec<u8>,
-        width: u32,
-        height: u32,
+        /// The frame with its GPU copy queued; the worker resolves the readback
+        /// and compresses while the render thread draws the next frame.
+        presentation: Presentation,
     }
 
     /// How many PNG encode workers an export runs.
@@ -11006,7 +11006,7 @@ mod desktop {
         let (png_job_tx, png_job_rx) =
             std::sync::mpsc::sync_channel::<PngEncodeJob>(png_workers * 2);
         let png_job_rx = Mutex::new(png_job_rx);
-        let png_failure: Mutex<Option<or_media::ExportEncodeError>> = Mutex::new(None);
+        let png_failure: Mutex<Option<String>> = Mutex::new(None);
         let png_written = std::sync::atomic::AtomicU64::new(0);
         let mut cancelled = false;
         let png_result: Result<(), ExportFailure> = std::thread::scope(|scope| {
@@ -11025,12 +11025,19 @@ mod desktop {
                         if lock(&png_failure).is_some() {
                             break;
                         }
-                        let result = or_media::write_png_frame_file(
-                            &job.path,
-                            &job.pixels,
-                            job.width,
-                            job.height,
-                        );
+                        let result: Result<(), String> = (|| {
+                            let frame = job
+                                .presentation
+                                .into_export_frame()
+                                .map_err(|error| error.to_string())?;
+                            or_media::write_png_frame_file(
+                                &job.path,
+                                &frame.pixels,
+                                frame.width,
+                                frame.height,
+                            )
+                            .map_err(|error| error.to_string())
+                        })();
                         match result {
                             Ok(()) => {
                                 png_written.fetch_add(1, Ordering::Relaxed);
@@ -11078,22 +11085,17 @@ mod desktop {
                         Some(output_size),
                         None,
                         true,
-                        RenderOutput::Packed,
+                        RenderOutput::PackedQueued,
                         or_render::SyntheticColor::TRANSPARENT,
                         cancellation,
                     )
-                    .map_err(|error| ExportFailure::engine(error.to_string()))?;
-                let frame = frame
-                    .into_export_frame()
                     .map_err(|error| ExportFailure::engine(error.to_string()))?;
                 trace_record(|trace| &trace.png_render, render_started);
                 let encode_started = trace_stage();
                 png_job_tx
                     .send(PngEncodeJob {
                         path: writer.frame_path(frame_index),
-                        pixels: frame.pixels,
-                        width: frame.width,
-                        height: frame.height,
+                        presentation: frame,
                     })
                     .map_err(|_| {
                         ExportFailure::engine(
@@ -11117,7 +11119,7 @@ mod desktop {
             return Err(ExportFailure::cancelled());
         }
         if let Some(error) = lock(&png_failure).take() {
-            return Err(ExportFailure::engine(error.to_string()));
+            return Err(ExportFailure::engine(error));
         }
         writer.note_frames_written(png_written.load(Ordering::Relaxed));
         job.report_progress(frame_count, frame_count);
