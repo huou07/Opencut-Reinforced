@@ -196,7 +196,9 @@ jobs:
 
       - name: Run Rust tests
         env:
-          LD_LIBRARY_PATH: ${{ runner.temp }}/ffmpeg-8.1.3-install/lib
+          # Keep the UBUNTU system FFmpeg runtime for the workspace tests: the
+          # minimal link-probe build deliberately carries only ffv1+pcm_s16le
+          # and cannot open AAC/libopus encoders the product tests exercise.
           OR_FFPROBE_PATH: ${{ runner.temp }}/ffprobe
           OR_FFMPEG_PATH: ${{ runner.temp }}/ffmpeg
         run: cargo test --workspace
