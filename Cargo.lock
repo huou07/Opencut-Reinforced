@@ -2331,6 +2331,7 @@ dependencies = [
  "image",
  "or_core",
  "or_motion",
+ "or_platform",
  "or_runtime",
  "or_scratch",
  "png 0.17.16",

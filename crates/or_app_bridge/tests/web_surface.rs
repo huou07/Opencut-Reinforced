@@ -256,6 +256,37 @@ fn the_export_capability_route_matches_the_native_capability() {
 }
 
 #[test]
+fn the_machine_profile_route_matches_the_native_profile() {
+    let _web = web_surface_test_guard();
+    let fixture = Fixture::new("machine-profile");
+    let port = fixture.start();
+    let reply = request(
+        port,
+        "GET /api/machine/profile HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    assert_eq!(
+        reply.header("Content-Type"),
+        Some("application/json; charset=utf-8")
+    );
+    let remote: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let native = serde_json::to_value(or_app_bridge::api::performance::machine_profile()).unwrap();
+    assert_eq!(
+        remote, native,
+        "the HTTP route must carry the same fields and values as the native bridge"
+    );
+    assert_eq!(remote["adapter_id"], "deb-x86");
+    assert!(remote["cpu_model"].as_str().is_some());
+    assert!(remote["encoders"].as_array().is_some());
+}
+
+#[test]
 fn saving_over_http_writes_the_project_file() {
     let _web = web_surface_test_guard();
     let fixture = Fixture::new("save");

@@ -20,6 +20,30 @@ pub fn install_active_platform() {
     {
         or_os_adapter_deb_x86::install_host();
     }
+    let _ = ensure_machine_profile();
+}
+
+/// Builds and freezes the process `MachineProfile` once, including the real
+/// encoder open table and the wgpu adapter snapshot. Media, render and export
+/// code then read the frozen profile instead of probing per job.
+pub fn ensure_machine_profile() -> &'static or_platform::MachineProfile {
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    {
+        or_platform::machine_profile_or_init(|| {
+            let probes = or_media::encoder_probe_table();
+            let wgpu = or_render::RenderDevice::probe_adapter_snapshot();
+            or_platform::host().machine_profile(probes, &wgpu)
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        or_platform::machine_profile_or_init(|| {
+            or_platform::host().machine_profile(
+                or_platform::EncoderProbeTable::default(),
+                &or_platform::WgpuAdapterSnapshot::default(),
+            )
+        })
+    }
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

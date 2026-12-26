@@ -2477,18 +2477,7 @@ mod desktop {
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|value| *value > 0)
-            .unwrap_or_else(|| {
-                let ceiling = if or_platform::host().identity().os == or_platform::OsFamily::Android
-                {
-                    4
-                } else {
-                    8
-                };
-                std::thread::available_parallelism()
-                    .map(|count| count.get().min(ceiling))
-                    .unwrap_or(2)
-                    .max(1)
-            })
+            .unwrap_or_else(|| or_media::machine_profile().threads.preview_decode.max(1) as usize)
     }
 
     struct PreviewDecodeThreadsGuard(Option<usize>);
@@ -9828,11 +9817,7 @@ mod desktop {
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|value| *value > 0)
-            .unwrap_or_else(|| {
-                std::thread::available_parallelism()
-                    .map(|count| count.get())
-                    .unwrap_or(1)
-            });
+            .unwrap_or_else(|| or_media::machine_profile().threads.audio_predecode.max(1) as usize);
         // A knob exists for measurement; production takes every usable core.
         let worker_count = requested
             .clamp(1, MAX_EXPORT_AUDIO_WORKERS)
@@ -10500,11 +10485,7 @@ mod desktop {
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|value| *value > 0)
-            .unwrap_or_else(|| {
-                std::thread::available_parallelism()
-                    .map_or(1, |count| count.get().min(8))
-                    .max(1)
-            })
+            .unwrap_or_else(|| or_media::machine_profile().threads.png_workers.max(1) as usize)
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -30,10 +30,6 @@ pub(crate) use crate::export_destination::{StagingDirectoryGuard, create_staging
 /// must never name one encoder and hope every build carries it. The list is a
 /// preference order over what is actually compiled in, which keeps the MP4
 /// profile working on every platform the product ships.
-/// The most encoder threads a WebM export asks libvpx for. The encoder is
-/// memory hungry, so a wide host is served by row threading rather than by
-/// spinning up every core.
-const VP9_MAX_THREADS: usize = 16;
 /// The most slices an FFV1 export encodes at once.
 ///
 /// Slice threading is bit-exact: every slice is independent, so the file is the
@@ -370,24 +366,6 @@ fn vaapi_answers_with(low_power: bool) -> bool {
     // SAFETY: the encoder is open on this pool and the frame is a live NV12
     // frame of the same size.
     unsafe { pool.send(encoder.as_mut_ptr(), software.as_ptr()).is_ok() }
-}
-
-/// Whether an encoder opens on a plain frame. Media Foundation, VideoToolbox
-/// and NVENC all take an ordinary software frame, so a test open is the honest
-/// check that this process can encode with them.
-fn encoder_answers(encoder: codec::Codec) -> bool {
-    let Ok(mut context) = codec::context::Context::new_with_codec(encoder)
-        .encoder()
-        .video()
-    else {
-        return false;
-    };
-    context.set_width(64);
-    context.set_height(64);
-    context.set_format(format::Pixel::NV12);
-    context.set_time_base(ffmpeg::Rational::new(1, 30));
-    context.set_frame_rate(Some(ffmpeg::Rational::new(30, 1)));
-    context.open().is_ok()
 }
 
 /// Opens the encoder a plan selected, or fails with the gap the plan found.
@@ -748,7 +726,16 @@ fn can_write_container(container: &str) -> bool {
 }
 
 /// `describe_export_capability`, with the same body.
+///
+/// The answer is the machine's frozen capability: it is computed once on the
+/// first call (which runs the real encoder open probes) and reused afterwards,
+/// so every Settings read and every Export click does not re-probe VAAPI/CUDA.
 pub fn describe_export_capability() -> ExportCapability {
+    static CAPABILITY: std::sync::OnceLock<ExportCapability> = std::sync::OnceLock::new();
+    CAPABILITY.get_or_init(compute_export_capability).clone()
+}
+
+fn compute_export_capability() -> ExportCapability {
     let probes = probe_h264_encoders();
     let h264 = probes
         .iter()
@@ -858,47 +845,146 @@ pub fn describe_export_capability() -> ExportCapability {
 /// surface say "carried, but this machine cannot open it" instead of offering
 /// an encoder that would fail on its first frame.
 pub fn probe_h264_encoders() -> Vec<or_core::EncoderCandidate> {
-    h264_encoder_candidates()
+    encoder_probe_table()
+        .entries
         .iter()
-        .map(|name| {
-            let encoder = codec::encoder::find_by_name(name);
-            let present = encoder.is_some();
-            let hardware = matches!(
-                *name,
-                "h264_videotoolbox" | "h264_nvenc" | "h264_mf" | "h264_vaapi"
-            );
-            let (opens, note) = if let Some(encoder) = encoder {
-                if *name == "h264_vaapi" {
-                    let opens = vaapi_answers();
-                    (
-                        opens,
-                        (!opens)
-                            .then(|| "the VAAPI device or its frame pool did not open".to_owned()),
-                    )
-                } else if !hardware_device_available(name) {
-                    (
-                        false,
-                        Some("the device this encoder needs did not open".to_owned()),
-                    )
-                } else {
-                    let opens = encoder_answers(encoder);
-                    (
-                        opens,
-                        (!opens).then(|| "the encoder did not open on this machine".to_owned()),
-                    )
-                }
+        .filter(|entry| entry.codec == "h264")
+        .map(|entry| {
+            let opens = entry.present && entry.opens_8bit;
+            let note = if !entry.present {
+                None
+            } else if opens {
+                None
+            } else if entry.encoder == "h264_vaapi" {
+                Some("the VAAPI device or its frame pool did not open".to_owned())
+            } else if matches!(
+                entry.encoder.as_str(),
+                "h264_nvenc" | "h264_videotoolbox" | "h264_mf"
+            ) {
+                Some("the device this encoder needs did not open".to_owned())
             } else {
-                (false, None)
+                Some("the encoder did not open on this machine".to_owned())
             };
             or_core::EncoderCandidate {
-                name: (*name).to_owned(),
-                present,
+                name: entry.encoder.clone(),
+                present: entry.present,
                 opens,
-                hardware,
+                hardware: is_hardware_encoder(&entry.encoder),
                 note,
             }
         })
         .collect()
+}
+
+/// Builds and freezes the encoder open-probe table once per process.
+///
+/// Every append probes FFmpeg exactly once; exports, Settings reports and the
+/// capability endpoint read this table instead of opening hardware devices
+/// again for each job.
+pub fn encoder_probe_table() -> &'static or_platform::EncoderProbeTable {
+    static TABLE: std::sync::OnceLock<or_platform::EncoderProbeTable> = std::sync::OnceLock::new();
+    TABLE.get_or_init(compute_encoder_probe_table)
+}
+
+fn probe_supports_pixel(name: &str, ten_bit: bool) -> bool {
+    if ten_bit {
+        encoder_accepts_pixel_format(name, format::Pixel::P010LE)
+            || encoder_accepts_pixel_format(name, format::Pixel::YUV420P10LE)
+    } else {
+        encoder_accepts_pixel_format(name, format::Pixel::NV12)
+            || encoder_accepts_pixel_format(name, format::Pixel::YUV420P)
+    }
+}
+
+fn compute_encoder_probe_table() -> or_platform::EncoderProbeTable {
+    use or_platform::{EncoderProbeEntry, EncoderProbeTable, GpuVendor};
+    let _ = ffmpeg::init();
+    let vaapi_device = or_platform::host()
+        .hardware_hints()
+        .drm_render_nodes
+        .first()
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str())
+        .map(str::to_owned);
+    let vendor_for = |name: &str| -> Option<GpuVendor> {
+        if name.contains("nvenc") {
+            Some(GpuVendor::Nvidia)
+        } else {
+            None
+        }
+    };
+    let device_for = |name: &str| -> Option<String> {
+        if name.contains("nvenc") {
+            Some("cuda".to_owned())
+        } else if name.contains("vaapi") {
+            vaapi_device.clone()
+        } else {
+            None
+        }
+    };
+    let mut entries = Vec::new();
+    let mut push = |codec_name: &str, names: &[&'static str]| {
+        for name in names {
+            let present = codec::encoder::find_by_name(name).is_some();
+            let mut opens_8bit = false;
+            let mut opens_10bit = false;
+            if present {
+                if matches!(*name, "h264_vaapi" | "hevc_vaapi" | "av1_vaapi") {
+                    opens_8bit = if *name == "h264_vaapi" {
+                        vaapi_answers()
+                    } else {
+                        vaapi_encoder_answers(name, format::Pixel::NV12, 64, 64).is_ok()
+                    };
+                    opens_10bit = encoder_accepts_pixel_format(name, format::Pixel::P010LE)
+                        || encoder_accepts_pixel_format(name, format::Pixel::YUV420P10LE);
+                } else if hardware_device_type(name) == Some(ffmpeg::sys::AVHWDeviceType::CUDA)
+                    && !hardware_device_available(name)
+                {
+                    opens_8bit = false;
+                    opens_10bit = false;
+                } else {
+                    opens_8bit = probe_supports_pixel(name, false);
+                    opens_10bit = probe_supports_pixel(name, true);
+                }
+            }
+            entries.push(EncoderProbeEntry {
+                encoder: (*name).to_owned(),
+                codec: codec_name.to_owned(),
+                vendor: vendor_for(name),
+                device: device_for(name),
+                present,
+                opens_8bit,
+                opens_10bit,
+                max_dimension: hardware_encoder_max_dimension(name),
+            });
+        }
+    };
+    push("h264", h264_encoder_candidates());
+    push("hevc", hevc_encoder_candidates());
+    push("av1", av1_encoder_candidates());
+    push("vp9", &["libvpx-vp9"]);
+    // The closure borrows are done; the table owns its strings.
+    let _ = vendor_for;
+    let _ = device_for;
+    EncoderProbeTable { entries }
+}
+
+fn table_entry(name: &str) -> Option<&'static or_platform::EncoderProbeEntry> {
+    encoder_probe_table()
+        .entries
+        .iter()
+        .find(|entry| entry.encoder == name)
+}
+
+fn table_supports_pixel(name: &str, bit_depth: u8) -> bool {
+    table_entry(name).is_some_and(|entry| {
+        entry.present
+            && if bit_depth >= 10 {
+                entry.opens_10bit
+            } else {
+                entry.opens_8bit
+            }
+    })
 }
 
 /// What an export writer needs, in one value.
@@ -1541,7 +1627,10 @@ impl FfmpegExportWriter {
                             candidate.name
                         ));
                     }
-                    if bit_depth >= 10 && candidate.name == "h264_vaapi" {
+                    if bit_depth >= 10
+                        && is_hardware_encoder(&candidate.name)
+                        && !table_supports_pixel(&candidate.name, 10)
+                    {
                         candidate.opens = false;
                         // Name the consequence, not just the cause: a surface that
                         // prints this line is telling a person their 10-bit H.264
@@ -1549,16 +1638,17 @@ impl FfmpegExportWriter {
                         // takes 10-bit on the GPU, point at it — HEVC 10-bit was
                         // measured ~16.5 fps against libx264 10-bit's 15.8 on the
                         // 60 s 1080p benchmark.
-                        let hevc_hardware_10bit =
-                            encoder_accepts_pixel_format("hevc_vaapi", format::Pixel::P010LE)
-                                || encoder_accepts_pixel_format(
-                                    "hevc_nvenc",
-                                    format::Pixel::P010LE,
-                                );
-                        let suggestion = if hevc_hardware_10bit {
-                            "; use H.265/HEVC 10-bit for GPU encoding (hevc_vaapi)"
+                        let hevc_name = if table_supports_pixel("hevc_vaapi", 10) {
+                            Some("hevc_vaapi")
+                        } else if table_supports_pixel("hevc_nvenc", 10) {
+                            Some("hevc_nvenc")
                         } else {
-                            ""
+                            None
+                        };
+                        let suggestion = if let Some(name) = hevc_name {
+                            format!("; use H.265/HEVC 10-bit for GPU encoding ({name})")
+                        } else {
+                            String::new()
                         };
                         candidate.note = Some(format!(
                             "no 10-bit H.264 profile on this host — libx264 encodes 10-bit on \
@@ -1566,28 +1656,57 @@ impl FfmpegExportWriter {
                         ));
                     }
                 }
-                let plan =
+                let mut plan =
                     or_core::plan_h264_encoding(performance, preferred_h264_encoder, &candidates);
                 notes.extend(plan.notes.clone());
-                let pick = pick_h264_encoder(&plan)?;
-                let name = pick.encoder.name().to_owned();
-                let source_format = if bit_depth >= 10 {
+                let mut pick = pick_h264_encoder(&plan)?;
+                let mut name = pick.encoder.name().to_owned();
+                let mut source_format = if bit_depth >= 10 {
                     if name == "h264_nvenc" {
                         format::Pixel::P010LE
                     } else {
                         format::Pixel::YUV420P10LE
                     }
-                } else if pick.vaapi {
-                    format::Pixel::NV12
                 } else {
                     format::Pixel::NV12
                 };
                 let pool = if pick.vaapi {
-                    Some(HardwareFrames::vaapi_with_format(
-                        width,
-                        height,
-                        source_format,
-                    )?)
+                    match HardwareFrames::vaapi_with_format(width, height, source_format) {
+                        Ok(pool) => Some(pool),
+                        Err(error) => {
+                            // The one runtime safety net: the frozen hardware lane
+                            // failed on this job (device lost/profile refused), so go
+                            // straight to the software lane chosen in MachineProfile.
+                            let fallback = crate::machine_profile()
+                                .software_encoder_for("h264", bit_depth)
+                                .unwrap_or_else(|| "libx264".to_owned());
+                            eprintln!(
+                                "OR_ENCODE_FALLBACK h264 {name} failed at runtime ({error}); using {fallback}"
+                            );
+                            let fallback_encoder = codec::encoder::find_by_name(&fallback)
+                                .ok_or_else(|| ExportEncodeError(format!(
+                                    "hardware encoder failed ({error}) and software fallback {fallback} is missing"
+                                )))?;
+                            source_format = if bit_depth >= 10 {
+                                format::Pixel::YUV420P10LE
+                            } else {
+                                format::Pixel::NV12
+                            };
+                            plan.h264_encoder = Some(fallback.clone());
+                            plan.hardware = false;
+                            plan.software = true;
+                            plan.fallback = Some(error.to_string());
+                            plan.notes.push(format!(
+                                "{name} failed at runtime ({error}); using software {fallback}"
+                            ));
+                            name = fallback;
+                            pick = H264Pick {
+                                encoder: fallback_encoder,
+                                vaapi: false,
+                            };
+                            None
+                        }
+                    }
                 } else {
                     None
                 };
@@ -1627,7 +1746,7 @@ impl FfmpegExportWriter {
                         }
                         _ => format::Pixel::YUV420P,
                     };
-                    if !encoder_accepts_pixel_format(name, source_format) {
+                    if !table_supports_pixel(name, bit_depth) {
                         notes.push(format!(
                             "{name} did not open for {bit_depth}-bit {source_format:?}"
                         ));
@@ -1651,13 +1770,52 @@ impl FfmpegExportWriter {
                         }
                     )));
                 };
+                let mut name = name;
+                let mut encoder = encoder;
+                let mut source_format = source_format;
                 let vaapi = is_vaapi_encoder(&name);
+                let mut fallback_reason: Option<String> = None;
                 let pool = if vaapi {
-                    Some(HardwareFrames::vaapi_with_format(
-                        width,
-                        height,
-                        source_format,
-                    )?)
+                    match HardwareFrames::vaapi_with_format(width, height, source_format) {
+                        Ok(pool) => Some(pool),
+                        Err(error) => {
+                            let codec_name = if profile == FfmpegExportProfile::Mp4H265Aac {
+                                "hevc"
+                            } else {
+                                "av1"
+                            };
+                            let fallback = crate::machine_profile()
+                                .software_encoder_for(codec_name, bit_depth)
+                                .unwrap_or_else(|| {
+                                    if codec_name == "hevc" {
+                                        "libx265".to_owned()
+                                    } else {
+                                        "libsvtav1".to_owned()
+                                    }
+                                });
+                            eprintln!(
+                                "OR_ENCODE_FALLBACK {codec_name} {name} failed at runtime ({error}); using {fallback}"
+                            );
+                            let fallback_encoder =
+                                codec::encoder::find_by_name(&fallback).ok_or_else(|| {
+                                    ExportEncodeError(format!(
+                                        "hardware encoder failed ({error}) and software fallback {fallback} is missing"
+                                    ))
+                                })?;
+                            source_format = if bit_depth >= 10 {
+                                format::Pixel::YUV420P10LE
+                            } else {
+                                format::Pixel::YUV420P
+                            };
+                            notes.push(format!(
+                                "{name} failed at runtime ({error}); using software {fallback}"
+                            ));
+                            fallback_reason = Some(error.to_string());
+                            name = fallback;
+                            encoder = fallback_encoder;
+                            None
+                        }
+                    }
                 } else {
                     None
                 };
@@ -1666,7 +1824,7 @@ impl FfmpegExportWriter {
                     h264_encoder: Some(name.clone()),
                     hardware: is_hardware_encoder(&name),
                     software: !is_hardware_encoder(&name),
-                    fallback: None,
+                    fallback: fallback_reason,
                     notes: notes.clone(),
                 });
                 (encoder, name, source_format, pool)
@@ -1680,7 +1838,7 @@ impl FfmpegExportWriter {
                 } else {
                     format::Pixel::YUV420P
                 };
-                if !encoder_accepts_pixel_format("libvpx-vp9", source_format) {
+                if !table_supports_pixel("libvpx-vp9", bit_depth) {
                     return Err(ExportEncodeError(format!(
                         "this build's VP9 encoder does not support {bit_depth}-bit video; choose 8-bit or another codec"
                     )));
@@ -1782,9 +1940,7 @@ impl FfmpegExportWriter {
                     options_dict.set("crf", crf);
                     options_dict.set("b", "0");
                 }
-                let threads = std::thread::available_parallelism()
-                    .map_or(1, |count| count.get())
-                    .clamp(1, VP9_MAX_THREADS);
+                let threads = crate::machine_profile().threads.libvpx.max(1) as usize;
                 options_dict.set("threads", threads.to_string());
                 options_dict.set("row-mt", "1");
                 let (tile_columns, tile_rows) = vp9_tiles(width, height, quality);
@@ -1812,12 +1968,12 @@ impl FfmpegExportWriter {
                 // thread count on this host allocated ~2.9 GB RSS at 1080p,
                 // against ~2.1 GB with 8 threads (32.7 s vs 30.1 s wall). Kept as
                 // an override rather than lowering the shipped default.
-                if let Ok(raw) = std::env::var("OR_X264_THREADS")
-                    && let Ok(threads) = raw.trim().parse::<u32>()
-                    && threads > 0
-                {
-                    options_dict.set("threads", threads.to_string());
-                }
+                let x264_threads = std::env::var("OR_X264_THREADS")
+                    .ok()
+                    .and_then(|raw| raw.trim().parse::<u32>().ok())
+                    .filter(|threads| *threads > 0)
+                    .unwrap_or_else(|| crate::machine_profile().threads.libx264.max(1));
+                options_dict.set("threads", x264_threads.to_string());
                 if width > 4096 || height > 4096 {
                     options_dict.set("level", "6.2");
                 }
@@ -1916,8 +2072,7 @@ impl FfmpegExportWriter {
                 }
             }
             "ffv1" => {
-                let threads = std::thread::available_parallelism()
-                    .map_or(1, |count| count.get())
+                let threads = (crate::machine_profile().threads.libvpx.max(1) as usize)
                     .clamp(1, FFV1_MAX_THREADS);
                 options_dict.set("threads", threads.to_string());
                 options_dict.set("thread_type", "slice");
@@ -3558,9 +3713,7 @@ fn sws_scale_threads() -> usize {
     {
         return value;
     }
-    std::thread::available_parallelism()
-        .map_or(1, |count| count.get())
-        .clamp(1, 8)
+    crate::machine_profile().threads.swscale.max(1) as usize
 }
 
 /// A raw `SwsContext` created with slice threading enabled.

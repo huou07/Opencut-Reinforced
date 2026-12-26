@@ -207,10 +207,14 @@ fn open_video_decoder(
 /// a decode-only reader. Inside an export the encoder wants cores too, so the
 /// count is worth measuring there instead of assuming the default is best.
 fn decode_thread_count() -> usize {
-    std::env::var("OR_DECODE_THREADS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(0)
+    if let Ok(raw) = std::env::var("OR_DECODE_THREADS")
+        && let Ok(value) = raw.trim().parse::<usize>()
+    {
+        // `0` keeps FFmpeg's automatic count for measurement; a positive value
+        // wins over the frozen profile budget.
+        return value;
+    }
+    crate::machine_profile().threads.decode.max(1) as usize
 }
 
 const MAX_AUDIO_INPUT_SAMPLES: usize = 1_048_576;

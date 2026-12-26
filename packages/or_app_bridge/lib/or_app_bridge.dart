@@ -89,10 +89,14 @@ export 'src/rust/api/performance.dart'
         DecoderProbeView,
         EncoderProbeView,
         EncodingPlanView,
+        MachineEncoderView,
+        MachineGpuView,
+        MachineProfileView,
         PerformanceReportView,
         encodingPlan,
         exportSizeBound,
         exportSizeBoundWithSettings,
+        machineProfile,
         performanceReport,
         setGraphicsPreference;
 export 'src/rust/api/project_animation.dart';

@@ -9,8 +9,13 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'views.dart';
 
-// These functions are ignored because they are not marked as `pub`: `adapter_columns`, `from_plan`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `adapter_columns`, `from_plan`, `from_profile`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+
+/// The frozen machine profile, read by desktop Settings through FFI and by the
+/// Web Settings page through the same JSON shape on `/api/machine/profile`.
+Future<MachineProfileView> machineProfile() =>
+    RustLib.instance.api.crateApiPerformanceMachineProfile();
 
 /// The largest an export of this shape is expected to be, for the dialog to say
 /// so before somebody chooses it.
@@ -199,6 +204,310 @@ class EncodingPlanView {
           fallback == other.fallback &&
           notes == other.notes &&
           summary == other.summary;
+}
+
+/// The frozen encoder lane chosen for one codec/bit-depth pair.
+class MachineEncoderView {
+  final String codec;
+  final int bitDepth;
+  final String? encoder;
+  final bool hardware;
+  final bool software;
+  final String? device;
+  final String softwareFallback;
+  final String? note;
+
+  const MachineEncoderView({
+    required this.codec,
+    required this.bitDepth,
+    this.encoder,
+    required this.hardware,
+    required this.software,
+    this.device,
+    required this.softwareFallback,
+    this.note,
+  });
+
+  @override
+  int get hashCode =>
+      codec.hashCode ^
+      bitDepth.hashCode ^
+      encoder.hashCode ^
+      hardware.hashCode ^
+      software.hashCode ^
+      device.hashCode ^
+      softwareFallback.hashCode ^
+      note.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MachineEncoderView &&
+          runtimeType == other.runtimeType &&
+          codec == other.codec &&
+          bitDepth == other.bitDepth &&
+          encoder == other.encoder &&
+          hardware == other.hardware &&
+          software == other.software &&
+          device == other.device &&
+          softwareFallback == other.softwareFallback &&
+          note == other.note;
+}
+
+/// One GPU node discovered in `/dev/dri` and sysfs PCI metadata.
+class MachineGpuView {
+  final String node;
+  final String vendor;
+  final String vendorId;
+  final String deviceId;
+  final String name;
+  final String driver;
+  final String? pciBdf;
+  final bool accessibleRw;
+  final bool discrete;
+
+  const MachineGpuView({
+    required this.node,
+    required this.vendor,
+    required this.vendorId,
+    required this.deviceId,
+    required this.name,
+    required this.driver,
+    this.pciBdf,
+    required this.accessibleRw,
+    required this.discrete,
+  });
+
+  @override
+  int get hashCode =>
+      node.hashCode ^
+      vendor.hashCode ^
+      vendorId.hashCode ^
+      deviceId.hashCode ^
+      name.hashCode ^
+      driver.hashCode ^
+      pciBdf.hashCode ^
+      accessibleRw.hashCode ^
+      discrete.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MachineGpuView &&
+          runtimeType == other.runtimeType &&
+          node == other.node &&
+          vendor == other.vendor &&
+          vendorId == other.vendorId &&
+          deviceId == other.deviceId &&
+          name == other.name &&
+          driver == other.driver &&
+          pciBdf == other.pciBdf &&
+          accessibleRw == other.accessibleRw &&
+          discrete == other.discrete;
+}
+
+/// The immutable machine profile shared by desktop FFI and `GET /api/machine/profile`.
+class MachineProfileView {
+  final String adapterId;
+  final String cpuVendor;
+  final String cpuModel;
+  final int physicalCores;
+  final int logicalCores;
+  final int? performanceCores;
+  final int? efficiencyCores;
+  final List<String> simd;
+  final BigInt memoryBytes;
+  final List<MachineGpuView> gpus;
+  final String renderAdapter;
+  final String renderBackend;
+  final String renderDeviceType;
+  final String renderDriver;
+  final String? renderPciBdf;
+  final bool renderSoftware;
+  final String renderReason;
+  final List<MachineEncoderView> encoders;
+  final int decodeThreads;
+  final int previewDecodeThreads;
+  final int swscaleThreads;
+  final int pngWorkers;
+  final int audioPredecodeThreads;
+  final int libx264Threads;
+  final int libvpxThreads;
+  final String osId;
+  final String osPrettyName;
+  final String osVersionId;
+  final String kernel;
+  final String sessionType;
+  final String displayServer;
+  final String desktopEnv;
+  final String toolkitHint;
+  final bool portalAvailable;
+  final bool xdgOpenPresent;
+  final bool flatpak;
+  final bool sandbox;
+  final String? flatpakId;
+  final bool driAccessible;
+  final bool dataHomeWritable;
+  final bool cacheHomeWritable;
+  final bool appTreeReadOnly;
+  final List<String> overrides;
+  final bool disableHwEncode;
+  final bool profileDebug;
+  final List<String> warnings;
+  final String fingerprint;
+
+  const MachineProfileView({
+    required this.adapterId,
+    required this.cpuVendor,
+    required this.cpuModel,
+    required this.physicalCores,
+    required this.logicalCores,
+    this.performanceCores,
+    this.efficiencyCores,
+    required this.simd,
+    required this.memoryBytes,
+    required this.gpus,
+    required this.renderAdapter,
+    required this.renderBackend,
+    required this.renderDeviceType,
+    required this.renderDriver,
+    this.renderPciBdf,
+    required this.renderSoftware,
+    required this.renderReason,
+    required this.encoders,
+    required this.decodeThreads,
+    required this.previewDecodeThreads,
+    required this.swscaleThreads,
+    required this.pngWorkers,
+    required this.audioPredecodeThreads,
+    required this.libx264Threads,
+    required this.libvpxThreads,
+    required this.osId,
+    required this.osPrettyName,
+    required this.osVersionId,
+    required this.kernel,
+    required this.sessionType,
+    required this.displayServer,
+    required this.desktopEnv,
+    required this.toolkitHint,
+    required this.portalAvailable,
+    required this.xdgOpenPresent,
+    required this.flatpak,
+    required this.sandbox,
+    this.flatpakId,
+    required this.driAccessible,
+    required this.dataHomeWritable,
+    required this.cacheHomeWritable,
+    required this.appTreeReadOnly,
+    required this.overrides,
+    required this.disableHwEncode,
+    required this.profileDebug,
+    required this.warnings,
+    required this.fingerprint,
+  });
+
+  @override
+  int get hashCode =>
+      adapterId.hashCode ^
+      cpuVendor.hashCode ^
+      cpuModel.hashCode ^
+      physicalCores.hashCode ^
+      logicalCores.hashCode ^
+      performanceCores.hashCode ^
+      efficiencyCores.hashCode ^
+      simd.hashCode ^
+      memoryBytes.hashCode ^
+      gpus.hashCode ^
+      renderAdapter.hashCode ^
+      renderBackend.hashCode ^
+      renderDeviceType.hashCode ^
+      renderDriver.hashCode ^
+      renderPciBdf.hashCode ^
+      renderSoftware.hashCode ^
+      renderReason.hashCode ^
+      encoders.hashCode ^
+      decodeThreads.hashCode ^
+      previewDecodeThreads.hashCode ^
+      swscaleThreads.hashCode ^
+      pngWorkers.hashCode ^
+      audioPredecodeThreads.hashCode ^
+      libx264Threads.hashCode ^
+      libvpxThreads.hashCode ^
+      osId.hashCode ^
+      osPrettyName.hashCode ^
+      osVersionId.hashCode ^
+      kernel.hashCode ^
+      sessionType.hashCode ^
+      displayServer.hashCode ^
+      desktopEnv.hashCode ^
+      toolkitHint.hashCode ^
+      portalAvailable.hashCode ^
+      xdgOpenPresent.hashCode ^
+      flatpak.hashCode ^
+      sandbox.hashCode ^
+      flatpakId.hashCode ^
+      driAccessible.hashCode ^
+      dataHomeWritable.hashCode ^
+      cacheHomeWritable.hashCode ^
+      appTreeReadOnly.hashCode ^
+      overrides.hashCode ^
+      disableHwEncode.hashCode ^
+      profileDebug.hashCode ^
+      warnings.hashCode ^
+      fingerprint.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MachineProfileView &&
+          runtimeType == other.runtimeType &&
+          adapterId == other.adapterId &&
+          cpuVendor == other.cpuVendor &&
+          cpuModel == other.cpuModel &&
+          physicalCores == other.physicalCores &&
+          logicalCores == other.logicalCores &&
+          performanceCores == other.performanceCores &&
+          efficiencyCores == other.efficiencyCores &&
+          simd == other.simd &&
+          memoryBytes == other.memoryBytes &&
+          gpus == other.gpus &&
+          renderAdapter == other.renderAdapter &&
+          renderBackend == other.renderBackend &&
+          renderDeviceType == other.renderDeviceType &&
+          renderDriver == other.renderDriver &&
+          renderPciBdf == other.renderPciBdf &&
+          renderSoftware == other.renderSoftware &&
+          renderReason == other.renderReason &&
+          encoders == other.encoders &&
+          decodeThreads == other.decodeThreads &&
+          previewDecodeThreads == other.previewDecodeThreads &&
+          swscaleThreads == other.swscaleThreads &&
+          pngWorkers == other.pngWorkers &&
+          audioPredecodeThreads == other.audioPredecodeThreads &&
+          libx264Threads == other.libx264Threads &&
+          libvpxThreads == other.libvpxThreads &&
+          osId == other.osId &&
+          osPrettyName == other.osPrettyName &&
+          osVersionId == other.osVersionId &&
+          kernel == other.kernel &&
+          sessionType == other.sessionType &&
+          displayServer == other.displayServer &&
+          desktopEnv == other.desktopEnv &&
+          toolkitHint == other.toolkitHint &&
+          portalAvailable == other.portalAvailable &&
+          xdgOpenPresent == other.xdgOpenPresent &&
+          flatpak == other.flatpak &&
+          sandbox == other.sandbox &&
+          flatpakId == other.flatpakId &&
+          driAccessible == other.driAccessible &&
+          dataHomeWritable == other.dataHomeWritable &&
+          cacheHomeWritable == other.cacheHomeWritable &&
+          appTreeReadOnly == other.appTreeReadOnly &&
+          overrides == other.overrides &&
+          disableHwEncode == other.disableHwEncode &&
+          profileDebug == other.profileDebug &&
+          warnings == other.warnings &&
+          fingerprint == other.fingerprint;
 }
 
 /// The machine facts the performance decision reads.

@@ -86,7 +86,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1148581267;
+  int get rustContentHash => -45768822;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1720,6 +1720,8 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<LoudnessTargetView> crateApiViewsLoudnessTargetViewDefault();
+
+  Future<MachineProfileView> crateApiPerformanceMachineProfile();
 
   Future<MotionMaterializationView> crateApiMotionMaterializeMotionScene({
     required String scenePath,
@@ -12761,6 +12763,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<MachineProfileView> crateApiPerformanceMachineProfile() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 212,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_machine_profile_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiPerformanceMachineProfileConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiPerformanceMachineProfileConstMeta =>
+      const TaskConstMeta(debugName: "machine_profile", argNames: []);
+
+  @override
   Future<MotionMaterializationView> crateApiMotionMaterializeMotionScene({
     required String scenePath,
     required String outputPath,
@@ -12782,7 +12811,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 212,
+            funcId: 213,
             port: port_,
           );
         },
@@ -12842,7 +12871,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 213,
+            funcId: 214,
             port: port_,
           );
         },
@@ -12891,7 +12920,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 214,
+            funcId: 215,
             port: port_,
           );
         },
@@ -12935,7 +12964,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 215,
+            funcId: 216,
             port: port_,
           );
         },
@@ -13010,7 +13039,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 216,
+            funcId: 217,
             port: port_,
           );
         },
@@ -13073,7 +13102,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 217,
+            funcId: 218,
             port: port_,
           );
         },
@@ -13121,7 +13150,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 218,
+            funcId: 219,
             port: port_,
           );
         },
@@ -13174,7 +13203,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 219,
+            funcId: 220,
             port: port_,
           );
         },
@@ -13211,7 +13240,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 220,
+            funcId: 221,
             port: port_,
           );
         },
@@ -13252,7 +13281,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 221,
+            funcId: 222,
             port: port_,
           );
         },
@@ -13285,7 +13314,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 222,
+            funcId: 223,
             port: port_,
           );
         },
@@ -13327,7 +13356,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 223,
+            funcId: 224,
             port: port_,
           );
         },
@@ -13394,7 +13423,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 224,
+            funcId: 225,
             port: port_,
           );
         },
@@ -13453,7 +13482,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 225,
+            funcId: 226,
             port: port_,
           );
         },
@@ -13488,7 +13517,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 226,
+            funcId: 227,
             port: port_,
           );
         },
@@ -13534,7 +13563,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 227,
+            funcId: 228,
             port: port_,
           );
         },
@@ -13589,7 +13618,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 228,
+            funcId: 229,
             port: port_,
           );
         },
@@ -13626,7 +13655,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 229,
+            funcId: 230,
             port: port_,
           );
         },
@@ -13661,7 +13690,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 230,
+            funcId: 231,
             port: port_,
           );
         },
@@ -13700,7 +13729,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 231,
+            funcId: 232,
             port: port_,
           );
         },
@@ -13731,7 +13760,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 232,
+            funcId: 233,
             port: port_,
           );
         },
@@ -13762,7 +13791,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 233,
+            funcId: 234,
             port: port_,
           );
         },
@@ -13793,7 +13822,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 234,
+            funcId: 235,
             port: port_,
           );
         },
@@ -13820,7 +13849,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 235,
+            funcId: 236,
             port: port_,
           );
         },
@@ -13857,7 +13886,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 236,
+            funcId: 237,
             port: port_,
           );
         },
@@ -13898,7 +13927,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 237,
+            funcId: 238,
             port: port_,
           );
         },
@@ -13937,7 +13966,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 238,
+            funcId: 239,
             port: port_,
           );
         },
@@ -13968,7 +13997,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 239,
+            funcId: 240,
             port: port_,
           );
         },
@@ -14000,7 +14029,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 240,
+            funcId: 241,
             port: port_,
           );
         },
@@ -14030,7 +14059,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 241,
+            funcId: 242,
             port: port_,
           );
         },
@@ -14060,7 +14089,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 242,
+            funcId: 243,
             port: port_,
           );
         },
@@ -14090,7 +14119,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 243,
+            funcId: 244,
             port: port_,
           );
         },
@@ -14117,7 +14146,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 244,
+            funcId: 245,
             port: port_,
           );
         },
@@ -14161,7 +14190,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 245,
+            funcId: 246,
             port: port_,
           );
         },
@@ -14207,7 +14236,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 246,
+            funcId: 247,
             port: port_,
           );
         },
@@ -14246,7 +14275,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 247,
+            funcId: 248,
             port: port_,
           );
         },
@@ -14279,7 +14308,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 248,
+            funcId: 249,
             port: port_,
           );
         },
@@ -14309,7 +14338,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 249,
+            funcId: 250,
             port: port_,
           );
         },
@@ -14344,7 +14373,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 250,
+            funcId: 251,
             port: port_,
           );
         },
@@ -14375,7 +14404,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 251,
+            funcId: 252,
             port: port_,
           );
         },
@@ -14405,7 +14434,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 252,
+            funcId: 253,
             port: port_,
           );
         },
@@ -14438,7 +14467,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 253,
+            funcId: 254,
             port: port_,
           );
         },
@@ -14476,7 +14505,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 254,
+            funcId: 255,
             port: port_,
           );
         },
@@ -14512,7 +14541,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 255,
+            funcId: 256,
             port: port_,
           );
         },
@@ -14547,7 +14576,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 256,
+            funcId: 257,
             port: port_,
           );
         },
@@ -14580,7 +14609,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 257,
+            funcId: 258,
             port: port_,
           );
         },
@@ -14610,7 +14639,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 258,
+            funcId: 259,
             port: port_,
           );
         },
@@ -14640,7 +14669,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 259,
+            funcId: 260,
             port: port_,
           );
         },
@@ -14670,7 +14699,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 260,
+            funcId: 261,
             port: port_,
           );
         },
@@ -14706,7 +14735,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 261,
+            funcId: 262,
             port: port_,
           );
         },
@@ -14739,7 +14768,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 262,
+            funcId: 263,
             port: port_,
           );
         },
@@ -14771,7 +14800,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 263,
+            funcId: 264,
             port: port_,
           );
         },
@@ -14804,7 +14833,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 264,
+            funcId: 265,
             port: port_,
           );
         },
@@ -14831,7 +14860,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 265,
+            funcId: 266,
             port: port_,
           );
         },
@@ -15973,6 +16002,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<MachineEncoderView> dco_decode_list_machine_encoder_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_machine_encoder_view).toList();
+  }
+
+  @protected
+  List<MachineGpuView> dco_decode_list_machine_gpu_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_machine_gpu_view).toList();
+  }
+
+  @protected
   List<MotionAssetEntryView> dco_decode_list_motion_asset_entry_view(
     dynamic raw,
   ) {
@@ -16312,6 +16353,100 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       peakDbfs: dco_decode_f_32(arr[3]),
       truePeakDbtp: dco_decode_opt_box_autoadd_f_32(arr[4]),
       measuredBlocks: dco_decode_u_32(arr[5]),
+    );
+  }
+
+  @protected
+  MachineEncoderView dco_decode_machine_encoder_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return MachineEncoderView(
+      codec: dco_decode_String(arr[0]),
+      bitDepth: dco_decode_u_8(arr[1]),
+      encoder: dco_decode_opt_String(arr[2]),
+      hardware: dco_decode_bool(arr[3]),
+      software: dco_decode_bool(arr[4]),
+      device: dco_decode_opt_String(arr[5]),
+      softwareFallback: dco_decode_String(arr[6]),
+      note: dco_decode_opt_String(arr[7]),
+    );
+  }
+
+  @protected
+  MachineGpuView dco_decode_machine_gpu_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    return MachineGpuView(
+      node: dco_decode_String(arr[0]),
+      vendor: dco_decode_String(arr[1]),
+      vendorId: dco_decode_String(arr[2]),
+      deviceId: dco_decode_String(arr[3]),
+      name: dco_decode_String(arr[4]),
+      driver: dco_decode_String(arr[5]),
+      pciBdf: dco_decode_opt_String(arr[6]),
+      accessibleRw: dco_decode_bool(arr[7]),
+      discrete: dco_decode_bool(arr[8]),
+    );
+  }
+
+  @protected
+  MachineProfileView dco_decode_machine_profile_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 47)
+      throw Exception('unexpected arr length: expect 47 but see ${arr.length}');
+    return MachineProfileView(
+      adapterId: dco_decode_String(arr[0]),
+      cpuVendor: dco_decode_String(arr[1]),
+      cpuModel: dco_decode_String(arr[2]),
+      physicalCores: dco_decode_u_32(arr[3]),
+      logicalCores: dco_decode_u_32(arr[4]),
+      performanceCores: dco_decode_opt_box_autoadd_u_32(arr[5]),
+      efficiencyCores: dco_decode_opt_box_autoadd_u_32(arr[6]),
+      simd: dco_decode_list_String(arr[7]),
+      memoryBytes: dco_decode_u_64(arr[8]),
+      gpus: dco_decode_list_machine_gpu_view(arr[9]),
+      renderAdapter: dco_decode_String(arr[10]),
+      renderBackend: dco_decode_String(arr[11]),
+      renderDeviceType: dco_decode_String(arr[12]),
+      renderDriver: dco_decode_String(arr[13]),
+      renderPciBdf: dco_decode_opt_String(arr[14]),
+      renderSoftware: dco_decode_bool(arr[15]),
+      renderReason: dco_decode_String(arr[16]),
+      encoders: dco_decode_list_machine_encoder_view(arr[17]),
+      decodeThreads: dco_decode_u_32(arr[18]),
+      previewDecodeThreads: dco_decode_u_32(arr[19]),
+      swscaleThreads: dco_decode_u_32(arr[20]),
+      pngWorkers: dco_decode_u_32(arr[21]),
+      audioPredecodeThreads: dco_decode_u_32(arr[22]),
+      libx264Threads: dco_decode_u_32(arr[23]),
+      libvpxThreads: dco_decode_u_32(arr[24]),
+      osId: dco_decode_String(arr[25]),
+      osPrettyName: dco_decode_String(arr[26]),
+      osVersionId: dco_decode_String(arr[27]),
+      kernel: dco_decode_String(arr[28]),
+      sessionType: dco_decode_String(arr[29]),
+      displayServer: dco_decode_String(arr[30]),
+      desktopEnv: dco_decode_String(arr[31]),
+      toolkitHint: dco_decode_String(arr[32]),
+      portalAvailable: dco_decode_bool(arr[33]),
+      xdgOpenPresent: dco_decode_bool(arr[34]),
+      flatpak: dco_decode_bool(arr[35]),
+      sandbox: dco_decode_bool(arr[36]),
+      flatpakId: dco_decode_opt_String(arr[37]),
+      driAccessible: dco_decode_bool(arr[38]),
+      dataHomeWritable: dco_decode_bool(arr[39]),
+      cacheHomeWritable: dco_decode_bool(arr[40]),
+      appTreeReadOnly: dco_decode_bool(arr[41]),
+      overrides: dco_decode_list_String(arr[42]),
+      disableHwEncode: dco_decode_bool(arr[43]),
+      profileDebug: dco_decode_bool(arr[44]),
+      warnings: dco_decode_list_String(arr[45]),
+      fingerprint: dco_decode_String(arr[46]),
     );
   }
 
@@ -20062,6 +20197,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<MachineEncoderView> sse_decode_list_machine_encoder_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <MachineEncoderView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_machine_encoder_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<MachineGpuView> sse_decode_list_machine_gpu_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <MachineGpuView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_machine_gpu_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<MotionAssetEntryView> sse_decode_list_motion_asset_entry_view(
     SseDeserializer deserializer,
   ) {
@@ -20586,6 +20749,159 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       peakDbfs: var_peakDbfs,
       truePeakDbtp: var_truePeakDbtp,
       measuredBlocks: var_measuredBlocks,
+    );
+  }
+
+  @protected
+  MachineEncoderView sse_decode_machine_encoder_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_codec = sse_decode_String(deserializer);
+    var var_bitDepth = sse_decode_u_8(deserializer);
+    var var_encoder = sse_decode_opt_String(deserializer);
+    var var_hardware = sse_decode_bool(deserializer);
+    var var_software = sse_decode_bool(deserializer);
+    var var_device = sse_decode_opt_String(deserializer);
+    var var_softwareFallback = sse_decode_String(deserializer);
+    var var_note = sse_decode_opt_String(deserializer);
+    return MachineEncoderView(
+      codec: var_codec,
+      bitDepth: var_bitDepth,
+      encoder: var_encoder,
+      hardware: var_hardware,
+      software: var_software,
+      device: var_device,
+      softwareFallback: var_softwareFallback,
+      note: var_note,
+    );
+  }
+
+  @protected
+  MachineGpuView sse_decode_machine_gpu_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_node = sse_decode_String(deserializer);
+    var var_vendor = sse_decode_String(deserializer);
+    var var_vendorId = sse_decode_String(deserializer);
+    var var_deviceId = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_driver = sse_decode_String(deserializer);
+    var var_pciBdf = sse_decode_opt_String(deserializer);
+    var var_accessibleRw = sse_decode_bool(deserializer);
+    var var_discrete = sse_decode_bool(deserializer);
+    return MachineGpuView(
+      node: var_node,
+      vendor: var_vendor,
+      vendorId: var_vendorId,
+      deviceId: var_deviceId,
+      name: var_name,
+      driver: var_driver,
+      pciBdf: var_pciBdf,
+      accessibleRw: var_accessibleRw,
+      discrete: var_discrete,
+    );
+  }
+
+  @protected
+  MachineProfileView sse_decode_machine_profile_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_adapterId = sse_decode_String(deserializer);
+    var var_cpuVendor = sse_decode_String(deserializer);
+    var var_cpuModel = sse_decode_String(deserializer);
+    var var_physicalCores = sse_decode_u_32(deserializer);
+    var var_logicalCores = sse_decode_u_32(deserializer);
+    var var_performanceCores = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_efficiencyCores = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_simd = sse_decode_list_String(deserializer);
+    var var_memoryBytes = sse_decode_u_64(deserializer);
+    var var_gpus = sse_decode_list_machine_gpu_view(deserializer);
+    var var_renderAdapter = sse_decode_String(deserializer);
+    var var_renderBackend = sse_decode_String(deserializer);
+    var var_renderDeviceType = sse_decode_String(deserializer);
+    var var_renderDriver = sse_decode_String(deserializer);
+    var var_renderPciBdf = sse_decode_opt_String(deserializer);
+    var var_renderSoftware = sse_decode_bool(deserializer);
+    var var_renderReason = sse_decode_String(deserializer);
+    var var_encoders = sse_decode_list_machine_encoder_view(deserializer);
+    var var_decodeThreads = sse_decode_u_32(deserializer);
+    var var_previewDecodeThreads = sse_decode_u_32(deserializer);
+    var var_swscaleThreads = sse_decode_u_32(deserializer);
+    var var_pngWorkers = sse_decode_u_32(deserializer);
+    var var_audioPredecodeThreads = sse_decode_u_32(deserializer);
+    var var_libx264Threads = sse_decode_u_32(deserializer);
+    var var_libvpxThreads = sse_decode_u_32(deserializer);
+    var var_osId = sse_decode_String(deserializer);
+    var var_osPrettyName = sse_decode_String(deserializer);
+    var var_osVersionId = sse_decode_String(deserializer);
+    var var_kernel = sse_decode_String(deserializer);
+    var var_sessionType = sse_decode_String(deserializer);
+    var var_displayServer = sse_decode_String(deserializer);
+    var var_desktopEnv = sse_decode_String(deserializer);
+    var var_toolkitHint = sse_decode_String(deserializer);
+    var var_portalAvailable = sse_decode_bool(deserializer);
+    var var_xdgOpenPresent = sse_decode_bool(deserializer);
+    var var_flatpak = sse_decode_bool(deserializer);
+    var var_sandbox = sse_decode_bool(deserializer);
+    var var_flatpakId = sse_decode_opt_String(deserializer);
+    var var_driAccessible = sse_decode_bool(deserializer);
+    var var_dataHomeWritable = sse_decode_bool(deserializer);
+    var var_cacheHomeWritable = sse_decode_bool(deserializer);
+    var var_appTreeReadOnly = sse_decode_bool(deserializer);
+    var var_overrides = sse_decode_list_String(deserializer);
+    var var_disableHwEncode = sse_decode_bool(deserializer);
+    var var_profileDebug = sse_decode_bool(deserializer);
+    var var_warnings = sse_decode_list_String(deserializer);
+    var var_fingerprint = sse_decode_String(deserializer);
+    return MachineProfileView(
+      adapterId: var_adapterId,
+      cpuVendor: var_cpuVendor,
+      cpuModel: var_cpuModel,
+      physicalCores: var_physicalCores,
+      logicalCores: var_logicalCores,
+      performanceCores: var_performanceCores,
+      efficiencyCores: var_efficiencyCores,
+      simd: var_simd,
+      memoryBytes: var_memoryBytes,
+      gpus: var_gpus,
+      renderAdapter: var_renderAdapter,
+      renderBackend: var_renderBackend,
+      renderDeviceType: var_renderDeviceType,
+      renderDriver: var_renderDriver,
+      renderPciBdf: var_renderPciBdf,
+      renderSoftware: var_renderSoftware,
+      renderReason: var_renderReason,
+      encoders: var_encoders,
+      decodeThreads: var_decodeThreads,
+      previewDecodeThreads: var_previewDecodeThreads,
+      swscaleThreads: var_swscaleThreads,
+      pngWorkers: var_pngWorkers,
+      audioPredecodeThreads: var_audioPredecodeThreads,
+      libx264Threads: var_libx264Threads,
+      libvpxThreads: var_libvpxThreads,
+      osId: var_osId,
+      osPrettyName: var_osPrettyName,
+      osVersionId: var_osVersionId,
+      kernel: var_kernel,
+      sessionType: var_sessionType,
+      displayServer: var_displayServer,
+      desktopEnv: var_desktopEnv,
+      toolkitHint: var_toolkitHint,
+      portalAvailable: var_portalAvailable,
+      xdgOpenPresent: var_xdgOpenPresent,
+      flatpak: var_flatpak,
+      sandbox: var_sandbox,
+      flatpakId: var_flatpakId,
+      driAccessible: var_driAccessible,
+      dataHomeWritable: var_dataHomeWritable,
+      cacheHomeWritable: var_cacheHomeWritable,
+      appTreeReadOnly: var_appTreeReadOnly,
+      overrides: var_overrides,
+      disableHwEncode: var_disableHwEncode,
+      profileDebug: var_profileDebug,
+      warnings: var_warnings,
+      fingerprint: var_fingerprint,
     );
   }
 
@@ -25031,6 +25347,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_machine_encoder_view(
+    List<MachineEncoderView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_machine_encoder_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_machine_gpu_view(
+    List<MachineGpuView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_machine_gpu_view(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_motion_asset_entry_view(
     List<MotionAssetEntryView> self,
     SseSerializer serializer,
@@ -25506,6 +25846,94 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_32(self.peakDbfs, serializer);
     sse_encode_opt_box_autoadd_f_32(self.truePeakDbtp, serializer);
     sse_encode_u_32(self.measuredBlocks, serializer);
+  }
+
+  @protected
+  void sse_encode_machine_encoder_view(
+    MachineEncoderView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.codec, serializer);
+    sse_encode_u_8(self.bitDepth, serializer);
+    sse_encode_opt_String(self.encoder, serializer);
+    sse_encode_bool(self.hardware, serializer);
+    sse_encode_bool(self.software, serializer);
+    sse_encode_opt_String(self.device, serializer);
+    sse_encode_String(self.softwareFallback, serializer);
+    sse_encode_opt_String(self.note, serializer);
+  }
+
+  @protected
+  void sse_encode_machine_gpu_view(
+    MachineGpuView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.node, serializer);
+    sse_encode_String(self.vendor, serializer);
+    sse_encode_String(self.vendorId, serializer);
+    sse_encode_String(self.deviceId, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.driver, serializer);
+    sse_encode_opt_String(self.pciBdf, serializer);
+    sse_encode_bool(self.accessibleRw, serializer);
+    sse_encode_bool(self.discrete, serializer);
+  }
+
+  @protected
+  void sse_encode_machine_profile_view(
+    MachineProfileView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.adapterId, serializer);
+    sse_encode_String(self.cpuVendor, serializer);
+    sse_encode_String(self.cpuModel, serializer);
+    sse_encode_u_32(self.physicalCores, serializer);
+    sse_encode_u_32(self.logicalCores, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.performanceCores, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.efficiencyCores, serializer);
+    sse_encode_list_String(self.simd, serializer);
+    sse_encode_u_64(self.memoryBytes, serializer);
+    sse_encode_list_machine_gpu_view(self.gpus, serializer);
+    sse_encode_String(self.renderAdapter, serializer);
+    sse_encode_String(self.renderBackend, serializer);
+    sse_encode_String(self.renderDeviceType, serializer);
+    sse_encode_String(self.renderDriver, serializer);
+    sse_encode_opt_String(self.renderPciBdf, serializer);
+    sse_encode_bool(self.renderSoftware, serializer);
+    sse_encode_String(self.renderReason, serializer);
+    sse_encode_list_machine_encoder_view(self.encoders, serializer);
+    sse_encode_u_32(self.decodeThreads, serializer);
+    sse_encode_u_32(self.previewDecodeThreads, serializer);
+    sse_encode_u_32(self.swscaleThreads, serializer);
+    sse_encode_u_32(self.pngWorkers, serializer);
+    sse_encode_u_32(self.audioPredecodeThreads, serializer);
+    sse_encode_u_32(self.libx264Threads, serializer);
+    sse_encode_u_32(self.libvpxThreads, serializer);
+    sse_encode_String(self.osId, serializer);
+    sse_encode_String(self.osPrettyName, serializer);
+    sse_encode_String(self.osVersionId, serializer);
+    sse_encode_String(self.kernel, serializer);
+    sse_encode_String(self.sessionType, serializer);
+    sse_encode_String(self.displayServer, serializer);
+    sse_encode_String(self.desktopEnv, serializer);
+    sse_encode_String(self.toolkitHint, serializer);
+    sse_encode_bool(self.portalAvailable, serializer);
+    sse_encode_bool(self.xdgOpenPresent, serializer);
+    sse_encode_bool(self.flatpak, serializer);
+    sse_encode_bool(self.sandbox, serializer);
+    sse_encode_opt_String(self.flatpakId, serializer);
+    sse_encode_bool(self.driAccessible, serializer);
+    sse_encode_bool(self.dataHomeWritable, serializer);
+    sse_encode_bool(self.cacheHomeWritable, serializer);
+    sse_encode_bool(self.appTreeReadOnly, serializer);
+    sse_encode_list_String(self.overrides, serializer);
+    sse_encode_bool(self.disableHwEncode, serializer);
+    sse_encode_bool(self.profileDebug, serializer);
+    sse_encode_list_String(self.warnings, serializer);
+    sse_encode_String(self.fingerprint, serializer);
   }
 
   @protected

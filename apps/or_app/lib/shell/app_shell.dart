@@ -28,6 +28,7 @@ import '../library/text_presets.dart';
 import '../design/or_spacing.dart';
 import '../production/editor_settings.dart';
 import '../production/editor_settings_factory.dart';
+import '../updates/machine_profile.dart';
 import '../updates/system_check.dart';
 import '../project/export_capability.dart';
 import '../project/export_profile.dart';
@@ -2797,16 +2798,30 @@ class _AppShellState extends State<AppShell> {
   /// refuses a command leaves the line out rather than showing a guess.
   Future<void> _loadFirstRunCheck() async {
     HostFacts? facts;
-    try {
-      Directory volume;
+    if (kIsWeb) {
       try {
-        volume = await getApplicationSupportDirectory();
+        final profile = await defaultMachineProfileCache().load();
+        facts = HostFacts(
+          platformName: profile.osPrettyName,
+          osVersion: profile.displayServer,
+          cpuCount: profile.logicalCores,
+          memoryBytes: profile.memoryBytes,
+        );
       } catch (_) {
-        volume = Directory.current;
+        facts = null;
       }
-      facts = await readHostFacts(volume: volume);
-    } catch (_) {
-      facts = null;
+    } else {
+      try {
+        Directory volume;
+        try {
+          volume = await getApplicationSupportDirectory();
+        } catch (_) {
+          volume = Directory.current;
+        }
+        facts = await readHostFacts(volume: volume);
+      } catch (_) {
+        facts = null;
+      }
     }
     final capability = await _exportCapability.load();
     if (!mounted) return;

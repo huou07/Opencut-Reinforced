@@ -876,6 +876,17 @@ pub trait WebProjectHosting: Send + Sync {
             message: "this surface cannot describe the host's export encoders".to_owned(),
         })
     }
+
+    /// The host process's frozen machine profile, as the JSON body of
+    /// `GET /api/machine/profile`. The page reads the same facts the desktop
+    /// window gets over FFI: CPU, GPUs, chosen render/encode lanes, session
+    /// and environment. Read-only and cached once per browser session.
+    fn machine_profile(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_MACHINE_PROFILE_UNSUPPORTED".to_owned(),
+            message: "this surface cannot describe this machine".to_owned(),
+        })
+    }
 }
 
 /// One fixed project, for the older start entry points and for tests.
@@ -2485,6 +2496,14 @@ fn route(request: &Request, context: &Context) -> Route {
                 return match context.projects.export_capabilities() {
                     Ok(capability) => {
                         Route::Respond(Response::json(200, capability.to_string().into_bytes()))
+                    }
+                    Err(error) => Route::Respond(Response::error(503, &error.code, &error.message)),
+                };
+            }
+            "/api/machine/profile" => {
+                return match context.projects.machine_profile() {
+                    Ok(profile) => {
+                        Route::Respond(Response::json(200, profile.to_string().into_bytes()))
                     }
                     Err(error) => Route::Respond(Response::error(503, &error.code, &error.message)),
                 };

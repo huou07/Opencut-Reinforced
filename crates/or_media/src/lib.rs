@@ -23,12 +23,33 @@ pub use decoder::{
     AudioChunk, AudioDecodeSession, DecodeError, DecodeOutput, SoftwareMediaDecoder,
     VideoDecodeSession, VideoDecodeSessionMetrics, VideoFrame, probe_decoders,
 };
+/// The process-wide frozen machine profile. The composition root seeds it with
+/// the real wgpu adapter snapshot; direct crate callers fall back to the OS
+/// adapter snapshots with an empty wgpu list, still initialized once.
+pub fn machine_profile() -> &'static or_platform::MachineProfile {
+    or_platform::machine_profile_or_init(|| {
+        or_platform::host().machine_profile(
+            encoder_probe_table(),
+            &or_platform::WgpuAdapterSnapshot::default(),
+        )
+    })
+}
+
+/// Seeds the process profile with the caller's wgpu adapter snapshot, once.
+pub fn ensure_machine_profile(
+    wgpu: &or_platform::WgpuAdapterSnapshot,
+) -> &'static or_platform::MachineProfile {
+    or_platform::machine_profile_or_init(|| {
+        or_platform::host().machine_profile(encoder_probe_table(), wgpu)
+    })
+}
+
 pub use encoder::{
     CopiedPrefix, ExportCapability, ExportEncodeError, ExportWriterOptions, FfmpegExportProfile,
     FfmpegExportWriter, FfmpegSoftwareExportWriter, MatroskaFfv1PcmS16leWriter, PreviewOpusOptions,
     SoftwareExportProfile, Yuv10EncoderLayout, check_export_destination, container_is_writable,
     copy_packets_until, describe_export_capability, encode_ogg_opus, encode_ogg_opus_with_options,
-    keyframe_interval_frames, probe_h264_encoders,
+    encoder_probe_table, keyframe_interval_frames, probe_h264_encoders,
 };
 pub use gif::{
     GifAnimation, GifConversion, GifConvertOptions, GifError, GifOutputFormat,

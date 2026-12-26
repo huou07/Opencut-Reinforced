@@ -633,6 +633,49 @@ impl RenderDevice {
         }
     }
 
+    /// Enumerates the wgpu adapters once for the machine profile. This does
+    /// not open a device; the preview device still opens through `shared`.
+    pub fn probe_adapter_snapshot() -> or_platform::WgpuAdapterSnapshot {
+        let backends = Self::compiled_backends();
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends,
+            ..Default::default()
+        });
+        let adapters = instance
+            .enumerate_adapters(backends)
+            .into_iter()
+            .enumerate()
+            .map(|(index, adapter)| {
+                let info = adapter.get_info();
+                or_platform::WgpuAdapterInfo {
+                    index,
+                    name: info.name,
+                    backend: match info.backend {
+                        wgpu::Backend::Metal => "metal",
+                        wgpu::Backend::Vulkan => "vulkan",
+                        wgpu::Backend::Dx12 => "dx12",
+                        wgpu::Backend::Gl => "gles",
+                        _ => "other",
+                    }
+                    .to_owned(),
+                    device_type: match info.device_type {
+                        wgpu::DeviceType::IntegratedGpu => "integrated",
+                        wgpu::DeviceType::DiscreteGpu => "discrete",
+                        wgpu::DeviceType::VirtualGpu => "virtual",
+                        wgpu::DeviceType::Cpu => "cpu",
+                        _ => "other",
+                    }
+                    .to_owned(),
+                    driver: info.driver,
+                    driver_info: info.driver_info,
+                    vendor_id: Some(info.vendor),
+                    device_id: Some(info.device),
+                }
+            })
+            .collect();
+        or_platform::WgpuAdapterSnapshot { adapters }
+    }
+
     /// Creates a device using the compiled native backends.
     pub async fn new() -> Result<Self, RenderError> {
         Self::new_with_backends(Self::compiled_backends()).await
@@ -653,16 +696,42 @@ impl RenderDevice {
         });
         crate::trace::record_at("rd_instance", trace_init.take());
         trace_init = crate::trace::start();
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: false,
-                compatible_surface: None,
-            })
-            .await
-            .map_err(|error| RenderError::AdapterUnavailable {
-                message: error.to_string(),
-            })?;
+        // A person who pinned a GPU in the environment (`OR_RENDER_GPU=0` or a
+        // name substring) selects that adapter when it is present; otherwise
+        // the normal high-performance request chooses the discrete adapter.
+        let pinned = std::env::var("OR_RENDER_GPU")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .and_then(|requested| {
+                let requested_lower = requested.to_ascii_lowercase();
+                instance
+                    .enumerate_adapters(backends)
+                    .into_iter()
+                    .enumerate()
+                    .find(|(index, adapter)| {
+                        index.to_string() == requested
+                            || adapter
+                                .get_info()
+                                .name
+                                .to_ascii_lowercase()
+                                .contains(&requested_lower)
+                    })
+                    .map(|(_, adapter)| adapter)
+            });
+        let adapter = match pinned {
+            Some(adapter) => adapter,
+            None => instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    force_fallback_adapter: false,
+                    compatible_surface: None,
+                })
+                .await
+                .map_err(|error| RenderError::AdapterUnavailable {
+                    message: error.to_string(),
+                })?,
+        };
         crate::trace::record_at("rd_adapter", trace_init.take());
         trace_init = crate::trace::start();
         let adapter_info = adapter.get_info();

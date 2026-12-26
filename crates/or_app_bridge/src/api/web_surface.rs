@@ -3707,6 +3707,15 @@ impl WebProjectHosting for WebProjectWorkspace {
         })
     }
 
+    fn machine_profile(&self) -> Result<serde_json::Value, FrameError> {
+        serde_json::to_value(crate::api::performance::machine_profile()).map_err(|error| {
+            FrameError {
+                code: "WEB_MACHINE_PROFILE_UNREADABLE".to_owned(),
+                message: error.to_string(),
+            }
+        })
+    }
+
     fn surface(&self) -> Option<WebProjectSurface> {
         self.sync_from_canonical();
         WebProjectWorkspace::surface_for(self, "")

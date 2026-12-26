@@ -430,6 +430,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ExternalToolView> dco_decode_list_external_tool_view(dynamic raw);
 
   @protected
+  List<MachineEncoderView> dco_decode_list_machine_encoder_view(dynamic raw);
+
+  @protected
+  List<MachineGpuView> dco_decode_list_machine_gpu_view(dynamic raw);
+
+  @protected
   List<MotionAssetEntryView> dco_decode_list_motion_asset_entry_view(
     dynamic raw,
   );
@@ -586,6 +592,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoudnessView dco_decode_loudness_view(dynamic raw);
+
+  @protected
+  MachineEncoderView dco_decode_machine_encoder_view(dynamic raw);
+
+  @protected
+  MachineGpuView dco_decode_machine_gpu_view(dynamic raw);
+
+  @protected
+  MachineProfileView dco_decode_machine_profile_view(dynamic raw);
 
   @protected
   MediaArtifactBytesView dco_decode_media_artifact_bytes_view(dynamic raw);
@@ -1584,6 +1599,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<MachineEncoderView> sse_decode_list_machine_encoder_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<MachineGpuView> sse_decode_list_machine_gpu_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MotionAssetEntryView> sse_decode_list_motion_asset_entry_view(
     SseDeserializer deserializer,
   );
@@ -1770,6 +1795,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoudnessView sse_decode_loudness_view(SseDeserializer deserializer);
+
+  @protected
+  MachineEncoderView sse_decode_machine_encoder_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MachineGpuView sse_decode_machine_gpu_view(SseDeserializer deserializer);
+
+  @protected
+  MachineProfileView sse_decode_machine_profile_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MediaArtifactBytesView sse_decode_media_artifact_bytes_view(
@@ -3024,6 +3062,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_machine_encoder_view(
+    List<MachineEncoderView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_machine_gpu_view(
+    List<MachineGpuView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_motion_asset_entry_view(
     List<MotionAssetEntryView> self,
     SseSerializer serializer,
@@ -3262,6 +3312,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_loudness_view(LoudnessView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_machine_encoder_view(
+    MachineEncoderView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_machine_gpu_view(
+    MachineGpuView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_machine_profile_view(
+    MachineProfileView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_media_artifact_bytes_view(
