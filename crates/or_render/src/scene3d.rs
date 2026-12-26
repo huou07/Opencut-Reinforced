@@ -2685,6 +2685,82 @@ pub fn render_scene_json_with_samples(
     )
 }
 
+/// A 3D scene frame held on the render device, ready to bind as a
+/// `CompositorLayer::Texture` without a readback or an upload.
+pub struct Scene3dTexture {
+    texture: wgpu::Texture,
+    width: u32,
+    height: u32,
+}
+
+impl Scene3dTexture {
+    pub fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn into_texture(self) -> wgpu::Texture {
+        self.texture
+    }
+}
+
+/// Renders one 3D scene frame into a `wgpu::Texture` on the same device,
+/// without the CPU round trip.
+///
+/// The resolved MSAA picture is copied (GPU → GPU) into an owned `Rgba8Unorm`
+/// texture the caller can bind straight into the compositor as a
+/// `TextureVideoLayer`. No `poll(Wait)`, no 8.3 MB map, no 8.3 MB re-upload.
+/// The pixel layout is identical to `render_scene3d_with_samples`: same
+/// Rgba8Unorm resolve target, same orientation, same MSAA samples.
+pub fn render_scene_texture(
+    device: &RenderDevice,
+    scene_json: &str,
+    time_seconds: f64,
+    width: u32,
+    height: u32,
+    base_dir: Option<&std::path::Path>,
+    sample_count: u32,
+) -> Result<Scene3dTexture, RenderError> {
+    match render_scene_json_impl_sink(
+        device,
+        scene_json,
+        time_seconds,
+        width,
+        height,
+        base_dir,
+        Scene3dOptions::default(),
+        sample_count.max(1),
+        Scene3dSink::Texture,
+    )? {
+        Scene3dRendered::Texture(texture) => Ok(Scene3dTexture {
+            texture,
+            width,
+            height,
+        }),
+        Scene3dRendered::Pixels(_) => unreachable!("a texture sink returns a texture"),
+    }
+}
+
+/// What a 3D render handed back: CPU pixels (the classic path) or the resolved
+/// picture left on the GPU (the zero-copy path).
+enum Scene3dRendered {
+    Pixels(Vec<u8>),
+    Texture(wgpu::Texture),
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Scene3dSink {
+    Pixels,
+    Texture,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_scene_json_impl(
     device: &RenderDevice,
@@ -2696,6 +2772,34 @@ fn render_scene_json_impl(
     options: Scene3dOptions,
     sample_count: u32,
 ) -> Result<Vec<u8>, RenderError> {
+    match render_scene_json_impl_sink(
+        device,
+        scene_json,
+        time_seconds,
+        width,
+        height,
+        base_dir,
+        options,
+        sample_count,
+        Scene3dSink::Pixels,
+    )? {
+        Scene3dRendered::Pixels(pixels) => Ok(pixels),
+        Scene3dRendered::Texture(_) => unreachable!("a pixel sink returns pixels"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_scene_json_impl_sink(
+    device: &RenderDevice,
+    scene_json: &str,
+    time_seconds: f64,
+    width: u32,
+    height: u32,
+    base_dir: Option<&std::path::Path>,
+    options: Scene3dOptions,
+    sample_count: u32,
+    sink: Scene3dSink,
+) -> Result<Scene3dRendered, RenderError> {
     let timing_started = std::time::Instant::now();
     let trace = crate::trace::start();
     let scene = parse_scene_cached(scene_json)
@@ -3105,27 +3209,72 @@ fn render_scene_json_impl(
 
     let trace = crate::trace::start();
     let padded_bytes_per_row = align_row(width * 4);
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture: &targets.resolve_texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &targets.readback_buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(padded_bytes_per_row),
-                rows_per_image: Some(height),
+    // The zero-copy sink copies the resolved picture into an owned texture on
+    // the same device; the pixel sink copies it into the mapped readback buffer.
+    let texture_output = if sink == Scene3dSink::Texture {
+        Some(device.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("or_render.scene3d.output"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
             },
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        }))
+    } else {
+        None
+    };
+    if let Some(output) = texture_output.as_ref() {
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &targets.resolve_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: output,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    } else {
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &targets.resolve_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &targets.readback_buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
     let command_buffer = encoder.finish();
     crate::trace::record_at("scene3d_encode", trace);
     let trace = crate::trace::start();
@@ -3134,6 +3283,14 @@ fn render_scene_json_impl(
     // Everything up to queue submission is the render half; what follows waits
     // for the GPU and copies the picture back to the CPU.
     let render_ms = timing_started.elapsed().as_secs_f64() * 1000.0;
+    if let Some(output) = texture_output {
+        // Handed back as it is: the compositor binds this texture on the same
+        // queue, so the copy is ordered before any read of it. No poll(Wait),
+        // no map, no upload.
+        let readback_ms = 0.0;
+        store_last_frame_timing((render_ms, readback_ms));
+        return Ok(Scene3dRendered::Texture(output));
+    }
     let readback_started = std::time::Instant::now();
 
     let trace = crate::trace::start();
@@ -3179,7 +3336,7 @@ fn render_scene_json_impl(
     drop(targets);
     crate::trace::record_at("scene3d_readback_copy", trace);
     store_last_frame_timing((render_ms, readback_started.elapsed().as_secs_f64() * 1000.0));
-    Ok(pixels)
+    Ok(Scene3dRendered::Pixels(pixels))
 }
 
 fn align_row(bytes: u32) -> u32 {
@@ -3251,6 +3408,28 @@ impl RenderDevice {
             height,
             base_dir,
             options,
+        )
+    }
+
+    /// Render one authored 3D scene frame into an owned `wgpu::Texture` on the
+    /// same device, without a CPU readback (see [`render_scene_texture`]).
+    pub fn render_scene3d_texture(
+        &self,
+        scene_json: &str,
+        time_seconds: f64,
+        width: u32,
+        height: u32,
+        base_dir: Option<&std::path::Path>,
+        sample_count: u32,
+    ) -> Result<Scene3dTexture, RenderError> {
+        render_scene_texture(
+            self,
+            scene_json,
+            time_seconds,
+            width,
+            height,
+            base_dir,
+            sample_count,
         )
     }
 

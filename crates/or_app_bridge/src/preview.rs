@@ -3189,6 +3189,49 @@ mod desktop {
                         / f64::from(source_time.denominator().max(1));
                     let base_dir = scene3d_base_dir(program.key.project_id);
                     let trace_scene3d = trace_stage();
+                    // A 3D frame the host would not touch — no effects, no active
+                    // transition, no matte — can stay on the GPU: the scene renders
+                    // straight into an offscreen texture the compositor binds as a
+                    // `TextureVideoLayer`, instead of a per-frame `poll(Wait)` + 8.3 MB
+                    // readback + 8.3 MB re-upload (measured 17–21 ms/frame at 1080p).
+                    // Anything that needs CPU pixels (an effect, a transition, a matte,
+                    // background removal) keeps the readback path below unchanged.
+                    let transitions = clip_transitions(
+                        time,
+                        clip.timeline_start,
+                        clip.duration,
+                        clip.transition_in,
+                        clip.transition_out,
+                    )?;
+                    // An open shutter re-renders the programme per sample and sums
+                    // the samples in RGBA on the host, so it needs pixels back.
+                    let keep_on_gpu = program.shutter.is_closed()
+                        && !rgba_frame_needs_processing(clip, &transitions);
+                    if keep_on_gpu {
+                        let texture = renderer()?
+                            .render_scene3d_texture(
+                                scene,
+                                seconds,
+                                frame_w,
+                                frame_h,
+                                base_dir.as_deref(),
+                                preview_scene3d_samples(),
+                            )
+                            .map_err(|error| {
+                                PreviewError::new("SCENE3D_RENDER_FAILED", error.to_string())
+                            })?;
+                        if tracing_active() {
+                            if let Some((render_ms, _readback_ms)) =
+                                or_render::scene3d_last_frame_timing_ms()
+                            {
+                                trace_record_ms(|trace| &trace.scene3d_render, Some(render_ms));
+                            } else {
+                                trace_record(|trace| &trace.scene3d_render, trace_scene3d);
+                            }
+                        }
+                        frames.push((DecodedVideoFrame::Texture(texture), clip));
+                        continue;
+                    }
                     let pixels = renderer()?
                         .render_scene3d_with_samples(
                             scene,
@@ -3454,6 +3497,10 @@ mod desktop {
                     // Only plain covering clips are decoded this way, so there is
                     // never an effect or transition to apply here.
                     DecodedVideoFrame::Nv12(_) => None,
+                    // A texture frame only takes this path when the clip needed no
+                    // CPU processing (see the 3D branch): the compositor binds the
+                    // texture directly.
+                    DecodedVideoFrame::Texture(_) => None,
                 };
                 processed_video_pixels.push(processed);
             }
@@ -3513,6 +3560,32 @@ mod desktop {
                                         time,
                                     ))
                                     .with_corner_pin(clip.corner_pin),
+                            ),
+                        ))
+                    }
+                    DecodedVideoFrame::Texture(texture) => {
+                        let (transform, opacity) = animated_settings(
+                            &clip.animation,
+                            clip.transform,
+                            clip.opacity,
+                            clip.timeline_start,
+                            time,
+                        );
+                        let mask =
+                            animated_mask(&clip.animation, clip.mask, clip.timeline_start, time);
+                        Ok((
+                            clip.layer_order,
+                            CompositorLayer::Texture(
+                                or_render::TextureVideoLayer::new(
+                                    texture.texture(),
+                                    texture.width(),
+                                    texture.height(),
+                                )?
+                                .with_visual_settings(transform, clip.crop, opacity)?
+                                .with_blend(clip.blend)
+                                .with_mask(mask)
+                                .with_chroma_key(clip.chroma_key)
+                                .with_corner_pin(clip.corner_pin),
                             ),
                         ))
                     }
@@ -4346,6 +4419,9 @@ mod desktop {
     enum DecodedVideoFrame {
         Rgba(or_media::VideoFrame),
         Nv12(or_media::VideoFrame),
+        /// A 3D scene render that stayed on the device: bound as a
+        /// `CompositorLayer::Texture`, never read back or re-uploaded.
+        Texture(or_render::Scene3dTexture),
         /// A picture this process DREW rather than decoded: a nested sequence's
         /// frame, which came from the compositor rather than a decoder and therefore
         /// has no decoder lease to borrow. It is packed RGBA at a known size, which is
@@ -4377,6 +4453,7 @@ mod desktop {
                     (frame.descriptor().width(), frame.descriptor().height())
                 }
                 Self::Drawn(frame) => (frame.width, frame.height),
+                Self::Texture(texture) => (texture.width(), texture.height()),
             }
         }
 
@@ -4386,6 +4463,7 @@ mod desktop {
                 Self::Rgba(frame) => Some(frame.pixels()),
                 Self::Nv12(_) => None,
                 Self::Drawn(frame) => Some(frame.pixels.as_slice()),
+                Self::Texture(_) => None,
             }
         }
 

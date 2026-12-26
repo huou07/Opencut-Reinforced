@@ -31,9 +31,9 @@ mod scene3d_types;
 mod scene3d_usd;
 
 pub use scene3d::{
-    Scene3dFrameStats, Scene3dOptions, inspect_scene3d_model, render_scene_json_with_options,
-    scene3d_bounds, scene3d_last_frame_stats, scene3d_last_frame_timing_ms, scene3d_object_facts,
-    scene3d_stats, validate_scene3d_manifest,
+    Scene3dFrameStats, Scene3dOptions, Scene3dTexture, inspect_scene3d_model,
+    render_scene_json_with_options, render_scene_texture, scene3d_bounds, scene3d_last_frame_stats,
+    scene3d_last_frame_timing_ms, scene3d_object_facts, scene3d_stats, validate_scene3d_manifest,
 };
 pub use scene3d_review::{FrameStats, compose_contact_sheet_png, frame_png_stats};
 
@@ -4303,6 +4303,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         sources.push(source);
                         (false, source_index)
                     }
+                    CompositorLayer::Texture(texture) => {
+                        // Already on the device in Rgba8Unorm: bind it as it is.
+                        let source_index = sources.len();
+                        sources.push(SourceTexture::from_texture(texture.texture.clone()));
+                        (false, source_index)
+                    }
                     CompositorLayer::Nv12(nv12) => {
                         let (chroma_width, chroma_height) = (nv12.width / 2, nv12.height / 2);
                         let mut luma = self.checkout_source(
@@ -4357,10 +4363,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 uniforms.push(uniform);
                 let scissor = match *layer {
                     CompositorLayer::Rgba(rgba) => rgba.scissor,
+                    CompositorLayer::Texture(texture) => texture.scissor,
                     CompositorLayer::Nv12(_) | CompositorLayer::Adjustment(_) => None,
                 };
                 let blend = match *layer {
                     CompositorLayer::Rgba(rgba) => rgba.blend,
+                    CompositorLayer::Texture(texture) => texture.blend,
                     // An NV12 layer has no mode of its own: the YUV shader has
                     // no backdrop binding, so there is nothing to name. A caller
                     // that wants a mode hands the layer over as RGBA, which
@@ -4523,7 +4531,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             Ok(())
         })();
         for source in sources.drain(..) {
-            self.return_source(source);
+            if !source.external {
+                self.return_source(source);
+            }
         }
         outcome
     }
@@ -7499,6 +7509,15 @@ impl<'a> Nv12VideoLayer<'a> {
 pub enum CompositorLayer<'a> {
     Rgba(RgbaVideoLayer<'a>),
     Nv12(Nv12VideoLayer<'a>),
+    /// A layer whose picture already lives in a GPU texture (a 3D scene
+    /// rendered on the same device this frame).
+    ///
+    /// Same geometry and grade as an RGBA layer, but no `queue.write_texture`:
+    /// the texture a `RenderDevice::render_scene3d_frame` returned is bound
+    /// where it is. A 3D frame therefore stays on the GPU from scene draw to
+    /// the composite target, instead of going GPU → CPU (8.3 MB readback, a
+    /// `poll(Wait)` per frame) → GPU (8.3 MB upload) again.
+    Texture(TextureVideoLayer<'a>),
     /// A layer with no picture that grades what is under it.
     ///
     /// Unlike the two above it draws nothing: it marks a boundary in the stack.
@@ -7535,6 +7554,7 @@ impl CompositorLayer<'_> {
         match self {
             Self::Rgba(layer) => layer.validate(),
             Self::Nv12(layer) => layer.validate(),
+            Self::Texture(layer) => layer.validate(),
             // An adjustment layer has no source to validate: its own parameters
             // were checked by the project's rule before the frame was built.
             Self::Adjustment(_) => Ok(()),
@@ -7566,6 +7586,16 @@ impl CompositorLayer<'_> {
                 layer.corner_pin,
                 size,
             ),
+            Self::Texture(layer) => layer_settings_uniform(
+                layer.transform,
+                layer.crop,
+                layer.opacity,
+                layer.blend,
+                layer.mask,
+                layer.chroma_key,
+                layer.corner_pin,
+                size,
+            ),
             // NV12 layers never blend: they are video sources composited with
             // source-over, and the plane path has no backdrop to read. A mask is
             // still a mask, though, so the plane shader applies it too.
@@ -7586,6 +7616,7 @@ impl CompositorLayer<'_> {
         match self {
             Self::Rgba(layer) => (layer.width, layer.height),
             Self::Nv12(layer) => (layer.width, layer.height),
+            Self::Texture(layer) => (layer.width, layer.height),
             // An adjustment layer uploads nothing, so it has no source size. The
             // draw path refuses it before this is asked; the zero is what makes
             // that refusal the only way to reach the draw path, rather than a
@@ -7648,6 +7679,9 @@ struct SourceTexture {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     cache_key: Option<u64>,
+    /// Borrowed from a `CompositorLayer::Texture`: a reference to a texture
+    /// this device already holds, never returned to the upload pool.
+    external: bool,
 }
 
 impl SourceTexture {
@@ -7674,6 +7708,24 @@ impl SourceTexture {
             texture,
             view,
             cache_key: None,
+            external: false,
+        }
+    }
+
+    /// Wraps a texture that is already on the device (no allocation, no upload).
+    fn from_texture(texture: wgpu::Texture) -> Self {
+        let width = texture.width();
+        let height = texture.height();
+        let format = texture.format();
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            width,
+            height,
+            format,
+            texture,
+            view,
+            cache_key: None,
+            external: true,
         }
     }
 }
@@ -7760,6 +7812,122 @@ pub struct RgbaVideoLayer<'a> {
     /// turns a full-frame blend into one over the glyph rectangle. `None` paints
     /// the whole layer, which is what a video layer needs.
     scissor: Option<LayerScissor>,
+}
+
+/// A compositor layer backed by a `wgpu::Texture` (Rgba8Unorm) instead of CPU pixels.
+///
+/// Everything an `RgbaVideoLayer` carries for placement and grading, minus a
+/// pixel slice: the texture is already on the device, in
+/// `wgpu::TextureFormat::Rgba8Unorm`, sized `width` × `height`.
+#[derive(Clone, Copy)]
+pub struct TextureVideoLayer<'a> {
+    texture: &'a wgpu::Texture,
+    width: u32,
+    height: u32,
+    transform: Transform,
+    crop: Crop,
+    opacity: Opacity,
+    blend: BlendMode,
+    mask: Option<Mask>,
+    chroma_key: Option<ChromaKey>,
+    corner_pin: Option<CornerPin>,
+    scissor: Option<LayerScissor>,
+}
+
+impl std::fmt::Debug for TextureVideoLayer<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TextureVideoLayer")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish()
+    }
+}
+
+impl<'a> TextureVideoLayer<'a> {
+    pub fn new(texture: &'a wgpu::Texture, width: u32, height: u32) -> Result<Self, RenderError> {
+        let layer = Self {
+            texture,
+            width,
+            height,
+            transform: Transform::IDENTITY,
+            crop: Crop::NONE,
+            opacity: Opacity::OPAQUE,
+            blend: BlendMode::Normal,
+            mask: None,
+            chroma_key: None,
+            corner_pin: None,
+            scissor: None,
+        };
+        layer.validate()?;
+        Ok(layer)
+    }
+
+    #[must_use]
+    pub const fn with_scissor(mut self, x: u32, y: u32, width: u32, height: u32) -> Self {
+        self.scissor = Some((x, y, width, height));
+        self
+    }
+
+    #[must_use]
+    pub const fn with_mask(mut self, mask: Option<Mask>) -> Self {
+        self.mask = mask;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_chroma_key(mut self, key: Option<ChromaKey>) -> Self {
+        self.chroma_key = key;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_corner_pin(mut self, pin: Option<CornerPin>) -> Self {
+        self.corner_pin = pin;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_blend(mut self, blend: BlendMode) -> Self {
+        self.blend = blend;
+        self
+    }
+
+    pub const fn width(self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(self) -> u32 {
+        self.height
+    }
+
+    pub fn with_visual_settings(
+        mut self,
+        transform: Transform,
+        crop: Crop,
+        opacity: Opacity,
+    ) -> Result<Self, RenderError> {
+        if !transform.is_valid() || !crop.is_valid() || !opacity.is_valid() {
+            return Err(RenderError::InvalidVideoSettings);
+        }
+        self.transform = transform;
+        self.crop = crop;
+        self.opacity = opacity;
+        Ok(self)
+    }
+
+    fn validate(&self) -> Result<(), RenderError> {
+        if self.width == 0 || self.height == 0 {
+            return Err(RenderError::InvalidSourceFrame);
+        }
+        if self.texture.width() != self.width
+            || self.texture.height() != self.height
+            || self.texture.format() != wgpu::TextureFormat::Rgba8Unorm
+        {
+            return Err(RenderError::InvalidSourceFrame);
+        }
+        Ok(())
+    }
 }
 
 /// A typed transition stage applied to one RGBA layer.
