@@ -2202,6 +2202,8 @@ dependencies = [
  "or_ipc",
  "or_media",
  "or_motion",
+ "or_os_adapter_deb_x86",
+ "or_platform",
  "or_render",
  "or_runtime",
  "or_scratch",
@@ -2299,6 +2301,21 @@ dependencies = [
  "tiny-skia-path",
  "usvg",
  "uuid",
+]
+
+[[package]]
+name = "or_os_adapter_deb_x86"
+version = "0.1.32"
+dependencies = [
+ "or_platform",
+ "or_scratch",
+]
+
+[[package]]
+name = "or_platform"
+version = "0.1.32"
+dependencies = [
+ "or_scratch",
 ]
 
 [[package]]
