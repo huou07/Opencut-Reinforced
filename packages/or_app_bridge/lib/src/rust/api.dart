@@ -9,6 +9,13 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
+/// Marks a workspace launcher executable through the host OS adapter.
+///
+/// The Dart workspace code used to spawn `chmod`; Windows has no such program
+/// and an adapter no-ops there. Also used by tests to prove private helpers.
+Future<void> setFileExecutable({required String path}) =>
+    RustLib.instance.api.crateApiSetFileExecutable(path: path);
+
 Future<AppInfo> appInfo() => RustLib.instance.api.crateApiAppInfo();
 
 Future<HealthStatus> health() => RustLib.instance.api.crateApiHealth();

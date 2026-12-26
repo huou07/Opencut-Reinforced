@@ -258,12 +258,7 @@ impl ProjectHostHandle {
     ///
     /// The target keeps the picture's own aspect inside the requested box, so a
     /// vertical clip is not stretched across a horizontal swatch.
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "windows",
-        target_os = "android"
-    ))]
+    #[cfg(any(unix, windows))]
     #[cfg(test)]
     fn clip_preview_frame(
         &self,
@@ -478,12 +473,7 @@ mod snapshot_cost_tests {
 }
 
 /// One picture at its own size, ready for a renderer pass.
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 pub(crate) struct FramePixels {
     width: u32,
     height: u32,
@@ -495,12 +485,7 @@ pub(crate) struct FramePixels {
 /// Even on both axes because NV12 consumers require it and a swatch is not worth
 /// a second code path; clamped to two so a very thin source still produces a
 /// drawable picture rather than an empty one.
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 fn fit_inside(source_width: u32, source_height: u32, width: u32, height: u32) -> (u32, u32) {
     if source_width == 0 || source_height == 0 {
         return (width.max(2) / 2 * 2, height.max(2) / 2 * 2);
@@ -841,12 +826,7 @@ mod clip_transition_preview_tests {
 /// The window and the page both draw a join over the clip's own picture, so the
 /// decode is one function: a page that grew its own frame path would drift from
 /// the window the first time either changed.
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 pub(crate) fn clip_frame_host(
     host: &or_ipc::SharedProjectHost,
     clip: &or_core::TimelineClipState,
@@ -912,12 +892,7 @@ pub(crate) fn clip_frame_host(
 
 /// One frame of a join over a clip's own picture, from whichever host holds it.
 #[allow(clippy::too_many_arguments)]
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 pub(crate) fn transition_frame_host(
     host: &or_ipc::SharedProjectHost,
     project_id: &str,
@@ -954,12 +929,7 @@ pub(crate) fn transition_frame_host(
 }
 
 /// The answer a picker draws: a PNG, or the code it already knows how to say.
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn transition_view_host(
     host: &or_ipc::SharedProjectHost,

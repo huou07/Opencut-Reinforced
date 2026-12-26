@@ -182,12 +182,7 @@ pub(crate) fn track_target_host(
 }
 
 /// Where a clip's picture decodes from, and when it starts, from any host.
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 pub(crate) fn clip_picture_source_host(
     host: &or_ipc::SharedProjectHost,
     clip: &or_core::TimelineClipState,
@@ -220,12 +215,7 @@ fn count(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 fn walk(
     target: &TrackTarget,
     options: AnalysisOptions,
@@ -250,12 +240,7 @@ fn walk(
     result.map_err(tracking_error)
 }
 
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-)))]
+#[cfg(not(any(unix, windows)))]
 fn walk(
     _target: &TrackTarget,
     _options: AnalysisOptions,
@@ -297,24 +282,14 @@ fn tracking_error(error: AnalysisError) -> ProjectBridgeError {
     }
 }
 
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 struct DecodedFrames {
     session: or_media::VideoDecodeSession,
     cancellation: or_runtime::CancellationToken,
     start: or_core::RationalTime,
 }
 
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 impl DecodedFrames {
     fn open(
         source: &or_core::MediaSourceRef,
@@ -362,12 +337,7 @@ impl DecodedFrames {
     }
 }
 
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 impl FrameSource for DecodedFrames {
     fn frame_at(
         &mut self,
@@ -404,12 +374,7 @@ impl FrameSource for DecodedFrames {
 /// Which layout arrived is decided by the buffer's length rather than by which
 /// format was asked for: a session's output is fixed when it is opened, and
 /// rotated media comes back packed even when NV12 was requested.
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 fn plane_of(bytes: &[u8], width: u32, height: u32) -> Result<or_track::OwnedPlane, String> {
     let luma = (width as usize)
         .checked_mul(height as usize)
@@ -810,12 +775,7 @@ mod tracking_tests {
 }
 
 /// The sequence's frame rate, which is what the walk samples at.
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 pub(crate) fn track_frame_rate_host(
     host: &or_ipc::SharedProjectHost,
 ) -> Result<or_core::RationalRate, ProjectBridgeError> {
@@ -842,12 +802,7 @@ pub(crate) fn track_frame_rate_host(
 ///
 /// The window and the page both run the one walk and leave the one command
 /// behind, so a tracked clip is a project edit whichever surface asked for it.
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn track_clip_host(
     host: &or_ipc::SharedProjectHost,

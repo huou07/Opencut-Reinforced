@@ -13,6 +13,7 @@ import 'agent_workspace.dart';
 import 'assistant_models.dart';
 import 'assistant_session_store.dart';
 import 'assistant_settings.dart';
+import '../support/host_platform.dart';
 
 import 'acp_json.dart';
 
@@ -2277,7 +2278,7 @@ class AssistantController extends ChangeNotifier {
     _state = AssistantConnectionState.ready;
     _errorMessage = null;
     _errorHint = null;
-    _lastCwd = '/tmp';
+    _lastCwd = HostPlatform.current().temporaryDirectoryPath;
     _lastMcpServers = const [];
     await _reloadSessions(reset: true);
     _notify();

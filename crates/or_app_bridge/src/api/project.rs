@@ -490,6 +490,7 @@ pub(crate) fn start_host(
     session: ProjectFileSession,
     start_ipc: bool,
 ) -> Result<ProjectHostHandle, ProjectBridgeError> {
+    crate::platform::install_active_platform();
     let preview_runtime = Arc::new(PreviewRuntime::new());
     // Read before the session is consumed by the host: after that the path is gone,
     // and every artefact beside the project needs it.
@@ -4061,6 +4062,7 @@ fn export_profile_for_extension(extension: &str) -> Option<or_core::ExportProfil
 }
 
 pub fn export_capabilities() -> ExportCapabilityView {
+    crate::platform::install_active_platform();
     let capability = or_media::describe_export_capability();
     let preferred_profile = match capability.preferred_profile() {
         or_media::FfmpegExportProfile::Mp4H264Aac => "mp4_h264_aac",
@@ -7684,12 +7686,7 @@ mod composition_view_tests {
     /// line that decides. This one does. The project here holds NO media, which is the
     /// same question as a deleted clip asked with a shorter fixture: if the method passes
     /// a real set, the link is detached; if it passes `None`, the link reads current.
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "windows",
-        target_os = "android"
-    ))]
+    #[cfg(any(unix, windows))]
     #[test]
     fn the_bridge_method_asks_the_project_about_its_media() {
         use crate::api::project::ProjectHostHandle;

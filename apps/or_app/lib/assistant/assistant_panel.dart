@@ -2476,8 +2476,10 @@ class _ToolEntryState extends State<_ToolEntry> {
 
   Future<File?> _writeImage(AssistantImage image, int index) async {
     try {
+      final temp = HostPlatform.current().temporaryDirectoryPath;
+      if (temp.isEmpty) return null;
       final file = File(
-        '${Directory.systemTemp.path}/or-assistant-${widget.entry.id}-$index-'
+        '$temp/or-assistant-${widget.entry.id}-$index-'
         '${DateTime.now().microsecondsSinceEpoch}.${image.extension}',
       );
       await file.writeAsBytes(image.bytes, flush: true);
@@ -2490,7 +2492,7 @@ class _ToolEntryState extends State<_ToolEntry> {
   Future<void> _openImage(AssistantImage image, int index) async {
     final file = await _writeImage(image, index);
     if (file == null) return;
-    await Process.run('open', [file.path]);
+    await HostPlatform.current().openExternal(file.path);
   }
 
   Future<void> _revealImage(AssistantImage image, int index) async {

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
 import '../support/host_platform.dart';
 
@@ -204,7 +205,7 @@ class AgentWorkspace {
     );
     if (!host.isWindows) {
       try {
-        await Process.run('chmod', ['755', file.path]);
+        await rust.setFileExecutable(path: file.path);
       } catch (_) {
         // The wrapper still works through `sh tools/or` if the mode cannot be set.
       }

@@ -60,25 +60,21 @@ pub(crate) fn create_shared_media_artifact_service() -> Option<Arc<MediaArtifact
 pub(crate) fn create_media_artifact_service() -> Option<MediaArtifactService> {
     // A project opened from disk draws its thumbnails before anything imports,
     // so the in-process writer has to exist by the time the service does.
+    crate::platform::install_active_platform();
     or_media::install_linked_runtime();
-    #[cfg(target_os = "android")]
-    {
-        None
+    if or_platform::host().identity().os == or_platform::OsFamily::Android {
+        return None;
     }
-
-    #[cfg(not(target_os = "android"))]
-    {
-        let cache_root = media_artifact_cache_root()?;
-        let jobs = JobManagerConfig::new(media_artifact_worker_count(), 32, 128).ok()?;
-        let cache = CacheStoreConfig::new(8 * 1024 * 1024, 256 * 1024 * 1024).ok()?;
-        MediaArtifactService::new(MediaArtifactServiceConfig::new(
-            cache_root,
-            jobs,
-            cache,
-            ffmpeg_executable_from_environment(),
-        ))
-        .ok()
-    }
+    let cache_root = media_artifact_cache_root()?;
+    let jobs = JobManagerConfig::new(media_artifact_worker_count(), 32, 128).ok()?;
+    let cache = CacheStoreConfig::new(8 * 1024 * 1024, 256 * 1024 * 1024).ok()?;
+    MediaArtifactService::new(MediaArtifactServiceConfig::new(
+        cache_root,
+        jobs,
+        cache,
+        ffmpeg_executable_from_environment(),
+    ))
+    .ok()
 }
 
 #[allow(dead_code)] // Every desktop target constructs only its own variant; tests cover all paths.

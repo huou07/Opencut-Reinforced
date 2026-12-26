@@ -298,6 +298,19 @@ class ExportCapability {
   };
 }
 
+/// A request to the host's capability route failed before a usable payload
+/// arrived (network/HTTP failure). Only this failure type falls back to
+/// [`ExportCapability.assumed`]; a malformed payload is refused instead of
+/// silently turning measured flags back into guesses.
+class ExportCapabilityRequestFailure implements Exception {
+  const ExportCapabilityRequestFailure(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'ExportCapabilityRequestFailure: $message';
+}
+
 /// Asks the host what this build carries, once per cache lifetime.
 ///
 /// Native calls the Rust bridge directly; Web reads the host's read-only
@@ -327,19 +340,31 @@ class ExportCapabilityCache {
 
   Future<ExportCapability> _load() async {
     ExportCapability measured;
-    try {
-      final fetch = _fetch;
-      if (fetch != null) {
-        measured = await fetch();
-      } else if (kIsWeb) {
-        measured = ExportCapability.fromJson(
-          await remote.fetchExportCapabilityJson(),
-        );
-      } else {
-        measured = ExportCapability.fromRust(await rust.exportCapabilities());
+    if (_fetch != null) {
+      try {
+        measured = await _fetch();
+      } on ExportCapabilityRequestFailure {
+        measured = ExportCapability.assumed();
       }
-    } catch (_) {
-      measured = ExportCapability.assumed();
+    } else if (kIsWeb) {
+      final Map<String, Object?> payload;
+      try {
+        payload = await remote.fetchExportCapabilityJson();
+      } on ExportCapabilityRequestFailure {
+        measured = ExportCapability.assumed();
+        _value = measured;
+        _pending = null;
+        return measured;
+      }
+      // A malformed answer is a contract bug, not a network outage: let the
+      // FormatException escape instead of masking it with assumed().
+      measured = ExportCapability.fromJson(payload);
+    } else {
+      try {
+        measured = ExportCapability.fromRust(await rust.exportCapabilities());
+      } catch (_) {
+        measured = ExportCapability.assumed();
+      }
     }
     _value = measured;
     _pending = null;

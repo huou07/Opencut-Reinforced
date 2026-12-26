@@ -129,6 +129,11 @@ class HostPlatform {
     return data.isEmpty ? '' : join(data, 'speech-runtime');
   }
 
+  /// System binary folders used on POSIX hosts when an app is launched with a
+  /// minimal PATH (Finder, desktop launcher).
+  List<String> get systemSearchDirectories =>
+      isWindows ? const [] : const ['/usr/bin', '/usr/local/bin', '/bin'];
+
   List<String> get userBinDirectories {
     final home = homeDirectory;
     if (home.isEmpty) return const [];
@@ -223,6 +228,11 @@ class HostPlatform {
   /// The directory holding the running application binary.
   Directory get executableDirectory => File(executablePath).parent;
 
+  /// A portable per-host temporary directory path; empty in a browser.
+  String get temporaryDirectoryPath => isWeb ? '' : Directory.systemTemp.path;
+
+  String get _openProgram => isMacOS ? 'open' : 'xdg-open';
+
   /// The program and arguments that hand [target] to the host.
   ///
   /// Public so a test can read the decision on any OS. Windows has no
@@ -291,10 +301,11 @@ class HostPlatform {
       return;
     }
     if (isMacOS) {
-      final result = await Process.run('open', ['-R', path]);
+      final program = _openProgram;
+      final result = await Process.run(program, ['-R', path]);
       if (result.exitCode != 0) {
         throw ProcessException(
-          'open',
+          program,
           ['-R', path],
           'the host could not reveal the file',
           result.exitCode,
@@ -303,10 +314,11 @@ class HostPlatform {
       return;
     }
     final parent = File(path).parent.path;
-    final result = await Process.run('xdg-open', [parent]);
+    final program = _openProgram;
+    final result = await Process.run(program, [parent]);
     if (result.exitCode != 0) {
       throw ProcessException(
-        'xdg-open',
+        program,
         [parent],
         'the host could not open the containing folder',
         result.exitCode,
