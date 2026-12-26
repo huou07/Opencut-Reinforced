@@ -35,6 +35,8 @@ the machine execution plan; they do not replace `docs/archive/execution/PLAN.jso
 
 - [0027 — A remote browser is a second view, not a second editor](0027-a-remote-browser-is-a-second-view-not-a-second-editor.md) (Accepted 2026-12-08: the embedded server dispatches the application's own envelopes into the shared live host, so a browser and the window share one session, one undo history and one revision; the page is hand-written and served from the binary, media is byte-ranged from the host and preview frames are relayed by the bridge, and there is no auth because the surface is opt-in and local-first)
 
+- [0028 — Export GPU handoff stays host-mapped; DMA-BUF zero-copy deferred](0028-export-gpu-handoff-stays-host-mapped.md) (Accepted 2026-12-26: resolve+VAAPI upload is 73–86 % of the 1080p wall time, but wgpu 25 has no DMA-BUF export API and iHD/ANV modifier+fence risk stays off the main path; host-mapped GPU NV12/YUV10 conversion and queued readback remain)
+
 All records are architecture intent. A later implementation checkpoint must
 provide its own dependency, platform, licensing, test, and migration evidence.
 
