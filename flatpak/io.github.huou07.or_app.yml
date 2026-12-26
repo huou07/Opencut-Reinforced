@@ -31,7 +31,7 @@ modules:
       - mkdir -p /app/opencut-reinforced
       - cp -a bundle/. /app/opencut-reinforced/
       - install -Dm755 launcher.sh /app/bin/or_app
-      - install -Dm755 or-launcher.sh /app/bin/or
+      - install -Dm755 launcher.sh /app/bin/or
       - install -Dm644 io.github.huou07.or_app.desktop /app/share/applications/io.github.huou07.or_app.desktop
       - install -Dm644 io.github.huou07.or_app.metainfo.xml /app/share/metainfo/io.github.huou07.or_app.metainfo.xml
       - install -Dm644 icon.png /app/share/icons/hicolor/256x256/apps/io.github.huou07.or_app.png
