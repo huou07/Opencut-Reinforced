@@ -201,9 +201,13 @@ jobs:
           # and cannot open AAC/libopus encoders the product tests exercise.
           OR_FFPROBE_PATH: ${{ runner.temp }}/ffprobe
           OR_FFMPEG_PATH: ${{ runner.temp }}/ffmpeg
-        # Serial test threads: or_app_bridge shares process-wide audio/decoder
-        # session pools whose reuse assertions need one test at a time.
-        run: cargo test --workspace -- --test-threads=1
+        # Most crates are independent and safe in parallel; the bridge and web
+        # suites share process-wide session/queue state, so run those two
+        # serially (and keep the rest quick).
+        run: |
+          cargo test --workspace --exclude or_app_bridge --exclude or_web
+          cargo test -p or_app_bridge -- --test-threads=1
+          cargo test -p or_web -- --test-threads=1
 
       - name: Verify the real ffprobe adapter with generated media
         run: cargo test -p or_core --test media_probe_integration -- --ignored
