@@ -2428,7 +2428,6 @@ enum LayerPlanStep<'a> {
         effects: Vec<EffectReference>,
         grade: Option<GradeControls<'a>>,
     },
-    #[allow(dead_code)]
     Stage(NeighbourhoodStage),
     Transition(VisualTransition),
 }
@@ -9844,10 +9843,20 @@ fn append_layer_effects<'a>(
         if !effect.changes_the_picture() {
             continue;
         }
-        if RenderDevice::neighbourhood_stage(effect, &radius_of).is_some() {
-            // Neighbourhood stages (blur, clarity, …) are enabled in the next
-            // step; until then the CPU path remains the exact fallback.
-            return Ok(false);
+        if let Some(stage) = RenderDevice::neighbourhood_stage(effect, &radius_of) {
+            if !run.is_empty() {
+                if run.len() > MAX_GRADE_EFFECTS {
+                    return Ok(false);
+                }
+                steps.push(LayerPlanStep::Pointwise {
+                    effects: std::mem::take(&mut run),
+                    grade: None,
+                });
+            }
+            if !matches!(stage, NeighbourhoodStage::Nothing) {
+                steps.push(LayerPlanStep::Stage(stage));
+            }
+            continue;
         }
         if layer_pointwise_rows(effect, width, height).is_none() {
             return Ok(false);
@@ -13845,6 +13854,77 @@ mod tests {
         assert!(
             max_diff <= 2 && psnr >= 48.0,
             "gpu layer grade differed: max_diff={max_diff} differing={differing} psnr={psnr:.2} dB"
+        );
+    }
+
+    #[test]
+    fn gpu_layer_blur_and_clarity_match_cpu_when_adapter_is_available() {
+        let Some((device, _guard)) = shared_device() else {
+            return;
+        };
+        let (width, height) = (160_u32, 96_u32);
+        let pixels = layer_test_picture(width, height);
+        let effects = vec![
+            EffectReference::GaussianBlur {
+                radius_milli: 3_000,
+            },
+            EffectReference::Saturation {
+                amount_milli: 1_300,
+            },
+            EffectReference::Clarity {
+                amount_basis_points: 3_500,
+                radius_milli: 8_000,
+            },
+            EffectReference::GaussianBlur {
+                radius_milli: 5_000,
+            },
+        ];
+        let grade = GradeControls::default();
+        let cpu = process_visual_rgba_fully_graded(
+            width,
+            height,
+            &pixels,
+            &effects,
+            0,
+            &[],
+            RenderScale::UNITY,
+            grade,
+        )
+        .expect("cpu stack draws");
+        let request = LayerRequest {
+            effects: &effects,
+            bypassed: 0,
+            transitions: &[],
+            scale: RenderScale::UNITY,
+            grade,
+            track_effects: &[],
+            track_bypassed: 0,
+        };
+        let prepared = device
+            .prepare_layer(
+                LayerImage::Pixels {
+                    width,
+                    height,
+                    pixels: &pixels,
+                },
+                &request,
+            )
+            .expect("gpu prepare succeeds")
+            .expect("the neighbourhood stack is drawable on the device");
+        let size = RenderSize::new(width, height).unwrap();
+        let gpu = device
+            .readback_texture(prepared.texture(), size)
+            .expect("readback");
+        let differing = cpu.iter().zip(&gpu).filter(|(a, b)| a != b).count();
+        let max_diff = cpu
+            .iter()
+            .zip(&gpu)
+            .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
+            .max()
+            .unwrap_or(0);
+        assert_eq!(
+            differing, 0,
+            "gpu blur/clarity differed: differing={differing} max_diff={max_diff}"
         );
     }
 
