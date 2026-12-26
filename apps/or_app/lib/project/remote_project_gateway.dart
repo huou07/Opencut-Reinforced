@@ -2621,6 +2621,133 @@ class RemoteProjectGateway
     String jobId,
   ) => _exportJob('/api/export/cancel', 'cancel', session, jobId);
 
+  @override
+  Future<ProjectExportQueueSnapshot> exportQueueSnapshot(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.get('/api/export/queue');
+    return _exportQueueSnapshotFrom(answer);
+  }
+
+  @override
+  Future<ProjectExportQueueResult> reorderExportQueue(
+    ProjectSessionHandle session,
+    String jobId,
+    int newWaitingIndex,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/export/queue/reorder', {
+      'job_id': jobId,
+      'new_waiting_index': newWaitingIndex,
+    });
+    return _exportQueueResultFrom(answer);
+  }
+
+  @override
+  Future<ProjectExportQueueResult> cancelExportQueue(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/export/queue/cancel', {
+      'job_id': jobId,
+    });
+    return _exportQueueResultFrom(answer);
+  }
+
+  @override
+  Future<ProjectExportQueueSnapshot> clearFinishedExportQueue(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post(
+      '/api/export/queue/clear-finished',
+      const {},
+    );
+    return _exportQueueSnapshotFrom(answer);
+  }
+
+  ProjectExportQueueSnapshot _exportQueueSnapshotFrom(
+    Map<String, Object?> answer,
+  ) {
+    final running = answer['running'];
+    final waiting = answer['waiting'];
+    final history = answer['history'];
+    return ProjectExportQueueSnapshot(
+      running: running is Map<String, Object?>
+          ? _exportQueueItemFrom(running)
+          : null,
+      waiting: waiting is List<Object?>
+          ? [
+              for (final item in waiting)
+                if (item is Map<String, Object?>) _exportQueueItemFrom(item),
+            ]
+          : const [],
+      history: history is List<Object?>
+          ? [
+              for (final item in history)
+                if (item is Map<String, Object?>) _exportQueueItemFrom(item),
+            ]
+          : const [],
+    );
+  }
+
+  ProjectExportQueueResult _exportQueueResultFrom(Map<String, Object?> answer) {
+    final snapshot = answer['snapshot'];
+    return ProjectExportQueueResult(
+      succeeded: answer['succeeded'] == true,
+      errorCode: _string(answer, 'error_code', fallback: ''),
+      message: _string(answer, 'message', fallback: ''),
+      snapshot: snapshot is Map<String, Object?>
+          ? _exportQueueSnapshotFrom(snapshot)
+          : const ProjectExportQueueSnapshot(),
+    );
+  }
+
+  ProjectExportQueueItem _exportQueueItemFrom(Map<String, Object?> value) {
+    BigInt big(String key) {
+      final raw = value[key];
+      if (raw is BigInt) return raw;
+      if (raw is int) return BigInt.from(raw);
+      if (raw is num) return BigInt.from(raw.toInt());
+      if (raw is String) return BigInt.tryParse(raw) ?? BigInt.zero;
+      return BigInt.zero;
+    }
+
+    int count(String key) {
+      final raw = value[key];
+      if (raw is int) return raw;
+      if (raw is num) return raw.toInt();
+      if (raw is String) return int.tryParse(raw) ?? 0;
+      return 0;
+    }
+
+    String? optional(String key) =>
+        value[key] is String ? value[key]! as String : null;
+
+    return ProjectExportQueueItem(
+      jobId: _string(value, 'job_id', fallback: ''),
+      projectId: _string(value, 'project_id', fallback: ''),
+      projectInstanceId: _string(value, 'project_instance_id', fallback: ''),
+      projectName: _string(value, 'project_name', fallback: ''),
+      sequenceName: _string(value, 'sequence_name', fallback: ''),
+      projectRevision: big('project_revision'),
+      profile: _string(value, 'profile', fallback: ''),
+      quality: _string(value, 'quality', fallback: ''),
+      resolution: _string(value, 'resolution', fallback: ''),
+      fps: _string(value, 'fps', fallback: ''),
+      outputPath: _string(value, 'output_path', fallback: ''),
+      status: _string(value, 'status', fallback: 'waiting'),
+      currentFrame: big('current_frame'),
+      totalFrames: big('total_frames'),
+      positionInQueue: count('position_in_queue'),
+      errorCode: optional('error_code'),
+      errorMessage: optional('error_message'),
+      detail: optional('detail'),
+    );
+  }
+
   Future<ProjectExportJob> _exportJob(
     String path,
     String operation,

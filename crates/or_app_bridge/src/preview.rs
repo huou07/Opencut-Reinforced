@@ -129,15 +129,6 @@ impl ExportFailure {
     fn decode(detail: impl Into<String>) -> Self {
         Self::new("EXPORT_MEDIA_DECODE_FAILED", detail)
     }
-
-    fn into_job_failure(self) -> or_core::JobFailure {
-        if self.cancelled {
-            // The record says Cancelled on its own; a code would name a refusal
-            // for work nobody refused.
-            return or_core::JobFailure::with_message(self.detail);
-        }
-        or_core::JobFailure::with_code(self.code, self.detail)
-    }
 }
 
 impl From<PreviewError> for ExportFailure {
@@ -435,7 +426,10 @@ mod desktop {
         /// point, so a lane can hand a runtime its own gate and ask precise
         /// questions about capacity without the answer depending on what another
         /// test in the same process happens to be doing.
+        #[cfg_attr(not(test), allow(dead_code))]
         export_gate: Arc<or_core::ExportGate>,
+        /// The one sequential export queue all project runtimes share.
+        export_queue: Arc<or_core::ExportQueueCoordinator>,
         pending: Mutex<Option<PreparedFrame>>,
         /// Decoded PCM reused across web audio windows of one programme revision.
         audio_window_cache: Mutex<Option<PreviewAudioCache>>,
@@ -499,6 +493,7 @@ mod desktop {
                     JobManagerConfig::new(1, 1, 32).expect("valid bounded export jobs"),
                 ),
                 export_gate,
+                export_queue: or_core::export_queue(),
                 pending: Mutex::new(None),
                 audio_window_cache: Mutex::new(None),
                 preparation_sequence: AtomicU64::new(0),
@@ -769,33 +764,23 @@ mod desktop {
                     // document the caller may still be holding.
                     let plan_for_job = plan.clone();
                     let render_resources = Arc::clone(&self.render_resources);
-                    // The gate travels into the job, which waits on it there. A
-                    // submit path that blocked on a slot is a window that stopped
-                    // answering while an unrelated encode ran.
-                    let gate_for_job = Arc::clone(&self.export_gate);
-                    // The export names its OWNER, which is the runtime instance that
-                    // asked for it. Submitting as `shared` put every project's export
-                    // in one fairness bucket, so the owner and priority the scheduler
-                    // gained (see docs/evidence/2026-11-17/job-scheduler-fairness.md)
-                    // could not do anything for a person with two projects open: both
-                    // exports were one owner's work, and cancelling one project's export
-                    // asked the manager a question it could not answer per project.
-                    let owner = export_job_owner(project_instance_id);
-                    let submit = self.export_jobs.submit_owned(
-                        owner,
-                        JobPriority::Interactive,
-                        JobKind::Export,
-                        move |job| {
-                            // Waits here, not in the submit path: a submitter
-                            // that blocks is a window that stopped answering, and a
-                            // job that waits is a job the person can see and
-                            // cancel.
-                            let slot = gate_for_job.acquire_until(|| job.is_cancelled());
-                            let Some(_slot) = slot else {
-                                return Err(JobFailure::with_message(
-                                    "the export was cancelled before it started",
-                                ));
-                            };
+                    let project_name = session.project().name().to_owned();
+                    let sequence_name = "Main timeline".to_owned();
+                    let destination_text = destination.to_string_lossy().into_owned();
+                    let queue_request = or_core::ExportQueueRequest {
+                        project_id: project_id.to_string(),
+                        project_instance_id: project_instance_id.to_string(),
+                        project_name,
+                        sequence_name,
+                        project_revision: expected_project_revision.value(),
+                        profile: profile.wire_name(),
+                        quality: quality.wire_name(),
+                        resolution: format!("{}x{}", output_size.0, output_size.1),
+                        fps: format!("{}/{}", frame_rate.numerator(), frame_rate.denominator()),
+                        output_path: destination_text,
+                        total_frames: frame_count,
+                        initial_detail: None,
+                        run: Box::new(move |job| {
                             let cancellation = CancellationToken::new();
                             let watcher_cancellation = cancellation.clone();
                             let watcher_job = job.clone();
@@ -812,7 +797,12 @@ mod desktop {
                                         thread::sleep(Duration::from_millis(5));
                                     }
                                 })
-                                .map_err(|error| JobFailure::with_message(error.to_string()))?;
+                                .map_err(|error| {
+                                    or_core::ExportQueueFailure::failed(
+                                        "EXPORT_REQUEST_FAILED",
+                                        error.to_string(),
+                                    )
+                                })?;
                             let result = export_program(
                                 program,
                                 destination,
@@ -832,37 +822,25 @@ mod desktop {
                             );
                             watcher_stopped.store(true, Ordering::SeqCst);
                             let _ = watcher.join();
-                            result.map_err(ExportFailure::into_job_failure)
-                        },
-                    );
-                    let job_id = match submit {
-                        Ok(job_id) => job_id,
-                        Err(error) => {
-                            let (code, message) = match error {
-                                or_core::JobSubmitError::QueueFull => {
-                                    ("EXPORT_QUEUE_FULL", "another export is queued or running")
+                            match result {
+                                Ok(()) => Ok(()),
+                                Err(failure) if failure.cancelled => {
+                                    Err(or_core::ExportQueueFailure::cancelled(failure.detail))
                                 }
-                                or_core::JobSubmitError::RecordCapacityExceeded => (
-                                    "EXPORT_JOB_CAPACITY",
-                                    "export job history is full; wait for active work to finish",
-                                ),
-                                or_core::JobSubmitError::Shutdown => (
-                                    "EXPORT_RUNTIME_UNAVAILABLE",
-                                    "the export runtime is shutting down",
-                                ),
-                            };
-                            return ExportResponse::failure(code, message);
+                                Err(failure) => Err(or_core::ExportQueueFailure::failed(
+                                    failure.code,
+                                    failure.detail,
+                                )),
+                            }
+                        }),
+                    };
+                    let item = match self.export_queue.enqueue(queue_request) {
+                        Ok(item) => item,
+                        Err(error) => {
+                            return ExportResponse::failure(error.code(), error.message());
                         }
                     };
-                    self.export_jobs.snapshot(job_id).map_or_else(
-                        || {
-                            ExportResponse::failure(
-                                "EXPORT_JOB_UNAVAILABLE",
-                                "the new export job could not be inspected",
-                            )
-                        },
-                        |snapshot| ExportResponse::success("Export queued.", snapshot),
-                    )
+                    ExportResponse::success("Export queued.", export_queue_job_snapshot(&item))
                 }
                 ExportRequest::Status {
                     project_id,
@@ -875,28 +853,20 @@ mod desktop {
                             "export job belongs to a different project session",
                         );
                     }
-                    self.export_jobs.snapshot(job_id).map_or_else(
-                        || {
-                            ExportResponse::failure(
-                                "EXPORT_JOB_NOT_FOUND",
-                                "the export job is no longer available",
-                            )
-                        },
-                        |snapshot| {
-                            // The request names an instance, but a caller can name any
-                            // instance it likes. The OWNER recorded at submit time is
-                            // what the manager actually knows, so this is the first
-                            // point where a job id from another project can be told
-                            // apart from one of ours.
-                            if !job_belongs_to(snapshot.owner, project_instance_id) {
-                                return ExportResponse::failure(
-                                    "EXPORT_JOB_NOT_FOUND",
-                                    "the export job is no longer available",
-                                );
-                            }
-                            ExportResponse::status("Export status.", snapshot)
-                        },
-                    )
+                    let snapshot = self.export_queue.snapshot();
+                    let Some(item) = snapshot.item(job_id) else {
+                        return ExportResponse::failure(
+                            "EXPORT_JOB_NOT_FOUND",
+                            "the export job is no longer available",
+                        );
+                    };
+                    if item.project_instance_id != project_instance_id.to_string() {
+                        return ExportResponse::failure(
+                            "EXPORT_JOB_NOT_FOUND",
+                            "the export job is no longer available",
+                        );
+                    }
+                    ExportResponse::status("Export status.", export_queue_job_snapshot(item))
                 }
                 ExportRequest::Cancel {
                     project_id,
@@ -909,52 +879,50 @@ mod desktop {
                             "export job belongs to a different project session",
                         );
                     }
-                    // Cancelling is destructive, so the owner is checked BEFORE the
-                    // manager is asked: one project's session must not be able to stop
-                    // another project's render just by presenting its job id.
-                    match self.export_jobs.snapshot(job_id) {
-                        Some(snapshot) if job_belongs_to(snapshot.owner, project_instance_id) => {}
-                        _ => {
-                            return ExportResponse::failure(
-                                "EXPORT_JOB_NOT_FOUND",
-                                "the export job is no longer available",
-                            );
-                        }
+                    let before = self.export_queue.snapshot();
+                    let Some(item) = before.item(job_id) else {
+                        return ExportResponse::failure(
+                            "EXPORT_JOB_NOT_FOUND",
+                            "the export job is no longer available",
+                        );
+                    };
+                    if item.project_instance_id != project_instance_id.to_string() {
+                        return ExportResponse::failure(
+                            "EXPORT_JOB_NOT_FOUND",
+                            "the export job is no longer available",
+                        );
                     }
-                    let outcome = match self.export_jobs.cancel(job_id) {
-                        Ok(outcome) => outcome,
-                        Err(_) => {
-                            return ExportResponse::failure(
-                                "EXPORT_JOB_NOT_FOUND",
-                                "the export job is no longer available",
-                            );
+                    let was_running = item.status == or_core::ExportQueueStatus::Running;
+                    match self.export_queue.cancel(job_id) {
+                        Ok(snapshot) => {
+                            let Some(item) = snapshot.item(job_id) else {
+                                return ExportResponse::failure(
+                                    "EXPORT_JOB_NOT_FOUND",
+                                    "the export job is no longer available",
+                                );
+                            };
+                            let message = if was_running {
+                                "Cancellation requested."
+                            } else {
+                                "Export cancelled."
+                            };
+                            ExportResponse::success(message, export_queue_job_snapshot(item))
                         }
-                    };
-                    let message = match outcome {
-                        JobCancelOutcome::CancelledQueued => "Export cancelled.",
-                        JobCancelOutcome::CancellationRequested => "Cancellation requested.",
-                        JobCancelOutcome::AlreadyTerminal(JobState::Succeeded) => {
-                            "Export already completed."
+                        Err(or_core::ExportQueueError::JobAlreadyFinished { .. }) => {
+                            let message = match item.status {
+                                or_core::ExportQueueStatus::Succeeded => {
+                                    "Export already completed."
+                                }
+                                or_core::ExportQueueStatus::Failed => "Export already failed.",
+                                or_core::ExportQueueStatus::Cancelled => {
+                                    "Export already cancelled."
+                                }
+                                _ => "Export already finished.",
+                            };
+                            ExportResponse::success(message, export_queue_job_snapshot(item))
                         }
-                        JobCancelOutcome::AlreadyTerminal(JobState::Failed) => {
-                            "Export already failed."
-                        }
-                        JobCancelOutcome::AlreadyTerminal(JobState::Cancelled) => {
-                            "Export already cancelled."
-                        }
-                        JobCancelOutcome::AlreadyTerminal(JobState::Queued | JobState::Running) => {
-                            "Cancellation was requested."
-                        }
-                    };
-                    self.export_jobs.snapshot(job_id).map_or_else(
-                        || {
-                            ExportResponse::failure(
-                                "EXPORT_JOB_NOT_FOUND",
-                                "the export job is no longer available",
-                            )
-                        },
-                        |snapshot| ExportResponse::success(message, snapshot),
-                    )
+                        Err(error) => ExportResponse::failure(error.code(), error.message()),
+                    }
                 }
                 ExportRequest::RenderComposition {
                     project_id,
@@ -8225,6 +8193,45 @@ mod desktop {
     /// this and the call site cannot be reached without a full runtime. `shared()` here
     /// would put every project's export in one bucket, which is exactly the defect this
     /// replaced.
+    /// Projects a global export queue item into the legacy job snapshot shape
+    /// the existing bridge calls, CLI and surface still speak.
+    pub(crate) fn export_queue_job_snapshot(
+        item: &or_core::ExportQueueItem,
+    ) -> or_core::JobSnapshot {
+        let state = match item.status {
+            or_core::ExportQueueStatus::Waiting => or_core::JobState::Queued,
+            or_core::ExportQueueStatus::Running => or_core::JobState::Running,
+            or_core::ExportQueueStatus::Succeeded => or_core::JobState::Succeeded,
+            or_core::ExportQueueStatus::Failed => or_core::JobState::Failed,
+            or_core::ExportQueueStatus::Cancelled => or_core::JobState::Cancelled,
+        };
+        let progress = if item.total_frames > 0 {
+            Some(or_core::JobProgress {
+                completed: item.current_frame.min(item.total_frames),
+                total: item.total_frames,
+            })
+        } else {
+            None
+        };
+        let owner = item
+            .project_instance_id
+            .parse::<ProjectInstanceId>()
+            .map(or_core::JobOwnerId::project)
+            .unwrap_or_else(|_| or_core::JobOwnerId::shared());
+        or_core::JobSnapshot {
+            id: item.job_id,
+            kind: or_core::JobKind::Export,
+            state,
+            owner,
+            priority: or_core::JobPriority::Interactive,
+            sequence: 0,
+            progress,
+            detail: item.detail.clone(),
+            failure_code: item.error_code.clone(),
+            failure_message: item.error_message.clone(),
+        }
+    }
+
     pub(super) fn export_job_owner(instance: ProjectInstanceId) -> JobOwnerId {
         JobOwnerId::project(instance)
     }

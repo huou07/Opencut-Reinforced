@@ -2768,10 +2768,10 @@ fn scale_bgra_premultiplied_to_rgb(
 }
 
 #[derive(Default)]
-struct FrameScratch {
-    rgb: Vec<u8>,
-    columns: Vec<(usize, usize)>,
-    accum: Vec<u32>,
+pub(crate) struct FrameScratch {
+    pub(crate) rgb: Vec<u8>,
+    pub(crate) columns: Vec<(usize, usize)>,
+    pub(crate) accum: Vec<u32>,
 }
 
 thread_local! {

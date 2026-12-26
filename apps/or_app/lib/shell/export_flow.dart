@@ -170,6 +170,7 @@ class ExportFlow extends ChangeNotifier {
     required this.chooseFrameRate,
     required this.onProjectSummary,
     required this.onExported,
+    this.onEnqueued,
   });
 
   final ProjectGateway gateway;
@@ -195,9 +196,10 @@ class ExportFlow extends ChangeNotifier {
   final void Function(String destination, String? detail, ExportProfile profile)
   onExported;
 
-  /// The profile the running export was started as, kept so the completion can
-  /// say what kind of file it produced.
-  ExportProfile? _profile;
+  /// Tells the global queue controller which tab enqueued a job so the tab
+  /// strip can show activity even though the queue is host-owned.
+  final void Function(ProjectSessionHandle session, ProjectExportJob job)?
+  onEnqueued;
 
   /// Poll quickly on the browser remote where every frame crosses the network
   /// (about 10 updates a second, inside the 8–15 Hz budget) and keep the
@@ -208,7 +210,6 @@ class ExportFlow extends ChangeNotifier {
       : const Duration(milliseconds: 400);
   Timer? _pollTimer;
   bool _pollInFlight = false;
-  int _statusFailures = 0;
   static const _maxStatusFailures = 5;
 
   /// Frame-level progress for the isolated top-bar badge. Updated without
@@ -217,43 +218,43 @@ class ExportFlow extends ChangeNotifier {
   final ValueNotifier<ExportProgress> progress = ValueNotifier<ExportProgress>(
     ExportProgress.idle,
   );
+  final List<_ExportTracker> _trackers = [];
+  _ExportTracker? _latest;
   ProjectExportJob? _job;
-  String? _destinationPath;
   String? _status;
   bool _failed = false;
-  bool _publishing = false;
   ProjectSessionHandle? _session;
+  ProjectReadModel? _projectView;
 
   ProjectExportJob? get job => _job;
   String? get status => _status;
   bool get failed => _failed;
-  bool get publishing => _publishing;
+  bool get publishing => _latest?.publishing ?? false;
 
-  /// True while a job runs or a finished file is being published; the shell
-  /// disables export and close in that window.
-  bool get isActive => ((_job?.isActive ?? false) && !_failed) || _publishing;
+  /// True while any export owned by this flow is active or being published.
+  bool get isActive => _trackers.any((tracker) => tracker.isActive);
 
   /// Whether this host can start an export at all.
   bool get enabled => picker.supportsExport;
 
-  /// Starts an export for [session]. A no-op unless the session is still the
-  /// one the shell shows after each await.
+  /// Starts one more export for [session].
+  ///
+  /// A previous export on this session no longer blocks opening the dialog:
+  /// the host queue is sequential and accepts every new request, so the main
+  /// Export button always remains the Export button.
   Future<void> start(ProjectSessionHandle session) async {
-    if (!picker.supportsExport || isActive) return;
+    if (!picker.supportsExport) return;
     _session = session;
     progress.value = ExportProgress.idle;
-    // Each export gets a fresh polling budget: the counter belongs to a
-    // running job, not to this flow object.
-    _statusFailures = 0;
     String? destination;
     try {
       var current = await gateway.summary(session);
       if (!_isCurrent(session)) return;
       if (!await _ensureFrameRate(session, current)) return;
       current = await gateway.summary(session);
+      if (!_isCurrent(session)) return;
       final choice = await chooseOptions();
       if (choice == null || !_isCurrent(session)) return;
-      _profile = choice.profile;
       destination = await picker.saveExportPath(
         suggestedName: choice.profile.suggestedName(current.name),
         profile: choice.profile,
@@ -287,18 +288,30 @@ class ExportFlow extends ChangeNotifier {
         return;
       }
       onProjectSummary(current);
+      onEnqueued?.call(session, result);
+      final tracker = _ExportTracker(
+        session: session,
+        projectView: current,
+        destination: destination,
+        profile: choice.profile,
+        job: result,
+      );
+      _latest = tracker;
       _projectView = current;
       _job = result;
-      _destinationPath = destination;
       _failed = !result.succeeded;
       _status = exportJobLabel(result);
       progress.value = ExportProgress.fromJob(result);
       notifyListeners();
-      if (result.succeeded && result.isActive) {
-        _pollTimer?.cancel();
-        _pollTimer = Timer.periodic(pollInterval, (_) => unawaited(_poll()));
-      } else if (!result.succeeded) {
+      if (!result.succeeded) {
         await _discard(destination);
+        return;
+      }
+      _trackers.add(tracker);
+      if (result.isActive) {
+        _startPolling();
+      } else if (result.state == 'succeeded') {
+        await _publishTracker(tracker, result);
       }
     } on ProjectGatewayException catch (error) {
       if (destination != null) await _discard(destination);
@@ -323,15 +336,20 @@ class ExportFlow extends ChangeNotifier {
     }
   }
 
-  /// Cancels the running job, or aborts publishing a finished one.
+  /// Cancels the latest running job, or aborts publishing a finished one.
+  ///
+  /// The UI's cancel controls live inside the Export Status Queue panel; this
+  /// method remains for the job centre and for programmatic callers.
   Future<void> cancel() async {
-    final session = _session;
-    final project = _projectView;
-    final job = _job;
-    final destination = _destinationPath;
-    if (_publishing && destination != null) {
+    final tracker = _latestActiveTracker();
+    final session = tracker?.session ?? _session;
+    final project = tracker?.projectView ?? _projectView;
+    final job = tracker?.job ?? _job;
+    if (tracker != null && tracker.publishing) {
       try {
-        await picker.cancelExportPublish(destination);
+        await picker.cancelExportPublish(tracker.destination);
+        tracker.publishing = false;
+        _status = exportJobLabel(job!);
         progress.value = const ExportProgress(
           phase: ExportProgressPhase.cancelled,
         );
@@ -351,18 +369,25 @@ class ExportFlow extends ChangeNotifier {
     try {
       final result = await gateway.cancelExport(session, project, job.jobId);
       if (!_isCurrent(session)) return;
-      _job = result;
-      _failed = !result.succeeded;
-      _status = exportJobLabel(result);
-      progress.value = ExportProgress.fromJob(result);
-      notifyListeners();
-      if (!result.succeeded || !result.isActive) {
-        _pollTimer?.cancel();
-        if (result.state == 'cancelled') {
-          _destinationPath = null;
-          if (destination != null) await _discard(destination);
+      if (tracker != null) {
+        tracker.job = result;
+        tracker.cancelRequested = true;
+        if (!result.succeeded || !result.isActive) {
+          tracker.done = true;
+          if (result.state == 'cancelled') {
+            await _discard(tracker.destination);
+          }
         }
       }
+      final isLatest = identical(tracker, _latest);
+      if (isLatest) {
+        _job = result;
+        _failed = !result.succeeded;
+        _status = exportJobLabel(result);
+        progress.value = ExportProgress.fromJob(result);
+      }
+      notifyListeners();
+      _stopPollingIfIdle();
     } catch (_) {
       if (!_isCurrent(session)) return;
       _status = 'Export cancellation failed';
@@ -372,19 +397,17 @@ class ExportFlow extends ChangeNotifier {
     }
   }
 
-  /// Forgets the job when the project goes away; the file, if any, has already
-  /// been published or discarded by then.
+  /// Forgets the jobs when the project goes away; the host keeps running the
+  /// immutable snapshots it already accepted, and the file is published there.
   void detach() {
     _session = null;
-    _statusFailures = 0;
     _pollTimer?.cancel();
     _pollTimer = null;
+    _trackers.clear();
+    _latest = null;
     _job = null;
-    _destinationPath = null;
     _status = null;
     _failed = false;
-    _publishing = false;
-    _profile = null;
     _projectView = null;
     progress.value = ExportProgress.idle;
   }
@@ -396,7 +419,25 @@ class ExportFlow extends ChangeNotifier {
     super.dispose();
   }
 
-  ProjectReadModel? _projectView;
+  _ExportTracker? _latestActiveTracker() {
+    if (_latest != null && _latest!.isActive) return _latest;
+    for (var index = _trackers.length - 1; index >= 0; index -= 1) {
+      if (_trackers[index].isActive) return _trackers[index];
+    }
+    return null;
+  }
+
+  void _startPolling() {
+    _pollTimer ??= Timer.periodic(pollInterval, (_) => unawaited(_poll()));
+  }
+
+  void _stopPollingIfIdle() {
+    if (_trackers.any((tracker) => !tracker.done && tracker.job.isActive)) {
+      return;
+    }
+    _pollTimer?.cancel();
+    _pollTimer = null;
+  }
 
   /// Makes sure the sequence has a frame rate before the export dialog opens.
   ///
@@ -453,73 +494,97 @@ class ExportFlow extends ChangeNotifier {
   bool _isCurrent(ProjectSessionHandle session) => identical(session, _session);
 
   Future<void> _poll() async {
-    final session = _session;
-    final job = _job;
-    if (session == null || job == null || _pollInFlight) return;
+    if (_pollInFlight) return;
+    final active = _trackers
+        .where((tracker) => !tracker.done && tracker.job.isActive)
+        .toList(growable: false);
+    if (active.isEmpty) {
+      _stopPollingIfIdle();
+      return;
+    }
     _pollInFlight = true;
     try {
-      final status = await gateway.exportStatus(
-        session,
-        _projectView!,
-        job.jobId,
-      );
-      if (!_isCurrent(session)) return;
-      _statusFailures = 0;
-      if (status.succeeded && status.state == 'succeeded') {
-        final destination = _destinationPath;
-        if (destination != null) {
-          final completed = ExportProgress.fromJob(status);
-          _job = status;
-          _publishing = true;
-          _failed = false;
-          _status = 'Saving export to the selected location…';
-          progress.value = ExportProgress(
-            phase: ExportProgressPhase.publishing,
-            currentFrame: completed.totalFrames > 0
-                ? completed.totalFrames
-                : completed.currentFrame,
-            totalFrames: completed.totalFrames,
+      for (final tracker in active) {
+        if (tracker.done || !tracker.job.isActive) continue;
+        if (!_isCurrent(tracker.session)) continue;
+        try {
+          final status = await gateway.exportStatus(
+            tracker.session,
+            tracker.projectView,
+            tracker.job.jobId,
           );
-          notifyListeners();
-          try {
-            await picker.publishExportPath(destination);
-            if (!_isCurrent(session)) return;
-            _status = 'Export complete';
-            progress.value = completed;
+          if (!_isCurrent(tracker.session)) continue;
+          tracker.statusFailures = 0;
+          await _applyStatus(tracker, status);
+        } catch (_) {
+          if (!_isCurrent(tracker.session)) continue;
+          tracker.statusFailures += 1;
+          if (tracker.statusFailures >= _maxStatusFailures) {
+            tracker.done = true;
+            if (identical(tracker, _latest)) {
+              _status = 'Export status unavailable';
+              _failed = true;
+              progress.value = const ExportProgress(
+                phase: ExportProgressPhase.failed,
+              );
+              notifyListeners();
+            }
+            await _discard(tracker.destination);
+          } else if (identical(tracker, _latest)) {
+            _status = 'Export status unavailable, retrying…';
             notifyListeners();
-            // The status line is two words; the file itself is what the owner
-            // needs, so the receipt carries its name, size and a copy action.
-            onExported(destination, status.detail, _profile!);
-          } on ProjectSafStorageException catch (error) {
-            if (!_isCurrent(session)) return;
-            _status = error.message;
-            _failed = true;
-            progress.value = ExportProgress(
-              phase: ExportProgressPhase.failed,
-              currentFrame: completed.currentFrame,
-              totalFrames: completed.totalFrames,
-            );
-            notifyListeners();
-            await _discard(destination);
-          } catch (_) {
-            if (!_isCurrent(session)) return;
-            _status = 'The export could not be saved to the selected location.';
-            _failed = true;
-            progress.value = ExportProgress(
-              phase: ExportProgressPhase.failed,
-              currentFrame: completed.currentFrame,
-              totalFrames: completed.totalFrames,
-            );
-            notifyListeners();
-            await _discard(destination);
-          } finally {
-            _destinationPath = null;
-            _publishing = false;
-            _pollTimer?.cancel();
           }
-          return;
         }
       }
+    } finally {
+      _pollInFlight = false;
+      _stopPollingIfIdle();
+    }
+  }
+
+  Future<void> _applyStatus(
+    _ExportTracker tracker,
+    ProjectExportJob status,
+  ) async {
+    final isLatest = identical(tracker, _latest);
+    if (status.succeeded && status.state == 'succeeded') {
+      tracker.job = status;
+      tracker.publishing = true;
+      if (isLatest) {
+        final completed = ExportProgress.fromJob(status);
+        _job = status;
+        _failed = false;
+        _status = 'Saving export to the selected location…';
+        progress.value = ExportProgress(
+          phase: ExportProgressPhase.publishing,
+          currentFrame: completed.totalFrames > 0
+              ? completed.totalFrames
+              : completed.currentFrame,
+          totalFrames: completed.totalFrames,
+        );
+        notifyListeners();
+      }
+      await _publishTracker(tracker, status);
+      return;
+    }
+    tracker.job = status;
+    if (!status.succeeded || !status.isActive) {
+      tracker.done = true;
+      if (status.state == 'cancelled') {
+        await _discard(tracker.destination);
+      } else if (status.state == 'failed' || !status.succeeded) {
+        await _discard(tracker.destination);
+      }
+      if (isLatest) {
+        _job = status;
+        _failed = !status.succeeded || status.state == 'failed';
+        _status = exportJobLabel(status);
+        progress.value = ExportProgress.fromJob(status);
+        notifyListeners();
+      }
+      return;
+    }
+    if (isLatest) {
       final previousJob = _job;
       final previousProgress = progress.value;
       final previousFailed = _failed;
@@ -528,9 +593,6 @@ class ExportFlow extends ChangeNotifier {
       _status = exportJobLabel(status);
       final nextProgress = ExportProgress.fromJob(status);
       progress.value = nextProgress;
-      // A frame tick in the same running job updates only the progress
-      // notifier. Notify the shell only when the job's state or lifecycle
-      // changes, so the editor and timeline are not rebuilt per frame.
       final frameOnlyTick =
           previousJob != null &&
           previousJob.jobId == status.jobId &&
@@ -538,44 +600,57 @@ class ExportFlow extends ChangeNotifier {
           previousFailed == _failed &&
           previousProgress.phase == nextProgress.phase &&
           status.isActive;
-      if (status.state == 'running' &&
-          nextProgress.phase == ExportProgressPhase.preparing &&
-          previousProgress.phase == ExportProgressPhase.preparing) {
-        // Still preparing (total not known yet): keep the shell out of it too.
-      } else if (!frameOnlyTick) {
-        notifyListeners();
-      } else if (status.state == 'running' &&
-          previousProgress.phase != ExportProgressPhase.running &&
-          nextProgress.phase == ExportProgressPhase.running) {
+      if (!frameOnlyTick) notifyListeners();
+    }
+  }
+
+  Future<void> _publishTracker(
+    _ExportTracker tracker,
+    ProjectExportJob status,
+  ) async {
+    final isLatest = identical(tracker, _latest);
+    try {
+      await picker.publishExportPath(tracker.destination);
+      if (!_isCurrent(tracker.session)) return;
+      tracker.done = true;
+      tracker.publishing = false;
+      if (isLatest) {
+        _status = 'Export complete';
+        _failed = false;
+        progress.value = ExportProgress.fromJob(status);
         notifyListeners();
       }
-      if (!status.succeeded || !status.isActive) {
-        _pollTimer?.cancel();
-        if (!status.succeeded || status.state == 'cancelled') {
-          final destination = _destinationPath;
-          _destinationPath = null;
-          if (destination != null) await _discard(destination);
-        }
+      onExported(tracker.destination, status.detail, tracker.profile);
+    } on ProjectSafStorageException catch (error) {
+      if (!_isCurrent(tracker.session)) return;
+      tracker.done = true;
+      tracker.publishing = false;
+      if (isLatest) {
+        _status = error.message;
+        _failed = true;
+        progress.value = ExportProgress(
+          phase: ExportProgressPhase.failed,
+          currentFrame: status.progressCompleted?.toInt() ?? 0,
+          totalFrames: status.progressTotal?.toInt() ?? 0,
+        );
+        notifyListeners();
       }
+      await _discard(tracker.destination);
     } catch (_) {
-      if (!_isCurrent(session)) return;
-      _statusFailures += 1;
-      // A single status read can fail while the renderer is busy. Abandoning
-      // the timer there would leave a running job with no watcher, and the
-      // shell would stop treating the export as active. Retry a bounded number
-      // of times, then report it.
-      if (_statusFailures < _maxStatusFailures) {
-        _status = 'Export status unavailable, retrying…';
+      if (!_isCurrent(tracker.session)) return;
+      tracker.done = true;
+      tracker.publishing = false;
+      if (isLatest) {
+        _status = 'The export could not be saved to the selected location.';
+        _failed = true;
+        progress.value = ExportProgress(
+          phase: ExportProgressPhase.failed,
+          currentFrame: status.progressCompleted?.toInt() ?? 0,
+          totalFrames: status.progressTotal?.toInt() ?? 0,
+        );
         notifyListeners();
-        return;
       }
-      _status = 'Export status unavailable';
-      _failed = true;
-      progress.value = const ExportProgress(phase: ExportProgressPhase.failed);
-      notifyListeners();
-      _pollTimer?.cancel();
-    } finally {
-      _pollInFlight = false;
+      await _discard(tracker.destination);
     }
   }
 
@@ -586,6 +661,28 @@ class ExportFlow extends ChangeNotifier {
       // Preserve the primary export result if cleanup fails.
     }
   }
+}
+
+class _ExportTracker {
+  _ExportTracker({
+    required this.session,
+    required this.projectView,
+    required this.destination,
+    required this.profile,
+    required this.job,
+  });
+
+  final ProjectSessionHandle session;
+  final ProjectReadModel projectView;
+  final String destination;
+  final ExportProfile profile;
+  ProjectExportJob job;
+  bool publishing = false;
+  bool done = false;
+  bool cancelRequested = false;
+  int statusFailures = 0;
+
+  bool get isActive => !done && (job.isActive || publishing);
 }
 
 /// What an export refusal means, for the codes the bridge can return.
@@ -651,6 +748,16 @@ String? exportRefusalSentence(String code) => switch (code) {
   // request's own refusals, and a cancelled JOB reports its code on the record, so
   // neither shape was covered by the table that was written for the first shape.
   'EXPORT_QUEUE_FULL' => 'Another export is already queued or running on this machine. Wait for it to finish, then export again.',
+  'EXPORT_DESTINATION_IN_USE' =>
+    'Another queued or running export already writes to that destination. Choose a different file name.',
+  'EXPORT_JOB_NOT_WAITING' =>
+    'That export has already started, so its place in the waiting list cannot be changed.',
+  'EXPORT_JOB_RUNNING' =>
+    'The export that is already running cannot be reordered. Wait for it to finish or cancel it in the queue.',
+  'EXPORT_QUEUE_INDEX_INVALID' =>
+    'That place in the waiting list is no longer available. The queue has been refreshed.',
+  'EXPORT_JOB_ALREADY_FINISHED' =>
+    'That export has already finished, so the queue cannot change it.',
   'EXPORT_JOB_CAPACITY' => 'This window has run as many exports as it remembers. Wait for the active ones to finish, then export again.',
   'EXPORT_RUNTIME_UNAVAILABLE' => 'The export engine is shutting down as the window closes. Reopen the project and export again.',
   'EXPORT_CANCELLED' =>

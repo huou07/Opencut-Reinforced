@@ -3557,6 +3557,34 @@ class RustProjectGateway
   );
 
   @override
+  Future<ProjectExportQueueSnapshot> exportQueueSnapshot(
+    ProjectSessionHandle session,
+  ) async => _exportQueueSnapshot(await _host(session).exportQueueSnapshot());
+
+  @override
+  Future<ProjectExportQueueResult> reorderExportQueue(
+    ProjectSessionHandle session,
+    String jobId,
+    int newWaitingIndex,
+  ) async => _exportQueueResult(
+    await _host(session)
+        .reorderExportQueue(jobId: jobId, newWaitingIndex: newWaitingIndex),
+  );
+
+  @override
+  Future<ProjectExportQueueResult> cancelExportQueue(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async =>
+      _exportQueueResult(await _host(session).cancelExportQueue(jobId: jobId));
+
+  @override
+  Future<ProjectExportQueueSnapshot> clearFinishedExportQueue(
+    ProjectSessionHandle session,
+  ) async =>
+      _exportQueueSnapshot(await _host(session).clearFinishedExportQueue());
+
+  @override
   Future<void> close(
     ProjectSessionHandle session, {
     required bool discardUnsaved,
@@ -3659,6 +3687,46 @@ class RustProjectGateway
         detail: value.detail,
         failureMessage: value.failureMessage,
       );
+
+  static ProjectExportQueueItem _exportQueueItem(
+    rust.ProjectExportQueueItemView value,
+  ) => ProjectExportQueueItem(
+    jobId: value.jobId,
+    projectId: value.projectId,
+    projectInstanceId: value.projectInstanceId,
+    projectName: value.projectName,
+    sequenceName: value.sequenceName,
+    projectRevision: value.projectRevision,
+    profile: value.profile,
+    quality: value.quality,
+    resolution: value.resolution,
+    fps: value.fps,
+    outputPath: value.outputPath,
+    status: value.status,
+    currentFrame: value.currentFrame,
+    totalFrames: value.totalFrames,
+    positionInQueue: value.positionInQueue,
+    errorCode: value.errorCode,
+    errorMessage: value.errorMessage,
+    detail: value.detail,
+  );
+
+  static ProjectExportQueueSnapshot _exportQueueSnapshot(
+    rust.ProjectExportQueueSnapshotView value,
+  ) => ProjectExportQueueSnapshot(
+    running: value.running == null ? null : _exportQueueItem(value.running!),
+    waiting: [for (final item in value.waiting) _exportQueueItem(item)],
+    history: [for (final item in value.history) _exportQueueItem(item)],
+  );
+
+  static ProjectExportQueueResult _exportQueueResult(
+    rust.ProjectExportQueueResultView value,
+  ) => ProjectExportQueueResult(
+    succeeded: value.succeeded,
+    errorCode: value.errorCode,
+    message: value.message,
+    snapshot: _exportQueueSnapshot(value.snapshot),
+  );
 
   static ProjectTranscriptionModel _transcriptionModel(
     rust.ProjectTranscriptionModelView value,

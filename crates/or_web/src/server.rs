@@ -2522,6 +2522,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/export/size-bound" => {
                 return Route::Respond(export_size_bound(request));
             }
+            "/api/export/queue" => return Route::Respond(export_queue_snapshot_route()),
             // Which catalogue assets this project uses, as the lines the catalogue owes
             // for them. The rule lives in `or_core::credit_lines` and the bridge answers
             // the same question for the window, so a licence cannot be read one way in a
@@ -2711,6 +2712,11 @@ fn route(request: &Request, context: &Context) -> Route {
                 Route::Respond(export_timeline_captions_action(request, context))
             }
             "/api/export/receipt" => Route::Respond(delivery_receipt_action(request, context)),
+            "/api/export/queue/reorder" => Route::Respond(export_queue_reorder_route(request)),
+            "/api/export/queue/cancel" => Route::Respond(export_queue_cancel_route(request)),
+            "/api/export/queue/clear-finished" => {
+                Route::Respond(export_queue_clear_finished_route())
+            }
             "/api/media/relink-missing" => {
                 Route::Respond(relink_missing_media_action(request, context))
             }
@@ -2785,6 +2791,98 @@ fn route(request: &Request, context: &Context) -> Route {
 ///
 /// The host owns the conversion; this route only carries the text out. A browser
 /// has no folder to write into, so the page saves the answer as a file.
+fn export_queue_snapshot_route() -> Response {
+    match serde_json::to_vec(&or_core::export_queue().snapshot()) {
+        Ok(body) => Response::json(200, body),
+        Err(error) => Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
+    }
+}
+
+fn export_queue_result_body(
+    outcome: Result<or_core::ExportQueueSnapshot, or_core::ExportQueueError>,
+    success_message: &str,
+) -> Response {
+    let (succeeded, error_code, message, snapshot) = match outcome {
+        Ok(snapshot) => (true, String::new(), success_message.to_owned(), snapshot),
+        Err(error) => (
+            false,
+            error.code().to_owned(),
+            error.message(),
+            error.snapshot(),
+        ),
+    };
+    let snapshot = match serde_json::to_value(&snapshot) {
+        Ok(value) => value,
+        Err(error) => return Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
+    };
+    let body = serde_json::json!({
+        "succeeded": succeeded,
+        "error_code": error_code,
+        "message": message,
+        "snapshot": snapshot,
+    });
+    Response::json(200, body.to_string().into_bytes())
+}
+
+fn parse_queue_job_id(body: &serde_json::Value) -> Result<or_core::JobId, Response> {
+    let raw = body
+        .get("job_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            Response::error(400, "INVALID_EXPORT_JOB_ID", "the body must name a job_id")
+        })?;
+    raw.parse::<or_core::JobId>()
+        .map_err(|error| Response::error(400, "INVALID_EXPORT_JOB_ID", &error.to_string()))
+}
+
+fn export_queue_reorder_route(request: &Request) -> Response {
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
+    };
+    let job_id = match parse_queue_job_id(&body) {
+        Ok(job_id) => job_id,
+        Err(response) => return response,
+    };
+    let Some(index) = body
+        .get("new_waiting_index")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+    else {
+        return Response::error(
+            400,
+            "EXPORT_QUEUE_INDEX_INVALID",
+            "new_waiting_index must be a non-negative integer",
+        );
+    };
+    export_queue_result_body(
+        or_core::export_queue().reorder_waiting(job_id, index),
+        "Export queue reordered.",
+    )
+}
+
+fn export_queue_cancel_route(request: &Request) -> Response {
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
+    };
+    let job_id = match parse_queue_job_id(&body) {
+        Ok(job_id) => job_id,
+        Err(response) => return response,
+    };
+    export_queue_result_body(
+        or_core::export_queue().cancel(job_id),
+        "Export cancellation handled.",
+    )
+}
+
+fn export_queue_clear_finished_route() -> Response {
+    match serde_json::to_vec(&or_core::export_queue().clear_finished()) {
+        Ok(body) => Response::json(200, body),
+        Err(error) => Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
+    }
+}
+
 fn otio_export(context: &Context) -> Response {
     let surface = match project_surface(context) {
         Ok(surface) => surface,
@@ -7047,6 +7145,7 @@ fn write_events(
     writer.write_all(b": connected\r\n\r\n")?;
     writer.flush()?;
     let mut last_generation = workspace_generation();
+    let mut last_export_queue: Option<String> = None;
     while !context.stopping.load(Ordering::SeqCst) {
         match receiver.as_ref() {
             Some(active) => match active.recv_timeout(Duration::from_millis(250)) {
@@ -7092,6 +7191,17 @@ fn write_events(
             )
             .is_err()
             {
+                return Ok(());
+            }
+            if writer.flush().is_err() {
+                return Ok(());
+            }
+        }
+        if let Ok(queue_json) = serde_json::to_string(&or_core::export_queue().snapshot())
+            && last_export_queue.as_deref() != Some(queue_json.as_str())
+        {
+            last_export_queue = Some(queue_json.clone());
+            if write!(writer, "event: export_queue\r\ndata: {queue_json}\r\n\r\n").is_err() {
                 return Ok(());
             }
             if writer.flush().is_err() {

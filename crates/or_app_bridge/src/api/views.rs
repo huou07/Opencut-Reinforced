@@ -129,6 +129,43 @@ pub struct ProjectCaptionCueView {
 }
 
 #[derive(Clone, Debug)]
+pub struct ProjectExportQueueItemView {
+    pub job_id: String,
+    pub project_id: String,
+    pub project_instance_id: String,
+    pub project_name: String,
+    pub sequence_name: String,
+    pub project_revision: u64,
+    pub profile: String,
+    pub quality: String,
+    pub resolution: String,
+    pub fps: String,
+    pub output_path: String,
+    pub status: String,
+    pub current_frame: u64,
+    pub total_frames: u64,
+    pub position_in_queue: u32,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectExportQueueSnapshotView {
+    pub running: Option<ProjectExportQueueItemView>,
+    pub waiting: Vec<ProjectExportQueueItemView>,
+    pub history: Vec<ProjectExportQueueItemView>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectExportQueueResultView {
+    pub succeeded: bool,
+    pub error_code: String,
+    pub message: String,
+    pub snapshot: ProjectExportQueueSnapshotView,
+}
+
+#[derive(Clone, Debug)]
 pub struct ProjectExportJobView {
     pub succeeded: bool,
     pub error_code: String,

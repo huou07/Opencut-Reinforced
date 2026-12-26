@@ -1685,6 +1685,104 @@ class ProjectExportJob {
   bool get isActive => state == 'queued' || state == 'running';
 }
 
+/// One export in the host-owned global queue.
+class ProjectExportQueueItem {
+  const ProjectExportQueueItem({
+    required this.jobId,
+    required this.projectId,
+    required this.projectInstanceId,
+    required this.projectName,
+    required this.sequenceName,
+    required this.projectRevision,
+    required this.profile,
+    required this.quality,
+    required this.resolution,
+    required this.fps,
+    required this.outputPath,
+    required this.status,
+    required this.currentFrame,
+    required this.totalFrames,
+    required this.positionInQueue,
+    this.errorCode,
+    this.errorMessage,
+    this.detail,
+  });
+
+  final String jobId;
+  final String projectId;
+  final String projectInstanceId;
+  final String projectName;
+  final String sequenceName;
+  final BigInt projectRevision;
+  final String profile;
+  final String quality;
+  final String resolution;
+  final String fps;
+  final String outputPath;
+  final String status;
+  final BigInt currentFrame;
+  final BigInt totalFrames;
+  final int positionInQueue;
+  final String? errorCode;
+  final String? errorMessage;
+  final String? detail;
+
+  bool get isRunning => status == 'running';
+  bool get isWaiting => status == 'waiting';
+  bool get isFinished =>
+      status == 'succeeded' || status == 'failed' || status == 'cancelled';
+  bool get isActive => isRunning || isWaiting;
+
+  double? get fraction {
+    if (totalFrames <= BigInt.zero) return null;
+    return (currentFrame.toDouble() / totalFrames.toDouble()).clamp(0.0, 1.0);
+  }
+
+  String get progressLabel {
+    if (totalFrames <= BigInt.zero) return '$currentFrame/...';
+    return '$currentFrame/$totalFrames';
+  }
+
+  String get outputName {
+    final parts = outputPath.split(RegExp(r'[/\\]'));
+    return parts.isEmpty || parts.last.isEmpty ? outputPath : parts.last;
+  }
+}
+
+/// The host's global export queue at one instant.
+class ProjectExportQueueSnapshot {
+  const ProjectExportQueueSnapshot({
+    this.running,
+    this.waiting = const [],
+    this.history = const [],
+  });
+
+  static const empty = ProjectExportQueueSnapshot();
+
+  final ProjectExportQueueItem? running;
+  final List<ProjectExportQueueItem> waiting;
+  final List<ProjectExportQueueItem> history;
+
+  int get activeCount => (running == null ? 0 : 1) + waiting.length;
+  int get waitingCount => waiting.length;
+  bool get hasActive => activeCount > 0;
+}
+
+/// The answer to one queue mutation, always carrying the latest snapshot.
+class ProjectExportQueueResult {
+  const ProjectExportQueueResult({
+    required this.succeeded,
+    required this.errorCode,
+    required this.message,
+    required this.snapshot,
+  });
+
+  final bool succeeded;
+  final String errorCode;
+  final String message;
+  final ProjectExportQueueSnapshot snapshot;
+}
+
 class ProjectTranscriptionModel {
   const ProjectTranscriptionModel({
     required this.modelId,
@@ -5893,6 +5991,21 @@ abstract interface class ProjectGateway {
     ProjectSessionHandle session,
     ProjectReadModel current,
     String jobId,
+  );
+  Future<ProjectExportQueueSnapshot> exportQueueSnapshot(
+    ProjectSessionHandle session,
+  );
+  Future<ProjectExportQueueResult> reorderExportQueue(
+    ProjectSessionHandle session,
+    String jobId,
+    int newWaitingIndex,
+  );
+  Future<ProjectExportQueueResult> cancelExportQueue(
+    ProjectSessionHandle session,
+    String jobId,
+  );
+  Future<ProjectExportQueueSnapshot> clearFinishedExportQueue(
+    ProjectSessionHandle session,
   );
   Future<void> close(
     ProjectSessionHandle session, {

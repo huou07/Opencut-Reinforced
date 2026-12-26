@@ -2647,6 +2647,83 @@ impl ProjectHostHandle {
         })
     }
 
+    /// The one global export queue every project window and web surface shares.
+    pub fn export_queue_snapshot(&self) -> ProjectExportQueueSnapshotView {
+        export_queue_snapshot_view(&or_core::export_queue().snapshot())
+    }
+
+    /// Reorders one WAITING export by its zero-based waiting index.
+    ///
+    /// A running or already finished item is refused cleanly with the latest
+    /// snapshot so a UI that raced the worker can redraw the truth.
+    pub fn reorder_export_queue(
+        &self,
+        job_id: String,
+        new_waiting_index: u32,
+    ) -> ProjectExportQueueResultView {
+        let parsed = match JobId::from_str(&job_id) {
+            Ok(job_id) => job_id,
+            Err(error) => {
+                let snapshot = or_core::export_queue().snapshot();
+                return ProjectExportQueueResultView {
+                    succeeded: false,
+                    error_code: "INVALID_EXPORT_JOB_ID".to_owned(),
+                    message: error.to_string(),
+                    snapshot: export_queue_snapshot_view(&snapshot),
+                };
+            }
+        };
+        match or_core::export_queue().reorder_waiting(parsed, new_waiting_index as usize) {
+            Ok(snapshot) => ProjectExportQueueResultView {
+                succeeded: true,
+                error_code: String::new(),
+                message: "Export queue reordered.".to_owned(),
+                snapshot: export_queue_snapshot_view(&snapshot),
+            },
+            Err(error) => ProjectExportQueueResultView {
+                succeeded: false,
+                error_code: error.code().to_owned(),
+                message: error.message(),
+                snapshot: export_queue_snapshot_view(&error.snapshot()),
+            },
+        }
+    }
+
+    /// Cancels a running or waiting export in the global queue.
+    pub fn cancel_export_queue(&self, job_id: String) -> ProjectExportQueueResultView {
+        let parsed = match JobId::from_str(&job_id) {
+            Ok(job_id) => job_id,
+            Err(error) => {
+                let snapshot = or_core::export_queue().snapshot();
+                return ProjectExportQueueResultView {
+                    succeeded: false,
+                    error_code: "INVALID_EXPORT_JOB_ID".to_owned(),
+                    message: error.to_string(),
+                    snapshot: export_queue_snapshot_view(&snapshot),
+                };
+            }
+        };
+        match or_core::export_queue().cancel(parsed) {
+            Ok(snapshot) => ProjectExportQueueResultView {
+                succeeded: true,
+                error_code: String::new(),
+                message: "Export cancellation handled.".to_owned(),
+                snapshot: export_queue_snapshot_view(&snapshot),
+            },
+            Err(error) => ProjectExportQueueResultView {
+                succeeded: false,
+                error_code: error.code().to_owned(),
+                message: error.message(),
+                snapshot: export_queue_snapshot_view(&error.snapshot()),
+            },
+        }
+    }
+
+    /// Clears the finished section of the global export queue.
+    pub fn clear_finished_export_queue(&self) -> ProjectExportQueueSnapshotView {
+        export_queue_snapshot_view(&or_core::export_queue().clear_finished())
+    }
+
     fn handle_export_application_request(&self, request: ExportRequest) -> ProjectExportJobView {
         match self
             .host
@@ -3708,6 +3785,47 @@ fn parse_export_identity(
             message: error.to_string(),
         })?;
     Ok((project_id, project_instance_id))
+}
+
+fn export_queue_item_view(item: &or_core::ExportQueueItem) -> ProjectExportQueueItemView {
+    ProjectExportQueueItemView {
+        job_id: item.job_id.to_string(),
+        project_id: item.project_id.clone(),
+        project_instance_id: item.project_instance_id.clone(),
+        project_name: item.project_name.clone(),
+        sequence_name: item.sequence_name.clone(),
+        project_revision: item.project_revision,
+        profile: item.profile.clone(),
+        quality: item.quality.clone(),
+        resolution: item.resolution.clone(),
+        fps: item.fps.clone(),
+        output_path: item.output_path.clone(),
+        status: item.status.name().to_owned(),
+        current_frame: item.current_frame,
+        total_frames: item.total_frames,
+        position_in_queue: item.position_in_queue as u32,
+        error_code: item.error_code.clone(),
+        error_message: item.error_message.clone(),
+        detail: item.detail.clone(),
+    }
+}
+
+pub(crate) fn export_queue_snapshot_view(
+    snapshot: &or_core::ExportQueueSnapshot,
+) -> ProjectExportQueueSnapshotView {
+    ProjectExportQueueSnapshotView {
+        running: snapshot.running.as_ref().map(export_queue_item_view),
+        waiting: snapshot
+            .waiting
+            .iter()
+            .map(export_queue_item_view)
+            .collect(),
+        history: snapshot
+            .history
+            .iter()
+            .map(export_queue_item_view)
+            .collect(),
+    }
 }
 
 fn export_job_view(response: ExportResponse) -> ProjectExportJobView {

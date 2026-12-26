@@ -3363,3 +3363,243 @@ fn every_web_icon_is_the_canonical_or_mark() {
         assert_eq!(png_size(bytes), (size, size));
     }
 }
+
+#[test]
+fn the_global_export_queue_routes_reorder_cancel_and_stream_via_http_sse() {
+    use or_core::{ExportQueueRequest, JobContext};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    struct QueueGate {
+        released: Mutex<bool>,
+        cv: Condvar,
+    }
+    impl QueueGate {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                released: Mutex::new(false),
+                cv: Condvar::new(),
+            })
+        }
+        fn wait(&self, job: &JobContext) {
+            let mut released = self.released.lock().unwrap();
+            while !*released && !job.is_cancelled() {
+                let (guard, _) = self
+                    .cv
+                    .wait_timeout(released, Duration::from_millis(10))
+                    .unwrap();
+                released = guard;
+            }
+        }
+        fn release(&self) {
+            *self.released.lock().unwrap() = true;
+            self.cv.notify_all();
+        }
+    }
+
+    let fixture = Fixture::new("web-export-queue-routes");
+    let server = start(&fixture);
+    let address = server.address();
+    let queue = or_core::export_queue();
+    let _ = queue.clear_finished();
+
+    let unique = format!("{}-{}", std::process::id(), queue.snapshot().history.len());
+    let gate = QueueGate::new();
+    let gate_for_job = Arc::clone(&gate);
+    let run = |project: &str, profile: &str, output: String, gate: Option<Arc<QueueGate>>| {
+        ExportQueueRequest {
+            project_id: format!("project-{project}"),
+            project_instance_id: format!("instance-{project}"),
+            project_name: format!("Project {project}"),
+            sequence_name: "Main timeline".to_owned(),
+            project_revision: 1,
+            profile: profile.to_owned(),
+            quality: "quality".to_owned(),
+            resolution: "1280x720".to_owned(),
+            fps: "30/1".to_owned(),
+            output_path: output,
+            total_frames: 30,
+            initial_detail: None,
+            run: Box::new(move |job| {
+                if let Some(gate) = gate {
+                    gate.wait(job);
+                    if job.is_cancelled() {
+                        return Err(or_core::ExportQueueFailure::cancelled("cancelled"));
+                    }
+                }
+                job.report_progress(15, 30);
+                Ok(())
+            }),
+        }
+    };
+    let j1 = queue
+        .enqueue(run(
+            "A",
+            "mp4_h264_aac",
+            format!("queue-a-{unique}.mp4"),
+            Some(gate_for_job),
+        ))
+        .expect("J1")
+        .job_id;
+    let j2 = queue
+        .enqueue(run(
+            "B",
+            "webm_vp9_opus",
+            format!("queue-b-{unique}.webm"),
+            None,
+        ))
+        .expect("J2")
+        .job_id;
+    let j3 = queue
+        .enqueue(run(
+            "C",
+            "matroska_ffv1_pcm_s16le",
+            format!("queue-c-{unique}.mkv"),
+            None,
+        ))
+        .expect("J3")
+        .job_id;
+
+    // GET /api/export/queue lists the shared queue.
+    let listed = request(
+        address,
+        "GET /api/export/queue HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(listed.status, 200, "{}", listed.body_as_str());
+    let snapshot = listed.json();
+    assert_eq!(snapshot["running"]["job_id"], j1.to_string());
+    assert_eq!(snapshot["waiting"].as_array().unwrap().len(), 2);
+    assert_eq!(snapshot["waiting"][0]["profile"], "webm_vp9_opus");
+    assert_eq!(snapshot["waiting"][0]["project_name"], "Project B");
+
+    // POST reorder moves J3 to the front of waiting.
+    let reorder_body = serde_json::json!({
+        "job_id": j3.to_string(),
+        "new_waiting_index": 0,
+    });
+    let reordered = post(
+        address,
+        "/api/export/queue/reorder",
+        &serde_json::to_vec(&reorder_body).unwrap(),
+    );
+    assert_eq!(reordered.status, 200, "{}", reordered.body_as_str());
+    let reordered_json = reordered.json();
+    assert_eq!(reordered_json["succeeded"], true);
+    assert_eq!(
+        reordered_json["snapshot"]["waiting"][0]["job_id"],
+        j3.to_string()
+    );
+    assert_eq!(
+        reordered_json["snapshot"]["waiting"][1]["job_id"],
+        j2.to_string()
+    );
+
+    // POST cancel removes the waiting job without touching the running one.
+    let cancel_body = serde_json::json!({ "job_id": j2.to_string() });
+    let cancelled = post(
+        address,
+        "/api/export/queue/cancel",
+        &serde_json::to_vec(&cancel_body).unwrap(),
+    );
+    assert_eq!(cancelled.status, 200, "{}", cancelled.body_as_str());
+    let cancelled_json = cancelled.json();
+    assert_eq!(cancelled_json["succeeded"], true);
+    assert_eq!(
+        cancelled_json["snapshot"]["waiting"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        cancelled_json["snapshot"]["running"]["job_id"],
+        j1.to_string()
+    );
+    let history = cancelled_json["snapshot"]["history"].as_array().unwrap();
+    assert!(
+        history
+            .iter()
+            .any(|item| { item["job_id"] == j2.to_string() && item["status"] == "cancelled" })
+    );
+
+    // SSE stream announces the queue snapshot too.
+    {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        stream
+            .write_all(b"GET /api/events HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut seen_queue_event = false;
+        for _ in 0..40 {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if line.starts_with("event: export_queue") {
+                        seen_queue_event = true;
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        assert!(
+            seen_queue_event,
+            "SSE stream must announce export_queue state"
+        );
+    }
+
+    // The start route still answers valid JSON (a refusal here is fine) and
+    // never fails jsonEncode on a 64-bit numeric field.
+    let (project_id, instance_id) = fixture.ids();
+    let start_body = serde_json::json!({
+        "kind": "export",
+        "request": {
+            "operation": "start",
+            "request": {
+                "project_id": project_id,
+                "project_instance_id": instance_id,
+                "expected_project_revision": 0,
+                "destination": format!("/tmp/queue-http-{unique}.mp4"),
+                "profile": "mp4_h264_aac",
+            },
+        },
+    });
+    let start_reply = post(
+        address,
+        "/api/export/start",
+        &serde_json::to_vec(&start_body).unwrap(),
+    );
+    assert_eq!(start_reply.status, 200, "{}", start_reply.body_as_str());
+    let _: serde_json::Value =
+        serde_json::from_slice(&start_reply.body).expect("start answer is valid JSON");
+
+    gate.release();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while queue.snapshot().history.len() < 2 {
+        assert!(Instant::now() < deadline, "queue did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let finished = request(
+        address,
+        "GET /api/export/queue HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    )
+    .json();
+    assert!(finished["running"].is_null());
+    let finished_history = finished["history"].as_array().unwrap();
+    assert!(
+        finished_history
+            .iter()
+            .any(|item| { item["job_id"] == j1.to_string() && item["status"] == "succeeded" })
+    );
+    assert!(
+        finished_history
+            .iter()
+            .any(|item| { item["job_id"] == j3.to_string() && item["status"] == "succeeded" })
+    );
+    let _ = queue.clear_finished();
+}

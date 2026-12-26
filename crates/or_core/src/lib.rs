@@ -12,6 +12,7 @@ mod digest;
 mod effect_catalog;
 mod effect_preset;
 mod effect_usage;
+mod export_queue;
 mod external_tools;
 mod hardware;
 mod jobs;
@@ -101,6 +102,11 @@ pub use effect_preset::{
 pub use effect_usage::{
     EffectUsage, MAX_FAVOURITES, MAX_RECENTS, USAGE_ROOT_ENV, USAGE_SCHEMA, UsageError, UsageStore,
     usage_root,
+};
+pub use export_queue::{
+    EXPORT_QUEUE_HISTORY_CAPACITY, EXPORT_QUEUE_MAX_CONCURRENT, EXPORT_QUEUE_WAITING_CAPACITY,
+    ExportQueueCoordinator, ExportQueueError, ExportQueueFailure, ExportQueueItem,
+    ExportQueueRequest, ExportQueueSnapshot, ExportQueueStatus, export_queue,
 };
 pub use external_tools::{
     CommandOutput, CommandRunner, CommandSpec, GLTF_RENDER_SCRIPT, InstallCommand, JobInput,

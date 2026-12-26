@@ -8797,7 +8797,9 @@ void main() {
     expect(picker.lastExportProfile, ExportProfile.matroskaFfv1PcmS16le);
     expect(gateway.exportCalls, 1);
     expect(gateway.lastExportDestination, '/tmp/export-project.mkv');
-    expect(find.byKey(const ValueKey('cancel-export')), findsOneWidget);
+    expect(find.byKey(const ValueKey('cancel-export')), findsNothing);
+    expect(find.byKey(const ValueKey('export-project')), findsOneWidget);
+    expect(find.byKey(const ValueKey('export-queue-button')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('open-command-palette')));
     await tester.pumpAndSettle();
@@ -8811,15 +8813,18 @@ void main() {
     expect(gateway.closeCalls, 0);
     expect(
       find.text(
-        'Wait for the export to finish, or cancel it from the top bar, before '
+        'Wait for the export to finish, or cancel it from the Export Status Queue, before '
         'closing the project.',
       ),
       findsOneWidget,
     );
 
-    await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    await tester.tap(find.byKey(const ValueKey('export-queue-button')));
     await tester.pump();
-    await tester.pump();
+    expect(find.byKey(const ValueKey('export-status-queue')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('export-queue-cancel-running')));
+    await _pumpSpan(tester);
+    await _pumpSpan(tester);
     expect(gateway.exportCancelCalls, 1);
     expect(find.text('Export cancelled'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -9575,8 +9580,13 @@ void main() {
     expect(gateway.exportCalls, 1);
     expect(
       find.byKey(const ValueKey('cancel-export')),
+      findsNothing,
+      reason: 'cancel lives only inside the Export Status Queue panel',
+    );
+    expect(
+      find.byKey(const ValueKey('export-queue-progress-label')),
       findsOneWidget,
-      reason: 'the project being exported shows its own cancel button',
+      reason: 'the global queue badge is beside Export while work is active',
     );
 
     // A second project opens and takes the front. `pumpAndSettle` cannot be used
@@ -9590,12 +9600,13 @@ void main() {
     await _pumpSpan(tester);
     expect(gateway.openCalls, 1);
 
-    // The project in front is NOT exporting, so it can export and has nothing
-    // to cancel. The busy project keeps both facts on its own tab.
+    // The queue is global: the Export button stays Export on every tab and the
+    // background project's activity remains visible without a cancel button on
+    // the top bar.
     expect(
       find.byKey(const ValueKey('cancel-export')),
       findsNothing,
-      reason: 'the editor must not offer to cancel another project\'s export',
+      reason: 'the editor never offers a cancel button outside the queue panel',
     );
     expect(
       find.byKey(const ValueKey('export-project')),
@@ -9603,21 +9614,23 @@ void main() {
       reason: 'a project that is idle can export while another one encodes',
     );
     expect(
+      find.byKey(const ValueKey('export-queue-progress-label')),
+      findsOneWidget,
+      reason: 'the global queue badge shows the active export on every tab',
+    );
+    expect(
       find.byKey(const ValueKey('project-tab-activity')),
       findsOneWidget,
-      reason: 'the strip is the only place a background export is visible',
+      reason: 'the strip still marks the project that owns the active job',
     );
 
-    // Switching back shows the job the shell still holds for that project.
+    // Switching back leaves the same global queue controls visible.
     await tester.tap(
       find.byKey(const ValueKey('project-tab-/tmp/busy.orproj')),
     );
     await _pumpSpan(tester);
-    expect(
-      find.byKey(const ValueKey('cancel-export')),
-      findsOneWidget,
-      reason: 'the job belongs to the project that started it',
-    );
+    expect(find.byKey(const ValueKey('cancel-export')), findsNothing);
+    expect(find.byKey(const ValueKey('export-queue-button')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -16440,9 +16453,28 @@ void main() {
           'otherwise',
     );
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
 
     // Back to the sequence: the sentence and the request must be the same
@@ -16466,9 +16498,28 @@ void main() {
           'folder they come from has to reach the host',
     );
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -16515,9 +16566,28 @@ void main() {
     gateway.completeExport(detail: '/tmp/same-frames');
     await _pumpSpan(tester);
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
 
     // The second delivery, to the very same folder.
@@ -16549,9 +16619,28 @@ void main() {
           'to render every frame',
     );
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -16614,9 +16703,28 @@ void main() {
           'path that is not coming',
     );
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -16673,9 +16781,28 @@ void main() {
           'folder the project last delivered has to survive it',
     );
 
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -16763,9 +16890,28 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
     await tester.pumpAndSettle();
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -16832,9 +16978,28 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
     await tester.pumpAndSettle();
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -17249,9 +17414,28 @@ void main() {
     expect(find.text('Sequence shutter changed'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
     await tester.pumpAndSettle();
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -17300,9 +17484,28 @@ void main() {
     await tester.pump();
     await tester.pump();
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -22566,6 +22769,92 @@ class _FakeProjectGateway implements ProjectGateway {
       progressTotal: _exportJob?.progressTotal,
     );
     return _exportJob!;
+  }
+
+  ProjectExportQueueItem _queueItem(ProjectExportJob job, String status) =>
+      ProjectExportQueueItem(
+        jobId: job.jobId,
+        projectId: 'project-id',
+        projectInstanceId: 'instance',
+        projectName: 'Export project',
+        sequenceName: 'Main timeline',
+        projectRevision: BigInt.zero,
+        profile: lastExportProfile ?? 'matroska_ffv1_pcm_s16le',
+        quality: lastExportQuality ?? 'quality',
+        resolution: '1920x1080',
+        fps: '30/1',
+        outputPath: lastExportDestination ?? '/tmp/export-project.mkv',
+        status: status,
+        currentFrame: job.progressCompleted ?? BigInt.zero,
+        totalFrames: job.progressTotal ?? BigInt.from(30),
+        positionInQueue: status == 'waiting' ? 1 : 0,
+      );
+
+  ProjectExportQueueSnapshot get _queueSnapshot {
+    final job = _exportJob;
+    if (job == null || job.state.isEmpty) {
+      return const ProjectExportQueueSnapshot();
+    }
+    if (job.state == 'queued') {
+      return ProjectExportQueueSnapshot(waiting: [_queueItem(job, 'waiting')]);
+    }
+    if (job.state == 'running') {
+      return ProjectExportQueueSnapshot(running: _queueItem(job, 'running'));
+    }
+    final status = switch (job.state) {
+      'succeeded' => 'succeeded',
+      'cancelled' => 'cancelled',
+      _ => 'failed',
+    };
+    return ProjectExportQueueSnapshot(history: [_queueItem(job, status)]);
+  }
+
+  @override
+  Future<ProjectExportQueueSnapshot> exportQueueSnapshot(
+    ProjectSessionHandle handle,
+  ) async => _queueSnapshot;
+
+  @override
+  Future<ProjectExportQueueResult> reorderExportQueue(
+    ProjectSessionHandle handle,
+    String jobId,
+    int newWaitingIndex,
+  ) async => ProjectExportQueueResult(
+    succeeded: true,
+    errorCode: '',
+    message: 'reordered',
+    snapshot: _queueSnapshot,
+  );
+
+  @override
+  Future<ProjectExportQueueResult> cancelExportQueue(
+    ProjectSessionHandle handle,
+    String jobId,
+  ) async {
+    exportCancelCalls++;
+    _exportJob = ProjectExportJob(
+      succeeded: true,
+      errorCode: '',
+      message: 'Export cancelled.',
+      jobId: jobId,
+      state: 'cancelled',
+      progressCompleted: _exportJob?.progressCompleted,
+      progressTotal: _exportJob?.progressTotal,
+    );
+    return ProjectExportQueueResult(
+      succeeded: true,
+      errorCode: '',
+      message: 'Export cancelled.',
+      snapshot: _queueSnapshot,
+    );
+  }
+
+  @override
+  Future<ProjectExportQueueSnapshot> clearFinishedExportQueue(
+    ProjectSessionHandle handle,
+  ) async {
+    _exportJob = null;
+    return const ProjectExportQueueSnapshot();
   }
 
   @override

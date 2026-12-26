@@ -106,6 +106,7 @@ import 'project_recovery_dialogs.dart';
 import 'export_dialog_parts.dart';
 import 'export_flow.dart';
 import 'export_queue.dart';
+import 'export_status_queue.dart';
 import 'batch_export_dialog.dart';
 import 'caption_import_dialog.dart';
 import 'speech_model_messages.dart';
@@ -1043,7 +1044,6 @@ class _AppShellState extends State<AppShell> {
         } catch (_) {}
         if (dirty) continue;
         _exports.remove(tab.session)?.dispose();
-        unawaited(_exportQueue.removeForSession(tab.session));
         _timelineViews.remove(tab.path);
         _rememberedPlayheads.remove(tab.path);
         _selectedClipsByPath.remove(tab.path);
@@ -1157,7 +1157,6 @@ class _AppShellState extends State<AppShell> {
         } catch (_) {}
         if (dirty) continue;
         _exports.remove(tab.session)?.dispose();
-        unawaited(_exportQueue.removeForSession(tab.session));
         _timelineViews.remove(tab.path);
         _rememberedPlayheads.remove(tab.path);
         _selectedClipsByPath.remove(tab.path);
@@ -1354,17 +1353,28 @@ class _AppShellState extends State<AppShell> {
   /// re-keying a flow mid-export would lose the job it is tracking.
   final Map<ProjectSessionHandle, ExportFlow> _exports = {};
 
-  /// Sequential batch export queue, sharing the same single-export engine.
+  /// Host-owned global export queue, mirrored for the top bar and panel.
   ExportQueueController? _exportQueueController;
   ExportQueueController get _exportQueue =>
-      _exportQueueController ??= ExportQueueController(
-        gateway: widget.projectGateway,
-        picker: widget.projectFilePicker,
-        onProjectSummary: (session, current) {
-          if (!mounted || !identical(session, _activeSession)) return;
-          setState(() => _activeProject = current);
-        },
-      )..addListener(_handleExportQueueChanged);
+      _exportQueueController ??= _createExportQueueController();
+
+  ExportQueueController _createExportQueueController() {
+    final controller = ExportQueueController(
+      gateway: widget.projectGateway,
+      sessionProvider: _queueSession,
+    )..addListener(_handleExportQueueChanged);
+    controller.start();
+    return controller;
+  }
+
+  ProjectSessionHandle? _queueSession() {
+    final active = _activeSession;
+    if (active != null) return active;
+    for (final tab in _tabs.tabs) {
+      return tab.session;
+    }
+    return null;
+  }
 
   /// The export flow of the project in front, if it has one.
   ExportFlow? get _export {
@@ -1386,6 +1396,10 @@ class _AppShellState extends State<AppShell> {
         // the project in front.
         if (!mounted || !identical(session, _activeSession)) return;
         setState(() => _activeProject = current);
+      },
+      onEnqueued: (session, job) {
+        _exportQueue.trackSession(session, job.jobId);
+        unawaited(_exportQueue.refresh());
       },
       onExported: (path, detail, profile) {
         if (mounted) {
@@ -1614,6 +1628,12 @@ class _AppShellState extends State<AppShell> {
       onExitRequested: _onExitRequested,
     );
     unawaited(_loadRecentProjects());
+    final exportQueue = _exportQueue;
+    if (widget.projectGateway is RemoteProjectGateway) {
+      // A web remote learns queue updates from the host's SSE stream as well as
+      // the poll; the poll covers reloads and a dropped stream.
+    }
+    exportQueue.start();
     if (kIsWeb && widget.projectGateway is RemoteProjectGateway) {
       final transport =
           (widget.projectGateway as RemoteProjectGateway).transport;
@@ -2173,15 +2193,12 @@ class _AppShellState extends State<AppShell> {
                           onExport:
                               editor &&
                                   _activeSession != null &&
-                                  widget.projectFilePicker.supportsExport &&
-                                  !(_export?.isActive ?? false)
+                                  widget.projectFilePicker.supportsExport
                               ? _startExport
                               : null,
-                          onCancelExport: (_export?.isActive ?? false)
-                              ? _cancelExport
-                              : null,
-                          exportIsActive: (_export?.isActive ?? false),
-                          exportProgress: _export?.progress,
+                          exportQueue: _exportQueue.queue,
+                          exportQueueActive: _exportQueue.hasActive,
+                          onOpenExportQueue: _openExportQueuePanel,
                           onHome: () => _select(AppDestination.home),
                           onOpenProjects: () =>
                               _select(AppDestination.projects),
@@ -4844,7 +4861,7 @@ class _AppShellState extends State<AppShell> {
   }) async {
     if ((_export?.isActive ?? false)) {
       _showUnavailable(
-        'Wait for the export to finish, or cancel it from the top bar, before '
+        'Wait for the export to finish, or cancel it from the Export Status Queue, before '
         'closing the project.',
       );
       return false;
@@ -5606,6 +5623,7 @@ class _AppShellState extends State<AppShell> {
       }
     }
     await _exportFor(session).start(session);
+    await _exportQueue.refresh();
   }
 
   /// Asks for the sequence rate a project needs before it can be exported.
@@ -5675,10 +5693,84 @@ class _AppShellState extends State<AppShell> {
   /// disagree with the tab strip.
   void _handleExportQueueChanged() {
     if (!mounted) return;
-    for (final job in _exportQueue.jobs) {
-      _syncTabActivity(job.session);
+    for (final tab in _tabs.tabs) {
+      _syncTabActivity(tab.session);
     }
     setState(() {});
+  }
+
+  Future<void> _openExportQueuePanel() async {
+    final session = _queueSession();
+    if (session != null) {
+      unawaited(_exportQueue.refresh());
+    }
+    final size = MediaQuery.of(context).size;
+    final controller = _exportQueue;
+    Future<void> cancelJob(String jobId) async {
+      await controller.cancel(jobId);
+    }
+
+    Future<void> reorderJob(String jobId, int newIndex) async {
+      final result = await controller.reorder(jobId, newIndex);
+      if (result != null && !result.succeeded && mounted) {
+        _showNotice(result.message);
+      }
+    }
+
+    if (size.width < 700) {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (sheetContext) => SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: size.height * 0.82),
+            child: ExportStatusQueuePanel(
+              queue: controller.queue,
+              onCancel: cancelJob,
+              onReorder: reorderJob,
+              onClearFinished: controller.clearFinished,
+              onClose: () => Navigator.of(sheetContext).pop(),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    final panelWidth = (size.width - 32).clamp(320.0, 440.0);
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close export status queue',
+      barrierColor: Colors.black.withValues(alpha: 0.18),
+      transitionDuration: const Duration(milliseconds: 120),
+      pageBuilder: (dialogContext, _, _) => Stack(
+        children: [
+          Positioned(
+            top: OrSpacing.topBarHeight + 6,
+            right: 16,
+            width: panelWidth,
+            child: Material(
+              elevation: 12,
+              color: OrColors.backgroundRaised,
+              borderRadius: BorderRadius.circular(OrRadii.panel),
+              clipBehavior: Clip.antiAlias,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: size.height - 100),
+                child: ExportStatusQueuePanel(
+                  queue: controller.queue,
+                  onCancel: cancelJob,
+                  onReorder: reorderJob,
+                  onClearFinished: controller.clearFinished,
+                  onClose: () => Navigator.of(dialogContext).pop(),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _openBatchExport() async {
@@ -5714,14 +5806,18 @@ class _AppShellState extends State<AppShell> {
           profile: selection.profile,
         );
         if (destination == null) continue;
-        queue.enqueue(
+        final result = await queue.enqueue(
           session: tab.session,
           projectName: current.name.isEmpty ? tab.title : current.name,
           profile: selection.profile,
           quality: selection.quality,
           destination: destination,
         );
-        queued += 1;
+        if (result != null && result.succeeded) {
+          queued += 1;
+        } else if (result != null) {
+          failure = exportJobLabel(result);
+        }
       } on ProjectGatewayException catch (error) {
         failure = projectErrorMessage(error);
       } catch (error) {
@@ -5807,18 +5903,23 @@ class _AppShellState extends State<AppShell> {
         ),
       );
     }
-    for (final job in _exportQueue.jobs) {
+    final queueSnapshot = _exportQueue.snapshot;
+    final activeQueueItems = [?queueSnapshot.running, ...queueSnapshot.waiting];
+    for (final job in activeQueueItems) {
       entries.add(
         OrJobEntry(
-          projectId: _tabIdFor(job.session) ?? '',
+          projectId: job.projectId,
           projectName: job.projectName,
-          kind: 'Queued export',
-          state: job.stateWord,
-          completed: job.completed,
-          total: job.total,
-          detail: job.summaryWords,
-          failureMessage: job.error.isEmpty ? null : job.error,
-          queueJobId: job.id,
+          kind: job.isRunning ? 'Export' : 'Queued export',
+          state: job.status,
+          completed: job.currentFrame,
+          total: job.totalFrames,
+          detail: [
+            job.profile,
+            if (job.resolution.isNotEmpty) job.resolution,
+            job.outputName,
+          ].join(' · '),
+          queueJobId: job.jobId,
         ),
       );
     }
@@ -5828,8 +5929,6 @@ class _AppShellState extends State<AppShell> {
   /// The last failed-export message already shown, so a rebuild does not stack
   /// another notice on top of the one the owner is reading.
   String? _lastExportFailure;
-
-  Future<void> _cancelExport() async => _export?.cancel();
 
   /// A finished export is a file, not a message: name it, size it, and let the
   /// owner take the path without hunting through a file manager.
@@ -11506,7 +11605,7 @@ class _AppShellState extends State<AppShell> {
       await _autosave.request();
       if (_exports.values.any((flow) => flow.isActive)) {
         _showUnavailable(
-          'Wait for the export to finish, or cancel it from the top bar, before '
+          'Wait for the export to finish, or cancel it from the Export Status Queue, before '
           'closing the app.',
         );
         return AppExitResponse.cancel;
@@ -11831,7 +11930,7 @@ class _AppShellState extends State<AppShell> {
     // front.
     if (_exports[tab.session]?.isActive ?? false) {
       _showUnavailable(
-        'That project is still exporting. Cancel it from the top bar after '
+        'That project is still exporting. Cancel it from the Export Status Queue after '
         'switching to it, or wait for it to finish.',
       );
       return;
@@ -11870,7 +11969,6 @@ class _AppShellState extends State<AppShell> {
     // The exchange closed the session, so its flow can go: keeping it would hold
     // a handle to a project nobody can reach and a timer polling a dead job.
     _exports.remove(tab.session)?.dispose();
-    unawaited(_exportQueue.removeForSession(tab.session));
     _timelineViews.remove(tab.path);
     _rememberedPlayheads.remove(tab.path);
     _selectedClipsByPath.remove(tab.path);

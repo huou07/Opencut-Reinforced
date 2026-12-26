@@ -613,6 +613,25 @@ void main() {
   });
 
   test(
+    'a second export can be started while the first is still active',
+    () async {
+      final gateway = _FakeGateway();
+      final picker = _FakePicker();
+      final flow = _flow(gateway: gateway, picker: picker);
+      await flow.start(_Session());
+      expect(gateway.startCalls, 1);
+      expect(flow.isActive, isTrue);
+      await flow.start(_Session());
+      expect(
+        gateway.startCalls,
+        2,
+        reason: 'the main Export button must always enqueue another job',
+      );
+      flow.dispose();
+    },
+  );
+
+  test(
     'a project without a frame rate gets one before the options dialog',
     () async {
       final gateway = _FakeGateway()..sequenceFrameRate = null;
