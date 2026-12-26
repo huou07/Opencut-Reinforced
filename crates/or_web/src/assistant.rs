@@ -3129,12 +3129,8 @@ fn harness_directories() -> Vec<PathBuf> {
             directories.extend(bins);
         }
     }
-    for root in [
-        "/usr/local/bin",
-        "/usr/bin",
-        "/opt/dsh/bin",
-        "/opt/deepseek-harness/bin",
-    ] {
+    directories.extend(or_platform::host().program_search_directories());
+    for root in ["/opt/dsh/bin", "/opt/deepseek-harness/bin"] {
         directories.push(PathBuf::from(root));
     }
     directories
@@ -3188,33 +3184,10 @@ fn workspace_for(target: Option<&AssistantTarget>) -> PathBuf {
 /// The Flutter application-support folder shared by the installed agent
 /// workspace and the app's non-secret preferences (the narration voice).
 pub fn app_support_root() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    {
-        return env::var_os("HOME").map(PathBuf::from).map(|home| {
-            home.join("Library")
-                .join("Application Support")
-                .join("io.github.huou07.orApp")
-        });
-    }
-    #[cfg(target_os = "windows")]
-    {
-        return env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .map(|root| root.join("io.github.huou07.or_app"));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        return env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .map(|home| home.join(".local/share"))
-            })
-            .map(|root| root.join("io.github.huou07.or_app"));
-    }
-    #[allow(unreachable_code)]
-    None
+    or_platform::host()
+        .paths()
+        .data_home
+        .map(|root| root.join("io.github.huou07.or_app"))
 }
 
 /// The workspace the desktop installer writes, usable by Web as well once it
@@ -3821,33 +3794,10 @@ fn redact_secrets(text: &str) -> String {
 }
 
 fn app_data_root() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    {
-        return env::var_os("HOME").map(PathBuf::from).map(|home| {
-            home.join("Library")
-                .join("Application Support")
-                .join("Opencut Reinforced")
-        });
-    }
-    #[cfg(target_os = "windows")]
-    {
-        return env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map(|root| root.join("Opencut Reinforced"));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        return env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .map(|home| home.join(".local/share"))
-            })
-            .map(|root| root.join("opencut-reinforced"));
-    }
-    #[allow(unreachable_code)]
-    None
+    or_platform::host()
+        .paths()
+        .data_home
+        .map(|root| root.join("opencut-reinforced"))
 }
 
 #[cfg(test)]

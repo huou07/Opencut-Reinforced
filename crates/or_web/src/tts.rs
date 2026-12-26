@@ -781,53 +781,20 @@ fn espeak_program() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    for candidate in ["/usr/bin/espeak-ng", "/usr/bin/espeak"] {
-        let path = PathBuf::from(candidate);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
+    let adapter = or_platform::host();
     for name in ["espeak-ng", "espeak"] {
-        if let Some(paths) = env::var_os("PATH") {
-            for directory in env::split_paths(&paths) {
-                let candidate = directory.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
+        if let Some(path) = adapter.find_program(name) {
+            return Some(path);
         }
     }
     None
 }
 
 fn app_data_root() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    {
-        return env::var_os("HOME").map(PathBuf::from).map(|home| {
-            home.join("Library")
-                .join("Application Support")
-                .join("Opencut Reinforced")
-        });
-    }
-    #[cfg(target_os = "windows")]
-    {
-        return env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map(|root| root.join("Opencut Reinforced"));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        return env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .map(|home| home.join(".local/share"))
-            })
-            .map(|root| root.join("opencut-reinforced"));
-    }
-    #[allow(unreachable_code)]
-    None
+    or_platform::host()
+        .paths()
+        .data_home
+        .map(|root| root.join("opencut-reinforced"))
 }
 
 /// The duration of the 16-bit PCM WAV written by espeak or the local server.
