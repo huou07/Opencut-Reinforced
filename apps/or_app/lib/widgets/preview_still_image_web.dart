@@ -86,10 +86,6 @@ class _BrowserStillImageState extends State<_BrowserStillImage> {
       web.window.requestAnimationFrame(
         ((JSNumber _) {
           if (!mounted) return;
-          final current = widget.bytes.value;
-          if (current == null || current.key != key || _objectUrl != url) {
-            return;
-          }
           if (_displayedKey == key) return;
           _displayedKey = key;
           widget.onFrameDisplayed?.call(key);
@@ -104,15 +100,6 @@ class _BrowserStillImageState extends State<_BrowserStillImage> {
     if (image == null) return;
     final frame = widget.bytes.value;
     final bytes = frame?.bytes;
-    if (frame?.image != null) {
-      _requestedKey = null;
-      image.style.display = 'none';
-      image.removeAttribute('src');
-      final old = _objectUrl;
-      _objectUrl = null;
-      if (old != null) web.URL.revokeObjectURL(old);
-      return;
-    }
     if (bytes == null || bytes.isEmpty) {
       _requestedKey = null;
       _displayedKey = null;
@@ -146,25 +133,13 @@ class _BrowserStillImageState extends State<_BrowserStillImage> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      ValueListenableBuilder<PreviewStillFrame?>(
-        valueListenable: widget.bytes,
-        builder: (context, frame, _) {
-          final decoded = frame?.image;
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              IgnorePointer(child: widget.placeholder),
-              if (decoded != null)
-                RawImage(
-                  image: decoded,
-                  fit: BoxFit.contain,
-                  filterQuality: FilterQuality.medium,
-                )
-              else
-                _view,
-            ],
-          );
-        },
-      );
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      IgnorePointer(child: widget.placeholder),
+      // The frame swap happens on the DOM <img> element itself, so a 24 fps
+      // playback does not schedule a Flutter rebuild for every picture.
+      _view,
+    ],
+  );
 }

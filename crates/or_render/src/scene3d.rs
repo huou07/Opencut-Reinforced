@@ -2985,7 +2985,17 @@ fn render_scene_json_impl(
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("or_render.scene3d.main_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &targets.color_view,
+                // With MSAA the pass renders into the multisampled texture and
+                // resolves into `resolve_texture`; with 1x there is no resolve,
+                // so the pass must draw directly into the texture that is
+                // copied back. Drawing into `color_view` and copying the
+                // untouched resolve texture returned an all-black 3D frame for
+                // every Web-only (1x MSAA) preview.
+                view: if sample_count > 1 {
+                    &targets.color_view
+                } else {
+                    &targets.resolve_view
+                },
                 resolve_target: (sample_count > 1).then_some(&targets.resolve_view),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -199,6 +200,9 @@ class _MetaFrameHost extends _FrameHost
     String path,
     Map<String, Object?> body,
   ) async {
+    // The browser transport JSON-encodes this map; a leaked BigInt throws here
+    // exactly as `dart:convert` does in the release Web build.
+    jsonEncode(body);
     seekFramePosts++;
     final position = body['position'] as Map<String, Object?>?;
     final rawNumerator = position?['numerator'];
@@ -418,7 +422,7 @@ void main() {
         preset: '360p',
         frameIndex: a,
       ),
-      'frame:p:3:360p:$a',
+      'frame:v2:p:3:360p:$a',
     );
   });
 
@@ -478,6 +482,8 @@ void main() {
     );
     final gateway = RemoteProjectGateway(transport: host, previewCache: cache);
     final session = await gateway.openProject('');
+    var now = DateTime(2026, 1, 1, 12);
+    gateway.now = () => now;
     // Seed the playing state through the cheap state read path.
     final state = await gateway.previewTick(session);
     expect(state.playing, isTrue);
@@ -498,8 +504,6 @@ void main() {
     );
     await _settle();
 
-    var now = DateTime(2026, 1, 1, 12);
-    gateway.now = () => now;
     now = now.add(const Duration(milliseconds: 50));
     final ticked = await gateway.previewTick(session);
     expect(
@@ -541,7 +545,7 @@ void main() {
       );
       for (var i = 0; i < 4; i++) {
         await cache.store(
-          'frame:p:1:360p:$i',
+          'frame:v2:p:1:360p:$i',
           Uint8List.fromList(List<int>.filled(8, i)),
           width: 640,
           height: 360,
@@ -604,11 +608,13 @@ void main() {
     );
     final gateway = RemoteProjectGateway(transport: host, previewCache: cache);
     final session = await gateway.openProject('');
+    var now = DateTime(2026, 1, 1, 12);
+    gateway.now = () => now;
     // Seed the playing state through the cheap state read path.
     await gateway.previewTick(session);
     expect(host.tickFramePosts, 0);
 
-    const saved = [1, 2, 4, 5, 6, 8, 9, 11];
+    const saved = [1, 2, 4, 5, 6, 8, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29];
     final prefix = previewFrameKeyPrefix(
       projectKey: 'instance-1',
       revision: 1,
@@ -624,10 +630,8 @@ void main() {
     }
     await _settle();
 
-    var now = DateTime(2026, 1, 1, 12);
-    gateway.now = () => now;
     final playedSeconds = <double>[];
-    for (var i = 0; i < saved.length; i++) {
+    for (var i = 0; i < 12; i++) {
       now = now.add(const Duration(milliseconds: 50));
       final state = await gateway.previewTick(session);
       playedSeconds.add(state.position.secondsForDisplay);
@@ -635,13 +639,17 @@ void main() {
     for (var i = 1; i < playedSeconds.length; i++) {
       expect(
         playedSeconds[i],
-        greaterThan(playedSeconds[i - 1]),
-        reason: 'cached replay timeline must advance monotonically',
+        greaterThanOrEqualTo(playedSeconds[i - 1]),
+        reason: 'cached replay timeline must never move backwards',
       );
+    }
+    final distinct = playedSeconds.toSet();
+    expect(distinct.length, greaterThanOrEqualTo(8));
+    for (final seconds in distinct) {
       expect(
-        playedSeconds[i] - playedSeconds[i - 1],
-        closeTo(1 / 24, 1e-6),
-        reason: 'synthetic timeline advances one client interval, no jumps',
+        saved.any((index) => (seconds - index / 30).abs() < 1e-6),
+        isTrue,
+        reason: 'the playhead names the cached frame that is actually shown',
       );
     }
     expect(
@@ -649,7 +657,7 @@ void main() {
       0,
       reason: 'every sparse cached frame replays without HTTP',
     );
-    expect(gateway.previewStats?.cacheHits, saved.length);
+    expect(gateway.previewStats?.cacheHits, greaterThanOrEqualTo(8));
     expect(gateway.previewStats?.cacheMisses, 0);
 
     // Tier 3 lookup also finds the next sparse key after RAM is cleared.
@@ -840,7 +848,7 @@ void main() {
       );
       final session = await gateway.openProject('');
       await cache.store(
-        'frame:instance-1:1:360p:0',
+        'frame:v2:instance-1:1:360p:0',
         Uint8List.fromList([1, 2, 3]),
         width: 640,
         height: 360,
@@ -988,7 +996,7 @@ void main() {
       );
       clock = clock.add(const Duration(milliseconds: 50));
       final cached = await gateway.previewTick(session);
-      expect(cached.position.secondsForDisplay, closeTo(1 / 24, 1e-9));
+      expect(cached.position.secondsForDisplay, closeTo(1 / 30, 1e-9));
       final payload = await gateway.previewFrameWithState(
         session,
         cached.position,
@@ -996,7 +1004,7 @@ void main() {
       );
       expect(payload.bytes, [7, 7, 7]);
       expect(payload.state.frameSequence, cached.frameSequence);
-      expect(payload.state.position.secondsForDisplay, closeTo(1 / 24, 1e-9));
+      expect(payload.state.position.secondsForDisplay, closeTo(1 / 30, 1e-9));
     },
   );
 
@@ -1052,16 +1060,16 @@ void main() {
         imageMaxFrames: 1,
       );
       await cache.store(
-        'frame:p:1:360p:0',
+        'frame:v2:p:1:360p:0',
         Uint8List.fromList([1]),
         width: 4,
         height: 4,
       );
       await _settle();
-      final shown = (await cache.get('frame:p:1:360p:0'))!.image!;
+      final shown = (await cache.get('frame:v2:p:1:360p:0'))!.image!;
       shown.retain();
       await cache.store(
-        'frame:p:1:360p:1',
+        'frame:v2:p:1:360p:1',
         Uint8List.fromList([2]),
         width: 4,
         height: 4,

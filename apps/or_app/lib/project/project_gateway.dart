@@ -757,10 +757,18 @@ abstract interface class ProjectPreviewSeekFrameGateway {
 
 /// One playback frame and the state snapshot that produced it.
 class ProjectPreviewFramePayload {
-  const ProjectPreviewFramePayload({required this.bytes, required this.state});
+  const ProjectPreviewFramePayload({
+    required this.bytes,
+    required this.state,
+    this.image,
+  });
 
   final Uint8List bytes;
   final ProjectPreviewState state;
+
+  /// Already-decoded frame when the three-tier cache had it warm. The receiver
+  /// owns one reference and must release it if it does not display it.
+  final PreviewImageHandle? image;
 }
 
 /// Optional capability exposing a playback frame and its state atomically, so

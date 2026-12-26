@@ -1555,13 +1555,18 @@ class RemoteProjectGateway
     // Any tick-frame already in flight belongs to the pre-seek/play generation
     // and must not overwrite this state or stream picture when it returns.
     _tickRequestSeq++;
-    _lastAppliedTickSeq = _tickRequestSeq;
+    _previewEpoch++;
     _lastPreviewState = state;
-    _lastPreviewAt = now();
-    _lastPreviewTickRequestAt = null;
-    _streamFrame = null;
-    _streamFrameKey = null;
-    _streamPreset = null;
+    final at = now();
+    _lastPreviewAt = at;
+    _nextPreviewTickAt = null;
+    _replayOriginSeconds = state.playing
+        ? state.position.secondsForDisplay
+        : null;
+    _replayOriginAt = state.playing ? at : null;
+    _replayLastKeyIndex = -1;
+    _lastNetworkSequence = state.frameSequence;
+    _clearStreamFrame();
     return state;
   }
 
@@ -1583,9 +1588,8 @@ class RemoteProjectGateway
   @override
   void invalidatePreviewCache() {
     _tickRequestSeq++;
-    _lastAppliedTickSeq = _tickRequestSeq;
-    _streamFrame = null;
-    _streamFrameKey = null;
+    _previewEpoch++;
+    _clearStreamFrame();
     _lastRequestedPreset = null;
     if (_previewCacheProject.isNotEmpty) {
       previewFrameCache.invalidateProject(_previewCacheProject);
@@ -1603,9 +1607,8 @@ class RemoteProjectGateway
   @override
   Future<void> clearRemoteCache() async {
     _tickRequestSeq++;
-    _lastAppliedTickSeq = _tickRequestSeq;
-    _streamFrame = null;
-    _streamFrameKey = null;
+    _previewEpoch++;
+    _clearStreamFrame();
     await previewFrameCache.clear();
   }
 
@@ -1770,21 +1773,31 @@ class RemoteProjectGateway
     if (ms == null || !ms.isFinite || ms < 0) return;
     final budgetMs =
         _previewFrameInterval(_desiredPreviewFps()).inMicroseconds / 1000.0;
-    _maxTickInFlight = ms < budgetMs * 0.85 ? 2 : 1;
+    // Keep the host pipeline fed even when one 3D render exceeds the frame
+    // budget: the relay serialises renders and stale replies are rejected by
+    // sequence, so a single in-flight limit only halves the achieved fps.
+    _maxTickInFlight = ms < budgetMs * 1.5 ? 4 : 3;
   }
 
   void _recordCacheHit(
     PreviewFramePayload hit,
     RemotePreviewPreset preset,
-    ProjectRationalTime position,
-  ) {
+    ProjectRationalTime position, {
+    int width = 0,
+    int height = 0,
+  }) {
     final previous = _previewStats;
-    final width = hit.width > 0 ? hit.width : (previous?.width ?? 0);
-    final height = hit.height > 0 ? hit.height : (previous?.height ?? 0);
+    final state = _lastPreviewState;
+    final resolvedWidth = hit.width > 0
+        ? hit.width
+        : (width > 0 ? width : (previous?.width ?? state?.width ?? 0));
+    final resolvedHeight = hit.height > 0
+        ? hit.height
+        : (height > 0 ? height : (previous?.height ?? state?.height ?? 0));
     _previewStats = ProjectPreviewStats(
       preset: preset.wireName,
-      width: width,
-      height: height,
+      width: resolvedWidth,
+      height: resolvedHeight,
       fps: 0,
       kbps: 0,
       totalBytes: previous?.totalBytes ?? _previewTotalBytes,
@@ -1794,6 +1807,26 @@ class RemoteProjectGateway
       cacheMisses: previewFrameCache.cacheMisses,
       cacheSavedBytes: previewFrameCache.savedBytes,
     );
+  }
+
+  (int, int) _frameDimensionsFor(
+    RemotePreviewPreset preset,
+    ProjectPreviewState? previous,
+  ) {
+    final sourceWidth = previous?.width ?? 0;
+    final sourceHeight = previous?.height ?? 0;
+    if (sourceWidth <= 0 || sourceHeight <= 0) return (0, 0);
+    final shortSide = sourceWidth <= sourceHeight ? sourceWidth : sourceHeight;
+    final targetShort = preset.shortSide < shortSide
+        ? preset.shortSide
+        : shortSide;
+    if (targetShort >= shortSide) return (sourceWidth, sourceHeight);
+    final longSide = sourceWidth <= sourceHeight ? sourceHeight : sourceWidth;
+    final long = (longSide * targetShort * 2 + shortSide) ~/ (shortSide * 2);
+    final safeLong = long < 1 ? 1 : long;
+    return sourceWidth <= sourceHeight
+        ? (targetShort, safeLong)
+        : (safeLong, targetShort);
   }
 
   void _maybeSyncCachedPlaybackState() {
@@ -1854,20 +1887,31 @@ class RemoteProjectGateway
     final hit = await previewFrameCache.get(cacheKey);
     if (hit != null) {
       final at = now();
+      final (hitWidth, hitHeight) = hit.width > 0
+          ? (hit.width, hit.height)
+          : _frameDimensionsFor(preset, _lastPreviewState);
       final state = _cachedPreviewState(
         previous: _lastPreviewState,
         position: position,
         playing: false,
-        width: hit.width,
-        height: hit.height,
+        width: hitWidth,
+        height: hitHeight,
       );
-      _recordCacheHit(hit, preset, position);
+      _recordCacheHit(
+        hit,
+        preset,
+        position,
+        width: hitWidth,
+        height: hitHeight,
+      );
       _lastPreviewState = state;
       _lastPreviewAt = at;
-      _lastPreviewTickRequestAt = null;
-      _streamFrame = RemoteBinaryReply(bytes: hit.bytes, headers: const {});
-      _streamFrameKey = '${state.generation}:${state.frameSequence}';
-      _streamPreset = preset.wireName;
+      _nextPreviewTickAt = null;
+      _setStreamFrame(
+        RemoteBinaryReply(bytes: hit.bytes, headers: const {}),
+        '${state.generation}:${state.frameSequence}',
+        preset.wireName,
+      );
       return ProjectPreviewSeekFrameReply(
         state: state,
         bytes: hit.bytes,
@@ -1879,12 +1923,12 @@ class RemoteProjectGateway
       reply = await (binary as RemoteBinaryPostJsonMetaTransport)
           .postBytesJsonWithMeta(
             '/api/preview/seek-frame?preset=${preset.wireName}',
-            {
+            _wire({
               'position': {
                 'numerator': position.numerator,
                 'denominator': position.denominator,
               },
-            },
+            }),
           );
     } on ProjectGatewayException catch (error) {
       if (error.code == 'WEB_HTTP_404' ||
@@ -1904,10 +1948,8 @@ class RemoteProjectGateway
     _recordServerMs(reply.headers);
     _lastPreviewState = state;
     _lastPreviewAt = at;
-    _lastPreviewTickRequestAt = null;
-    _streamFrame = null;
-    _streamFrameKey = null;
-    _streamPreset = null;
+    _nextPreviewTickAt = null;
+    _clearStreamFrame();
     unawaited(
       previewFrameCache.store(
         cacheKey,
@@ -1915,6 +1957,7 @@ class RemoteProjectGateway
         mimeType: reply.headers['content-type'] ?? 'image/jpeg',
         width: width,
         height: height,
+        warmImage: false,
       ),
     );
     return ProjectPreviewSeekFrameReply(state: state, bytes: reply.bytes);
@@ -6588,25 +6631,17 @@ class RemoteProjectGateway
     if (cached == null) return _readPreviewState(session);
     if (!cached.playing) return _readPreviewState(session);
     final current = now();
-    final interval = _previewFrameInterval(_desiredPreviewFps());
-    final previousRequest = _lastPreviewTickRequestAt;
-    if (previousRequest != null &&
-        current.difference(previousRequest) < interval) {
-      return cached;
-    }
-    if (_tickFlights.isNotEmpty && _tickFlights.length >= _maxTickInFlight) {
-      return _tickFlights.values.first;
-    }
     await ensureAttached();
     _syncPreviewCacheScope();
     final preset = webPreviewQuality().preset;
     if (_lastRequestedPreset != preset.wireName) {
       _lastRequestedPreset = preset.wireName;
       _tickRequestSeq++;
-      _lastAppliedTickSeq = _tickRequestSeq;
-      _streamFrame = null;
-      _streamFrameKey = null;
+      _previewEpoch++;
+      _lastNetworkSequence = BigInt.from(-1);
+      _clearStreamFrame();
     }
+    final epoch = _previewEpoch;
     final seq = ++_tickRequestSeq;
     // Cache is checked before the next HTTP tick: replaying a previously
     // loaded range costs zero frame bytes and zero host renders.
@@ -6619,57 +6654,120 @@ class RemoteProjectGateway
     // index — demanding them missed ~21% (p360) to ~29% (p720 3D) of frames and
     // triggered network re-renders during a supposedly cached replay.
     final latticeFps = _effectivePreviewFps();
-    final desiredFps = _desiredPreviewFps();
-    final frameInterval = 1.0 / desiredFps.clamp(1, 120);
-    final targetSeconds = cached.position.secondsForDisplay + frameInterval;
-    final targetPosition = cached.position.add(
-      ProjectRationalTime(BigInt.one, desiredFps.clamp(1, 120)),
-    );
-    final fromIndex = previewFrameIndexForSeconds(targetSeconds, latticeFps);
+    final desiredFps = _desiredPreviewFps().clamp(1, 120);
     final prefix = previewFrameKeyPrefix(
       projectKey: _previewCacheProject,
       revision: revision,
       preset: preset.wireName,
     );
-    final maxAdvance = ((latticeFps / desiredFps.clamp(1, 120)).ceil() + 1)
-        .clamp(2, 3);
-    final hit = await previewFrameCache.getNext(
-      prefix,
-      fromIndex,
-      maxAdvance: maxAdvance,
-    );
-    if (seq != _tickRequestSeq) {
-      return _lastPreviewState ?? cached;
-    }
-    if (hit != null) {
-      final hitIndex = previewFrameIndexFromKey(hit.key, prefix);
-      if (hitIndex != null) {
-        final at = now();
-        final state = _cachedPreviewState(
-          previous: cached,
-          // Advance the synthetic timeline by exactly one client interval.
-          // Snapping to a sparse key could jump up to 0.5 s forward and then
-          // back when the next HTTP tick returned host wall time.
-          position: targetPosition,
-          playing: true,
-          width: hit.width,
-          height: hit.height,
-          frameSequence: cached.frameSequence + BigInt.one,
-        );
-        _lastAppliedTickSeq = seq;
-        _recordCacheHit(hit, preset, state.position);
-        _lastPreviewState = state;
-        _lastPreviewAt = at;
-        _lastPreviewTickRequestAt = at;
-        _streamFrame = RemoteBinaryReply(bytes: hit.bytes, headers: const {});
-        _streamFrameKey = '${state.generation}:${state.frameSequence}';
-        _streamPreset = preset.wireName;
-        _maybeSyncCachedPlaybackState();
-        return state;
+    if (_cacheLookupInFlight) return cached;
+    _cacheLookupInFlight = true;
+    ProjectPreviewState? cacheResult;
+    try {
+      final originAt = _replayOriginAt;
+      final originSeconds = _replayOriginSeconds;
+      if (originAt == null ||
+          originSeconds == null ||
+          current.isBefore(originAt) ||
+          current.difference(originAt) > const Duration(minutes: 5)) {
+        _replayOriginAt = current;
+        _replayOriginSeconds = cached.position.secondsForDisplay;
+        _replayLastKeyIndex = -1;
       }
+      final elapsed =
+          current.difference(_replayOriginAt!).inMicroseconds / 1000000.0;
+      final targetSeconds = _replayOriginSeconds! + elapsed;
+      final maxIndex = previewFrameIndexForSeconds(targetSeconds, latticeFps);
+      final lookbehind = ((latticeFps / desiredFps).ceil() + 8).clamp(2, 12);
+      final currentIndex = previewFrameIndexForSeconds(
+        cached.position.secondsForDisplay,
+        latticeFps,
+      );
+      final minIndex = _replayLastKeyIndex + 1 > currentIndex + 1
+          ? _replayLastKeyIndex + 1
+          : currentIndex + 1;
+      final lowerBound = minIndex < maxIndex - lookbehind
+          ? maxIndex - lookbehind
+          : minIndex;
+      final hit = await previewFrameCache.getEarliestInRange(
+        prefix,
+        lowerBound,
+        maxIndex,
+      );
+      if (epoch != _previewEpoch || !identical(cached, _lastPreviewState)) {
+        cacheResult = _lastPreviewState ?? cached;
+      } else if (hit != null) {
+        final hitIndex = previewFrameIndexFromKey(hit.key, prefix);
+        if (hitIndex != null &&
+            hitIndex / latticeFps > cached.position.secondsForDisplay + 1e-9) {
+          _replayLastKeyIndex = hitIndex;
+          final at = now();
+          final (hitWidth, hitHeight) = hit.width > 0
+              ? (hit.width, hit.height)
+              : _frameDimensionsFor(preset, cached);
+          final state = _cachedPreviewState(
+            previous: cached,
+            // The playhead names the cached frame that is actually shown.
+            position: ProjectRationalTime(BigInt.from(hitIndex), latticeFps),
+            playing: true,
+            width: hitWidth,
+            height: hitHeight,
+            frameSequence: cached.frameSequence + BigInt.one,
+          );
+          _recordCacheHit(
+            hit,
+            preset,
+            state.position,
+            width: hitWidth,
+            height: hitHeight,
+          );
+          _lastPreviewState = state;
+          _lastPreviewAt = at;
+          _nextPreviewTickAt = at.add(_previewFrameInterval(desiredFps));
+          _setStreamFrame(
+            RemoteBinaryReply(bytes: hit.bytes, headers: const {}),
+            '${state.generation}:${state.frameSequence}',
+            preset.wireName,
+            image: hit.image,
+          );
+          _maybeSyncCachedPlaybackState();
+          cacheResult = state;
+        }
+      }
+      if (cacheResult == null) {
+        // If the next stored frame is only a few lattice slots ahead, hold the
+        // current picture until its wall-clock slot arrives. No HTTP frame is
+        // fetched for a gap inside a cached range.
+        final nextAhead = await previewFrameCache.getNext(
+          prefix,
+          maxIndex + 1,
+          maxAdvance: lookbehind,
+        );
+        if (epoch != _previewEpoch || !identical(cached, _lastPreviewState)) {
+          cacheResult = _lastPreviewState ?? cached;
+        } else if (nextAhead != null) {
+          cacheResult = cached;
+        }
+      }
+    } finally {
+      _cacheLookupInFlight = false;
     }
-
-    _lastPreviewTickRequestAt = current;
+    if (cacheResult != null) return cacheResult;
+    final interval = _previewFrameInterval(_desiredPreviewFps());
+    final due = _nextPreviewTickAt;
+    if (due != null && current.isBefore(due)) return cached;
+    if (_tickFlights.isNotEmpty && _tickFlights.length >= _maxTickInFlight) {
+      return _tickFlights.values.first;
+    }
+    // Keep a nominal deadline instead of resetting to the actual wake time:
+    // a 40 fps vsync then alternates 1/2 ticks and still averages the selected
+    // 24 fps instead of being quantised down to 20 fps or up to 40.
+    final nextDue = (due == null || current.difference(due) > interval * 2)
+        ? current.add(interval)
+        : due.add(interval);
+    _nextPreviewTickAt = nextDue.isBefore(current)
+        ? current.add(interval)
+        : nextDue;
     final requestGeneration = cached.generation;
     late final Future<ProjectPreviewState> tick;
     final binary = transport;
@@ -6688,14 +6786,18 @@ class RemoteProjectGateway
           final height =
               int.tryParse(reply.headers['x-or-preview-height'] ?? '') ?? 0;
           _recordServerMs(reply.headers);
-          if (seq < _lastAppliedTickSeq ||
-              seq != _tickRequestSeq ||
-              state.generation != requestGeneration) {
+          final latest = _lastPreviewState;
+          if (epoch != _previewEpoch || state.generation != requestGeneration) {
             // A stale tick (older request, newer seek/play, or changed
             // transport generation) must never move state or picture backwards.
-            return _lastPreviewState ?? state;
+            return latest ?? state;
           }
-          _lastAppliedTickSeq = seq;
+          if (state.frameSequence <= _lastNetworkSequence) {
+            // Concurrent HTTP responses can arrive out of order; the host's
+            // rendered frame sequence is the only ordering that matters.
+            return latest ?? state;
+          }
+          _lastNetworkSequence = state.frameSequence;
           _recordPreviewTransfer(
             reply.bytes.length,
             width,
@@ -6705,11 +6807,16 @@ class RemoteProjectGateway
             sequence: state.frameSequence,
             dedupeSequence: true,
           );
-          _streamFrame = reply;
-          _streamFrameKey = '${state.generation}:${state.frameSequence}';
-          _streamPreset = preset.wireName;
+          _setStreamFrame(
+            reply,
+            '${state.generation}:${state.frameSequence}',
+            preset.wireName,
+          );
           _lastPreviewState = state;
           _lastPreviewAt = at;
+          _replayOriginSeconds = state.position.secondsForDisplay;
+          _replayOriginAt = at;
+          _replayLastKeyIndex = -1;
           unawaited(
             previewFrameCache.store(
               previewFrameCacheKey(
@@ -6725,6 +6832,7 @@ class RemoteProjectGateway
               mimeType: reply.headers['content-type'] ?? 'image/jpeg',
               width: width,
               height: height,
+              warmImage: false,
             ),
           );
           return state;
@@ -6832,7 +6940,7 @@ class RemoteProjectGateway
     return quality.effectiveFps(quality.preset.maxFps);
   }
 
-  /// One target frame interval with a small margin for the viewer's 16 ms timer.
+  /// One target frame interval with a small margin for the viewer timer.
   Duration _previewFrameInterval(int fps) =>
       Duration(microseconds: (1000000 / fps.clamp(1, 120) * 0.92).round());
 
@@ -6865,6 +6973,15 @@ class RemoteProjectGateway
       }
       _lastPreviewState = state;
       _lastPreviewAt = at;
+      _lastNetworkSequence = state.frameSequence;
+      if (state.playing &&
+          (previous?.playing != true ||
+              previous?.generation != state.generation ||
+              _replayOriginAt == null)) {
+        _replayOriginSeconds = state.position.secondsForDisplay;
+        _replayOriginAt = at;
+        _replayLastKeyIndex = -1;
+      }
       return state;
     });
     _previewInFlight = read;
@@ -6878,13 +6995,18 @@ class RemoteProjectGateway
   Future<ProjectPreviewState>? _previewInFlight;
   final Map<int, Future<ProjectPreviewState>> _tickFlights = {};
   int _tickRequestSeq = 0;
-  int _lastAppliedTickSeq = 0;
+  int _previewEpoch = 0;
+  double? _replayOriginSeconds;
+  DateTime? _replayOriginAt;
+  int _replayLastKeyIndex = -1;
+  BigInt _lastNetworkSequence = BigInt.from(-1);
+  bool _cacheLookupInFlight = false;
   String? _lastRequestedPreset;
   int _maxTickInFlight = 1;
   DateTime? _lastCacheSyncAt;
   ProjectPreviewState? _lastPreviewState;
   DateTime? _lastPreviewAt;
-  DateTime? _lastPreviewTickRequestAt;
+  DateTime? _nextPreviewTickAt;
 
   ProjectPreviewStats? _previewStats;
   final List<({DateTime at, int bytes})> _frameTransferSamples = [];
@@ -6893,6 +7015,30 @@ class RemoteProjectGateway
   RemoteBinaryReply? _streamFrame;
   String? _streamFrameKey;
   String? _streamPreset;
+  PreviewImageHandle? _streamImage;
+
+  void _setStreamFrame(
+    RemoteBinaryReply reply,
+    String key,
+    String preset, {
+    PreviewImageHandle? image,
+  }) {
+    image?.retain();
+    _streamImage?.release();
+    _streamImage = image;
+    _streamFrame = reply;
+    _streamFrameKey = key;
+    _streamPreset = preset;
+  }
+
+  void _clearStreamFrame() {
+    _streamImage?.release();
+    _streamImage = null;
+    _streamFrame = null;
+    _streamFrameKey = null;
+    _streamPreset = null;
+  }
+
   bool _tickFrameUnsupported = false;
   BigInt? _lastRecordedSequence;
   final List<DateTime> _frameDisplaySamples = [];
@@ -6907,10 +7053,8 @@ class RemoteProjectGateway
     _frameTransferSamples.clear();
     _previewTotalBytes = 0;
     _previewFrames = 0;
-    _lastPreviewTickRequestAt = null;
-    _streamFrame = null;
-    _streamFrameKey = null;
-    _streamPreset = null;
+    _nextPreviewTickAt = null;
+    _clearStreamFrame();
     _lastRecordedSequence = null;
     _tickFrameUnsupported = false;
     _seekFrameUnsupported = false;
@@ -7059,9 +7203,12 @@ class RemoteProjectGateway
         _streamPreset == preset.wireName &&
         _streamFrameKey ==
             '${streamState.generation}:${streamState.frameSequence}') {
+      final image = _streamImage;
+      image?.retain();
       return ProjectPreviewFramePayload(
         bytes: streamFrame.bytes,
         state: streamState,
+        image: image,
       );
     }
     final bytes = await previewFramePng(
@@ -7114,7 +7261,16 @@ class RemoteProjectGateway
     if (cache) {
       final cached = await previewFrameCache.get(cacheKey);
       if (cached != null) {
-        _recordCacheHit(cached, preset, position);
+        final (hitWidth, hitHeight) = cached.width > 0
+            ? (cached.width, cached.height)
+            : _frameDimensionsFor(preset, _lastPreviewState);
+        _recordCacheHit(
+          cached,
+          preset,
+          position,
+          width: hitWidth,
+          height: hitHeight,
+        );
         return cached.bytes;
       }
     }

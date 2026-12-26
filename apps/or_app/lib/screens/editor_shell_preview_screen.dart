@@ -1823,7 +1823,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
 
   void _onPreviewStateChanged(ProjectPreviewState state) {
     final previous = _previewState.value;
-    _playheadNotifier.value = state.position;
+    // While playback is already running, the viewer's 60 Hz local clock owns
+    // the playhead ValueNotifier. Re-seeding it from a 4 Hz remote snapshot
+    // behind the interpolated clock made the timeline playhead step backwards.
+    if (!state.playing || previous?.playing != true) {
+      _playheadNotifier.value = state.position;
+    }
     _previewState.value = state;
     _syncAssistantContext();
     if (mounted &&

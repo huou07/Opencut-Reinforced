@@ -120,7 +120,9 @@ fn the_bridge_starts_and_stops_the_surface_and_reports_where_it_is() {
     let fixture = Fixture::new("lifecycle");
     let stopped = fixture.handle.web_surface_state().unwrap();
     assert!(!stopped.running);
-    assert_eq!(stopped.host, "0.0.0.0");
+    // The default is "auto": loopback plus the host's VPN addresses, never
+    // the open LAN, so the stopped row reports that default instead of 0.0.0.0.
+    assert_eq!(stopped.host, "auto");
     assert_eq!(stopped.port, 8737);
 
     let port = fixture.start();

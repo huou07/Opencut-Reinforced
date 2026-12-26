@@ -473,13 +473,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
 
   /// Edge-anchored continuous follow state. Engaged only while the preview is
   /// actually playing; pause/manual pan/scrub/clip drag disengage it.
-  bool _followingPlayhead = false;
-  double _followAnchorFraction = 0.72;
-  static const double _followRightTrigger = 0.78;
-  static const double _followRightAnchor = 0.72;
-  static const double _followLeftTrigger = 0.10;
-  static const double _followLeftAnchor = 0.18;
-  static const double _followSmoothing = 0.25;
+  double? _lastFollowSeconds;
 
   @override
   void initState() {
@@ -523,7 +517,6 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
           ? resolved.scrollDelta.dy
           : resolved.scrollDelta.dx;
       if (delta == 0) return;
-      _followingPlayhead = false;
       _stopPanBallistic();
       if (zoomModifier) {
         final factor = math.exp(-delta / 360.0);
@@ -540,7 +533,6 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
     if (state == null) {
       // A transient null (identity change or a refresh passing through empty)
       // must not blank the playhead or shrink the canvas for a frame.
-      _followingPlayhead = false;
       return;
     }
     final end = state.contentEnd?.secondsForDisplay;
@@ -571,14 +563,17 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
   void _followPlayheadIfPlaying() {
     final state = widget.previewState.value;
     if (state?.playing != true) {
-      _followingPlayhead = false;
+      _lastFollowSeconds = null;
       return;
     }
     if (widget.followPlayheadSuppressed?.value == true) {
-      _followingPlayhead = false;
+      _lastFollowSeconds = null;
       return;
     }
-    if (_scrubbing || _panning || _gesture != null) return;
+    if (_scrubbing || _panning || _gesture != null) {
+      _lastFollowSeconds = null;
+      return;
+    }
     final position = _playhead.value;
     final seconds = position?.secondsForDisplay;
     final pixelsPerSecond = _pixelsPerSecond;
@@ -597,34 +592,25 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
     final offset = scroll.pixels;
     final playheadX = seconds * pixelsPerSecond;
     final rightEdge = offset + viewportWidth;
-    if (!_followingPlayhead) {
-      final pastRight =
-          playheadX > offset + viewportWidth * _followRightTrigger;
-      final offLeft = playheadX < offset;
-      final pastLeftTrigger =
-          playheadX < offset + viewportWidth * _followLeftTrigger;
-      if (!pastRight && !offLeft && !pastLeftTrigger) return;
-      _followingPlayhead = true;
-      _followAnchorFraction = pastRight
-          ? _followRightAnchor
-          : _followLeftAnchor;
-    } else if (playheadX < offset - 1) {
-      // Loop/replay or a preview seek back behind the viewport: re-anchor near
-      // the left edge instead of dragging the timeline backward for the whole
-      // sequence.
-      _followAnchorFraction = _followLeftAnchor;
-    } else if (playheadX > rightEdge + viewportWidth) {
-      _followAnchorFraction = _followRightAnchor;
+    final lastSeconds = _lastFollowSeconds;
+    if (lastSeconds == null || playheadX < offset || playheadX > rightEdge) {
+      // Entering playback (or the playhead left the viewport): anchor it near
+      // the left edge once, then scroll slightly slower than the playhead so
+      // its screen X keeps advancing monotonically instead of jumping back
+      // when an edge-follow re-anchors.
+      var target = playheadX - viewportWidth * 0.18;
+      target = target.clamp(0.0, maxOffset).toDouble();
+      if ((target - offset).abs() > 0.25) scroll.jumpTo(target);
+      _lastFollowSeconds = seconds;
+      return;
     }
-    var target = playheadX - viewportWidth * _followAnchorFraction;
-    target = target.clamp(0.0, maxOffset).toDouble();
-    final delta = target - offset;
-    if (delta.abs() < 0.25) return;
-    final maxStep = viewportWidth * 0.20;
-    final step = (delta * _followSmoothing).clamp(-maxStep, maxStep);
-    if (step.abs() < 0.05) return;
-    final next = (offset + step).clamp(0.0, maxOffset).toDouble();
-    scroll.jumpTo(next);
+    _lastFollowSeconds = seconds;
+    final deltaX = (seconds - lastSeconds) * pixelsPerSecond;
+    if (deltaX <= 0) return;
+    // Leave a small forward drift so the playhead never appears frozen, and
+    // jump only by the amount already advanced (never faster than the clock).
+    final next = (offset + deltaX * 0.72).clamp(0.0, maxOffset).toDouble();
+    if (next > offset + 0.001) scroll.jumpTo(next);
   }
 
   void _onPlayheadNotifierChanged() {
@@ -690,7 +676,6 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
       _scrubPosition = null;
       _scrubbing = false;
       _lastPreviewContentEnd = null;
-      _followingPlayhead = false;
       _syncPlayhead();
       _timelineZoom = 1;
       _fitTimelineToView = false;
@@ -851,7 +836,6 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
   void _scrubAt(ProjectRationalTime position) {
     final onScrubTo = widget.onScrubTo;
     if (onScrubTo == null) return;
-    _followingPlayhead = false;
     final end = widget.previewState.value?.contentEnd;
     var target = position;
     if (target.numerator < BigInt.zero) {
@@ -2927,7 +2911,6 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
 
   void restoreView({required double zoom, required double scrollPixels}) {
     if (zoom <= 0 || !zoom.isFinite) return;
-    _followingPlayhead = false;
     setState(() {
       _timelineZoom = zoom.clamp(0.125, 8).toDouble();
       _fitTimelineToView = false;
@@ -2980,7 +2963,6 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
 
   void fitToView() {
     if (_fitTimelineToView) return;
-    _followingPlayhead = false;
     setState(() => _fitTimelineToView = true);
     if (_horizontalController.hasClients) {
       _horizontalController.jumpTo(0);
@@ -4025,7 +4007,6 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
   }
 
   void _changeTimelineZoom(double zoom) {
-    _followingPlayhead = false;
     final leftTime = _horizontalController.hasClients && _pixelsPerSecond > 0
         ? _horizontalController.offset / _pixelsPerSecond
         : 0.0;
@@ -4420,7 +4401,6 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
     ProjectTimelineClip clip,
     DragStartDetails details,
   ) {
-    _followingPlayhead = false;
     final project = widget.project;
     if (project == null || widget.busy || widget.onMoveClip == null) return;
     final token = ++_gestureToken;
@@ -4483,7 +4463,6 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
     ProjectTimelineTrimEdge edge,
     DragStartDetails details,
   ) {
-    _followingPlayhead = false;
     final project = widget.project;
     if (project == null ||
         widget.busy ||
@@ -4540,7 +4519,6 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
 
   void _beginPan(DragStartDetails details) {
     if (_panning) return;
-    _followingPlayhead = false;
     _stopPanBallistic();
     _panVelocitySampler.clear();
     _panStopwatch = Stopwatch()..start();

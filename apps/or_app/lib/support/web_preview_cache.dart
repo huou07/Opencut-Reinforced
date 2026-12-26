@@ -111,22 +111,33 @@ const int kPreviewAudioBufferEntries = 6;
 
 /// Snapped cache key on the target frame grid.
 ///
+/// Version of the persisted frame-key layout and renderer contract.
+///
+/// Bumped when a renderer defect could have stored wrong pixels under the old
+/// keys (the Web 1x-MSAA all-black 3D frames), so cached bad frames can never be
+/// mistaken for current ones.
+const int kPreviewFrameCacheVersion = 2;
+
+/// Snapped key for one cached frame on [projectKey]/[revision]/[preset].
+///
 /// Millisecond jitter inside one frame lands on the same key, so scrubbing a
 /// few milliseconds off a cached frame still hits tier 1/2/3 and never asks
 /// the host to encode it again.
+
 String previewFrameCacheKey({
   required String projectKey,
   required int revision,
   required String preset,
   required int frameIndex,
-}) => 'frame:$projectKey:$revision:$preset:$frameIndex';
+}) =>
+    'frame:v$kPreviewFrameCacheVersion:$projectKey:$revision:$preset:$frameIndex';
 
 /// Prefix shared by one project/revision/preset's snapped frame keys.
 String previewFrameKeyPrefix({
   required String projectKey,
   required int revision,
   required String preset,
-}) => 'frame:$projectKey:$revision:$preset:';
+}) => 'frame:v$kPreviewFrameCacheVersion:$projectKey:$revision:$preset:';
 
 /// Parses the lattice frame index back out of a snapped cache key.
 int? previewFrameIndexFromKey(String key, String prefix) {
@@ -412,9 +423,10 @@ class WebPreviewCache {
     String mimeType = 'image/jpeg',
     int width = 0,
     int height = 0,
+    bool warmImage = true,
   }) async {
     _putBytes(key, bytes, mimeType: mimeType, width: width, height: height);
-    if (!_lowData() || _images.length < imageMaxFrames) {
+    if (warmImage && (!_lowData() || _images.length < imageMaxFrames)) {
       unawaited(_decodeAndPutImage(key, bytes, mimeType, width, height));
     }
     try {
@@ -476,6 +488,38 @@ class WebPreviewCache {
       _misses++;
       return null;
     }
+    return get('$prefix$bestIndex');
+  }
+
+  /// Finds the oldest cached frame in `[minIndex, maxIndex]` for [prefix].
+  ///
+  /// Cached replay is paced by the wall clock but consumes stored keys in
+  /// order: a frame is never shown before its timestamp, and a janky vsync
+  /// that skips a deadline cannot make the replay silently drop cached frames.
+  Future<PreviewFramePayload?> getEarliestInRange(
+    String prefix,
+    int minIndex,
+    int maxIndex,
+  ) async {
+    int? bestIndex;
+    void considerKeys(Iterable<String> keys) {
+      for (final key in keys) {
+        final index = previewFrameIndexFromKey(key, prefix);
+        if (index == null || index < minIndex || index > maxIndex) continue;
+        if (bestIndex == null || index < bestIndex!) bestIndex = index;
+      }
+    }
+
+    considerKeys(_images.keys);
+    considerKeys(_bytes.keys);
+    if (bestIndex == null) {
+      try {
+        considerKeys(await _persistent.keysWithPrefix(prefix));
+      } catch (_) {
+        // Persistent storage is optional; RAM lookup still runs.
+      }
+    }
+    if (bestIndex == null) return null;
     return get('$prefix$bestIndex');
   }
 
@@ -696,8 +740,13 @@ class WebPreviewCache {
       (sum, entry) => sum + entry.bytes.length,
     );
     _audioBuffers.removeWhere((key, _) => key.startsWith(audioPrefix));
-    final framePrefix = 'frame:$projectKey:';
-    unawaited(_persistent.removePrefix(framePrefix));
+    // Remove the current version prefix and the legacy unversioned layout.
+    unawaited(
+      _persistent.removePrefix(
+        'frame:v$kPreviewFrameCacheVersion:$projectKey:',
+      ),
+    );
+    unawaited(_persistent.removePrefix('frame:$projectKey:'));
     unawaited(_persistent.removePrefix(audioPrefix));
   }
 
