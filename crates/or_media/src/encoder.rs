@@ -691,21 +691,6 @@ fn encoder_accepts_pixel_format(name: &str, pixel_format: format::Pixel) -> bool
     context.open().is_ok()
 }
 
-fn pick_working_encoder(
-    candidates: &[&'static str],
-    pixel_format: format::Pixel,
-) -> Option<String> {
-    candidates.iter().find_map(|name| {
-        if codec::encoder::find_by_name(name).is_some()
-            && encoder_accepts_pixel_format(name, pixel_format)
-        {
-            Some((*name).to_owned())
-        } else {
-            None
-        }
-    })
-}
-
 /// Whether this build can WRITE `container`.
 ///
 /// Not the same question as an encoder check, and the gap between them cost two failures in
@@ -763,35 +748,32 @@ fn compute_export_capability() -> ExportCapability {
     let webm_muxer = can_write_container("webm");
     let matroska_muxer = can_write_container("matroska");
     let quicktime_muxer = can_write_container("mov");
-    let hevc_encoders = candidate_encoder_names(FfmpegExportProfile::Mp4H265Aac);
-    let av1_encoders = candidate_encoder_names(FfmpegExportProfile::WebmAv1Opus);
-    let h265 = pick_working_encoder(&hevc_encoders, format::Pixel::NV12);
-    let av1 = pick_working_encoder(&av1_encoders, format::Pixel::NV12);
+    let table = encoder_probe_table();
+    let first_working = |codec: &str| {
+        table
+            .entries
+            .iter()
+            .find(|entry| entry.codec == codec && entry.present && entry.opens_8bit)
+            .map(|entry| entry.encoder.clone())
+    };
+    let h265 = first_working("hevc");
+    let av1 = first_working("av1");
     let h264_10bit = h264.is_some_and(|name| {
-        encoder_accepts_pixel_format(name, format::Pixel::YUV420P10LE)
-            || encoder_accepts_pixel_format(name, format::Pixel::P010LE)
-            || (name == "h264_vaapi"
-                && encoder_accepts_pixel_format("libx264", format::Pixel::YUV420P10LE))
+        table_supports_pixel(name, 10)
+            || (name == "h264_vaapi" && table_supports_pixel("libx264", 10))
     });
-    let h265_10bit = h265.as_deref().is_some_and(|name| {
-        encoder_accepts_pixel_format(name, format::Pixel::P010LE)
-            || encoder_accepts_pixel_format(name, format::Pixel::YUV420P10LE)
-    });
-    let h264_10bit_hardware = h264.is_some_and(|name| {
-        is_hardware_encoder(name)
-            && (encoder_accepts_pixel_format(name, format::Pixel::YUV420P10LE)
-                || encoder_accepts_pixel_format(name, format::Pixel::P010LE))
-    });
-    let h265_10bit_hardware = h265.as_deref().is_some_and(|name| {
-        is_hardware_encoder(name)
-            && (encoder_accepts_pixel_format(name, format::Pixel::P010LE)
-                || encoder_accepts_pixel_format(name, format::Pixel::YUV420P10LE))
-    });
-    let vp9_10bit = encoder_accepts_pixel_format("libvpx-vp9", format::Pixel::YUV420P10LE);
-    let av1_10bit = av1.as_deref().is_some_and(|name| {
-        encoder_accepts_pixel_format(name, format::Pixel::P010LE)
-            || encoder_accepts_pixel_format(name, format::Pixel::YUV420P10LE)
-    });
+    let h265_10bit = h265
+        .as_deref()
+        .is_some_and(|name| table_supports_pixel(name, 10));
+    let h264_10bit_hardware =
+        h264.is_some_and(|name| is_hardware_encoder(name) && table_supports_pixel(name, 10));
+    let h265_10bit_hardware = h265
+        .as_deref()
+        .is_some_and(|name| is_hardware_encoder(name) && table_supports_pixel(name, 10));
+    let vp9_10bit = table_supports_pixel("libvpx-vp9", 10);
+    let av1_10bit = av1
+        .as_deref()
+        .is_some_and(|name| table_supports_pixel(name, 10));
     let flac = codec::encoder::find(codec::Id::FLAC).is_some();
     let alac = codec::encoder::find(codec::Id::ALAC).is_some();
     let pcm24 = codec::encoder::find(codec::Id::PCM_S24LE).is_some();
@@ -910,6 +892,11 @@ fn probe_supports_pixel(name: &str, ten_bit: bool) -> bool {
 fn compute_encoder_probe_table() -> or_platform::EncoderProbeTable {
     use or_platform::{EncoderProbeEntry, EncoderProbeTable, GpuVendor};
     let _ = ffmpeg::init();
+    // Probing hardware encoders intentionally opens devices that log driver
+    // diagnostics; keep the one-time startup probe quiet so CLI commands and
+    // the app log stay clean.
+    let previous_log_level = ffmpeg::util::log::get_level().ok();
+    ffmpeg::util::log::set_level(ffmpeg::util::log::Level::Quiet);
     let vaapi_device = or_platform::host()
         .hardware_hints()
         .drm_render_nodes
@@ -977,6 +964,11 @@ fn compute_encoder_probe_table() -> or_platform::EncoderProbeTable {
     // The closure borrows are done; the table owns its strings.
     let _ = vendor_for;
     let _ = device_for;
+    if let Some(level) = previous_log_level {
+        ffmpeg::util::log::set_level(level);
+    } else {
+        ffmpeg::util::log::set_level(ffmpeg::util::log::Level::Info);
+    }
     EncoderProbeTable { entries }
 }
 
