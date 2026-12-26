@@ -99,6 +99,7 @@ required_files=(
   docs/reference/security-licensing.md
   docs/reference/technology-review.md
   docs/reference/media-capability-matrix.md
+  docs/reference/platform-capabilities.md
   docs/reference/release.md
   docs/reference/developer-preview-install.md
   docs/specs/README.md
@@ -136,6 +137,7 @@ required_files=(
   scripts/run_local_lane.sh
   scripts/run_android_lane.sh
   scripts/check_doc_routing.py
+  scripts/check_os_boundary.py
   scripts/test_check_doc_routing.py
   scripts/test_check_doc_links.py
   docs/reference/performance/2026-11-06-compositing-and-stages.md
@@ -350,6 +352,13 @@ run_test "the claim-evidence validator regression checks failed" python3 scripts
 # the boundary check that only ran as a side effect of the paused execution
 # plan validator.
 if ! python3 scripts/check_or_core_deps.py; then
+  failed=1
+fi
+
+# OS adapter boundary: new target_os cfg or loader-search-path env sites
+# belong in or_os_adapter_* or the composition root; legacy sites stay frozen
+# in an only-shrinking allowlist.
+if ! python3 scripts/check_os_boundary.py; then
   failed=1
 fi
 
