@@ -3263,7 +3263,8 @@ mod desktop {
                             or_render::RenderScale::for_widths(frame_w, canvas.width())
                         });
                     let gpu_plan_supported = !needs_processing
-                        || (clip.background_removal.is_none()
+                        || (layer_gpu_effects_enabled()
+                            && clip.background_removal.is_none()
                             && clip.shader.is_none()
                             && or_render::layer_gpu_supported(
                                 frame_w,
@@ -3523,40 +3524,42 @@ mod desktop {
                             // and the compositor binds the result as a texture.
                             // A matte cutout, a user shader or an effect with no
                             // WGSL form keeps the CPU route below unchanged.
-                            let gpu_prepared =
-                                if clip.background_removal.is_none() && clip.shader.is_none() {
-                                    let request = or_render::LayerRequest {
-                                        effects: &clip.effects,
-                                        bypassed: clip.bypassed,
-                                        transitions: &transitions,
-                                        scale: frame_scale,
-                                        grade,
-                                        track_effects: &clip.track_effects,
-                                        track_bypassed: clip.track_bypassed,
-                                    };
-                                    match renderer().map(|renderer| {
-                                        renderer.prepare_layer(
-                                            or_render::LayerImage::Pixels {
-                                                width: frame_width,
-                                                height: frame_height,
-                                                pixels: frame_pixels,
-                                            },
-                                            &request,
-                                        )
-                                    }) {
-                                        Ok(Ok(Some(prepared))) => Some(prepared),
-                                        Ok(Ok(None)) => None,
-                                        Ok(Err(error)) => {
-                                            return Err(PreviewError::new(
-                                                "VISUAL_PROCESS_FAILED",
-                                                error.to_string(),
-                                            ));
-                                        }
-                                        Err(_) => None,
-                                    }
-                                } else {
-                                    None
+                            let gpu_prepared = if layer_gpu_effects_enabled()
+                                && clip.background_removal.is_none()
+                                && clip.shader.is_none()
+                            {
+                                let request = or_render::LayerRequest {
+                                    effects: &clip.effects,
+                                    bypassed: clip.bypassed,
+                                    transitions: &transitions,
+                                    scale: frame_scale,
+                                    grade,
+                                    track_effects: &clip.track_effects,
+                                    track_bypassed: clip.track_bypassed,
                                 };
+                                match renderer().map(|renderer| {
+                                    renderer.prepare_layer(
+                                        or_render::LayerImage::Pixels {
+                                            width: frame_width,
+                                            height: frame_height,
+                                            pixels: frame_pixels,
+                                        },
+                                        &request,
+                                    )
+                                }) {
+                                    Ok(Ok(Some(prepared))) => Some(prepared),
+                                    Ok(Ok(None)) => None,
+                                    Ok(Err(error)) => {
+                                        return Err(PreviewError::new(
+                                            "VISUAL_PROCESS_FAILED",
+                                            error.to_string(),
+                                        ));
+                                    }
+                                    Err(_) => None,
+                                }
+                            } else {
+                                None
+                            };
                             let processed = if let Some(prepared) = gpu_prepared {
                                 if effects_include_neighbourhood(&clip.effects, clip.bypassed)
                                     || effects_include_neighbourhood(
@@ -5281,6 +5284,12 @@ mod desktop {
                     | or_core::EffectReference::Vhs { .. }
             )
         })
+    }
+
+    /// Diagnostic switch for A/B pixel parity measurements: `OR_RENDER_CPU_EFFECTS=1`
+    /// forces per-layer effects, grades and transitions back onto the CPU path.
+    fn layer_gpu_effects_enabled() -> bool {
+        !std::env::var("OR_RENDER_CPU_EFFECTS").is_ok_and(|value| value.trim() == "1")
     }
 
     fn rgba_frame_needs_processing(clip: &VideoClip, transitions: &[VisualTransition]) -> bool {
