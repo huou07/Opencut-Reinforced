@@ -294,7 +294,7 @@ mod desktop {
     /// How many rendered frames may wait for the writer during an export. Two is
     /// enough to keep the GPU and the encoder busy at once without holding a long
     /// run of full-size frames in memory.
-    const EXPORT_RENDER_AHEAD: usize = 2;
+    const EXPORT_RENDER_AHEAD: usize = 4;
 
     /// Experiment knob for the render-ahead depth; defaults to the constant.
     fn export_render_ahead() -> usize {
@@ -303,6 +303,23 @@ mod desktop {
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|value| *value > 0)
             .unwrap_or(EXPORT_RENDER_AHEAD)
+    }
+
+    /// Render-ahead depth bounded by the picture size, so a 4K/8K delivery does
+    /// not pin four full frames per queued slot. A 1080p queue slot is 3-8 MB;
+    /// above ~16 MB per frame the queue halves and above 64 MB it becomes one.
+    /// `OR_EXPORT_RENDER_AHEAD` is honoured verbatim for measurements.
+    fn export_render_ahead_for(frame_bytes: u64) -> usize {
+        if std::env::var("OR_EXPORT_RENDER_AHEAD").is_ok() {
+            return export_render_ahead();
+        }
+        if frame_bytes > 64 * 1024 * 1024 {
+            1
+        } else if frame_bytes > 16 * 1024 * 1024 {
+            export_render_ahead().min(2)
+        } else {
+            export_render_ahead()
+        }
     }
     /// Export decodes each audio clip once into memory before rendering. The cap
     /// keeps a very long timeline from exhausting the process; above it the export
@@ -9801,10 +9818,16 @@ mod desktop {
         let trace = export_trace();
         let scope_started = std::time::Instant::now();
         let written = std::thread::scope(|scope| -> Result<(), ExportFailure> {
+            let frame_bytes = match render_output {
+                RenderOutput::Nv12 | RenderOutput::Yuv10(_) => {
+                    u64::from(output_size.0) * u64::from(output_size.1) * 3
+                }
+                _ => u64::from(output_size.0) * u64::from(output_size.1) * 4,
+            };
             let (sender, receiver) = std::sync::mpsc::sync_channel::<(
                 u64,
                 Result<Presentation, ExportFailure>,
-            )>(export_render_ahead());
+            )>(export_render_ahead_for(frame_bytes));
             let render_program = Arc::clone(&program);
             let render_resources_for_render = Arc::clone(&render_resources);
             let trace_for_render = trace.clone();

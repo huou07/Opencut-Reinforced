@@ -1815,6 +1815,16 @@ impl FfmpegExportWriter {
                     keyframe_interval_frames(frame_rate_numerator, frame_rate_denominator)
                         .to_string(),
                 );
+                // Diagnostic knob for the 10-bit CPU fallback: libx264's default
+                // thread count on this host allocated ~2.9 GB RSS at 1080p,
+                // against ~2.1 GB with 8 threads (32.7 s vs 30.1 s wall). Kept as
+                // an override rather than lowering the shipped default.
+                if let Ok(raw) = std::env::var("OR_X264_THREADS")
+                    && let Ok(threads) = raw.trim().parse::<u32>()
+                    && threads > 0
+                {
+                    options_dict.set("threads", threads.to_string());
+                }
                 if width > 4096 || height > 4096 {
                     options_dict.set("level", "6.2");
                 }
