@@ -8153,7 +8153,8 @@ class _AppShellState extends State<AppShell> {
                               ? '10-bit H.264 has no hardware encoder on this '
                                     'host: libx264 encodes it on the CPU, about '
                                     '1.5x slower than 8-bit. For GPU encoding '
-                                    'use MP4 (H.265 / HEVC) 10-bit.'
+                                    'use MP4 (H.265 / HEVC) 10-bit'
+                                    '${capability.h265Encoder == null ? '' : ' (${capability.h265Encoder})'}.'
                               : '10-bit H.264 has no hardware encoder on this '
                                     'host: libx264 encodes it on the CPU, about '
                                     '1.5x slower than 8-bit.',
