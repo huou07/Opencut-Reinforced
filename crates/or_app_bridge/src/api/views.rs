@@ -970,6 +970,10 @@ pub struct ExportCapabilityView {
     pub h265_max_dimension: u32,
     pub h264_10bit: bool,
     pub h265_10bit: bool,
+    /// Whether the hardware encoder itself takes 10-bit (not only a software
+    /// fallback such as libx264). `h264_10bit` can be true while this is false.
+    pub h264_10bit_hardware: bool,
+    pub h265_10bit_hardware: bool,
     pub vp9_10bit: bool,
     pub av1_10bit: bool,
     pub aac_available: bool,

@@ -4,6 +4,28 @@ import 'package:or_app/project/export_profile.dart';
 
 void main() {
   group('export capability', () {
+    test('10-bit can exist without a hardware 10-bit encoder', () {
+      // The Debian host with Intel UHD 770: VAAPI has no 10-bit H.264 profile
+      // (libx264 software fallback), but HEVC Main10 runs on hevc_vaapi. The
+      // dialog uses `h26410BitHardware` to warn that 10-bit H.264 is CPU-only.
+      const capability = ExportCapability(
+        h264Encoder: 'h264_vaapi',
+        h264Hardware: true,
+        mp4Available: true,
+        h265Encoder: 'hevc_vaapi',
+        h265Available: true,
+        h26410Bit: true,
+        h26510Bit: true,
+        h26410BitHardware: false,
+        h26510BitHardware: true,
+        preferredProfile: ExportProfile.mp4H264Aac,
+      );
+      expect(capability.supports10Bit(ExportProfile.mp4H264Aac), isTrue);
+      expect(capability.h26410BitHardware, isFalse);
+      expect(capability.supports10Bit(ExportProfile.mp4H265Aac), isTrue);
+      expect(capability.h26510BitHardware, isTrue);
+    });
+
     test('ProRes is offered only when the build carries it', () {
       const without = ExportCapability(
         mp4Available: true,

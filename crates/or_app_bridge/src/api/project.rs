@@ -4089,6 +4089,8 @@ pub fn export_capabilities() -> ExportCapabilityView {
         h265_max_dimension: capability.h265_max_dimension,
         h264_10bit: capability.h264_10bit,
         h265_10bit: capability.h265_10bit,
+        h264_10bit_hardware: capability.h264_10bit_hardware,
+        h265_10bit_hardware: capability.h265_10bit_hardware,
         vp9_10bit: capability.vp9_10bit,
         av1_10bit: capability.av1_10bit,
         aac_available: capability.aac_available,

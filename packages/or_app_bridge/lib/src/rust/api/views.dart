@@ -230,6 +230,11 @@ class ExportCapabilityView {
   final int h265MaxDimension;
   final bool h26410Bit;
   final bool h26510Bit;
+
+  /// Whether the hardware encoder itself takes 10-bit (not only a software
+  /// fallback such as libx264). `h264_10bit` can be true while this is false.
+  final bool h26410BitHardware;
+  final bool h26510BitHardware;
   final bool vp910Bit;
   final bool av110Bit;
   final bool aacAvailable;
@@ -261,6 +266,8 @@ class ExportCapabilityView {
     required this.h265MaxDimension,
     required this.h26410Bit,
     required this.h26510Bit,
+    required this.h26410BitHardware,
+    required this.h26510BitHardware,
     required this.vp910Bit,
     required this.av110Bit,
     required this.aacAvailable,
@@ -294,6 +301,8 @@ class ExportCapabilityView {
       h265MaxDimension.hashCode ^
       h26410Bit.hashCode ^
       h26510Bit.hashCode ^
+      h26410BitHardware.hashCode ^
+      h26510BitHardware.hashCode ^
       vp910Bit.hashCode ^
       av110Bit.hashCode ^
       aacAvailable.hashCode ^
@@ -329,6 +338,8 @@ class ExportCapabilityView {
           h265MaxDimension == other.h265MaxDimension &&
           h26410Bit == other.h26410Bit &&
           h26510Bit == other.h26510Bit &&
+          h26410BitHardware == other.h26410BitHardware &&
+          h26510BitHardware == other.h26510BitHardware &&
           vp910Bit == other.vp910Bit &&
           av110Bit == other.av110Bit &&
           aacAvailable == other.aacAvailable &&

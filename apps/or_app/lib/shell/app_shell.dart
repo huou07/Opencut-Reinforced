@@ -8142,6 +8142,28 @@ class _AppShellState extends State<AppShell> {
                         },
                       ),
                     ),
+                    if (exportSettings.videoBitDepth == 10 &&
+                        selected == ExportProfile.mp4H264Aac &&
+                        !capability.h26410BitHardware)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          capability.h265Available &&
+                                  capability.h26510BitHardware
+                              ? '10-bit H.264 has no hardware encoder on this '
+                                    'host: libx264 encodes it on the CPU, about '
+                                    '1.5x slower than 8-bit. For GPU encoding '
+                                    'use MP4 (H.265 / HEVC) 10-bit.'
+                              : '10-bit H.264 has no hardware encoder on this '
+                                    'host: libx264 encodes it on the CPU, about '
+                                    '1.5x slower than 8-bit.',
+                          key: const ValueKey('export-h264-10bit-warning'),
+                          style: const TextStyle(
+                            color: OrColors.warning,
+                            fontSize: OrType.tinySize,
+                          ),
+                        ),
+                      ),
                   ],
                 ],
                 const ExportDialogSection('Audio quality'),

@@ -281,7 +281,11 @@ class _RunningRow extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     detail,
-                    maxLines: 1,
+                    // The encoder/fallback line is a sentence, not a label: a
+                    // 10-bit H.264 fallback names the cause and the way out. One
+                    // line cut it to `h264_vaapi: h26...`, so two lines at least
+                    // lets the reader see which encoder opened and why.
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: OrType.tinySize,

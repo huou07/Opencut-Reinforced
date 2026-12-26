@@ -14376,6 +14376,8 @@ impl SseDecode for crate::api::views::ExportCapabilityView {
         let mut var_h265MaxDimension = <u32>::sse_decode(deserializer);
         let mut var_h26410Bit = <bool>::sse_decode(deserializer);
         let mut var_h26510Bit = <bool>::sse_decode(deserializer);
+        let mut var_h26410BitHardware = <bool>::sse_decode(deserializer);
+        let mut var_h26510BitHardware = <bool>::sse_decode(deserializer);
         let mut var_vp910Bit = <bool>::sse_decode(deserializer);
         let mut var_av110Bit = <bool>::sse_decode(deserializer);
         let mut var_aacAvailable = <bool>::sse_decode(deserializer);
@@ -14406,6 +14408,8 @@ impl SseDecode for crate::api::views::ExportCapabilityView {
             h265_max_dimension: var_h265MaxDimension,
             h264_10bit: var_h26410Bit,
             h265_10bit: var_h26510Bit,
+            h264_10bit_hardware: var_h26410BitHardware,
+            h265_10bit_hardware: var_h26510BitHardware,
             vp9_10bit: var_vp910Bit,
             av1_10bit: var_av110Bit,
             aac_available: var_aacAvailable,
@@ -20795,6 +20799,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ExportCapabilityView {
             self.h265_max_dimension.into_into_dart().into_dart(),
             self.h264_10bit.into_into_dart().into_dart(),
             self.h265_10bit.into_into_dart().into_dart(),
+            self.h264_10bit_hardware.into_into_dart().into_dart(),
+            self.h265_10bit_hardware.into_into_dart().into_dart(),
             self.vp9_10bit.into_into_dart().into_dart(),
             self.av1_10bit.into_into_dart().into_dart(),
             self.aac_available.into_into_dart().into_dart(),
@@ -24633,6 +24639,8 @@ impl SseEncode for crate::api::views::ExportCapabilityView {
         <u32>::sse_encode(self.h265_max_dimension, serializer);
         <bool>::sse_encode(self.h264_10bit, serializer);
         <bool>::sse_encode(self.h265_10bit, serializer);
+        <bool>::sse_encode(self.h264_10bit_hardware, serializer);
+        <bool>::sse_encode(self.h265_10bit_hardware, serializer);
         <bool>::sse_encode(self.vp9_10bit, serializer);
         <bool>::sse_encode(self.av1_10bit, serializer);
         <bool>::sse_encode(self.aac_available, serializer);

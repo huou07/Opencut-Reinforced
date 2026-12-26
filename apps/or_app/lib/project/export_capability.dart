@@ -28,6 +28,8 @@ class ExportCapability {
     this.h265MaxDimension = 0,
     this.h26410Bit = false,
     this.h26510Bit = false,
+    this.h26410BitHardware = false,
+    this.h26510BitHardware = false,
     this.vp910Bit = false,
     this.av110Bit = false,
     this.aacAvailable = true,
@@ -56,6 +58,8 @@ class ExportCapability {
     h265MaxDimension: 8192,
     h26410Bit: true,
     h26510Bit: true,
+    h26410BitHardware: true,
+    h26510BitHardware: true,
     flacAvailable: true,
     pcm24Available: true,
     pcmF32Available: true,
@@ -80,6 +84,8 @@ class ExportCapability {
         h265MaxDimension: view.h265MaxDimension,
         h26410Bit: view.h26410Bit,
         h26510Bit: view.h26510Bit,
+        h26410BitHardware: view.h26410BitHardware,
+        h26510BitHardware: view.h26510BitHardware,
         vp910Bit: view.vp910Bit,
         av110Bit: view.av110Bit,
         aacAvailable: view.aacAvailable,
@@ -111,6 +117,14 @@ class ExportCapability {
   final int h265MaxDimension;
   final bool h26410Bit;
   final bool h26510Bit;
+
+  /// Whether the hardware encoder itself takes 10-bit, not only a software
+  /// fallback such as libx264. `h26410Bit` can be true while this is false:
+  /// that is the case a 10-bit H.264 export renders on the CPU at about 1.5x
+  /// the wall time of 8-bit, which the export dialog names instead of leaving
+  /// a person to discover it from a finished file.
+  final bool h26410BitHardware;
+  final bool h26510BitHardware;
   final bool vp910Bit;
   final bool av110Bit;
   final bool aacAvailable;

@@ -15582,8 +15582,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExportCapabilityView dco_decode_export_capability_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 29)
-      throw Exception('unexpected arr length: expect 29 but see ${arr.length}');
+    if (arr.length != 31)
+      throw Exception('unexpected arr length: expect 31 but see ${arr.length}');
     return ExportCapabilityView(
       h264Encoder: dco_decode_opt_String(arr[0]),
       h264Hardware: dco_decode_bool(arr[1]),
@@ -15602,18 +15602,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       h265MaxDimension: dco_decode_u_32(arr[14]),
       h26410Bit: dco_decode_bool(arr[15]),
       h26510Bit: dco_decode_bool(arr[16]),
-      vp910Bit: dco_decode_bool(arr[17]),
-      av110Bit: dco_decode_bool(arr[18]),
-      aacAvailable: dco_decode_bool(arr[19]),
-      opusAvailable: dco_decode_bool(arr[20]),
-      flacAvailable: dco_decode_bool(arr[21]),
-      alacAvailable: dco_decode_bool(arr[22]),
-      pcm24Available: dco_decode_bool(arr[23]),
-      pcmF32Available: dco_decode_bool(arr[24]),
-      aacMaxBitrateBps: dco_decode_u_32(arr[25]),
-      opusMaxBitrateBps: dco_decode_u_32(arr[26]),
-      aacMaxSampleRate: dco_decode_u_32(arr[27]),
-      opusMaxSampleRate: dco_decode_u_32(arr[28]),
+      h26410BitHardware: dco_decode_bool(arr[17]),
+      h26510BitHardware: dco_decode_bool(arr[18]),
+      vp910Bit: dco_decode_bool(arr[19]),
+      av110Bit: dco_decode_bool(arr[20]),
+      aacAvailable: dco_decode_bool(arr[21]),
+      opusAvailable: dco_decode_bool(arr[22]),
+      flacAvailable: dco_decode_bool(arr[23]),
+      alacAvailable: dco_decode_bool(arr[24]),
+      pcm24Available: dco_decode_bool(arr[25]),
+      pcmF32Available: dco_decode_bool(arr[26]),
+      aacMaxBitrateBps: dco_decode_u_32(arr[27]),
+      opusMaxBitrateBps: dco_decode_u_32(arr[28]),
+      aacMaxSampleRate: dco_decode_u_32(arr[29]),
+      opusMaxSampleRate: dco_decode_u_32(arr[30]),
     );
   }
 
@@ -19496,6 +19498,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_h265MaxDimension = sse_decode_u_32(deserializer);
     var var_h26410Bit = sse_decode_bool(deserializer);
     var var_h26510Bit = sse_decode_bool(deserializer);
+    var var_h26410BitHardware = sse_decode_bool(deserializer);
+    var var_h26510BitHardware = sse_decode_bool(deserializer);
     var var_vp910Bit = sse_decode_bool(deserializer);
     var var_av110Bit = sse_decode_bool(deserializer);
     var var_aacAvailable = sse_decode_bool(deserializer);
@@ -19526,6 +19530,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       h265MaxDimension: var_h265MaxDimension,
       h26410Bit: var_h26410Bit,
       h26510Bit: var_h26510Bit,
+      h26410BitHardware: var_h26410BitHardware,
+      h26510BitHardware: var_h26510BitHardware,
       vp910Bit: var_vp910Bit,
       av110Bit: var_av110Bit,
       aacAvailable: var_aacAvailable,
@@ -24601,6 +24607,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.h265MaxDimension, serializer);
     sse_encode_bool(self.h26410Bit, serializer);
     sse_encode_bool(self.h26510Bit, serializer);
+    sse_encode_bool(self.h26410BitHardware, serializer);
+    sse_encode_bool(self.h26510BitHardware, serializer);
     sse_encode_bool(self.vp910Bit, serializer);
     sse_encode_bool(self.av110Bit, serializer);
     sse_encode_bool(self.aacAvailable, serializer);
