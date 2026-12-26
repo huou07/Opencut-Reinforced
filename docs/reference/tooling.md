@@ -12,7 +12,7 @@ Host commands: [operations/local-macos.md](../operations/local-macos.md),
 |---|---|
 | `scripts/repo_state.sh` | branch, HEAD, upstream delta, changed/untracked paths, worktrees in one call; `--json` for parsers |
 | `scripts/check-repo.sh` | source gate: required files, whitespace, licence, links/freshness/routing/claims, `or_core` deps, hermetic suites; quiet on pass (~10 lines), detail on fail. Finds `~/.cargo/bin` if PATH misses cargo. `OR_SKIP_ANDROID=1` skips Android suites (~13 s saved); `OR_REQUIRE_SHELLCHECK`/`OR_REQUIRE_NODE` fail on missing tools |
-| `scripts/check-crate.sh <crate>` | targeted Rust gate: `fmt --check`, `check --all-targets`, tests; options `--filter <name>`, `--test <target>`, `--no-test`; auto `--test-threads=1` for `or_app_bridge`; one line per stage, log tail only on fail |
+| `scripts/check-crate.sh <crate>` | targeted Rust gate: `fmt --check`, `check --all-targets`, tests; options `--filter <name>`, `--test <target>`, `--no-test`; auto `--test-threads=1` for `or_app_bridge`; loads FFmpeg libs from `FFMPEG_DIR`/cargo config; one line per stage, log tail only on fail |
 | `scripts/acceptance.sh` | source gate + documented Rust/Flutter lanes + local performance budget |
 | `scripts/check-locks.sh` | every committed `Cargo.lock` resolves `--locked --offline` |
 | `scripts/check_doc_links.py`, `check_doc_freshness.sh`, `check_doc_routing.py`, `check_claims.py` | documentation/routing/claim gates (already run by `check-repo.sh`) |
