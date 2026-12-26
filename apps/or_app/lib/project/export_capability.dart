@@ -1,5 +1,9 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
+import 'export_capability_remote_stub.dart'
+    if (dart.library.js_interop) 'export_capability_remote_web.dart'
+    as remote;
 import 'export_profile.dart';
 
 /// Which export profiles this build can actually deliver, measured by the
@@ -99,6 +103,73 @@ class ExportCapability {
         aacMaxSampleRate: view.aacMaxSampleRate,
         opusMaxSampleRate: view.opusMaxSampleRate,
       );
+
+  /// Parses the host's measured capability from `GET /api/export/capabilities`.
+  ///
+  /// Every field is required: a malformed or partial answer is refused so the
+  /// cache can fall back to the documented assumption instead of mixing measured
+  /// and guessed flags. Field names are the snake_case fields of
+  /// `ExportCapabilityView` in `crates/or_app_bridge/src/api/views.rs`.
+  factory ExportCapability.fromJson(Map<String, Object?> json) {
+    String? optionalString(String key) {
+      final value = json[key];
+      if (value == null) return null;
+      if (value is String) return value;
+      throw FormatException('export capability field $key must be a string');
+    }
+
+    bool flag(String key) {
+      final value = json[key];
+      if (value is bool) return value;
+      throw FormatException('export capability field $key must be a boolean');
+    }
+
+    int number(String key) {
+      final value = json[key];
+      if (value is int) return value;
+      throw FormatException('export capability field $key must be an integer');
+    }
+
+    final preferred = optionalString('preferred_profile');
+    if (preferred == null) {
+      throw const FormatException(
+        'export capability field preferred_profile is missing',
+      );
+    }
+    return ExportCapability(
+      h264Encoder: optionalString('h264_encoder'),
+      h264Hardware: flag('h264_hardware'),
+      mp4Available: flag('mp4_available'),
+      webmAvailable: flag('webm_available'),
+      losslessAvailable: flag('lossless_available'),
+      proresAvailable: flag('prores_available'),
+      preferredProfile: _profileFromWire(preferred),
+      h265Encoder: optionalString('h265_encoder'),
+      h265Available: flag('h265_available'),
+      av1Encoder: optionalString('av1_encoder'),
+      av1Available: flag('av1_available'),
+      webmAv1Available: flag('webm_av1_available'),
+      mp4Av1Available: flag('mp4_av1_available'),
+      h264MaxDimension: number('h264_max_dimension'),
+      h265MaxDimension: number('h265_max_dimension'),
+      h26410Bit: flag('h264_10bit'),
+      h26510Bit: flag('h265_10bit'),
+      h26410BitHardware: flag('h264_10bit_hardware'),
+      h26510BitHardware: flag('h265_10bit_hardware'),
+      vp910Bit: flag('vp9_10bit'),
+      av110Bit: flag('av1_10bit'),
+      aacAvailable: flag('aac_available'),
+      opusAvailable: flag('opus_available'),
+      flacAvailable: flag('flac_available'),
+      alacAvailable: flag('alac_available'),
+      pcm24Available: flag('pcm24_available'),
+      pcmF32Available: flag('pcm_f32_available'),
+      aacMaxBitrateBps: number('aac_max_bitrate_bps'),
+      opusMaxBitrateBps: number('opus_max_bitrate_bps'),
+      aacMaxSampleRate: number('aac_max_sample_rate'),
+      opusMaxSampleRate: number('opus_max_sample_rate'),
+    );
+  }
 
   final String? h264Encoder;
   final bool h264Hardware;
@@ -227,25 +298,51 @@ class ExportCapability {
   };
 }
 
-/// Asks the engine what this build carries, once per launch.
+/// Asks the host what this build carries, once per cache lifetime.
+///
+/// Native calls the Rust bridge directly; Web reads the host's read-only
+/// `GET /api/export/capabilities` route (the page has no core of its own). The
+/// answer — including a network-failure fallback — is kept, and concurrent
+/// callers share one in-flight request, so Data Saver never sees a fetch loop or
+/// one request per widget rebuild.
 class ExportCapabilityCache {
-  ExportCapabilityCache({ExportCapability? measured}) : _value = measured;
+  factory ExportCapabilityCache({
+    ExportCapability? measured,
+    Future<ExportCapability> Function()? fetch,
+  }) => ExportCapabilityCache._(measured, fetch);
+
+  ExportCapabilityCache._(this._value, this._fetch);
 
   ExportCapability? _value;
+  final Future<ExportCapability> Function()? _fetch;
+  Future<ExportCapability>? _pending;
 
-  /// The measured capability, or the platform assumption when the engine
+  /// The measured capability, or the platform assumption when the host/engine
   /// cannot answer. Never throws: an unavailable bridge must not stop an export.
-  Future<ExportCapability> load() async {
+  Future<ExportCapability> load() {
     final cached = _value;
-    if (cached != null) return cached;
+    if (cached != null) return Future.value(cached);
+    return _pending ??= _load();
+  }
+
+  Future<ExportCapability> _load() async {
+    ExportCapability measured;
     try {
-      final measured = ExportCapability.fromRust(
-        await rust.exportCapabilities(),
-      );
-      _value = measured;
-      return measured;
+      final fetch = _fetch;
+      if (fetch != null) {
+        measured = await fetch();
+      } else if (kIsWeb) {
+        measured = ExportCapability.fromJson(
+          await remote.fetchExportCapabilityJson(),
+        );
+      } else {
+        measured = ExportCapability.fromRust(await rust.exportCapabilities());
+      }
     } catch (_) {
-      return ExportCapability.assumed();
+      measured = ExportCapability.assumed();
     }
+    _value = measured;
+    _pending = null;
+    return measured;
   }
 }
