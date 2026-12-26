@@ -31,6 +31,10 @@ pub(crate) fn open_private_file(path: &Path, mode: PrivateFileMode) -> io::Resul
     options.open(path)
 }
 
+pub(crate) fn restrict_private_file(path: &Path) -> io::Result<()> {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+}
+
 pub(crate) fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
     fs::rename(source, destination)
 }
@@ -63,7 +67,7 @@ pub(crate) fn terminate_process(pid: u32) {
     let _ = signal_status("-TERM", pid);
 }
 
-pub(crate) fn kill_process_tree(pid: u32) -> Result<(), String> {
+pub(crate) fn terminate_child_processes(pid: u32) -> Result<(), String> {
     if let Ok(children) = Command::new("pgrep")
         .args(["-P", &pid.to_string()])
         .output()
@@ -78,6 +82,11 @@ pub(crate) fn kill_process_tree(pid: u32) -> Result<(), String> {
                 .status();
         }
     }
+    Ok(())
+}
+
+pub(crate) fn kill_process_tree(pid: u32) -> Result<(), String> {
+    let _ = terminate_child_processes(pid);
     terminate_process(pid);
     Ok(())
 }

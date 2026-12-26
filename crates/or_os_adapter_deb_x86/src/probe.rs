@@ -66,3 +66,64 @@ pub(crate) fn system_font_directories(home: Option<&Path>) -> Vec<PathBuf> {
     }
     directories
 }
+
+pub(crate) fn vpn_ipv4_addresses() -> Vec<std::net::IpAddr> {
+    use std::net::IpAddr;
+
+    let Ok(output) = std::process::Command::new("ip")
+        .args(["-4", "-o", "addr", "show"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut addresses = Vec::new();
+    for line in text.lines() {
+        let mut tokens = line.split_whitespace();
+        let Some(_index) = tokens.next() else {
+            continue;
+        };
+        let Some(name) = tokens.next() else {
+            continue;
+        };
+        let name = name.trim_end_matches(':');
+        let is_vpn = name.starts_with("tailscale")
+            || name.starts_with("tun")
+            || name.starts_with("wg")
+            || name.starts_with("utun")
+            || name.starts_with("zt");
+        if !is_vpn {
+            continue;
+        }
+        let Some(kind) = tokens.next() else { continue };
+        if kind != "inet" {
+            continue;
+        }
+        let Some(cidr) = tokens.next() else {
+            continue;
+        };
+        let Some(ip) = cidr.split('/').next() else {
+            continue;
+        };
+        if let Ok(address) = ip.parse::<IpAddr>()
+            && !address.is_loopback()
+            && !address.is_unspecified()
+            && !addresses.contains(&address)
+        {
+            addresses.push(address);
+        }
+    }
+    addresses.sort_by_key(|address| address.to_string());
+    addresses
+}
+
+pub(crate) fn program_search_directories() -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+    ]
+}

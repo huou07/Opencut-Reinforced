@@ -26,6 +26,14 @@ impl DebX86Adapter {
     }
 }
 
+/// The one static adapter value installed at the composition root.
+pub static DEB_X86: DebX86Adapter = DebX86Adapter;
+
+/// Install the Debian adapter as the process-wide host adapter. Idempotent.
+pub fn install_host() -> bool {
+    or_platform::install_host(&DEB_X86)
+}
+
 const IDENTITY: RuntimeIdentity = RuntimeIdentity {
     adapter_id: "deb-x86",
     os: OsFamily::Linux,
@@ -69,6 +77,10 @@ impl PlatformAdapter for DebX86Adapter {
         posix::open_private_file(path, mode)
     }
 
+    fn restrict_private_file(&self, path: &Path) -> std::io::Result<()> {
+        posix::restrict_private_file(path)
+    }
+
     fn replace_file(&self, source: &Path, destination: &Path) -> std::io::Result<()> {
         posix::replace_file(source, destination)
     }
@@ -87,6 +99,10 @@ impl PlatformAdapter for DebX86Adapter {
 
     fn terminate_process(&self, pid: u32) {
         posix::terminate_process(pid);
+    }
+
+    fn terminate_child_processes(&self, pid: u32) -> Result<(), String> {
+        posix::terminate_child_processes(pid)
     }
 
     fn kill_process_tree(&self, pid: u32) -> Result<(), String> {
@@ -123,6 +139,14 @@ impl PlatformAdapter for DebX86Adapter {
 
     fn system_font_directories(&self) -> Vec<PathBuf> {
         probe::system_font_directories(self.paths().home.as_deref())
+    }
+
+    fn vpn_ipv4_addresses(&self) -> Vec<std::net::IpAddr> {
+        probe::vpn_ipv4_addresses()
+    }
+
+    fn program_search_directories(&self) -> Vec<PathBuf> {
+        probe::program_search_directories()
     }
 }
 

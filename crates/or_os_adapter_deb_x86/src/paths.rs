@@ -29,6 +29,7 @@ pub(crate) fn resolve(env: impl Fn(&str) -> Option<OsString>) -> AppPaths {
         config_home,
         data_home,
         runtime_dir,
+        runtime_temp_dir: Some(PathBuf::from("/tmp")),
     }
 }
 

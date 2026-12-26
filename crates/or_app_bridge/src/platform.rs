@@ -9,12 +9,21 @@
 use std::path::{Path, PathBuf};
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub(crate) type ActivePlatform = or_os_adapter_deb_x86::DebX86Adapter;
+pub type ActivePlatform = or_os_adapter_deb_x86::DebX86Adapter;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub(crate) const PLATFORM: ActivePlatform = or_os_adapter_deb_x86::DebX86Adapter::new();
+pub const PLATFORM: ActivePlatform = or_os_adapter_deb_x86::DebX86Adapter::new();
+
+/// Installs the statically selected adapter for shared-crate seams. Called once
+/// from the composition root; idempotent.
+pub fn install_active_platform() {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        or_os_adapter_deb_x86::install_host();
+    }
+}
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub(crate) fn media_artifact_cache_root() -> Option<PathBuf> {
+pub fn media_artifact_cache_root() -> Option<PathBuf> {
     use or_platform::PlatformAdapter as _;
     PLATFORM
         .paths()
@@ -23,7 +32,7 @@ pub(crate) fn media_artifact_cache_root() -> Option<PathBuf> {
 }
 
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-pub(crate) fn media_artifact_cache_root() -> Option<PathBuf> {
+pub fn media_artifact_cache_root() -> Option<PathBuf> {
     use crate::api::media_artifact_config::{CachePlatform, configured_media_artifact_cache_root};
     let env = |name: &str| {
         std::env::var_os(name)
@@ -48,7 +57,7 @@ pub(crate) fn media_artifact_cache_root() -> Option<PathBuf> {
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub(crate) fn transcription_data_root() -> Option<PathBuf> {
+pub fn transcription_data_root() -> Option<PathBuf> {
     use or_platform::PlatformAdapter as _;
     PLATFORM
         .paths()
@@ -57,7 +66,7 @@ pub(crate) fn transcription_data_root() -> Option<PathBuf> {
 }
 
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-pub(crate) fn transcription_data_root() -> Option<PathBuf> {
+pub fn transcription_data_root() -> Option<PathBuf> {
     use std::env;
     #[cfg(target_os = "macos")]
     {
@@ -89,13 +98,13 @@ pub(crate) fn transcription_data_root() -> Option<PathBuf> {
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
     use or_platform::PlatformAdapter as _;
     PLATFORM.create_private_dir(path)
 }
 
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
     let builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     let mut builder = builder;
@@ -108,13 +117,13 @@ pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub(crate) fn helper_binary_name(base: &str) -> String {
+pub fn helper_binary_name(base: &str) -> String {
     use or_platform::PlatformAdapter as _;
     PLATFORM.helper_binary_name(base)
 }
 
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-pub(crate) fn helper_binary_name(base: &str) -> String {
+pub fn helper_binary_name(base: &str) -> String {
     if cfg!(windows) {
         format!("{base}.exe")
     } else {

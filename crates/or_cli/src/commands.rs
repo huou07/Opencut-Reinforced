@@ -3725,37 +3725,10 @@ fn run_media_probe(args: &[OsString], json: bool) -> Result<String, CliError> {
     }
 }
 
-/// The same per-user media-artifact cache folder the app uses, so a CLI
-/// thumbnail/waveform shares cache entries with the window. Mirrors
-/// `or_app_bridge`'s `configured_media_artifact_cache_root` conventions without
-/// depending on that crate.
+/// The same per-user media-artifact cache folder the app uses, resolved by the
+/// shared `or_app_bridge` composition root instead of a second copy.
 fn default_media_artifact_cache_root() -> Option<PathBuf> {
-    let env = |key: &str| {
-        std::env::var_os(key)
-            .map(PathBuf::from)
-            .filter(|p| !p.as_os_str().is_empty())
-    };
-    if cfg!(target_os = "macos") {
-        return env("HOME").map(|home| {
-            home.join("Library")
-                .join("Caches")
-                .join("Opencut-Reinforced")
-                .join("media-artifacts")
-        });
-    }
-    if cfg!(target_os = "windows") {
-        return env("LOCALAPPDATA").map(|root| {
-            root.join("Opencut Reinforced")
-                .join("Cache")
-                .join("media-artifacts")
-        });
-    }
-    if cfg!(target_os = "linux") {
-        return env("XDG_CACHE_HOME")
-            .or_else(|| env("HOME").map(|home| home.join(".cache")))
-            .map(|root| root.join("opencut-reinforced").join("media-artifacts"));
-    }
-    None
+    or_app_bridge::platform::media_artifact_cache_root()
 }
 
 /// Writes a media item's host-generated thumbnail or waveform PNG to `--out`.

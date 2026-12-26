@@ -4,7 +4,7 @@ mod android_audio_context;
 mod android_media_io;
 pub mod api;
 mod frb_generated;
-mod platform;
+pub mod platform;
 mod preview;
 
 /// The export and motion handlers a host attaches.
