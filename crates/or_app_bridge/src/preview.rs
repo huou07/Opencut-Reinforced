@@ -488,6 +488,7 @@ mod desktop {
                     budgets,
                     text_rasterizer: Mutex::new(TextRasterizer::new()),
                     video_sessions: Mutex::new(VecDeque::new()),
+                    still_cache: Mutex::new(StillImageCache::default()),
                 }),
                 export_jobs: JobManager::new(
                     JobManagerConfig::new(1, 1, 32).expect("valid bounded export jobs"),
@@ -2332,6 +2333,97 @@ mod desktop {
         budgets: RuntimeBudgets,
         text_rasterizer: Mutex<TextRasterizer>,
         video_sessions: Mutex<VecDeque<VideoSessionEntry>>,
+        still_cache: Mutex<StillImageCache>,
+    }
+
+    /// How many bytes of decoded still pictures (RGBA) are kept.
+    ///
+    /// A still picture maps every timeline instant to the same frame, so a
+    /// still shown for ten seconds is one decode, not 300. The cap bounds a
+    /// project with many distinct stills; entries are evicted least-recently
+    /// used.
+    const STILL_IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
+    /// One decoded still picture, keyed by source, revision and decode size.
+    ///
+    /// The revision is part of the key so an edit that changes the picture (or
+    /// its media) never serves the previous pixels; the whole cache is dropped
+    /// when a different revision arrives, because no entry of the old revision
+    /// can be asked for again in this programme.
+    struct StillImageKey {
+        project_id: or_core::ProjectId,
+        revision: or_core::ProjectRevision,
+        source: String,
+        width: u32,
+        height: u32,
+    }
+
+    impl PartialEq for StillImageKey {
+        fn eq(&self, other: &Self) -> bool {
+            self.project_id == other.project_id
+                && self.revision == other.revision
+                && self.source == other.source
+                && self.width == other.width
+                && self.height == other.height
+        }
+    }
+
+    struct StillImageEntry {
+        key: StillImageKey,
+        pixels: std::sync::Arc<Vec<u8>>,
+        bytes: usize,
+        last_used: u64,
+    }
+
+    #[derive(Default)]
+    struct StillImageCache {
+        entries: Vec<StillImageEntry>,
+        bytes: usize,
+        clock: u64,
+    }
+
+    impl StillImageCache {
+        fn get(&mut self, key: &StillImageKey) -> Option<(std::sync::Arc<Vec<u8>>, u32, u32)> {
+            self.clock = self.clock.wrapping_add(1);
+            let clock = self.clock;
+            let entry = self.entries.iter_mut().find(|entry| &entry.key == key)?;
+            entry.last_used = clock;
+            Some((
+                std::sync::Arc::clone(&entry.pixels),
+                entry.key.width,
+                entry.key.height,
+            ))
+        }
+
+        fn insert(&mut self, key: StillImageKey, pixels: std::sync::Arc<Vec<u8>>) {
+            // A new revision (or project) invalidates every entry at once.
+            if self.entries.first().is_some_and(|entry| {
+                entry.key.project_id != key.project_id || entry.key.revision != key.revision
+            }) {
+                self.entries.clear();
+                self.bytes = 0;
+            }
+            let bytes = pixels.len();
+            self.clock = self.clock.wrapping_add(1);
+            self.entries.push(StillImageEntry {
+                key,
+                pixels,
+                bytes,
+                last_used: self.clock,
+            });
+            self.bytes = self.bytes.saturating_add(bytes);
+            while self.bytes > STILL_IMAGE_CACHE_BYTES && !self.entries.is_empty() {
+                let oldest = self
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, entry)| entry.last_used)
+                    .map(|(index, _)| index)
+                    .unwrap_or(0);
+                let removed = self.entries.swap_remove(oldest);
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+            }
+        }
     }
 
     /// How many decode sessions are kept open at once.
@@ -2397,6 +2489,20 @@ mod desktop {
                 .with(|limit| limit.replace(Some(preview_decode_thread_count())));
             Self(previous)
         }
+
+        /// Caps the decoders an export opens at the same ceiling preview uses.
+        ///
+        /// An export can hold several decoders at once (every active video
+        /// layer has its own session), and an uncapped frame-threaded decoder
+        /// asks for one thread per core — 20 here — so three layers asked for 60
+        /// threads and 3x the frame buffers. Measured on the 6P+8E host at
+        /// 1920x1080, 60 s, H.264 8-bit: thread_count=8 kept the wall at
+        /// 54.1–54.4 s (auto/20: 54.4–55.6 s) at 1.33 GB RSS against 1.89 GB,
+        /// and a lone decode-only reader drops only ~6 % (403 vs 430 fps).
+        /// `OR_DECODE_THREADS` still overrides it, for measurement.
+        fn apply_for_export() -> Self {
+            Self::apply()
+        }
     }
 
     impl Drop for PreviewDecodeThreadsGuard {
@@ -2451,6 +2557,67 @@ mod desktop {
                 },
                 cancellation,
             )
+        }
+
+        /// Decodes a still picture through the cache.
+        ///
+        /// A still maps every timeline instant to the same decoded frame, so
+        /// the first request decodes it (through the clip-keyed session, so the
+        /// session itself keeps its single picture warm) and later requests of
+        /// an unchanged source at the same revision are served from the shared
+        /// pixels. Returns `None` when the source has no picture, exactly as
+        /// the uncached decode does.
+        fn decode_still_frame(
+            &self,
+            program: ProgramKey,
+            clip: &VideoClip,
+            cancellation: &CancellationToken,
+        ) -> Result<Option<DecodedVideoFrame>, or_media::DecodeError> {
+            let (width, height) = clip.source_dimensions.unwrap_or((0, 0));
+            let key = StillImageKey {
+                project_id: program.project_id,
+                revision: program.revision,
+                source: clip.source.uri().to_owned(),
+                width,
+                height,
+            };
+            if width != 0 && height != 0 {
+                if let Some((pixels, width, height)) = lock(&self.still_cache).get(&key) {
+                    return Ok(Some(DecodedVideoFrame::Drawn(DrawnFrame {
+                        width,
+                        height,
+                        pixels,
+                    })));
+                }
+            }
+            let Some(frame) = self.decode_video_frame(
+                program,
+                clip.id,
+                &clip.source,
+                RationalTime::ZERO,
+                cancellation,
+            )?
+            else {
+                return Ok(None);
+            };
+            let descriptor = frame.descriptor();
+            let (width, height) = (descriptor.width(), descriptor.height());
+            let pixels = std::sync::Arc::new(frame.pixels().to_vec());
+            lock(&self.still_cache).insert(
+                StillImageKey {
+                    project_id: program.project_id,
+                    revision: program.revision,
+                    source: clip.source.uri().to_owned(),
+                    width,
+                    height,
+                },
+                std::sync::Arc::clone(&pixels),
+            );
+            Ok(Some(DecodedVideoFrame::Drawn(DrawnFrame {
+                width,
+                height,
+                pixels,
+            })))
         }
 
         #[allow(clippy::too_many_arguments)]
@@ -2996,7 +3163,7 @@ mod desktop {
                         DecodedVideoFrame::Drawn(DrawnFrame {
                             width: presentation.width,
                             height: presentation.height,
-                            pixels: presentation.pixels,
+                            pixels: std::sync::Arc::new(presentation.pixels),
                         }),
                         clip,
                     ));
@@ -3053,7 +3220,7 @@ mod desktop {
                         DecodedVideoFrame::Drawn(DrawnFrame {
                             width: frame_w,
                             height: frame_h,
-                            pixels,
+                            pixels: std::sync::Arc::new(pixels),
                         }),
                         clip,
                     ));
@@ -3070,6 +3237,8 @@ mod desktop {
                         cancellation,
                     )
                     .map(|frame| frame.map(DecodedVideoFrame::from_decoded))
+                } else if clip.still_image {
+                    self.decode_still_frame(program.key, clip, cancellation)
                 } else {
                     self.decode_video_frame(
                         program.key,
@@ -3252,7 +3421,10 @@ mod desktop {
                                 })?
                             };
                             if effects_include_neighbourhood(&clip.effects, clip.bypassed)
-                                || effects_include_neighbourhood(&clip.track_effects, clip.track_bypassed)
+                                || effects_include_neighbourhood(
+                                    &clip.track_effects,
+                                    clip.track_bypassed,
+                                )
                             {
                                 trace_record(|trace| &trace.effects_blur_clarity, trace_effects);
                             } else {
@@ -4181,11 +4353,16 @@ mod desktop {
         Drawn(DrawnFrame),
     }
 
-    /// Packed RGBA this process produced, owned outright.
+    /// Packed RGBA this process produced, shared rather than copied per frame.
+    ///
+    /// A 3D frame is fresh every time, but a still picture (and a cached
+    /// raster) is the same pixels for every frame of the export: sharing them
+    /// through an `Arc` means a still shown for ten seconds is decoded once and
+    /// then read in place, not decoded (or copied) 300 times.
     struct DrawnFrame {
         width: u32,
         height: u32,
-        pixels: Vec<u8>,
+        pixels: std::sync::Arc<Vec<u8>>,
     }
 
     impl DecodedVideoFrame {
@@ -4208,7 +4385,7 @@ mod desktop {
             match self {
                 Self::Rgba(frame) => Some(frame.pixels()),
                 Self::Nv12(_) => None,
-                Self::Drawn(frame) => Some(&frame.pixels),
+                Self::Drawn(frame) => Some(frame.pixels.as_slice()),
             }
         }
 
@@ -9262,6 +9439,7 @@ mod desktop {
             let trace_for_stage = trace_for_render.clone();
             scope.spawn(move || {
                 ACTIVE_EXPORT_TRACE.with(|slot| *slot.borrow_mut() = trace_for_render);
+                let _decode_threads = PreviewDecodeThreadsGuard::apply_for_export();
                 let render_loop_started = std::time::Instant::now();
                 for frame_index in copied_prefix..frame_count {
                     if job.is_cancelled() || cancellation.is_cancelled() {
@@ -15664,6 +15842,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             });
 
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
@@ -15775,6 +15954,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             });
 
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
@@ -16058,6 +16238,7 @@ mod desktop {
                     ),
                     text_rasterizer: Mutex::new(TextRasterizer::new()),
                     video_sessions: Mutex::new(VecDeque::new()),
+                    still_cache: Mutex::new(StillImageCache::default()),
                 });
                 let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
                 let cancellation = CancellationToken::new();
@@ -16454,6 +16635,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             });
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
             let cancellation = CancellationToken::new();
@@ -16600,6 +16782,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             });
             let plan = or_core::RenderPlan::of(session.project());
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
@@ -16779,6 +16962,7 @@ mod desktop {
                     ),
                     text_rasterizer: Mutex::new(TextRasterizer::new()),
                     video_sessions: Mutex::new(VecDeque::new()),
+                    still_cache: Mutex::new(StillImageCache::default()),
                 });
 
                 // A build whose planner names no usable H.264 encoder cannot complete a trial,
@@ -16905,6 +17089,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             };
             let cancellation = CancellationToken::new();
             let clip_a = or_core::ClipId::generate();
@@ -16935,6 +17120,100 @@ mod desktop {
                     metrics.seeks
                 );
             }
+        }
+
+        /// A still picture is decoded once and its pixels are shared afterwards.
+        ///
+        /// A PNG/JPEG maps every timeline instant to the same frame; without a
+        /// cache the renderer asked the decoder for it on every frame (a cheap
+        /// `duplicate` while the session stayed warm, but a re-open + re-decode
+        /// of 25–75 ms whenever another clip pushed the session out). The second
+        /// request must be served from the same shared buffer, not decoded
+        /// again.
+        #[test]
+        fn a_still_picture_is_decoded_once_and_shared_across_frames() {
+            let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../or_media/tests/fixtures/tiny_still.png")
+                .canonicalize()
+                .expect("the still fixture exists");
+            #[cfg(windows)]
+            let path_text = path
+                .display()
+                .to_string()
+                .trim_start_matches(r"\\?\")
+                .replace('\\', "/");
+            #[cfg(not(windows))]
+            let path_text = path.display().to_string();
+            let uri = format!(
+                "file:///{}",
+                path_text.trim_start_matches('/').replace(' ', "%20")
+            );
+            let program = ProgramKey {
+                project_id: or_core::ProjectId::generate(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: or_core::ProjectRevision::INITIAL,
+            };
+            let resources = RenderResources {
+                budgets: RuntimeBudgets::machine(),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
+            };
+            let cancellation = CancellationToken::new();
+            let clip = VideoClip {
+                id: or_core::ClipId::generate(),
+                still_image: true,
+                source: MediaSourceRef::local_file(uri).expect("still uri"),
+                source_dimensions: Some((16, 16)),
+                packed_rgb: true,
+                layer_order: 0,
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration: RationalTime::new(5, 1).expect("duration"),
+                playback_rate: RationalRate::new(1, 1).expect("rate"),
+                reversed: false,
+                frozen: false,
+                transform: Transform::IDENTITY,
+                crop: Crop::NONE,
+                opacity: Opacity::OPAQUE,
+                blend: BlendMode::Normal,
+                mask: None,
+                chroma_key: None,
+                background_removal: None,
+                corner_pin: None,
+                curves: None,
+                wheels: None,
+                lut: None,
+                shader: None,
+                animation: ClipAnimation::default(),
+                effects: Vec::new(),
+                bypassed: 0,
+                transition_in: None,
+                transition_out: None,
+                adjustment: false,
+                nested: None,
+                track_effects: Vec::new(),
+                track_bypassed: 0,
+            };
+            let first = resources
+                .decode_still_frame(program, &clip, &cancellation)
+                .expect("first still decode")
+                .expect("the fixture has a picture");
+            let second = resources
+                .decode_still_frame(program, &clip, &cancellation)
+                .expect("second still decode")
+                .expect("the fixture has a picture");
+            let (DecodedVideoFrame::Drawn(first), DecodedVideoFrame::Drawn(second)) =
+                (first, second)
+            else {
+                panic!("a still decodes to a drawn RGBA frame");
+            };
+            assert!(
+                std::sync::Arc::ptr_eq(&first.pixels, &second.pixels),
+                "the second frame must share the cached pixels, not decode again"
+            );
+            assert_eq!(lock(&resources.still_cache).entries.len(), 1);
+            assert_eq!(lock(&resources.video_sessions).len(), 1);
         }
 
         /// Exports a blank 1080p30 three-second timeline through the render-ahead
@@ -16982,6 +17261,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             });
 
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
@@ -17083,6 +17363,7 @@ mod desktop {
                     ),
                     text_rasterizer: Mutex::new(TextRasterizer::new()),
                     video_sessions: Mutex::new(VecDeque::new()),
+                    still_cache: Mutex::new(StillImageCache::default()),
                 });
 
                 let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
@@ -17245,6 +17526,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             });
             let size = (320_u32, 180_u32);
             let frames = 24_u64;
@@ -17385,6 +17667,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             });
 
             let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
@@ -17710,6 +17993,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             });
             let directory = export_bench_directory();
             std::fs::create_dir_all(&directory).expect("scratch directory");
@@ -17976,15 +18260,16 @@ mod desktop {
             if profile.writes_directory() {
                 let _ = std::fs::remove_dir_all(&destination);
             }
+            // The machine's own budgets, as the app's runtime uses: the old
+            // hand-rolled limits here (4 render / 16 decode frames) were tighter
+            // than production (4 / 64) and an in-flight-refused decode once the
+            // session cache keys by clip, because every open session holds its
+            // previous/next frame.
             let render_resources = Arc::new(RenderResources {
-                budgets: RuntimeBudgets::new(
-                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
-                    BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
-                        .expect("audio budget"),
-                    BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
-                ),
+                budgets: RuntimeBudgets::machine(),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             });
 
             let (video_clips, text_clips, audio_clips) = (
@@ -18611,6 +18896,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             }
         }
 
@@ -19281,6 +19567,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             }
         }
 
@@ -19517,6 +19804,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             }
         }
 
@@ -21019,6 +21307,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             }
         }
 
@@ -21431,6 +21720,7 @@ mod desktop {
                 ),
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
+                still_cache: Mutex::new(StillImageCache::default()),
             }
         }
 
