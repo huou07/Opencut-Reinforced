@@ -4047,7 +4047,8 @@ impl Default for ExportSettings {
 
 impl ExportSettings {
     /// The explicit export rate when both halves are present and valid.
-    pub fn export_frame_rate(&self) -> Option<crate::RationalRate> {
+    #[allow(dead_code)]
+    pub(crate) fn export_frame_rate(&self) -> Option<crate::RationalRate> {
         let numerator = self.export_frame_rate_numerator?;
         let denominator = self.export_frame_rate_denominator?;
         crate::RationalRate::new(numerator, denominator).ok()

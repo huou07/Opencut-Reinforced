@@ -598,7 +598,8 @@ impl ExportCapability {
     /// Whether this build can write a profile whose audio may be removed or
     /// changed by settings. Kept as a method so new callers do not duplicate
     /// the profile decision.
-    pub fn supports_profile(&self, profile: FfmpegExportProfile) -> bool {
+    #[allow(dead_code)]
+    pub(crate) fn supports_profile(&self, profile: FfmpegExportProfile) -> bool {
         match profile {
             FfmpegExportProfile::MatroskaFfv1PcmS16le => self.lossless_available,
             FfmpegExportProfile::WebmVp9Opus => self.webm_available,
@@ -2378,7 +2379,8 @@ impl FfmpegExportWriter {
     }
 
     /// Whether this writer takes 10-bit GPU-converted planes directly.
-    pub fn accepts_yuv10(&self) -> bool {
+    #[allow(dead_code)]
+    pub(crate) fn accepts_yuv10(&self) -> bool {
         self.yuv10_layout().is_some()
     }
 

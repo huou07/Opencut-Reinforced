@@ -152,7 +152,8 @@ impl ExportQueueFailure {
         }
     }
 
-    pub fn from_job_failure(failure: JobFailure, cancelled: bool) -> Self {
+    #[allow(dead_code)]
+    pub(crate) fn from_job_failure(failure: JobFailure, cancelled: bool) -> Self {
         let message = failure.message().map(str::to_owned);
         let code = if cancelled {
             Some("EXPORT_CANCELLED".to_owned())

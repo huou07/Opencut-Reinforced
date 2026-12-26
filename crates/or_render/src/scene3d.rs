@@ -2707,7 +2707,8 @@ impl Scene3dTexture {
         self.height
     }
 
-    pub fn into_texture(self) -> wgpu::Texture {
+    #[allow(dead_code)]
+    pub(crate) fn into_texture(self) -> wgpu::Texture {
         self.texture
     }
 }

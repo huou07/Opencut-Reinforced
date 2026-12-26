@@ -244,27 +244,16 @@ impl MachineProfile {
 }
 
 static MACHINE_PROFILE: OnceLock<MachineProfile> = OnceLock::new();
-static MACHINE_PROFILE_PROBES: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
 
 /// Freezes the process machine profile once. Returns the cached value on every
 /// later call; the initializer — including every hardware probe — runs once.
 pub fn machine_profile_or_init(init: impl FnOnce() -> MachineProfile) -> &'static MachineProfile {
-    MACHINE_PROFILE.get_or_init(|| {
-        MACHINE_PROFILE_PROBES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        init()
-    })
+    MACHINE_PROFILE.get_or_init(init)
 }
 
 /// The already-installed profile, if startup has frozen it.
 pub fn installed_machine_profile() -> Option<&'static MachineProfile> {
     MACHINE_PROFILE.get()
-}
-
-/// Number of times the process-wide machine probe initializer actually ran.
-/// Always 1 after initialization; a test counter to prove detect-once.
-pub fn machine_profile_probe_count() -> usize {
-    MACHINE_PROFILE_PROBES.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Fallback profile for isolated crate tests before an adapter installs or a
