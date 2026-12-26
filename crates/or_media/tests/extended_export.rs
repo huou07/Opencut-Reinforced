@@ -3,6 +3,10 @@ use or_media::{ExportWriterOptions, FfmpegExportProfile, FfmpegExportWriter, Wav
 use std::path::{Path, PathBuf};
 
 fn dir(name: &str) -> PathBuf {
+    #[cfg(unix)]
+    {
+        let _ = or_os_adapter_deb_x86::install_host();
+    }
     let path = std::env::temp_dir().join(format!("or-ext-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).unwrap();

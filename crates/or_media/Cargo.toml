@@ -13,6 +13,7 @@ ffmpeg-the-third = { version = "=6.0.0", default-features = false, features = [
     "software-scaling",
 ] }
 or_core = { path = "../or_core" }
+or_platform = { path = "../or_platform" }
 # The image-sequence profile writes PNG frames directly. The same encoder
 # `or_render` uses for MotionScene stills, pinned to the same version so the
 # tree carries one PNG implementation.
@@ -30,6 +31,9 @@ png = "=0.17.16"
 # tmpfs filled with leftover `or-*` folders because that answer used to be "a fixed
 # path, never removed". `or_scratch` removes itself on the way out.
 or_scratch = { path = "../or_scratch" }
+
+[target.'cfg(unix)'.dev-dependencies]
+or_os_adapter_deb_x86 = { path = "../or_os_adapter_deb_x86" }
 
 [lints]
 workspace = true

@@ -210,24 +210,16 @@ fn approved_license(license: &str) -> bool {
     if license == "LGPL version 2.1 or later" {
         return true;
     }
-    cfg!(target_os = "linux") && license == "GPL version 2 or later"
+    or_platform::host().identity().os == or_platform::OsFamily::Linux
+        && license == "GPL version 2 or later"
 }
 
 /// The libavutil this process actually mapped, so a licence refusal names the
 /// file instead of only the verdict. Linux only; other targets report unknown.
 fn loaded_avutil_path() -> Option<String> {
-    #[cfg(target_os = "linux")]
-    {
-        let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
-        maps.lines()
-            .find(|line| line.contains("libavutil.so"))
-            .and_then(|line| line.split_whitespace().last())
-            .map(std::string::ToString::to_string)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        None
-    }
+    or_platform::host()
+        .loader_hints(Some("libavutil.so"))
+        .loaded_library_path
 }
 
 /// Decodes the first frame of `source`, proving this host can actually play it.

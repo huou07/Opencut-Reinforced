@@ -3518,7 +3518,11 @@ mod tests {
     #[test]
     fn ffmpeg_eagain_is_a_normal_decoder_drain_result() {
         // FFmpeg exposes POSIX errno: Darwin uses 35; Windows/Linux use 11.
-        let eagain_errno = if cfg!(target_os = "macos") { 35 } else { 11 };
+        let eagain_errno = if or_platform::host().identity().os == or_platform::OsFamily::MacOs {
+            35
+        } else {
+            11
+        };
         assert!(is_again(FfmpegError::Other {
             errno: eagain_errno,
         }));

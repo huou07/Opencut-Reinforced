@@ -82,7 +82,7 @@ fn describe_staging_failure(parent: &Path, error: &std::io::Error) -> String {
         // until the owner allows the app, and an ad-hoc signed build can look
         // like a new app to that decision after an update. The other platforms
         // have no equivalent switch, so the advice stops at picking a folder.
-        let remedy = if cfg!(target_os = "macos") {
+        let remedy = if or_platform::host().identity().os == or_platform::OsFamily::MacOs {
             "Choose a folder inside your home folder, such as Movies, or allow this app to \
              write there in System Settings, then export again."
         } else {
@@ -156,17 +156,8 @@ pub fn check_export_destination(destination: &Path) -> Result<(), ExportEncodeEr
     }
 }
 
-#[cfg(unix)]
 fn create_private_directory(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-
-    let mut builder = fs::DirBuilder::new();
-    builder.mode(0o700).create(path)
-}
-
-#[cfg(not(unix))]
-fn create_private_directory(path: &Path) -> std::io::Result<()> {
-    fs::create_dir(path)
+    or_platform::host().create_private_dir(path)
 }
 
 #[cfg(all(test, unix))]

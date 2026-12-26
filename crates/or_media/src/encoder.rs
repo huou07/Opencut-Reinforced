@@ -67,17 +67,9 @@ const FFV1_MAX_THREADS: usize = 16;
 /// macOS, Media Foundation and NVENC on Windows, VAAPI and NVENC on Linux.
 /// `libx264` stays on every list because it is a bundled software encoder, not
 /// a vendor path, and the probe reports it missing where the build omits it.
-#[cfg(target_os = "macos")]
-const H264_ENCODER_CANDIDATES: &[&str] = &["h264_videotoolbox", "libx264"];
-
-#[cfg(target_os = "windows")]
-const H264_ENCODER_CANDIDATES: &[&str] = &["h264_nvenc", "h264_mf", "h264_open", "libx264"];
-
-#[cfg(target_os = "linux")]
-const H264_ENCODER_CANDIDATES: &[&str] = &["h264_vaapi", "h264_nvenc", "h264_open", "libx264"];
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-const H264_ENCODER_CANDIDATES: &[&str] = &["h264_open", "libx264"];
+fn h264_encoder_candidates() -> &'static [&'static str] {
+    or_platform::host().encoder_candidates(or_platform::EncoderFamily::H264)
+}
 
 /// Surfaces the VAAPI pool holds before it has to grow. One frame is in
 /// flight per rendered frame and the encoder may hold a few, so a short runway
@@ -112,9 +104,13 @@ impl HardwareFrames {
         height: u32,
         sw_format: format::Pixel,
     ) -> Result<Self, ExportEncodeError> {
-        if !cfg!(target_os = "linux") {
+        if !or_platform::host()
+            .capabilities()
+            .encoder_backends
+            .contains(&"vaapi")
+        {
             return Err(ExportEncodeError(
-                "VAAPI is only available in the Linux package".to_owned(),
+                "VAAPI is not available in this package".to_owned(),
             ));
         }
         let width = i32::try_from(width)
@@ -285,9 +281,13 @@ fn vaapi_encoder_answers(
     width: u32,
     height: u32,
 ) -> Result<(), ExportEncodeError> {
-    if !cfg!(target_os = "linux") {
+    if !or_platform::host()
+        .capabilities()
+        .encoder_backends
+        .contains(&"vaapi")
+    {
         return Err(ExportEncodeError(
-            "VAAPI is only available in the Linux package".to_owned(),
+            "VAAPI is not available in this package".to_owned(),
         ));
     }
     let encoder = codec::encoder::find_by_name(name)
@@ -333,7 +333,11 @@ fn vaapi_low_power_available() -> bool {
 }
 
 fn vaapi_answers_with(low_power: bool) -> bool {
-    if !cfg!(target_os = "linux") {
+    if !or_platform::host()
+        .capabilities()
+        .encoder_backends
+        .contains(&"vaapi")
+    {
         return false;
     }
     let Some(encoder) = codec::encoder::find_by_name("h264_vaapi") else {
@@ -394,7 +398,7 @@ fn pick_h264_encoder(plan: &or_core::ExportEncodingPlan) -> Result<H264Pick, Exp
              cannot be encoded here. Export WebM or Matroska instead, use a \
              larger canvas if a probe below names a size limit, or install a \
              package that links a hardware H.264 encoder for this platform.",
-            H264_ENCODER_CANDIDATES.join(", ")
+            h264_encoder_candidates().join(", ")
         );
         if !plan.notes.is_empty() {
             message.push_str(" Probes: ");
@@ -624,30 +628,20 @@ impl ExportCapability {
 /// with no NVIDIA driver. The picker therefore reports the first candidate that
 /// both exists and opened here, and `mp4_available` says no when none did, so
 /// the dialog hides a format whose export could only fail.
-#[cfg(target_os = "macos")]
-const HEVC_ENCODER_CANDIDATES: &[&str] = &["hevc_videotoolbox", "libx265"];
-#[cfg(target_os = "windows")]
-const HEVC_ENCODER_CANDIDATES: &[&str] = &["hevc_nvenc", "hevc_mf", "libx265"];
-#[cfg(target_os = "linux")]
-const HEVC_ENCODER_CANDIDATES: &[&str] = &["hevc_vaapi", "hevc_nvenc", "libx265"];
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-const HEVC_ENCODER_CANDIDATES: &[&str] = &["libx265"];
+fn hevc_encoder_candidates() -> &'static [&'static str] {
+    or_platform::host().encoder_candidates(or_platform::EncoderFamily::Hevc)
+}
 
-#[cfg(target_os = "macos")]
-const AV1_ENCODER_CANDIDATES: &[&str] = &["av1_videotoolbox", "libsvtav1", "libaom-av1"];
-#[cfg(target_os = "windows")]
-const AV1_ENCODER_CANDIDATES: &[&str] = &["av1_nvenc", "libsvtav1", "libaom-av1"];
-#[cfg(target_os = "linux")]
-const AV1_ENCODER_CANDIDATES: &[&str] = &["av1_vaapi", "av1_nvenc", "libsvtav1", "libaom-av1"];
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-const AV1_ENCODER_CANDIDATES: &[&str] = &["libsvtav1", "libaom-av1"];
+fn av1_encoder_candidates() -> &'static [&'static str] {
+    or_platform::host().encoder_candidates(or_platform::EncoderFamily::Av1)
+}
 
 fn candidate_encoder_names(profile: FfmpegExportProfile) -> Vec<&'static str> {
     match profile {
-        FfmpegExportProfile::Mp4H264Aac => H264_ENCODER_CANDIDATES.to_vec(),
-        FfmpegExportProfile::Mp4H265Aac => HEVC_ENCODER_CANDIDATES.to_vec(),
+        FfmpegExportProfile::Mp4H264Aac => h264_encoder_candidates().to_vec(),
+        FfmpegExportProfile::Mp4H265Aac => hevc_encoder_candidates().to_vec(),
         FfmpegExportProfile::WebmAv1Opus | FfmpegExportProfile::Mp4Av1Aac => {
-            AV1_ENCODER_CANDIDATES.to_vec()
+            av1_encoder_candidates().to_vec()
         }
         FfmpegExportProfile::WebmVp9Opus => vec!["libvpx-vp9"],
         FfmpegExportProfile::MatroskaFfv1PcmS16le => vec!["ffv1"],
@@ -864,7 +858,7 @@ pub fn describe_export_capability() -> ExportCapability {
 /// surface say "carried, but this machine cannot open it" instead of offering
 /// an encoder that would fail on its first frame.
 pub fn probe_h264_encoders() -> Vec<or_core::EncoderCandidate> {
-    H264_ENCODER_CANDIDATES
+    h264_encoder_candidates()
         .iter()
         .map(|name| {
             let encoder = codec::encoder::find_by_name(name);
@@ -4022,50 +4016,16 @@ mod publish_tests {
 #[cfg(test)]
 mod quality_tests {
     use super::{
-        ExportQuality, FfmpegExportProfile, H264_ENCODER_CANDIDATES, describe_export_capability,
-        nvenc_preset, vaapi_quality, video_bitrate, vp9_settings,
+        ExportQuality, FfmpegExportProfile, describe_export_capability, nvenc_preset,
+        vaapi_quality, video_bitrate, vp9_settings,
     };
 
-    /// The plan and the failure message name only technology this operating
-    /// system can contain. A macOS build answered a failed export with
-    /// "looked for h264_videotoolbox, h264_nvenc, h264_mf, h264_vaapi …" —
-    /// Media Foundation and VAAPI on a machine that has neither.
+    /// Software H.264 is the floor every build keeps; hardware candidates come
+    /// from the installed OS adapter and are exercised by that adapter's tests.
     #[test]
-    fn the_candidate_list_names_only_this_platforms_technology() {
-        #[cfg(target_os = "macos")]
-        {
-            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_videotoolbox"));
-            for foreign in ["h264_mf", "h264_vaapi", "h264_nvenc"] {
-                assert!(
-                    !H264_ENCODER_CANDIDATES.contains(&foreign),
-                    "{foreign} is not macOS technology"
-                );
-            }
-        }
-        #[cfg(target_os = "windows")]
-        {
-            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_mf"));
-            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_nvenc"));
-            for foreign in ["h264_videotoolbox", "h264_vaapi"] {
-                assert!(
-                    !H264_ENCODER_CANDIDATES.contains(&foreign),
-                    "{foreign} is not Windows technology"
-                );
-            }
-        }
-        #[cfg(target_os = "linux")]
-        {
-            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_vaapi"));
-            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_nvenc"));
-            for foreign in ["h264_videotoolbox", "h264_mf"] {
-                assert!(
-                    !H264_ENCODER_CANDIDATES.contains(&foreign),
-                    "{foreign} is not Linux technology"
-                );
-            }
-        }
-        // Software H.264 is the floor every build keeps; it is not a vendor path.
-        assert!(H264_ENCODER_CANDIDATES.contains(&"libx264"));
+    fn the_candidate_list_keeps_the_software_floor() {
+        let candidates = super::h264_encoder_candidates();
+        assert!(candidates.contains(&"libx264"));
     }
 
     #[test]
@@ -4122,7 +4082,7 @@ mod quality_tests {
         // A named encoder is one the machine actually opened, not merely one
         // the package carries: NVENC can be linked with no NVIDIA driver.
         if let Some(name) = capability.h264_encoder.as_deref() {
-            assert!(H264_ENCODER_CANDIDATES.contains(&name), "{name}");
+            assert!(super::h264_encoder_candidates().contains(&name), "{name}");
             let probe = super::probe_h264_encoders()
                 .into_iter()
                 .find(|candidate| candidate.name == name)
