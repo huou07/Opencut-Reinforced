@@ -32,8 +32,8 @@ mod scene3d_usd;
 
 pub use scene3d::{
     Scene3dFrameStats, Scene3dOptions, inspect_scene3d_model, render_scene_json_with_options,
-    scene3d_bounds, scene3d_last_frame_stats, scene3d_object_facts, scene3d_stats,
-    validate_scene3d_manifest,
+    scene3d_bounds, scene3d_last_frame_stats, scene3d_last_frame_timing_ms, scene3d_object_facts,
+    scene3d_stats, validate_scene3d_manifest,
 };
 pub use scene3d_review::{FrameStats, compose_contact_sheet_png, frame_png_stats};
 

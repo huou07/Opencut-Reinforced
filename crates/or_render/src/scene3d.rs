@@ -69,6 +69,28 @@ pub fn scene3d_last_frame_stats() -> Option<Scene3dFrameStats> {
     last_frame_stats_slot().lock().ok().and_then(|guard| *guard)
 }
 
+/// How the most recent 3D frame divided its time: `(render_ms, readback_ms)`.
+///
+/// `render_ms` is parse through command submission (the GPU work is queued,
+/// not yet waited for); `readback_ms` is the GPU wait plus the mapped copy
+/// into the CPU frame the caller receives. Read by the export stage trace so a
+/// "3D" cost can be split into the render and the GPU→CPU round-trip.
+fn last_frame_timing_slot() -> &'static Mutex<Option<(f64, f64)>> {
+    static LAST: OnceLock<Mutex<Option<(f64, f64)>>> = OnceLock::new();
+    LAST.get_or_init(|| Mutex::new(None))
+}
+
+fn store_last_frame_timing(timing: (f64, f64)) {
+    if let Ok(mut guard) = last_frame_timing_slot().lock() {
+        *guard = Some(timing);
+    }
+}
+
+/// `(render_ms, readback_ms)` of the most recent 3D frame in this process.
+pub fn scene3d_last_frame_timing_ms() -> Option<(f64, f64)> {
+    last_frame_timing_slot().lock().ok().and_then(|guard| *guard)
+}
+
 fn mat4_rot_axis_deg(axis: [f32; 3], degrees: f32) -> Mat4 {
     let axis = Vec3(axis).normalized();
     let angle = degrees.to_radians();
@@ -2671,6 +2693,7 @@ fn render_scene_json_impl(
     options: Scene3dOptions,
     sample_count: u32,
 ) -> Result<Vec<u8>, RenderError> {
+    let timing_started = std::time::Instant::now();
     let trace = crate::trace::start();
     let scene = parse_scene_cached(scene_json)
         .map_err(|message| RenderError::FrameDescriptor { message })?;
@@ -3105,6 +3128,10 @@ fn render_scene_json_impl(
     let trace = crate::trace::start();
     let submission = device.queue.submit(Some(command_buffer));
     crate::trace::record_at("scene3d_submit", trace);
+    // Everything up to queue submission is the render half; what follows waits
+    // for the GPU and copies the picture back to the CPU.
+    let render_ms = timing_started.elapsed().as_secs_f64() * 1000.0;
+    let readback_started = std::time::Instant::now();
 
     let trace = crate::trace::start();
     let slice = targets.readback_buffer.slice(..);
@@ -3148,6 +3175,10 @@ fn render_scene_json_impl(
     targets.readback_buffer.unmap();
     drop(targets);
     crate::trace::record_at("scene3d_readback_copy", trace);
+    store_last_frame_timing((
+        render_ms,
+        readback_started.elapsed().as_secs_f64() * 1000.0,
+    ));
     Ok(pixels)
 }
 

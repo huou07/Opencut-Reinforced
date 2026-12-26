@@ -2997,6 +2997,7 @@ mod desktop {
                     let seconds = source_time.numerator() as f64
                         / f64::from(source_time.denominator().max(1));
                     let base_dir = scene3d_base_dir(program.key.project_id);
+                    let trace_scene3d = trace_stage();
                     let pixels = renderer()?
                         .render_scene3d_with_samples(
                             scene,
@@ -3009,6 +3010,21 @@ mod desktop {
                         .map_err(|error| {
                             PreviewError::new("SCENE3D_RENDER_FAILED", error.to_string())
                         })?;
+                    if tracing_active() {
+                        // Split the 3D cost into the render (parse → submit) and the
+                        // GPU wait + readback copy, as `or_render` measured them.
+                        if let Some((render_ms, readback_ms)) =
+                            or_render::scene3d_last_frame_timing_ms()
+                        {
+                            trace_record_ms(|trace| &trace.scene3d_render, Some(render_ms));
+                            trace_record_ms(
+                                |trace| &trace.scene3d_readback_upload,
+                                Some(readback_ms),
+                            );
+                        } else {
+                            trace_record(|trace| &trace.scene3d_render, trace_scene3d);
+                        }
+                    }
                     frames.push((
                         DecodedVideoFrame::Drawn(DrawnFrame {
                             width: frame_w,
@@ -3019,6 +3035,7 @@ mod desktop {
                     ));
                     continue;
                 }
+                let trace_decode_clip = trace_stage();
                 let decoded = if let Some(size) = nv12_size {
                     self.decode_video_frame_nv12(
                         program.key,
@@ -3032,6 +3049,11 @@ mod desktop {
                     self.decode_video_frame(program.key, &clip.source, source_time, cancellation)
                         .map(|frame| frame.map(DecodedVideoFrame::Rgba))
                 };
+                if clip.still_image {
+                    trace_record(|trace| &trace.still_decode, trace_decode_clip);
+                } else {
+                    trace_record(|trace| &trace.video_src_decode, trace_decode_clip);
+                }
                 match decoded {
                     Ok(Some(frame)) => {
                         frames.push((frame, clip));
@@ -3161,6 +3183,7 @@ mod desktop {
                             // sends on. One call with the two stacks concatenated
                             // would run them in that order by accident of layout;
                             // two calls say so.
+                            let trace_effects = trace_stage();
                             let clip_grade = or_render::process_visual_rgba_fully_graded(
                                 frame_width,
                                 frame_height,
@@ -3197,6 +3220,14 @@ mod desktop {
                                     PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
                                 })?
                             };
+                            if effects_include_neighbourhood(&clip.effects, clip.bypassed)
+                                || effects_include_neighbourhood(&clip.track_effects, clip.track_bypassed)
+                            {
+                                trace_record(|trace| &trace.effects_blur_clarity, trace_effects);
+                            } else {
+                                trace_record(|trace| &trace.effects_color_curves, trace_effects);
+                            }
+                            let trace_shader = trace_stage();
                             let pixels = draw_clip_shader(
                                 renderer()?,
                                 frame_width,
@@ -3204,6 +3235,7 @@ mod desktop {
                                 pixels,
                                 clip.shader.as_ref(),
                             )?;
+                            trace_record(|trace| &trace.other_layer_prep, trace_shader);
                             processed_bytes = processed_bytes
                                 .checked_add(pixels.len())
                                 .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
@@ -3222,6 +3254,7 @@ mod desktop {
                 };
                 processed_video_pixels.push(processed);
             }
+            let trace_layer_build = trace_stage();
             let mut ordered_layers: Vec<(usize, CompositorLayer<'_>)> = frames
                 .iter()
                 .zip(&processed_video_pixels)
@@ -3313,6 +3346,9 @@ mod desktop {
                     }),
                 ));
             }
+            // Building the compositor layer list (upload views, transforms, masks)
+            // is prep, not decoding: name it so the four sub-stages sum to `decode`.
+            trace_record(|trace| &trace.other_layer_prep, trace_layer_build);
             or_render::trace::record_at("layers", trace_layers);
             or_render::trace::record_at("decode", trace_decode);
             trace_record(|trace| &trace.decode, trace_decode);
@@ -3394,6 +3430,7 @@ mod desktop {
                 {
                     (pixels, Some(rasterized.id), ink)
                 } else {
+                    let trace_text_effects = trace_stage();
                     let processed = or_render::process_visual_rgba_fully_graded(
                         width,
                         height,
@@ -3423,6 +3460,14 @@ mod desktop {
                     } else {
                         processed
                     };
+                    if effects_include_neighbourhood(&clip.effects, clip.bypassed)
+                        || effects_include_neighbourhood(&clip.track_effects, clip.track_bypassed)
+                    {
+                        trace_record(|trace| &trace.effects_blur_clarity, trace_text_effects);
+                    } else {
+                        trace_record(|trace| &trace.effects_color_curves, trace_text_effects);
+                    }
+                    let trace_text_shader = trace_stage();
                     let processed = draw_clip_shader(
                         renderer()?,
                         width,
@@ -3430,6 +3475,7 @@ mod desktop {
                         processed,
                         clip.shader.as_ref(),
                     )?;
+                    trace_record(|trace| &trace.other_layer_prep, trace_text_shader);
                     processed_bytes = processed_bytes
                         .checked_add(processed.len())
                         .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
@@ -3453,6 +3499,7 @@ mod desktop {
             );
             or_render::trace::count("text_layers", active_text_clips.len() as u64);
             let trace_text_layers = or_render::trace::start();
+            let trace_text_layer_build = trace_stage();
             for (clip, (pixels, cache_key, ink)) in active_text_clips.iter().zip(&text_pixels) {
                 // Effects rewrite the pixels and can spread them past the glyph
                 // rectangle, so only an untouched rasterisation may be clipped.
@@ -3512,6 +3559,7 @@ mod desktop {
                 ));
             }
             or_render::trace::record_at("text_layers", trace_text_layers);
+            trace_record(|trace| &trace.other_layer_prep, trace_text_layer_build);
             ordered_layers.sort_by_key(|(order, _)| *order);
             let layers: Vec<CompositorLayer<'_>> =
                 ordered_layers.into_iter().map(|(_, layer)| layer).collect();
@@ -4631,6 +4679,36 @@ mod desktop {
         .map_err(|error| PreviewError::new("MATTING_INFERENCE_FAILED", error.to_string()))
     }
 
+    /// Whether any live effect in `effects` reads a pixel neighbourhood (blur,
+    /// clarity, glow, grain, …) rather than only its own pixel.
+    ///
+    /// Used by `OR_EXPORT_TRACE` to attribute a clip's visual-processing time to
+    /// `effects_blur_clarity` or `effects_color_curves`. It changes no pixel: the
+    /// processor is called once for the whole stack; this only names which half of
+    /// the work that call did.
+    fn effects_include_neighbourhood(effects: &[or_core::EffectReference], bypassed: u32) -> bool {
+        effects.iter().enumerate().any(|(index, effect)| {
+            let live = index >= u32::BITS as usize || bypassed & (1 << index) == 0;
+            live && matches!(
+                effect,
+                or_core::EffectReference::GaussianBlur { .. }
+                    | or_core::EffectReference::Sharpen { .. }
+                    | or_core::EffectReference::MotionBlur { .. }
+                    | or_core::EffectReference::SpinBlur { .. }
+                    | or_core::EffectReference::Glow { .. }
+                    | or_core::EffectReference::Grain { .. }
+                    | or_core::EffectReference::ZoomBlur { .. }
+                    | or_core::EffectReference::ShadowHighlight { .. }
+                    | or_core::EffectReference::Clarity { .. }
+                    | or_core::EffectReference::Pixelate { .. }
+                    | or_core::EffectReference::Glitch { .. }
+                    | or_core::EffectReference::EdgeDetect { .. }
+                    | or_core::EffectReference::Sketch { .. }
+                    | or_core::EffectReference::Vhs { .. }
+            )
+        })
+    }
+
     fn rgba_frame_needs_processing(clip: &VideoClip, transitions: &[VisualTransition]) -> bool {
         !clip.effects.is_empty()
             // A track grade is a per-layer decision too. Ninth time this shortcut
@@ -4956,6 +5034,7 @@ mod desktop {
                 .unwrap(),
                 source_dimensions: Some((1920, 1080)),
                 packed_rgb: true,
+                still_image: false,
                 layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
@@ -5204,6 +5283,7 @@ mod desktop {
                     source: MediaSourceRef::local_file(local_media_uri("identity.mp4")).unwrap(),
                     source_dimensions: Some((1920, 1080)),
                     packed_rgb: true,
+                    still_image: false,
                     layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
@@ -5311,6 +5391,7 @@ mod desktop {
                 source: MediaSourceRef::local_file(local_media_uri("second.mp4")).unwrap(),
                 source_dimensions: Some((1920, 1080)),
                 packed_rgb: true,
+                still_image: false,
                 layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
@@ -5436,6 +5517,11 @@ mod desktop {
         /// copy while asking for NV12 costs a swscale pass and a chroma
         /// subsampling the picture did not have.
         packed_rgb: bool,
+        /// The source is a single still picture (PNG/JPEG/WebP/TIFF) rather than a
+        /// timed video stream. Every instant maps to the same decoded frame, so the
+        /// render path can decode it once and reuse the pixels instead of re-opening
+        /// and re-decoding the file on every frame.
+        still_image: bool,
         /// Authored layer position across every visual track, so video, text,
         /// caption and adjustment layers sort into one stack in timeline order.
         layer_order: usize,
@@ -6413,6 +6499,7 @@ mod desktop {
         let mut media_dimensions = HashMap::new();
         let mut media_with_audio = HashSet::new();
         let mut media_packed_rgb = HashSet::new();
+        let mut media_still_image = HashSet::new();
         let mut offset = 0usize;
         loop {
             let result = query_request(QueryEnvelope::media_list(
@@ -6455,6 +6542,18 @@ mod desktop {
                 }) {
                     media_packed_rgb.insert(item.id());
                 }
+                // A still picture (PNG/JPEG/WebP/TIFF) has no timeline of its own:
+                // every instant maps to the same single frame. Recording that here
+                // lets the render path decode it once and keep the pixels instead of
+                // reopening and decoding the file on every frame.
+                if item.metadata().format_names().iter().any(|format| {
+                    matches!(
+                        format.trim(),
+                        "image2" | "image2pipe" | "jpeg_pipe" | "png_pipe" | "webp_pipe"
+                    )
+                }) {
+                    media_still_image.insert(item.id());
+                }
                 media_sources.insert(item.id(), item.source().clone());
             }
             let Some(next) = page.next_offset else { break };
@@ -6484,6 +6583,7 @@ mod desktop {
             media_dimensions,
             media_with_audio,
             media_packed_rgb,
+            media_still_image,
             query_request,
         )
     }
@@ -6504,6 +6604,7 @@ mod desktop {
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
         media_with_audio: &HashSet<MediaId>,
         media_packed_rgb: &HashSet<MediaId>,
+        media_still_image: &HashSet<MediaId>,
         libraries: &VisualLibraries,
         query_request: &mut dyn FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
     ) -> Result<Box<PreviewProgram>, PreviewError> {
@@ -6560,6 +6661,7 @@ mod desktop {
             media_dimensions,
             media_with_audio,
             media_packed_rgb,
+            media_still_image,
             libraries,
             query_request,
         )?;
@@ -6626,6 +6728,7 @@ mod desktop {
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
         media_with_audio: &HashSet<MediaId>,
         media_packed_rgb: &HashSet<MediaId>,
+        media_still_image: &HashSet<MediaId>,
         libraries: &VisualLibraries,
         mut query_request: impl FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
     ) -> Result<TrackLayout, PreviewError> {
@@ -6642,6 +6745,7 @@ mod desktop {
             media_dimensions,
             media_with_audio,
             media_packed_rgb,
+            media_still_image,
             libraries,
             &mut query_request,
         )
@@ -6663,6 +6767,7 @@ mod desktop {
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
         media_with_audio: &HashSet<MediaId>,
         media_packed_rgb: &HashSet<MediaId>,
+        media_still_image: &HashSet<MediaId>,
         libraries: &VisualLibraries,
         query_request: &mut dyn FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
     ) -> Result<TrackLayout, PreviewError> {
@@ -6700,6 +6805,7 @@ mod desktop {
                     media_dimensions,
                     media_with_audio,
                     media_packed_rgb,
+                    media_still_image,
                     libraries,
                     query_request,
                 )?;
@@ -6808,6 +6914,7 @@ mod desktop {
                     media_dimensions,
                     media_with_audio,
                     media_packed_rgb,
+                    media_still_image,
                     libraries,
                     track.state.effects(),
                     track.state.bypassed(),
@@ -6828,6 +6935,7 @@ mod desktop {
     /// The root and a nested sequence differ in ONE thing: which timeline is laid
     /// out. Everything else — the media maps, the LUT tables and the layout rules —
     /// is the same, so both go through `lay_out_tracks`.
+    #[allow(clippy::too_many_arguments)]
     fn build_program(
         key: ProgramKey,
         libraries: VisualLibraries,
@@ -6835,6 +6943,7 @@ mod desktop {
         media_dimensions: HashMap<MediaId, (u32, u32)>,
         media_with_audio: HashSet<MediaId>,
         media_packed_rgb: HashSet<MediaId>,
+        media_still_image: HashSet<MediaId>,
         mut query_request: impl FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
     ) -> Result<PreviewProgram, PreviewError> {
         let result = query_request(QueryEnvelope::timeline_tracks_v2(
@@ -6853,6 +6962,7 @@ mod desktop {
             &media_dimensions,
             &media_with_audio,
             &media_packed_rgb,
+            &media_still_image,
             &libraries,
             &mut query_request,
         )?;
@@ -6972,6 +7082,7 @@ mod desktop {
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
         media_with_audio: &HashSet<MediaId>,
         media_packed_rgb: &HashSet<MediaId>,
+        media_still_image: &HashSet<MediaId>,
         libraries: &VisualLibraries,
         track_effects: &[EffectReference],
         track_bypassed: u32,
@@ -7053,6 +7164,7 @@ mod desktop {
                     source: source.clone(),
                     source_dimensions: media_dimensions.get(&media_id).copied(),
                     packed_rgb: media_packed_rgb.contains(&media_id),
+                    still_image: media_still_image.contains(&media_id),
                     layer_order,
                     timeline_start: clip.timeline_start,
                     source_start: source_range.start(),
@@ -7248,6 +7360,7 @@ mod desktop {
                         // picture for no reason.
                         source_dimensions: Some(nested_canvas_size(&nested, None)),
                         packed_rgb: false,
+                        still_image: false,
                         layer_order,
                         timeline_start: compound_span.1,
                         source_start: RationalTime::ZERO,
@@ -7974,6 +8087,7 @@ mod desktop {
                 &dimensions,
                 &no_set,
                 &no_set,
+                &no_set,
                 &libraries,
                 &[],
                 0,
@@ -8399,6 +8513,20 @@ mod desktop {
     #[derive(Default)]
     struct ExportStageTrace {
         decode: Mutex<Vec<f64>>,
+        /// Sub-spans of `decode`: a video source decode (per clip call).
+        video_src_decode: Mutex<Vec<f64>>,
+        /// Sub-spans of `decode`: a still-image decode (PNG/JPEG/WebP).
+        still_decode: Mutex<Vec<f64>>,
+        /// Sub-spans of `decode`: colour/pointwise effects, tone curves, wheels, LUT.
+        effects_color_curves: Mutex<Vec<f64>>,
+        /// Sub-spans of `decode`: neighbourhood effects (blur, clarity, glow, grain, …).
+        effects_blur_clarity: Mutex<Vec<f64>>,
+        /// Sub-spans of `decode`: the 3D scene's own render (parse → submit).
+        scene3d_render: Mutex<Vec<f64>>,
+        /// Sub-spans of `decode`: the 3D scene's GPU wait + readback copy.
+        scene3d_readback_upload: Mutex<Vec<f64>>,
+        /// Sub-spans of `decode`: building the compositor layer list, mattes, shaders.
+        other_layer_prep: Mutex<Vec<f64>>,
         compose: Mutex<Vec<f64>>,
         resolve: Mutex<Vec<f64>>,
         encode: Mutex<Vec<f64>>,
@@ -8407,6 +8535,12 @@ mod desktop {
         audio: Mutex<Vec<f64>>,
         frame: Mutex<Vec<f64>>,
         convert: Mutex<Vec<f64>>,
+        /// PNG sequence: total time of one `export_png_sequence` frame (render + encode + write).
+        png_frame: Mutex<Vec<f64>>,
+        /// PNG sequence: the render half of a frame.
+        png_render: Mutex<Vec<f64>>,
+        /// PNG sequence: the PNG encode + file write half of a frame.
+        png_encode: Mutex<Vec<f64>>,
     }
 
     impl ExportStageTrace {
@@ -8421,6 +8555,13 @@ mod desktop {
             println!("OR_EXPORT_TRACE job={label}");
             for (name, stage) in [
                 ("decode", &self.decode),
+                ("video_src_decode", &self.video_src_decode),
+                ("still_decode", &self.still_decode),
+                ("effects_color_curves", &self.effects_color_curves),
+                ("effects_blur_clarity", &self.effects_blur_clarity),
+                ("scene3d_render", &self.scene3d_render),
+                ("scene3d_readback_upload", &self.scene3d_readback_upload),
+                ("other_layer_prep", &self.other_layer_prep),
                 ("compose", &self.compose),
                 ("resolve", &self.resolve),
                 ("encode", &self.encode),
@@ -8429,6 +8570,9 @@ mod desktop {
                 ("audio", &self.audio),
                 ("frame", &self.frame),
                 ("convert", &self.convert),
+                ("png_frame", &self.png_frame),
+                ("png_render", &self.png_render),
+                ("png_encode", &self.png_encode),
             ] {
                 let samples = stage
                     .lock()
@@ -8481,6 +8625,46 @@ mod desktop {
                     ExportStageTrace::record(stage(trace), started);
                 }
             });
+        }
+    }
+
+    /// Records an already-measured duration in milliseconds into a trace stage.
+    ///
+    /// For a sub-span whose split is measured elsewhere (the 3D render reports
+    /// its own render/readback split), and for a caller that holds a Duration
+    /// rather than a start instant.
+    fn trace_record_ms(stage: fn(&ExportStageTrace) -> &Mutex<Vec<f64>>, ms: Option<f64>) {
+        if let Some(ms) = ms {
+            ACTIVE_EXPORT_TRACE.with(|trace| {
+                if let Some(trace) = trace.borrow().as_ref() {
+                    stage(trace)
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(ms);
+                }
+            });
+        }
+    }
+
+    /// Whether the trace is active on this thread.
+    fn tracing_active() -> bool {
+        ACTIVE_EXPORT_TRACE.with(|trace| trace.borrow().is_some())
+    }
+
+    /// Restores the thread's active trace on drop, so an early return from a
+    /// traced path never leaves its trace installed on a reused worker thread.
+    struct ActiveExportTraceGuard(Option<Arc<ExportStageTrace>>);
+
+    impl ActiveExportTraceGuard {
+        fn install(trace: Option<Arc<ExportStageTrace>>) -> Self {
+            let previous = ACTIVE_EXPORT_TRACE.with(|slot| slot.replace(trace));
+            Self(previous)
+        }
+    }
+
+    impl Drop for ActiveExportTraceGuard {
+        fn drop(&mut self) {
+            ACTIVE_EXPORT_TRACE.with(|slot| *slot.borrow_mut() = self.0.take());
         }
     }
 
@@ -10161,6 +10345,11 @@ mod desktop {
                 job.report_progress(copies.len() as u64, frame_count);
             }
         }
+        // The PNG path has its own per-frame timing (`png_frame` / `png_render` /
+        // `png_encode`) under the same OR_EXPORT_TRACE switch the encoded profiles
+        // use, so a sequence export names where its time went as well.
+        let trace = export_trace();
+        let _trace_guard = ActiveExportTraceGuard::install(trace.clone());
         for frame_index in 0..frame_count {
             if job.is_cancelled() || cancellation.is_cancelled() {
                 // Not finishing drops the staging folder, so a cancelled export
@@ -10172,6 +10361,7 @@ mod desktop {
                 // would produce the same pixels at full cost.
                 continue;
             }
+            let frame_started = trace_stage();
             let time = frame_rate
                 .frame_time(first_frame.saturating_add(frame_index))
                 .map_err(|error| {
@@ -10181,6 +10371,7 @@ mod desktop {
             // with an alpha channel is that an editor can put something behind
             // the picture. Starting from opaque black threw that away — every
             // frame measured fully opaque whatever the project contained.
+            let render_started = trace_stage();
             let frame = render_resources
                 .render_integrated(
                     program,
@@ -10196,10 +10387,17 @@ mod desktop {
             let frame = frame
                 .into_export_frame()
                 .map_err(|error| ExportFailure::engine(error.to_string()))?;
+            trace_record(|trace| &trace.png_render, render_started);
+            let encode_started = trace_stage();
             writer
                 .write_video_frame(&frame.pixels, frame.width, frame.height, frame_index)
                 .map_err(|error| ExportFailure::engine(error.to_string()))?;
+            trace_record(|trace| &trace.png_encode, encode_started);
+            trace_record(|trace| &trace.png_frame, frame_started);
             job.report_progress(frame_index + 1, frame_count);
+        }
+        if let Some(trace) = trace.as_ref() {
+            trace.report("export-png");
         }
         writer
             .finish()
@@ -13413,6 +13611,7 @@ mod desktop {
                 source: MediaSourceRef::local_file("file:///tmp/or-bypass.wav").unwrap(),
                 source_dimensions: None,
                 packed_rgb: false,
+                still_image: false,
                 layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
@@ -15375,6 +15574,7 @@ mod desktop {
                     source,
                     source_dimensions: Some(dimensions),
                     packed_rgb: false,
+                    still_image: false,
                     layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
@@ -17304,6 +17504,7 @@ mod desktop {
                     // The bench fixture is an ordinary YUV camera file, so the
                     // plane path is the one its historical rows measured.
                     packed_rgb: false,
+                    still_image: false,
                     layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
@@ -19457,6 +19658,7 @@ mod desktop {
                     .expect("a source"),
                     source_dimensions: None,
                     packed_rgb: true,
+                    still_image: false,
                     layer_order: 0,
                     timeline_start: RationalTime::ZERO,
                     source_start: RationalTime::ZERO,
@@ -20466,6 +20668,7 @@ mod desktop {
                 &HashMap::new(),
                 &HashSet::new(),
                 &HashSet::new(),
+                &HashSet::new(),
                 &VisualLibraries {
                     luts: HashMap::new(),
                     shaders: HashMap::new(),
@@ -20555,6 +20758,7 @@ mod desktop {
                 .expect("a source"),
                 source_dimensions: None,
                 packed_rgb: true,
+                still_image: false,
                 layer_order: 0,
                 timeline_start: RationalTime::ZERO,
                 source_start: RationalTime::ZERO,
