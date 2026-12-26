@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 or_core = { path = "../or_core" }
+or_platform = { path = "../or_platform" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 uuid = { version = "1.26.1", features = ["serde", "v4"] }
@@ -26,6 +27,9 @@ windows-sys = { version = "0.61.2", features = [
 # A scratch folder that removes itself, used by the sweep lane and the lanes that need a
 # real project file on disk. A dev dependency: nothing in the shipped library stages files.
 or_scratch = { path = "../or_scratch" }
+
+[target.'cfg(unix)'.dev-dependencies]
+or_os_adapter_deb_x86 = { path = "../or_os_adapter_deb_x86" }
 
 [lints]
 workspace = true

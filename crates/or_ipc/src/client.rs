@@ -4,7 +4,7 @@ use crate::protocol::{
     OR_LOCAL_IPC_PROTOCOL_VERSION, read_frame, write_frame,
 };
 use serde::Serialize;
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(unix, windows)))]
 use std::io::Write;
 use std::{fs::File, io::Read, path::Path};
 use uuid::Uuid;
@@ -165,7 +165,7 @@ impl LocalIpcClient {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 fn validate_platform_endpoint(descriptor: &EndpointDescriptor) -> Result<(), IpcProtocolError> {
     use crate::protocol::IpcTransport;
 
@@ -189,7 +189,7 @@ fn validate_platform_endpoint(descriptor: &EndpointDescriptor) -> Result<(), Ipc
     Ok(())
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(unix, windows)))]
 fn validate_platform_endpoint(_descriptor: &EndpointDescriptor) -> Result<(), IpcProtocolError> {
     Err(IpcProtocolError::UnsupportedPlatform)
 }
@@ -203,7 +203,7 @@ struct RequestEnvelope {
     request: IpcRequest,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 fn with_connection<T>(
     descriptor: &EndpointDescriptor,
     operation: impl FnOnce(&mut std::os::unix::net::UnixStream) -> Result<T, IpcProtocolError>,
@@ -248,7 +248,7 @@ fn with_connection<T>(
     operation(&mut stream)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(unix, windows)))]
 fn with_connection<T>(
     _descriptor: &EndpointDescriptor,
     _operation: impl FnOnce(&mut UnsupportedStream) -> Result<T, IpcProtocolError>,
@@ -256,10 +256,10 @@ fn with_connection<T>(
     Err(IpcProtocolError::UnsupportedPlatform)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(unix, windows)))]
 struct UnsupportedStream;
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(unix, windows)))]
 impl Read for UnsupportedStream {
     fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
         Err(std::io::Error::new(
@@ -269,7 +269,7 @@ impl Read for UnsupportedStream {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(unix, windows)))]
 impl Write for UnsupportedStream {
     fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
         Err(std::io::Error::new(
@@ -283,7 +283,7 @@ impl Write for UnsupportedStream {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn client_rejects_a_response_with_a_different_request_id() {
-        let directory = Path::new("/tmp").join(format!("or-rsp-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("or-rsp-{}", Uuid::new_v4()));
         fs::create_dir(&directory).unwrap();
         let socket_path = directory.join("s");
         let listener = UnixListener::bind(&socket_path).unwrap();

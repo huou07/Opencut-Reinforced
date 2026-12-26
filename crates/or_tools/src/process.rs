@@ -611,11 +611,7 @@ fn launch(
         )?,
     )
     .map_err(|error| format!("{}: {error}", script.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&script, fs::Permissions::from_mode(0o755));
-    }
+    let _ = or_platform::host().set_executable(&script);
 
     let mut process = match platform() {
         Platform::Windows => {
@@ -860,27 +856,8 @@ fn read_record(directory: &Path) -> Result<Option<CompanionRecord>, String> {
 }
 
 /// True while the recorded process exists.
-///
-/// `kill -0` asks the kernel without touching the process; Windows has no such
-/// call reachable without a library, so it asks `tasklist` instead.
 fn is_alive(pid: u32) -> bool {
-    match platform() {
-        Platform::Windows => Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-            .stdin(Stdio::null())
-            .output()
-            .map(|output| String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()))
-            .unwrap_or(false),
-        _ => Command::new("kill")
-            .arg("-0")
-            .arg(pid.to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false),
-    }
+    or_platform::host().process_is_alive(pid)
 }
 
 /// Stops the program the wrapper started, leaving the wrapper to report.
@@ -888,50 +865,14 @@ fn is_alive(pid: u32) -> bool {
 /// The wrapper is a shell that waits on the program, so stopping the shell
 /// first would leave the render running with nothing left to report to.
 fn stop_children(pid: u32) -> Result<(), String> {
-    if platform() == Platform::Windows {
-        Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|error| format!("taskkill {pid}: {error}"))?;
-        return Ok(());
-    }
-    if let Ok(children) = Command::new("pgrep")
-        .args(["-P", &pid.to_string()])
-        .output()
-    {
-        for child in String::from_utf8_lossy(&children.stdout).split_whitespace() {
-            let _ = Command::new("kill")
-                .arg("-TERM")
-                .arg(child)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-    }
-    Ok(())
+    or_platform::host().terminate_child_processes(pid)
 }
 
 /// Ends the wrapper itself, for a run that ignored the first stop.
 fn terminate(pid: u32) {
-    let _ = Command::new("kill")
-        .arg("-TERM")
-        .arg(pid.to_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    or_platform::host().terminate_process(pid);
 }
 
-/// The wrapper that makes an exit code survive the process.
-///
-/// It also redirects the tool's own output into the log, so the panel reads a
-/// file instead of holding a pipe that a long render would fill.
-/// `cleanup` is the frames folder a sequence job leaves behind: the run removes
-/// it only when the whole chain succeeded, so a failed stitch keeps its frames
-/// for the person to look at.
 fn script_body(
     directory: &Path,
     steps: &[JobStep],
@@ -1552,6 +1493,7 @@ mod tests {
 
     #[test]
     fn a_real_run_writes_its_exit_code_into_the_log() {
+        crate::install_test_host();
         if probe(tool("ffmpeg").expect("ffmpeg is in the catalog")).state != ToolState::Ready {
             return;
         }
@@ -1621,6 +1563,7 @@ mod tests {
 
     #[test]
     fn a_stop_ends_a_run_that_would_otherwise_keep_going() {
+        crate::install_test_host();
         if Platform::current() == Platform::Windows {
             // Liveness on Windows is a `tasklist` spawn; a stand-in process
             // there would test the query, not the stop. The journey

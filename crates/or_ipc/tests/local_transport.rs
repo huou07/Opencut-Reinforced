@@ -14,8 +14,16 @@ use uuid::Uuid;
 
 struct TestDirectory(PathBuf);
 
+fn install_test_host() {
+    #[cfg(unix)]
+    {
+        let _ = or_os_adapter_deb_x86::install_host();
+    }
+}
+
 impl TestDirectory {
     fn new() -> Self {
+        install_test_host();
         let path = std::env::temp_dir().join(format!("or-ipc-integration-{}", Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
         Self(path)
@@ -68,7 +76,7 @@ fn client_application_error(
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn real_local_transport_runs_semantic_requests_saves_and_shuts_down_cleanly() {
     let directory = TestDirectory::new();
@@ -84,7 +92,7 @@ fn real_local_transport_runs_semantic_requests_saves_and_shuts_down_cleanly() {
     let descriptor_contents = fs::read_to_string(&descriptor_path).unwrap();
     assert!(!descriptor_contents.contains(&project_path.to_string_lossy().to_string()));
     #[cfg(unix)]
-    {
+    if or_platform::host().capabilities().unix_mode_bits {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
             fs::metadata(&descriptor_path).unwrap().permissions().mode() & 0o777,
@@ -332,12 +340,12 @@ fn real_local_transport_runs_semantic_requests_saves_and_shuts_down_cleanly() {
             .describe(),
         Err(IpcProtocolError::EndpointUnavailable)
     ));
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(unix)]
     assert!(!PathBuf::from(endpoint).exists());
     assert_eq!(load_project_file(project_path).unwrap().name(), "D");
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn local_transport_round_trips_marker_commands_and_bounded_query() {
     let directory = TestDirectory::new();
@@ -416,7 +424,7 @@ fn local_transport_round_trips_marker_commands_and_bounded_query() {
     server.wait().unwrap();
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn wrong_token_external_disk_change_and_new_recovery_are_protected() {
     let directory = TestDirectory::new();
@@ -512,7 +520,7 @@ fn wrong_token_external_disk_change_and_new_recovery_are_protected() {
     assert_eq!(load_project_file(project_path).unwrap().name(), "external");
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn existing_descriptor_path_is_never_overwritten() {
     let directory = TestDirectory::new();
