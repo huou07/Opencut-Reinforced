@@ -10548,6 +10548,32 @@ mod desktop {
     /// one of them is read at least twice (the plan, the writer, the reuse decision).
     /// Bundling them would be a struct that exists only to be destructured back into
     /// these names at the top of the body.
+    /// One PNG frame handed to an encode worker: where it goes and what to encode.
+    struct PngEncodeJob {
+        path: std::path::PathBuf,
+        pixels: Vec<u8>,
+        width: u32,
+        height: u32,
+    }
+
+    /// How many PNG encode workers an export runs.
+    ///
+    /// `OR_EXPORT_PNG_WORKERS` overrides it for measurement. The default is
+    /// `min(cores, 8)`: PNG compression is CPU work (deflate on 8.3 MB per 1080p
+    /// frame) and the render thread is also CPU-heavy, so more workers than
+    /// this contend rather than overlap.
+    fn png_encode_workers() -> usize {
+        std::env::var("OR_EXPORT_PNG_WORKERS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map_or(1, |count| count.get().min(8))
+                    .max(1)
+            })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn export_png_sequence(
         program: &PreviewProgram,
@@ -10651,52 +10677,132 @@ mod desktop {
         // use, so a sequence export names where its time went as well.
         let trace = export_trace();
         let _trace_guard = ActiveExportTraceGuard::install(trace.clone());
-        for frame_index in 0..frame_count {
-            if job.is_cancelled() || cancellation.is_cancelled() {
-                // Not finishing drops the staging folder, so a cancelled export
-                // leaves nothing where a person would look for a sequence.
-                return Err(ExportFailure::cancelled());
+        // PNG compression and the file write run on a bounded worker pool while
+        // the render thread draws the next frame: a PNG frame is rendered at
+        // ~50–150 ms but compressed in ~20–60 ms, so doing both on the render
+        // thread turned the whole export into sum(render + encode). The queue is
+        // bounded at `2 × workers` frames, so memory stays bounded (each job is
+        // one RGBA frame — 8.3 MB at 1080p) and the render thread applies
+        // back-pressure instead of buffering a whole sequence.
+        let png_workers = png_encode_workers().min(frame_count.max(1) as usize);
+        let (png_job_tx, png_job_rx) =
+            std::sync::mpsc::sync_channel::<PngEncodeJob>(png_workers * 2);
+        let png_job_rx = Mutex::new(png_job_rx);
+        let png_failure: Mutex<Option<or_media::ExportEncodeError>> = Mutex::new(None);
+        let png_written = std::sync::atomic::AtomicU64::new(0);
+        let mut cancelled = false;
+        let png_result: Result<(), ExportFailure> = std::thread::scope(|scope| {
+            for _ in 0..png_workers {
+                scope.spawn(|| {
+                    loop {
+                        let job = {
+                            let Ok(receiver) = png_job_rx.lock() else {
+                                break;
+                            };
+                            let Ok(job) = receiver.recv() else {
+                                break;
+                            };
+                            job
+                        };
+                        if lock(&png_failure).is_some() {
+                            break;
+                        }
+                        let result = or_media::write_png_frame_file(
+                            &job.path,
+                            &job.pixels,
+                            job.width,
+                            job.height,
+                        );
+                        match result {
+                            Ok(()) => {
+                                png_written.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Err(error) => {
+                                let mut slot = lock(&png_failure);
+                                if slot.is_none() {
+                                    *slot = Some(error);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                });
             }
-            if copies.contains(&frame_index) {
-                // Already written from the previous delivery; re-rendering it
-                // would produce the same pixels at full cost.
-                continue;
+            let mut sent = 0_u64;
+            'frames: for frame_index in 0..frame_count {
+                if job.is_cancelled() || cancellation.is_cancelled() {
+                    cancelled = true;
+                    break;
+                }
+                if copies.contains(&frame_index) {
+                    // Already written from the previous delivery; re-rendering it
+                    // would produce the same pixels at full cost.
+                    continue;
+                }
+                if lock(&png_failure).is_some() {
+                    break 'frames;
+                }
+                let frame_started = trace_stage();
+                let time = frame_rate
+                    .frame_time(first_frame.saturating_add(frame_index))
+                    .map_err(|error| {
+                        ExportFailure::new("EXPORT_DURATION_INVALID", error.to_string())
+                    })?;
+                // A sequence is a matte pass: the whole point of a folder of PNGs
+                // with an alpha channel is that an editor can put something behind
+                // the picture. Starting from opaque black threw that away — every
+                // frame measured fully opaque whatever the project contained.
+                let render_started = trace_stage();
+                let frame = render_resources
+                    .render_integrated(
+                        program,
+                        time,
+                        Some(output_size),
+                        None,
+                        true,
+                        RenderOutput::Packed,
+                        or_render::SyntheticColor::TRANSPARENT,
+                        cancellation,
+                    )
+                    .map_err(|error| ExportFailure::engine(error.to_string()))?;
+                let frame = frame
+                    .into_export_frame()
+                    .map_err(|error| ExportFailure::engine(error.to_string()))?;
+                trace_record(|trace| &trace.png_render, render_started);
+                let encode_started = trace_stage();
+                png_job_tx
+                    .send(PngEncodeJob {
+                        path: writer.frame_path(frame_index),
+                        pixels: frame.pixels,
+                        width: frame.width,
+                        height: frame.height,
+                    })
+                    .map_err(|_| {
+                        ExportFailure::engine(
+                            "the PNG encode worker stopped before the last frame".to_owned(),
+                        )
+                    })?;
+                sent += 1;
+                trace_record(|trace| &trace.png_encode, encode_started);
+                trace_record(|trace| &trace.png_frame, frame_started);
+                // Progress is reported once workers have finished the frame; the
+                // bounded queue keeps this within `2 × workers` of `sent`.
+                let done = copies.len() as u64 + png_written.load(Ordering::Relaxed);
+                job.report_progress(done.min(frame_count), frame_count);
+                let _ = sent;
             }
-            let frame_started = trace_stage();
-            let time = frame_rate
-                .frame_time(first_frame.saturating_add(frame_index))
-                .map_err(|error| {
-                    ExportFailure::new("EXPORT_DURATION_INVALID", error.to_string())
-                })?;
-            // A sequence is a matte pass: the whole point of a folder of PNGs
-            // with an alpha channel is that an editor can put something behind
-            // the picture. Starting from opaque black threw that away — every
-            // frame measured fully opaque whatever the project contained.
-            let render_started = trace_stage();
-            let frame = render_resources
-                .render_integrated(
-                    program,
-                    time,
-                    Some(output_size),
-                    None,
-                    true,
-                    RenderOutput::Packed,
-                    or_render::SyntheticColor::TRANSPARENT,
-                    cancellation,
-                )
-                .map_err(|error| ExportFailure::engine(error.to_string()))?;
-            let frame = frame
-                .into_export_frame()
-                .map_err(|error| ExportFailure::engine(error.to_string()))?;
-            trace_record(|trace| &trace.png_render, render_started);
-            let encode_started = trace_stage();
-            writer
-                .write_video_frame(&frame.pixels, frame.width, frame.height, frame_index)
-                .map_err(|error| ExportFailure::engine(error.to_string()))?;
-            trace_record(|trace| &trace.png_encode, encode_started);
-            trace_record(|trace| &trace.png_frame, frame_started);
-            job.report_progress(frame_index + 1, frame_count);
+            drop(png_job_tx);
+            Ok(())
+        });
+        png_result?;
+        if cancelled {
+            return Err(ExportFailure::cancelled());
         }
+        if let Some(error) = lock(&png_failure).take() {
+            return Err(ExportFailure::engine(error.to_string()));
+        }
+        writer.note_frames_written(png_written.load(Ordering::Relaxed));
+        job.report_progress(frame_count, frame_count);
         if let Some(trace) = trace.as_ref() {
             trace.report("export-png");
         }

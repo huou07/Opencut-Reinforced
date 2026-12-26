@@ -38,6 +38,7 @@ pub use gif::{
 pub use sequence_export::{
     PngSequenceExportWriter, SequenceContents, check_sequence_destination,
     check_sequence_refresh_destination, inspect_sequence, sequence_refreshes_in_place,
+    write_png_frame_file,
 };
 pub use snapshot_queue::{SnapshotItem, SnapshotQueue, SnapshotQueueSendError};
 

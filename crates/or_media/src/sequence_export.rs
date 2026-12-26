@@ -266,6 +266,61 @@ impl SequenceContents {
     }
 }
 
+/// Encodes one 8-bit RGBA frame to `path` as a PNG (Compression::Fast).
+///
+/// The same bytes `PngSequenceExportWriter::write_video_frame` writes, exposed
+/// so the export's frame workers can compress and write different frames in
+/// parallel instead of doing it one after another on the render thread.
+pub fn write_png_frame_file(
+    path: &Path,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<(), ExportEncodeError> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| ExportEncodeError::from_message("the frame size overflowed"))?;
+    if rgba.len() != expected {
+        return Err(ExportEncodeError::from_message(format!(
+            "a frame is {}x{} RGBA ({expected} bytes) but {} bytes were given",
+            width,
+            height,
+            rgba.len()
+        )));
+    }
+    let file = fs::File::create(path).map_err(|error| {
+        ExportEncodeError::from_message(format!("could not create {}: {error}", path.display()))
+    })?;
+    let mut buffered = std::io::BufWriter::new(file);
+    {
+        let mut encoder = png::Encoder::new(&mut buffered, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        // The default compression is the right trade for a sequence that is
+        // read once by a compositor: Fast gives up a few percent of size for
+        // a large share of the frame time, and an image sequence is already
+        // the largest output the product offers.
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder.write_header().map_err(|error| {
+            ExportEncodeError::from_message(format!(
+                "could not start the PNG in {}: {error}",
+                path.display()
+            ))
+        })?;
+        writer.write_image_data(rgba).map_err(|error| {
+            ExportEncodeError::from_message(format!("could not write {}: {error}", path.display()))
+        })?;
+        writer.finish().map_err(|error| {
+            ExportEncodeError::from_message(format!("could not finish {}: {error}", path.display()))
+        })?;
+    }
+    buffered.flush().map_err(|error| {
+        ExportEncodeError::from_message(format!("could not flush {}: {error}", path.display()))
+    })?;
+    Ok(())
+}
+
 /// Writes a numbered PNG sequence into a directory.
 pub struct PngSequenceExportWriter {
     destination: PathBuf,
@@ -436,46 +491,21 @@ impl PngSequenceExportWriter {
             )));
         }
         let path = self.frame_path(frame_index);
-        let file = fs::File::create(&path).map_err(|error| {
-            ExportEncodeError::from_message(format!("could not create {}: {error}", path.display()))
-        })?;
-        let mut buffered = std::io::BufWriter::new(file);
-        {
-            let mut encoder = png::Encoder::new(&mut buffered, width, height);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            // The default compression is the right trade for a sequence that is
-            // read once by a compositor: Fast gives up a few percent of size for
-            // a large share of the frame time, and an image sequence is already
-            // the largest output the product offers.
-            encoder.set_compression(png::Compression::Fast);
-            let mut writer = encoder.write_header().map_err(|error| {
-                ExportEncodeError::from_message(format!(
-                    "could not start the PNG in {}: {error}",
-                    path.display()
-                ))
-            })?;
-            writer.write_image_data(rgba).map_err(|error| {
-                ExportEncodeError::from_message(format!(
-                    "could not write {}: {error}",
-                    path.display()
-                ))
-            })?;
-            writer.finish().map_err(|error| {
-                ExportEncodeError::from_message(format!(
-                    "could not finish {}: {error}",
-                    path.display()
-                ))
-            })?;
-        }
-        buffered.flush().map_err(|error| {
-            ExportEncodeError::from_message(format!("could not flush {}: {error}", path.display()))
-        })?;
+        write_png_frame_file(&path, rgba, width, height)?;
         self.frames_written = self
             .frames_written
             .checked_add(1)
             .ok_or_else(|| ExportEncodeError::from_message("the frame count overflowed"))?;
         Ok(())
+    }
+
+    /// Notes frames written by workers that encode outside this writer (the
+    /// parallel sequence export writes through [`write_png_frame_file`]).
+    ///
+    /// `finish` refuses a sequence with zero frames, so the count has to
+    /// include the frames the workers wrote.
+    pub fn note_frames_written(&mut self, count: u64) {
+        self.frames_written = self.frames_written.saturating_add(count);
     }
 
     /// Copies one frame from a previous sequence instead of writing a new one.
