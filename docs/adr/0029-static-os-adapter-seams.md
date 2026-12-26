@@ -34,8 +34,11 @@ hardcoded by adapter name.
 ## Decision
 
 - `crates/or_platform` is OS-dependency-free: contract types (`RuntimeIdentity`,
-  `PlatformCapabilities`, `AppPaths`, `HardwareHints`), the `PlatformAdapter`
-  trait, portable path/filename helpers and a test `MockPlatformAdapter`.
+  `PlatformCapabilities`, `AppPaths`, `HardwareHints`, `LoaderHints`), the
+  `PlatformAdapter` trait, portable path/filename helpers, a test
+  `MockPlatformAdapter` and a process-wide `install_host`/`host()` slot that is
+  installed once with the ZST adapter at the composition root (portable fallback
+  only for isolated crate tests).
 - `crates/or_os_adapter_deb_x86` implements the contract for Debian x86_64 with
   the current baseline behaviour: XDG env + fallbacks, POSIX `0700/0600/0755`,
   `rename` + parent fsync, existing FFmpeg loader/helper conventions, POSIX
@@ -55,11 +58,21 @@ hardcoded by adapter name.
   support and max dimensions are runtime probes (`or_media`/`or_render`), never
   adapter-id constants. Flutter/Web does not get a second Dart adapter layer:
   capabilities come from the Rust backend; `kIsWeb` only guards UI/routes.
-- High-risk existing seams (IPC transport, `or_core::project_storage` atomic
-  replace, `or_media::export_destination` staging, `or_tools` process wrapper,
-  Web TTS/bind discovery) stay in place under the allowlist for this first
-  increment so runtime behaviour cannot regress; each is a named next migration
-  in the roadmap.
+- Post-`cd8230ea` completion moved the Debian/shared seams onto the contract:
+  `or_core::project_storage` atomic replace/sync and external-tool identity,
+  `or_media` private staging/encoder candidates/loader hints, `or_ipc`
+  runtime temp dir/descriptor/socket modes, `or_tools` process signals, and
+  `or_web` VPN discovery/espeak/ffmpeg program discovery/paths. Legacy
+  macOS/Windows branches stay isolated and labelled `awaiting-mac-win-host`
+  (never claimed tested). Dart UI open/chmod/temp go through `HostPlatform` or
+  the Rust bridge; Web export capabilities come from the read-only
+  `GET /api/export/capabilities` route with network-only `assumed()` fallback.
+- `or_render::text` remains bundled-fonts-only by decision (identical metrics on
+  3 hosts); system font directories are discovery hints only and not wired.
+- New boundary guard patterns: production `/tmp/`/`/usr/bin/` literals in shared
+  crates, Dart `Process.run('open'|'chmod'|'xdg-open')` in `apps/or_app/lib`, in
+  addition to `cfg(target_os)`/`LD_LIBRARY_PATH`. Allowlist rows carry one of
+  `legitimate-leaf`, `awaiting-mac-win-host`, `tool-script-linux`.
 
 ## Consequences
 

@@ -38,11 +38,12 @@ command, screenshot or successful build alone is not a completed journey.
 
 | Item | Status |
 |---|---|
-| `deb-x86` adapter (`or_os_adapter_deb_x86`) | implemented + verified-on-host; wired at `or_app_bridge/src/platform.rs` |
-| `macos` / `windows` adapters | not implemented; both hosts **unverified-on-host** |
+| `deb-x86` adapter (`or_os_adapter_deb_x86`) | implemented + verified-on-host; wired at `or_app_bridge/src/platform.rs` and installed into `or_platform::host()` by composition root/CLI |
+| `macos` / `windows` adapters | not implemented; both hosts **unverified-on-host**; legacy branches isolated in allowlist |
 | Capability matrix + traps | [platform-capabilities.md](platform-capabilities.md), ADR 0029 |
-| OS-leak guard | `scripts/check_os_boundary.py` + only-shrinking `scripts/os-boundary-allowlist.txt` |
-| Allowlisted legacy seams | IPC transport, `or_core::project_storage`, `or_media::export_destination`/encoder candidates, `or_tools::process`, `or_web` bind/TTS, Flutter plugin seams |
+| OS-leak guard | `scripts/check_os_boundary.py` (cfg target_os, loader env, production `/tmp/`/`/usr/bin/`, Dart `Process.run` OS hardcodes) + labelled 3-category `scripts/os-boundary-allowlist.txt` |
+| Debian seam cleanup (post-`cd8230ea`) | moved project storage atomic replace/sync, encoder candidates/loader hints, staging/private dirs, IPC temp/descriptor/socket modes, process signals, Web VPN discovery/espeak/ffmpeg discovery, Dart open/chmod/temp; Web `GET /api/export/capabilities` + `ExportCapabilityCache` network-only fallback verified |
+| Allowlisted legacy (32 files: 9 leaf / 3 mac-win / 20 tool-script) | Flutter bridge platform gating, legacy macOS IPC/test branches, build/CI/packaging scripts (`LD_LIBRARY_PATH`); see platform-capabilities.md |
 
 ## Open architecture items
 
