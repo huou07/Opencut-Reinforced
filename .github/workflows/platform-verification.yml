@@ -173,7 +173,7 @@ jobs:
       - name: Verify Phase 7 runtime hardening contracts
         run: |
           cargo test --locked -p or_runtime
-          cargo test --locked -p or_app_bridge
+          cargo test --locked -p or_app_bridge -- --test-threads=1
           cargo test --locked -p or_core --test project_recovery
 
       - name: Verify deterministic audio clock and synchronization
@@ -436,7 +436,7 @@ jobs:
           cargo test --locked -p or_runtime
           cargo test --locked -p or_media -- --skip writer_publishes_mp4_with_videotoolbox_h264_and_aac_streams
           cargo test --locked -p or_media --test software_export writer_publishes_webm_with_vp9_and_opus_streams -- --exact --ignored
-          cargo test --locked -p or_app_bridge
+          cargo test --locked -p or_app_bridge -- --test-threads=1
           cargo test --locked -p or_core --test project_recovery
 
       - name: Build the production media packaging probe
@@ -788,7 +788,7 @@ jobs:
           cargo test --locked -p or_runtime
           cargo test --locked -p or_media
           cargo test --locked -p or_media --test software_export writer_publishes_webm_with_vp9_and_opus_streams -- --exact --ignored
-          cargo test --locked -p or_app_bridge
+          cargo test --locked -p or_app_bridge -- --test-threads=1
           cargo test --locked -p or_core --test project_recovery
 
       - name: Package FFmpeg beside the desktop probe and verify runtime loading
@@ -1027,7 +1027,7 @@ jobs:
           cargo test --locked -p or_runtime
           cargo test --locked -p or_media
           cargo test --locked -p or_media --test software_export writer_publishes_webm_with_vp9_and_opus_streams -- --exact --ignored
-          cargo test --locked -p or_app_bridge
+          cargo test --locked -p or_app_bridge -- --test-threads=1
           cargo test --locked -p or_core --test project_recovery
 
       - name: Build Windows app with Rust bridge and texture adapter
