@@ -4119,7 +4119,9 @@ impl ExportProfile {
         match name.trim() {
             "mp4" | "mp4_h264_aac" => Some(Self::Mp4H264Aac),
             "webm" | "webm_vp9_opus" => Some(Self::WebmVp9Opus),
-            "ffv1" | "mkv" | "matroska" | "matroska_ffv1_pcm_s16le" => Some(Self::MatroskaFfv1PcmS16le),
+            "ffv1" | "mkv" | "matroska" | "matroska_ffv1_pcm_s16le" => {
+                Some(Self::MatroskaFfv1PcmS16le)
+            }
             "prores" | "mov" | "prores_mov_pcm_s16le" => Some(Self::ProresMovPcmS16le),
             "wav" | "wav_pcm_s16le" | "audio" => Some(Self::WavPcmS16le),
             "png" | "png_sequence" | "sequence" => Some(Self::PngSequence),
