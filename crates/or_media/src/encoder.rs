@@ -5,7 +5,7 @@ use ffmpeg::{
     },
     format::{self, Sample},
     frame,
-    software::{resampling, scaling},
+    software::resampling,
     util::dictionary::Dictionary,
     util::format::sample::Type,
 };
@@ -957,7 +957,7 @@ pub struct FfmpegExportWriter {
     /// Set when the video encoder reads GPU surfaces; the writer uploads every
     /// rendered frame into this pool before sending it.
     hardware_frames: Option<HardwareFrames>,
-    video_scaler: Option<scaling::Context>,
+    video_scaler: Option<SwsScaler>,
     video_stream: usize,
     audio_stream: Option<usize>,
     video_time_base: ffmpeg::Rational,
@@ -1239,7 +1239,7 @@ enum PrepJob {
 /// Repacks and colour-converts packed 32-bit frames one frame ahead of the
 /// encoder.
 ///
-/// `scaling::Context` owns a raw `SwsContext` and is not `Send`, so a scaler
+/// `SwsScaler` owns a raw `SwsContext` and is not `Send`, so a scaler
 /// cannot be shared with this thread; the worker builds its own. The writer
 /// keeps its inline scaler untouched for the paths that cannot pipeline.
 struct PackedVideoPrep {
@@ -1346,7 +1346,7 @@ impl Drop for PackedVideoPrep {
 /// they are; a profile that wants BGRA repacks them here, one masked 32-bit
 /// word per pixel instead of a byte-wise swap.
 fn repack_packed_frame(
-    scaler: Option<&mut scaling::Context>,
+    scaler: Option<&mut SwsScaler>,
     pixel_format: format::Pixel,
     rgba: &[u8],
     width: u32,
@@ -1390,9 +1390,7 @@ fn repack_packed_frame(
         return Ok(encoded);
     };
     let mut converted = frame::Video::new(pixel_format, width, height);
-    scaler
-        .run(&encoded, &mut converted)
-        .map_err(ExportEncodeError::from)?;
+    scaler.run(&encoded, &mut converted)?;
     converted.set_color_space(ffmpeg::color::Space::BT709);
     converted.set_color_range(ffmpeg::color::Range::MPEG);
     converted.set_color_primaries(ffmpeg::color::Primaries::BT709);
@@ -3544,57 +3542,131 @@ fn copy_plane(frame: &mut frame::Video, plane: usize, source: &[u8], row_bytes: 
     }
 }
 
+/// How many threads the CPU swscale fallback asks for.
+///
+/// FFmpeg 8.1 splits an `SwsContext` into slice threads when `threads > 1`.
+/// `OR_SWSCALE_THREADS` overrides the count (`0` asks FFmpeg for its automatic
+/// selection); the default caps at 8 so a 1080p conversion does not fight the
+/// software encoder for the whole host.
+fn sws_scale_threads() -> usize {
+    if let Ok(raw) = std::env::var("OR_SWSCALE_THREADS")
+        && let Ok(value) = raw.trim().parse::<usize>()
+        && (value > 0 || raw.trim() == "0")
+    {
+        return value;
+    }
+    std::thread::available_parallelism()
+        .map_or(1, |count| count.get())
+        .clamp(1, 8)
+}
+
+/// A raw `SwsContext` created with slice threading enabled.
+///
+/// The safe wrapper in `ffmpeg-the-third` always calls `sws_getContext`, which
+/// initialises the context with `threads = 1`; the public `threads` field must
+/// be set BEFORE `sws_init_context`, so the fallback scaler allocates and
+/// initialises the context through the FFI the wrapper already links.
+struct SwsScaler {
+    context: *mut ffmpeg::sys::SwsContext,
+}
+
+impl SwsScaler {
+    fn new(width: u32, height: u32, destination: format::Pixel) -> Result<Self, ExportEncodeError> {
+        // SAFETY: every pointer below is allocated and checked before use;
+        // the context is freed on every error path and in `Drop`.
+        unsafe {
+            let context = ffmpeg::sys::sws_alloc_context();
+            if context.is_null() {
+                return Err(ExportEncodeError(
+                    "could not allocate an FFmpeg colour converter".to_owned(),
+                ));
+            }
+            let source_pixel: ffmpeg::sys::AVPixelFormat = format::Pixel::RGBA.into();
+            let destination_pixel: ffmpeg::sys::AVPixelFormat = destination.into();
+            (*context).flags = ffmpeg::sys::SwsFlags::BILINEAR.0;
+            (*context).threads = i32::try_from(sws_scale_threads()).unwrap_or(8);
+            (*context).src_w = width as i32;
+            (*context).src_h = height as i32;
+            (*context).dst_w = width as i32;
+            (*context).dst_h = height as i32;
+            (*context).src_format = source_pixel.0;
+            (*context).dst_format = destination_pixel.0;
+            let status =
+                ffmpeg::sys::sws_init_context(context, std::ptr::null_mut(), std::ptr::null_mut());
+            if status < 0 {
+                ffmpeg::sys::sws_freeContext(context);
+                return Err(ExportEncodeError(format!(
+                    "FFmpeg could not initialise the colour converter ({status})"
+                )));
+            }
+            let coefficients = ffmpeg::sys::sws_getCoefficients(ffmpeg::sys::SWS_CS_ITU709);
+            if coefficients.is_null() {
+                ffmpeg::sys::sws_freeContext(context);
+                return Err(ExportEncodeError(
+                    "FFmpeg has no BT.709 conversion coefficients".to_owned(),
+                ));
+            }
+            let status = ffmpeg::sys::sws_setColorspaceDetails(
+                context,
+                coefficients,
+                1,
+                coefficients,
+                0,
+                0,
+                1 << 16,
+                1 << 16,
+            );
+            if status < 0 {
+                ffmpeg::sys::sws_freeContext(context);
+                return Err(ExportEncodeError(format!(
+                    "FFmpeg could not configure BT.709 conversion ({status})"
+                )));
+            }
+            Ok(Self { context })
+        }
+    }
+
+    fn run(
+        &mut self,
+        input: &frame::Video,
+        output: &mut frame::Video,
+    ) -> Result<(), ExportEncodeError> {
+        // SAFETY: both frames are live and match the context's dimensions and
+        // formats; sws_scale borrows them for the duration of the call only.
+        unsafe {
+            let input_ptr = input.as_ptr();
+            let output_ptr = output.as_mut_ptr();
+            let status = ffmpeg::sys::sws_scale(
+                self.context,
+                (*input_ptr).data.as_ptr() as *const *const u8,
+                (*input_ptr).linesize.as_ptr(),
+                0,
+                (*input_ptr).height,
+                (*output_ptr).data.as_ptr() as *mut *mut u8,
+                (*output_ptr).linesize.as_ptr() as *mut i32,
+            );
+            if status < 0 {
+                return Err(ExportEncodeError::from(ffmpeg::Error::from(status)));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for SwsScaler {
+    fn drop(&mut self) {
+        // SAFETY: `context` was allocated by `sws_alloc_context` and is freed
+        // exactly once here.
+        unsafe { ffmpeg::sys::sws_freeContext(self.context) };
+    }
+}
+
 fn yuv_scaler(
     width: u32,
     height: u32,
     destination: format::Pixel,
-) -> Result<scaling::Context, ExportEncodeError> {
-    let mut scaler = scaling::Context::get(
-        // The frame reaching this scaler is the compositor's RGBA, copied as
-        // rows; swscale does the colour work from there.
-        format::Pixel::RGBA,
-        width,
-        height,
-        destination,
-        width,
-        height,
-        scaling::flag::Flags::BILINEAR,
-    )
-    .map_err(ExportEncodeError::from)?;
-    // SAFETY: `sws_getCoefficients` is a pure lookup of a static table for a
-    // constant argument; it allocates nothing and borrows nothing. The pointer
-    // it returns is checked for null before it is handed to
-    // `sws_setColorspaceDetails`, and that table outlives every FFmpeg context.
-    let coefficients = unsafe { ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_ITU709) };
-    if coefficients.is_null() {
-        return Err(ExportEncodeError(
-            "FFmpeg has no BT.709 conversion coefficients".to_owned(),
-        ));
-    }
-    // Renderer output is full-range RGB; WebM SDR output uses BT.709 studio-range YUV.
-    //
-    // SAFETY: `scaler` is the live `SwsContext` this function just built and
-    // owns, `coefficients` was checked for null above, and the four range
-    // arguments are plain integers. Nothing in the call allocates or transfers
-    // ownership, so the scaler stays owned by the caller.
-    let status = unsafe {
-        ffmpeg::ffi::sws_setColorspaceDetails(
-            scaler.as_mut_ptr(),
-            coefficients,
-            1,
-            coefficients,
-            0,
-            0,
-            1 << 16,
-            1 << 16,
-        )
-    };
-    if status < 0 {
-        return Err(ExportEncodeError(format!(
-            "FFmpeg could not configure BT.709 conversion ({status})"
-        )));
-    }
-    Ok(scaler)
+) -> Result<SwsScaler, ExportEncodeError> {
+    SwsScaler::new(width, height, destination)
 }
 
 impl Drop for FfmpegSoftwareExportWriter {
