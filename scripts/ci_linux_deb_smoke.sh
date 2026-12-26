@@ -13,6 +13,9 @@ project="$fixture/ci-smoke-1s.orproj"
 export DEBIAN_FRONTEND=noninteractive
 mkdir -p "$out" /work/.ci-shared
 export HOME="${HOME:-/root}"
+export XDG_RUNTIME_DIR="/tmp/xdg-runtime-$$"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
 
 apt-get update
 deps_log="$out/apt-deps.log"
@@ -144,25 +147,33 @@ audio = json.load(open(sys.argv[2]))["streams"][0]
 assert audio["codec_name"] == "aac" and audio["channels"] == 2, audio
 print(f"MP4 verified: 30 frames, {duration:.3f}s, h264/yuv420p/bt709/tv + AAC stereo")
 PY
-"$ffmpeg" -hide_banner -nostats -i "$export_dest" -af volumedetect -f null - 2> "$out/mp4-volume.log"
-max_db="$(sed -n 's/.*max_volume: \(-\?[0-9.]*\) dB.*/\1/p' "$out/mp4-volume.log" | tail -1)"
-mean_db="$(sed -n 's/.*mean_volume: \(-\?[0-9.]*\) dB.*/\1/p' "$out/mp4-volume.log" | tail -1)"
-python3 - "$max_db" "$mean_db" <<'PY'
-import sys
-max_db, mean_db = float(sys.argv[1]), float(sys.argv[2])
+"$ffmpeg" -hide_banner -loglevel error -y -i "$export_dest" -vn -c:a pcm_s16le "$out/mp4-audio.wav"
+python3 - "$out/mp4-audio.wav" <<'PY'
+import math, sys, wave
+with wave.open(sys.argv[1], "rb") as wav:
+    frames = wav.readframes(wav.getnframes())
+    width = wav.getsampwidth()
+assert width == 2 and frames, (width, len(frames))
+samples = [int.from_bytes(frames[i:i+2], "little", signed=True) for i in range(0, len(frames), 2)]
+peak = max(abs(s) for s in samples) / 32768.0
+rms = math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768.0
+mean_db = 20 * math.log10(max(rms, 1e-9))
+max_db = 20 * math.log10(max(peak, 1e-9))
 assert max_db > -40.0 and mean_db > -60.0, (max_db, mean_db)
-print(f"MP4 audio above silence: mean={mean_db} dB max={max_db} dB")
+print(f"MP4 audio above silence: mean={mean_db:.1f} dB max={max_db:.1f} dB")
 PY
 
 wav="$out/ci-smoke.wav"
 "$or" export start --attach "$descriptor" --destination "$wav" --profile wav --json > "$out/export-wav.json"
-"$ffmpeg" -hide_banner -nostats -i "$wav" -af volumedetect -f null - 2> "$out/wav-volume.log"
-grep -F 'max_volume:' "$out/wav-volume.log"
-wav_max="$(sed -n 's/.*max_volume: \(-\?[0-9.]*\) dB.*/\1/p' "$out/wav-volume.log" | tail -1)"
-python3 - "$wav_max" <<'PY'
-import sys
-assert float(sys.argv[1]) > -40.0, sys.argv[1]
-print("WAV mix above silence")
+python3 - "$wav" <<'PY'
+import math, sys, wave
+with wave.open(sys.argv[1], "rb") as wav:
+    frames = wav.readframes(wav.getnframes())
+samples = [int.from_bytes(frames[i:i+2], "little", signed=True) for i in range(0, len(frames), 2)]
+peak = max(abs(s) for s in samples) / 32768.0
+rms = math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768.0
+assert peak > 0.01 and rms > 0.001, (peak, rms)
+print(f"WAV mix above silence: rms={20 * math.log10(rms):.1f} dB peak={20 * math.log10(peak):.1f} dB")
 PY
 
 seq="$out/frames.png"

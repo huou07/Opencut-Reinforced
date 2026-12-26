@@ -213,8 +213,9 @@ jobs:
           cp -a fixtures/ci-smoke-1s "$HOME/Documents/ci-smoke-1s"
           fixture="$HOME/Documents/ci-smoke-1s/ci-smoke-1s.orproj"
           flatpak run --user --command=or io.github.huou07.or_app version
-          flatpak run --user --command=or io.github.huou07.or_app project validate --file "$fixture" --json |
-            python3 -c 'import json,sys; r=json.load(sys.stdin)["project_validate"]; assert r["ok"] and r["missing_media"]==[] and r["duration"]=={"numerator":1,"denominator":1}, r; print("flatpak validate: 1s, no missing media")'
+          flatpak run --user --command=or io.github.huou07.or_app project validate --file "$fixture" --json > /tmp/flatpak-validate.json
+          cat /tmp/flatpak-validate.json
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))["project_validate"]; assert r["ok"] and r["missing_media"]==[] and r["duration"]=={"numerator":1,"denominator":1}, r; print("flatpak validate: 1s, no missing media")' /tmp/flatpak-validate.json
           descriptor="$HOME/Documents/ci-smoke-1s/flatpak-session.json"
           rm -f "$descriptor"
           env OR_DISABLE_HW_ENCODE=1 flatpak run --user --command=or io.github.huou07.or_app \
