@@ -231,7 +231,8 @@ fn read_cpu_topology(root: &Path) -> or_platform::CpuTopologySnapshot {
         return or_platform::CpuTopologySnapshot::default();
     };
     let mut logical = 0usize;
-    let mut cores_by_capacity: std::collections::BTreeMap<u64, std::collections::BTreeSet<String>> =
+    // core key -> (capacity, logical thread count)
+    let mut cores: std::collections::BTreeMap<String, (u64, usize)> =
         std::collections::BTreeMap::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -251,24 +252,35 @@ fn read_cpu_topology(root: &Path) -> or_platform::CpuTopologySnapshot {
             .ok()
             .and_then(|value| value.trim().parse::<u64>().ok())
             .unwrap_or(0);
-        cores_by_capacity
-            .entry(capacity)
-            .or_default()
-            .insert(format!("{package}:{core_id}"));
+        let slot = cores
+            .entry(format!("{package}:{core_id}"))
+            .or_insert((capacity, 0));
+        slot.0 = capacity;
+        slot.1 += 1;
     }
-    let physical: usize = cores_by_capacity.values().map(|set| set.len()).sum();
+    let physical = cores.len();
+    let mut capacity_buckets: std::collections::BTreeMap<u64, usize> =
+        std::collections::BTreeMap::new();
+    for (capacity, _threads) in cores.values() {
+        *capacity_buckets.entry(*capacity).or_default() += 1;
+    }
     let (performance_cores, efficiency_cores) =
-        if cores_by_capacity.len() > 1 && !cores_by_capacity.contains_key(&0) {
-            let mut counts: Vec<(u64, usize)> = cores_by_capacity
-                .iter()
-                .map(|(capacity, set)| (*capacity, set.len()))
-                .collect();
+        if capacity_buckets.len() > 1 && !capacity_buckets.contains_key(&0) {
+            let mut counts: Vec<(u64, usize)> = capacity_buckets.into_iter().collect();
             counts.sort_by_key(|(capacity, _)| *capacity);
             let efficiency = counts.first().map(|(_, count)| *count);
             let performance = counts.last().map(|(_, count)| *count);
             (performance, efficiency)
         } else {
-            (None, None)
+            // Kernels that expose equal `cpu_capacity` still describe a hybrid split
+            // through SMT: P-cores are hyperthreaded, E-cores are single-threaded.
+            let hyperthreaded = cores.values().filter(|(_, threads)| *threads > 1).count();
+            let single = cores.values().filter(|(_, threads)| *threads == 1).count();
+            if hyperthreaded > 0 && single > 0 {
+                (Some(hyperthreaded), Some(single))
+            } else {
+                (None, None)
+            }
         };
     or_platform::CpuTopologySnapshot {
         physical_cores: (physical > 0).then_some(physical),
