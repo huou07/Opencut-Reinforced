@@ -191,6 +191,10 @@ jobs:
           echo "GNOME 49 runtime download+install seconds: $(( $(date +%s) - start ))"
           du -sh "$HOME/.local/share/flatpak"
           bundle="$(realpath download/*.flatpak)"
+          # Resolve the declared xdg-documents permission to ~/Documents even on
+          # a bare runner image with no xdg-user-dirs config.
+          mkdir -p "$HOME/.config" "$HOME/Documents"
+          printf 'XDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\nXDG_VIDEOS_DIR="$HOME/Videos"\n' > "$HOME/.config/user-dirs.dirs"
           flatpak install --user --noninteractive --assumeyes "$bundle"
           flatpak list --user --app
           info="$(flatpak info --user io.github.huou07.or_app)"
