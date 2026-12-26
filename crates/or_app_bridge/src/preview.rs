@@ -2334,11 +2334,27 @@ mod desktop {
         video_sessions: Mutex<VecDeque<VideoSessionEntry>>,
     }
 
-    const VIDEO_SESSION_CACHE_CAPACITY: usize = 4;
+    /// How many decode sessions are kept open at once.
+    ///
+    /// Each session is a whole decoder (a frame-threaded decoder keeps one
+    /// picture per thread), so the cache is bounded. Six covers the deepest
+    /// simultaneous stack a timeline usually has — three video layers plus a
+    /// still and the clip a transition is cutting from — without letting a long
+    /// timeline accumulate a decoder per clip in the project.
+    const VIDEO_SESSION_CACHE_CAPACITY: usize = 6;
 
     #[derive(Eq, PartialEq)]
     struct VideoSessionKey {
         program: ProgramKey,
+        /// Which clip this decode position belongs to.
+        ///
+        /// Two clips that read the same file at different offsets are two
+        /// independent streams: the key used to be `(program, source, output)`
+        /// only, so both clips shared one `VideoDecodeSession` and every frame
+        /// sought backwards for the second clip and forwards again for the
+        /// first — a ping-pong of 2 seeks/frame measured at 45–55 ms per request
+        /// against 4–6 ms for sequential reading.
+        clip: or_core::ClipId,
         source: String,
         output: DecodeOutput,
         decode_threads: Option<usize>,
@@ -2398,12 +2414,14 @@ mod desktop {
         fn decode_video_frame(
             &self,
             program: ProgramKey,
+            clip: or_core::ClipId,
             source: &MediaSourceRef,
             source_time: RationalTime,
             cancellation: &CancellationToken,
         ) -> Result<Option<or_media::VideoFrame>, or_media::DecodeError> {
             self.decode_video_frame_for(
                 program,
+                clip,
                 source,
                 source_time,
                 DecodeOutput::Rgba,
@@ -2416,6 +2434,7 @@ mod desktop {
         fn decode_video_frame_nv12(
             &self,
             program: ProgramKey,
+            clip: or_core::ClipId,
             source: &MediaSourceRef,
             source_time: RationalTime,
             size: (u32, u32),
@@ -2423,6 +2442,7 @@ mod desktop {
         ) -> Result<Option<or_media::VideoFrame>, or_media::DecodeError> {
             self.decode_video_frame_for(
                 program,
+                clip,
                 source,
                 source_time,
                 DecodeOutput::Nv12 {
@@ -2437,6 +2457,7 @@ mod desktop {
         fn decode_video_frame_for(
             &self,
             program: ProgramKey,
+            clip: or_core::ClipId,
             source: &MediaSourceRef,
             source_time: RationalTime,
             output: DecodeOutput,
@@ -2445,6 +2466,7 @@ mod desktop {
             let decode_threads = VIDEO_DECODE_THREADS.with(std::cell::Cell::get);
             let key = VideoSessionKey {
                 program,
+                clip,
                 source: source.uri().to_owned(),
                 output,
                 decode_threads,
@@ -2741,6 +2763,7 @@ mod desktop {
                 {
                     let decoded = self.decode_video_frame_nv12(
                         program.key,
+                        clip.id,
                         &clip.source,
                         source_time,
                         (width, height),
@@ -2801,6 +2824,7 @@ mod desktop {
                     let trace_direct_decode = or_render::trace::start();
                     let decoded_rgba = self.decode_video_frame(
                         program.key,
+                        clip.id,
                         &clip.source,
                         source_time,
                         cancellation,
@@ -3039,6 +3063,7 @@ mod desktop {
                 let decoded = if let Some(size) = nv12_size {
                     self.decode_video_frame_nv12(
                         program.key,
+                        clip.id,
                         &clip.source,
                         source_time,
                         size,
@@ -3046,8 +3071,14 @@ mod desktop {
                     )
                     .map(|frame| frame.map(DecodedVideoFrame::from_decoded))
                 } else {
-                    self.decode_video_frame(program.key, &clip.source, source_time, cancellation)
-                        .map(|frame| frame.map(DecodedVideoFrame::Rgba))
+                    self.decode_video_frame(
+                        program.key,
+                        clip.id,
+                        &clip.source,
+                        source_time,
+                        cancellation,
+                    )
+                    .map(|frame| frame.map(DecodedVideoFrame::Rgba))
                 };
                 if clip.still_image {
                     trace_record(|trace| &trace.still_decode, trace_decode_clip);
@@ -4597,6 +4628,7 @@ mod desktop {
             }
             match resources.decode_video_frame(
                 program_key,
+                clip.id,
                 &clip.source,
                 neighbour_time,
                 cancellation,
@@ -5021,6 +5053,7 @@ mod desktop {
 
         fn video_clip(blend: BlendMode) -> VideoClip {
             VideoClip {
+                id: or_core::ClipId::generate(),
                 background_removal: None,
                 shader: None,
                 playback_rate: RationalRate::ONE,
@@ -5275,6 +5308,7 @@ mod desktop {
                 frame_rate: Some(RationalRate::new(24, 1).unwrap()),
                 content_end: Some(RationalTime::new(10, 1).unwrap()),
                 video_clips: vec![VideoClip {
+                    id: or_core::ClipId::generate(),
                     background_removal: None,
                     shader: None,
                     playback_rate: RationalRate::ONE,
@@ -5383,6 +5417,7 @@ mod desktop {
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_some());
 
             program.video_clips.push(VideoClip {
+                id: or_core::ClipId::generate(),
                 background_removal: None,
                 shader: None,
                 playback_rate: RationalRate::ONE,
@@ -5511,6 +5546,14 @@ mod desktop {
     }
 
     struct VideoClip {
+        /// The timeline clip this layer was laid out from.
+        ///
+        /// Part of the decoder-session key: two clips that read the same source
+        /// file at different offsets are two decode positions, and sharing one
+        /// session between them made every frame seek backwards for the second
+        /// clip and then forwards again for the first (a ping-pong measured at
+        /// 60 seeks per 30 frames, 45–55 ms per request instead of 4–6).
+        id: or_core::ClipId,
         source: MediaSourceRef,
         source_dimensions: Option<(u32, u32)>,
         /// The source decodes to packed RGB words, so asking for RGBA costs a
@@ -7161,6 +7204,7 @@ mod desktop {
                     PreviewError::new("PREVIEW_QUERY_FAILED", "timeline media source was missing")
                 })?;
                 video_clips.push(VideoClip {
+                    id: clip.clip_id,
                     source: source.clone(),
                     source_dimensions: media_dimensions.get(&media_id).copied(),
                     packed_rgb: media_packed_rgb.contains(&media_id),
@@ -7336,6 +7380,7 @@ mod desktop {
                         )
                     })?;
                     video_clips.push(VideoClip {
+                        id: clip.clip_id,
                         // A compound clip has no bytes of its own — its picture is the
                         // sequence it names — so this is a PLACEHOLDER that is never
                         // decoded. It still has to be a VALID reference, and
@@ -13606,6 +13651,7 @@ mod desktop {
         #[test]
         fn a_bypassed_entry_is_not_a_live_effect() {
             let clip = |effects: Vec<EffectReference>, bypassed: u32| VideoClip {
+                id: or_core::ClipId::generate(),
                 background_removal: None,
                 shader: None,
                 source: MediaSourceRef::local_file("file:///tmp/or-bypass.wav").unwrap(),
@@ -15569,6 +15615,7 @@ mod desktop {
                 frame_rate: Some(rate),
                 content_end: Some(duration),
                 video_clips: vec![VideoClip {
+                    id: or_core::ClipId::generate(),
                     background_removal: None,
                     shader: None,
                     source,
@@ -16817,6 +16864,79 @@ mod desktop {
     mod export_pipeline_tests {
         use super::*;
 
+        /// Two clips that read the same file at different offsets must decode
+        /// through two sessions, not one shared one.
+        ///
+        /// With the key blind to the clip, a second clip reading the same source
+        /// at a different offset turned every request into a backwards seek for
+        /// the second clip and a forward seek for the first — 2 seeks per frame,
+        /// 45–55 ms per request against 4–6 ms. This drives two clip ids across
+        /// one source and requires each session to stay sequential.
+        #[test]
+        fn two_clips_of_one_source_do_not_seek_back_and_forth() {
+            let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../or_media/tests/fixtures/long720_h264_aac.mp4")
+                .canonicalize()
+                .expect("the video fixture exists");
+            #[cfg(windows)]
+            let path_text = path
+                .display()
+                .to_string()
+                .trim_start_matches(r"\\?\")
+                .replace('\\', "/");
+            #[cfg(not(windows))]
+            let path_text = path.display().to_string();
+            let uri = format!(
+                "file:///{}",
+                path_text.trim_start_matches('/').replace(' ', "%20")
+            );
+            let source = MediaSourceRef::local_file(uri).unwrap();
+            let program = ProgramKey {
+                project_id: or_core::ProjectId::generate(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: or_core::ProjectRevision::INITIAL,
+            };
+            let resources = RenderResources {
+                budgets: RuntimeBudgets::new(
+                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                    BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                        .expect("audio budget"),
+                    BudgetLimits::new(64, 512 * 1024 * 1024).expect("decode budget"),
+                ),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+            };
+            let cancellation = CancellationToken::new();
+            let clip_a = or_core::ClipId::generate();
+            let clip_b = or_core::ClipId::generate();
+            // Clip A walks from 0.0s, clip B from 1.0s, both at 24 fps, interleaved
+            // the way two layers of one timeline ask for them.
+            for step in 0..24i64 {
+                let time = RationalTime::new(step, 24).expect("time");
+                resources
+                    .decode_video_frame(program, clip_a, &source, time, &cancellation)
+                    .expect("clip A decodes");
+                let later = RationalTime::new(step + 24, 24).expect("time");
+                resources
+                    .decode_video_frame(program, clip_b, &source, later, &cancellation)
+                    .expect("clip B decodes");
+            }
+            let sessions = lock(&resources.video_sessions);
+            assert_eq!(sessions.len(), 2, "each clip owns its own decoder session");
+            for entry in sessions.iter() {
+                let metrics = entry.session.metrics();
+                // One initial seek, plus at most one corrective seek when the
+                // keyframe lands before the first requested time. Interleaving
+                // two clips of one source through a shared session cost 24 seeks
+                // per session here (one per request).
+                assert!(
+                    metrics.seeks <= 2,
+                    "a session must read forward, not seek back and forth; got {} seeks over 24 requests",
+                    metrics.seeks
+                );
+            }
+        }
+
         /// Exports a blank 1080p30 three-second timeline through the render-ahead
         /// loop, probes nothing itself, and prints the throughput so the lane records
         /// the pipeline cost of one real export. It leaves the file behind so an
@@ -17497,6 +17617,7 @@ mod desktop {
                 frame_rate: Some(rate),
                 content_end: Some(duration),
                 video_clips: vec![VideoClip {
+                    id: or_core::ClipId::generate(),
                     background_removal: None,
                     shader: None,
                     source: MediaSourceRef::from_file_path(&source).expect("source path"),
@@ -17616,6 +17737,7 @@ mod desktop {
                         render_resources
                             .decode_video_frame_nv12(
                                 program.key,
+                                clip.id,
                                 &clip.source,
                                 time,
                                 (width, height),
@@ -17624,7 +17746,13 @@ mod desktop {
                             .expect("decode succeeds")
                     } else {
                         render_resources
-                            .decode_video_frame(program.key, &clip.source, time, &cancellation)
+                            .decode_video_frame(
+                                program.key,
+                                clip.id,
+                                &clip.source,
+                                time,
+                                &cancellation,
+                            )
                             .expect("decode succeeds")
                     };
                     assert!(frame.is_some(), "the fixture has no frame at {time:?}");
@@ -19646,6 +19774,7 @@ mod desktop {
                 canvas: Some(or_core::SequenceCanvas::new(WIDTH, HEIGHT).expect("canvas")),
                 shutter: or_core::ShutterInterval::CLOSED,
                 video_clips: vec![VideoClip {
+                    id: or_core::ClipId::generate(),
                     background_removal: None,
                     shader: None,
                     // Never opened: a compound clip has no source, and this lane
@@ -20748,6 +20877,7 @@ mod desktop {
         ) -> PreviewProgram {
             let mut outer = inner_program(key, duration);
             outer.video_clips = vec![VideoClip {
+                id: or_core::ClipId::generate(),
                 background_removal: None,
                 shader: None,
                 source: MediaSourceRef::from_file_path(if cfg!(windows) {
