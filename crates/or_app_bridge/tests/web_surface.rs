@@ -219,6 +219,43 @@ fn the_web_surface_answers_without_a_staged_flutter_bundle() {
 }
 
 #[test]
+fn the_export_capability_route_matches_the_native_capability() {
+    let _web = web_surface_test_guard();
+    let fixture = Fixture::new("export-capability");
+    let port = fixture.start();
+    let reply = request(
+        port,
+        "GET /api/export/capabilities HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    assert_eq!(
+        reply.header("Content-Type"),
+        Some("application/json; charset=utf-8")
+    );
+    let remote: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let native = serde_json::to_value(or_app_bridge::api::project::export_capabilities()).unwrap();
+    assert_eq!(
+        remote, native,
+        "the HTTP route must carry the same fields and values as the native bridge"
+    );
+    // This host's VAAPI driver has no 10-bit H.264 profile while HEVC Main10
+    // opens on hevc_vaapi: the two hardware flags must not be flattened to the
+    // web fallback assumption.
+    if remote["h264_encoder"] == "h264_vaapi" {
+        assert_eq!(remote["h264_10bit_hardware"], false);
+    }
+    if remote["h265_encoder"] == "hevc_vaapi" {
+        assert_eq!(remote["h265_10bit_hardware"], true);
+    }
+}
+
+#[test]
 fn saving_over_http_writes_the_project_file() {
     let _web = web_surface_test_guard();
     let fixture = Fixture::new("save");

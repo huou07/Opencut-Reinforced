@@ -3698,6 +3698,15 @@ fn bridge_frame_error(error: ProjectBridgeError) -> FrameError {
 }
 
 impl WebProjectHosting for WebProjectWorkspace {
+    fn export_capabilities(&self) -> Result<serde_json::Value, FrameError> {
+        serde_json::to_value(crate::api::project::export_capabilities()).map_err(|error| {
+            FrameError {
+                code: "WEB_EXPORT_CAPABILITIES_UNREADABLE".to_owned(),
+                message: error.to_string(),
+            }
+        })
+    }
+
     fn surface(&self) -> Option<WebProjectSurface> {
         self.sync_from_canonical();
         WebProjectWorkspace::surface_for(self, "")

@@ -948,7 +948,11 @@ pub struct ProjectTextFormattingView {
 ///
 /// Presence comes from the encoder lookup the writer itself uses, so the dialog
 /// cannot claim a profile the writer would refuse.
-#[derive(Clone, Debug, Eq, PartialEq)]
+///
+/// Serialized as the JSON body of `GET /api/export/capabilities` for the Web
+/// surface: the browser reads the same measured capability the desktop window
+/// reads through the Rust bridge, not a compiled-in assumption.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct ExportCapabilityView {
     /// The H.264 encoder this build picks first, by FFmpeg name.
     pub h264_encoder: Option<String>,

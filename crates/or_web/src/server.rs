@@ -917,6 +917,19 @@ pub trait WebProjectHosting: Send + Sync {
     fn assistant_target(&self) -> Option<AssistantTarget> {
         None
     }
+
+    /// The export capability measured by the host process, as the JSON body of
+    /// `GET /api/export/capabilities`.
+    ///
+    /// The default refuses honestly: `or_web` owns the HTTP shape, while the
+    /// application crate owns the encoder probe and the same
+    /// `describe_export_capability` call the desktop bridge exposes.
+    fn export_capabilities(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_EXPORT_CAPABILITIES_UNSUPPORTED".to_owned(),
+            message: "this surface cannot describe the host's export encoders".to_owned(),
+        })
+    }
 }
 
 /// One fixed project, for the older start entry points and for tests.
@@ -2521,6 +2534,14 @@ fn route(request: &Request, context: &Context) -> Route {
             // side changed, and this is a read about a BUILD, not about the project.
             "/api/export/size-bound" => {
                 return Route::Respond(export_size_bound(request));
+            }
+            "/api/export/capabilities" => {
+                return match context.projects.export_capabilities() {
+                    Ok(capability) => {
+                        Route::Respond(Response::json(200, capability.to_string().into_bytes()))
+                    }
+                    Err(error) => Route::Respond(Response::error(503, &error.code, &error.message)),
+                };
             }
             "/api/export/queue" => return Route::Respond(export_queue_snapshot_route()),
             // Which catalogue assets this project uses, as the lines the catalogue owes
