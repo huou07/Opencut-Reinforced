@@ -221,6 +221,29 @@ void main() {
       },
     );
 
+    testWidgets('an encoder lane absent from FFmpeg is shown as unavailable', (
+      tester,
+    ) async {
+      final payload = hostPayload();
+      (payload['encoders']! as List<Map<String, Object?>>).add({
+        'codec': 'av1',
+        'bit_depth': 8,
+        'encoder': null,
+        'hardware': false,
+        'software': false,
+        'device': null,
+        'software_fallback': 'libsvtav1',
+        'note': 'libsvtav1 / libaom-av1 are not linked in this FFmpeg build (unavailable); Export formats also reports AV1 unavailable',
+      });
+      await pump(tester, () async => MachineProfileData.fromJson(payload));
+      expect(
+        find.byKey(const ValueKey('machine-encoder-av1-8')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('unavailable'), findsWidgets);
+      expect(find.textContaining('libsvtav1 / libaom-av1'), findsWidgets);
+    });
+
     testWidgets('a web network failure shows the sentence, never _Namespace', (
       tester,
     ) async {

@@ -302,6 +302,53 @@ fn software_fallback_for(codec: &str) -> &'static str {
     }
 }
 
+/// Resolves a software encoder lane from the frozen probe table. A software
+/// encoder that is not linked in this FFmpeg build (for example `libsvtav1` in
+/// the Debian package) is NOT reported as a ready lane: it is unavailable, the
+/// same answer `Export formats` gives.
+fn resolve_software_encoder(
+    codec: &str,
+    bit_depth: u8,
+    fallback: &str,
+    entries: &[EncoderProbeEntry],
+) -> Option<String> {
+    let mut candidates = vec![fallback];
+    if codec == "av1" {
+        candidates.push("libaom-av1");
+    }
+    for name in candidates {
+        let Some(entry) = entries.iter().find(|entry| entry.encoder == name) else {
+            continue;
+        };
+        if entry.codec != codec || !entry.present || hardware_encoder(&entry.encoder) {
+            continue;
+        }
+        let opens = if bit_depth >= 10 {
+            entry.opens_10bit
+        } else {
+            entry.opens_8bit
+        };
+        if opens {
+            return Some(entry.encoder.clone());
+        }
+    }
+    None
+}
+
+fn software_unavailable_note(codec: &str, bit_depth: u8, fallback: &str) -> String {
+    match codec {
+        "av1" => format!(
+            "{fallback} / libaom-av1 are not linked in this FFmpeg build (unavailable); Export formats also reports AV1 unavailable"
+        ),
+        "vp9" => format!(
+            "{fallback} does not support {bit_depth}-bit in this FFmpeg build (unavailable)"
+        ),
+        _ => format!(
+            "{fallback} is not available for {codec} {bit_depth}-bit in this FFmpeg build (unavailable)"
+        ),
+    }
+}
+
 fn hardware_encoder(name: &str) -> bool {
     name.contains("_vaapi")
         || name.contains("_nvenc")
@@ -343,15 +390,25 @@ pub fn plan_encode_selection(
         }
     }
     if disable_hardware {
+        let resolved = resolve_software_encoder(codec, bit_depth, fallback, entries);
+        let unavailable = resolved.is_none();
+        let note = if unavailable {
+            format!(
+                "hardware encode disabled by OR_DISABLE_HW_ENCODE=1; {}",
+                software_unavailable_note(codec, bit_depth, fallback)
+            )
+        } else {
+            "hardware encode disabled by OR_DISABLE_HW_ENCODE=1".to_owned()
+        };
         return EncodeSelection {
             codec: codec.to_owned(),
             bit_depth,
-            encoder: Some(fallback.to_owned()),
+            encoder: resolved,
             hardware: false,
-            software: true,
+            software: !unavailable,
             device: None,
             software_fallback: fallback.to_owned(),
-            note: Some("hardware encode disabled by OR_DISABLE_HW_ENCODE=1".to_owned()),
+            note: Some(note),
         };
     }
     let mut hardware_entries: Vec<&EncoderProbeEntry> = entries
@@ -416,7 +473,11 @@ pub fn plan_encode_selection(
             note: None,
         };
     }
-    let note = if codec == "h264" && bit_depth >= 10 {
+    let resolved = resolve_software_encoder(codec, bit_depth, fallback, entries);
+    let unavailable = resolved.is_none();
+    let note = if unavailable {
+        Some(software_unavailable_note(codec, bit_depth, fallback))
+    } else if codec == "h264" && bit_depth >= 10 {
         let hevc_10 = entries.iter().any(|entry| {
             entry.codec == "hevc"
                 && entry.present
@@ -446,9 +507,9 @@ pub fn plan_encode_selection(
     EncodeSelection {
         codec: codec.to_owned(),
         bit_depth,
-        encoder: Some(fallback.to_owned()),
+        encoder: resolved,
         hardware: false,
-        software: true,
+        software: !unavailable,
         device: None,
         software_fallback: fallback.to_owned(),
         note,
@@ -804,6 +865,19 @@ mod tests {
         }
     }
 
+    fn software(codec: &str, encoder: &str, eight: bool, ten: bool) -> EncoderProbeEntry {
+        EncoderProbeEntry {
+            encoder: encoder.to_owned(),
+            codec: codec.to_owned(),
+            vendor: None,
+            device: None,
+            present: true,
+            opens_8bit: eight,
+            opens_10bit: ten,
+            max_dimension: 0,
+        }
+    }
+
     #[test]
     fn intel_cpu_with_uhd770_plans_vaapi_8bit_hevc10_and_libx264_for_h26410() {
         let mut encoders = EncoderProbeTable::default();
@@ -835,6 +909,8 @@ mod tests {
                 false,
                 0,
             ),
+            software("h264", "libx264", true, true),
+            software("vp9", "libvpx-vp9", true, false),
         ];
         let profile = plan_machine_profile(
             "deb-x86",
@@ -881,6 +957,16 @@ mod tests {
         assert_eq!(h264_10.encoder.as_deref(), Some("libx264"));
         assert!(!h264_10.hardware);
         assert!(h264_10.note.as_deref().unwrap().contains("HEVC 10-bit"));
+        let av1_8 = profile.encode_selection("av1", 8).unwrap();
+        assert_eq!(
+            av1_8.encoder, None,
+            "libsvtav1 is not linked in this FFmpeg build"
+        );
+        assert!(!av1_8.software);
+        assert!(av1_8.note.as_deref().unwrap().contains("unavailable"));
+        let vp9_10 = profile.encode_selection("vp9", 10).unwrap();
+        assert_eq!(vp9_10.encoder, None);
+        assert!(vp9_10.note.as_deref().unwrap().contains("unavailable"));
         assert_eq!(profile.threads.decode, 8);
         assert_eq!(profile.threads.libvpx, 16);
         assert_eq!(profile.environment.display_server, "x11");
@@ -1270,15 +1356,18 @@ mod tests {
             ..DriNodeSnapshot::default()
         }];
         let mut encoders = EncoderProbeTable::default();
-        encoders.entries = vec![encoded(
-            "h264",
-            "h264_vaapi",
-            GpuVendor::Intel,
-            "renderD128",
-            true,
-            false,
-            4096,
-        )];
+        encoders.entries = vec![
+            encoded(
+                "h264",
+                "h264_vaapi",
+                GpuVendor::Intel,
+                "renderD128",
+                true,
+                false,
+                4096,
+            ),
+            software("h264", "libx264", true, true),
+        ];
         let profile = plan_machine_profile(
             "deb-x86",
             &sysfs,
@@ -1433,6 +1522,7 @@ mod tests {
                 true,
                 4096,
             ),
+            software("h264", "libx264", true, true),
         ];
         let mut w = wgpu(
             "Intel UHD Graphics 770",

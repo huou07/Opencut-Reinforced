@@ -214,11 +214,10 @@ class _SystemCheckPanelState extends State<SystemCheckPanel> {
     final kind = lane.hardware ? 'hardware' : 'software';
     final note = lane.note == null ? '' : ' — ${lane.note}';
     final label = '${lane.codec.toUpperCase()} ${lane.bitDepth}-bit';
-    return _row(
-      label,
-      'machine-encoder-${lane.codec}-${lane.bitDepth}',
-      '${lane.encoder ?? 'none'} ($kind$device)$note',
-    );
+    final value = lane.encoder == null
+        ? 'unavailable — ${lane.note ?? 'not linked in this FFmpeg build'}'
+        : '${lane.encoder} ($kind$device)$note';
+    return _row(label, 'machine-encoder-${lane.codec}-${lane.bitDepth}', value);
   }
 
   Widget _row(String label, String valueKey, String value) => Padding(
