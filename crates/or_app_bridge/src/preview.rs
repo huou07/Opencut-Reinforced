@@ -3204,9 +3204,44 @@ mod desktop {
                         clip.transition_out,
                     )?;
                     // An open shutter re-renders the programme per sample and sums
-                    // the samples in RGBA on the host, so it needs pixels back.
+                    // the samples in RGBA on the host, so it needs pixels back. A
+                    // matte or user shader also needs host pixels. Everything else
+                    // stays on the GPU, including clips whose effects, grade or
+                    // transition can now run in the device layer plan.
+                    let needs_processing = rgba_frame_needs_processing(clip, &transitions);
+                    let scene_scale = program
+                        .canvas
+                        .map_or(or_render::RenderScale::UNITY, |canvas| {
+                            or_render::RenderScale::for_widths(frame_w, canvas.width())
+                        });
+                    let gpu_plan_supported = !needs_processing
+                        || (clip.background_removal.is_none()
+                            && clip.shader.is_none()
+                            && or_render::layer_gpu_supported(
+                                frame_w,
+                                frame_h,
+                                &clip.effects,
+                                clip.bypassed,
+                                &transitions,
+                                scene_scale,
+                                or_render::GradeControls {
+                                    wheels: clip.wheels.as_ref(),
+                                    curves: clip
+                                        .curves
+                                        .as_ref()
+                                        .filter(|curves| !curves.is_identity()),
+                                    lut: clip
+                                        .lut
+                                        .as_ref()
+                                        .map(|(lut, amount)| (lut.as_ref(), *amount)),
+                                },
+                                &clip.track_effects,
+                                clip.track_bypassed,
+                            ));
                     let keep_on_gpu = program.shutter.is_closed()
-                        && !rgba_frame_needs_processing(clip, &transitions);
+                        && clip.background_removal.is_none()
+                        && clip.shader.is_none()
+                        && gpu_plan_supported;
                     if keep_on_gpu {
                         let texture = renderer()?
                             .render_scene3d_texture(
@@ -3582,10 +3617,72 @@ mod desktop {
                     // Only plain covering clips are decoded this way, so there is
                     // never an effect or transition to apply here.
                     DecodedVideoFrame::Nv12(_) => None,
-                    // A texture frame only takes this path when the clip needed no
-                    // CPU processing (see the 3D branch): the compositor binds the
-                    // texture directly.
-                    DecodedVideoFrame::Texture(_) => None,
+                    // A 3D texture frame needs no processing when the clip is bare;
+                    // otherwise its effects, grade and transitions run as device
+                    // passes directly over the scene texture, never read back.
+                    DecodedVideoFrame::Texture(texture) => {
+                        if !rgba_frame_needs_processing(clip, &transitions) {
+                            None
+                        } else {
+                            let (frame_width, frame_height) = frame.size();
+                            let frame_scale =
+                                program
+                                    .canvas
+                                    .map_or(or_render::RenderScale::UNITY, |canvas| {
+                                        or_render::RenderScale::for_widths(
+                                            frame_width,
+                                            canvas.width(),
+                                        )
+                                    });
+                            let grade = or_render::GradeControls {
+                                wheels: clip.wheels.as_ref(),
+                                curves: live_curves,
+                                lut: clip
+                                    .lut
+                                    .as_ref()
+                                    .map(|(lut, amount)| (lut.as_ref(), *amount)),
+                            };
+                            let trace_effects = trace_stage();
+                            let request = or_render::LayerRequest {
+                                effects: &clip.effects,
+                                bypassed: clip.bypassed,
+                                transitions: &transitions,
+                                scale: frame_scale,
+                                grade,
+                                track_effects: &clip.track_effects,
+                                track_bypassed: clip.track_bypassed,
+                            };
+                            let prepared = renderer()?
+                                .prepare_layer(
+                                    or_render::LayerImage::Texture {
+                                        texture: texture.texture(),
+                                        width: frame_width,
+                                        height: frame_height,
+                                    },
+                                    &request,
+                                )
+                                .map_err(|error| {
+                                    PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
+                                })?
+                                .ok_or_else(|| {
+                                    PreviewError::new(
+                                        "VISUAL_PROCESS_FAILED",
+                                        "the 3D clip's device plan was unexpectedly unsupported",
+                                    )
+                                })?;
+                            if effects_include_neighbourhood(&clip.effects, clip.bypassed)
+                                || effects_include_neighbourhood(
+                                    &clip.track_effects,
+                                    clip.track_bypassed,
+                                )
+                            {
+                                trace_record(|trace| &trace.effects_blur_clarity, trace_effects);
+                            } else {
+                                trace_record(|trace| &trace.effects_color_curves, trace_effects);
+                            }
+                            Some(ProcessedVideo::Prepared(prepared))
+                        }
+                    }
                 };
                 processed_video_pixels.push(processed);
             }
@@ -3687,13 +3784,19 @@ mod desktop {
                         );
                         let mask =
                             animated_mask(&clip.animation, clip.mask, clip.timeline_start, time);
+                        let (source_texture, source_width, source_height) = match processed {
+                            Some(ProcessedVideo::Prepared(prepared)) => {
+                                (prepared.texture(), texture.width(), texture.height())
+                            }
+                            _ => (texture.texture(), texture.width(), texture.height()),
+                        };
                         Ok((
                             clip.layer_order,
                             CompositorLayer::Texture(
                                 or_render::TextureVideoLayer::new(
-                                    texture.texture(),
-                                    texture.width(),
-                                    texture.height(),
+                                    source_texture,
+                                    source_width,
+                                    source_height,
                                 )?
                                 .with_visual_settings(transform, clip.crop, opacity)?
                                 .with_blend(clip.blend)
