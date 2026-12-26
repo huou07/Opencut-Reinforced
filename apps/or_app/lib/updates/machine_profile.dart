@@ -425,11 +425,6 @@ MachineProfileCache? _sessionCache;
 MachineProfileCache defaultMachineProfileCache() =>
     _sessionCache ??= MachineProfileCache();
 
-/// Test hook: replaces the process cache so a lane starts from a clean session.
-void resetDefaultMachineProfileCacheForTests() {
-  _sessionCache = null;
-}
-
 String _string(Map<String, Object?> json, String key) {
   final value = json[key];
   if (value is String) return value;

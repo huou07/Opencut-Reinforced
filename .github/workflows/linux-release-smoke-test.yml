@@ -195,6 +195,9 @@ jobs:
           # a bare runner image with no xdg-user-dirs config.
           mkdir -p "$HOME/.config" "$HOME/Documents"
           printf 'XDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\nXDG_VIDEOS_DIR="$HOME/Videos"\n' > "$HOME/.config/user-dirs.dirs"
+          # The cached runtime directory can also carry the previous run's
+          # installed app; remove it so this install starts from the bundle.
+          flatpak uninstall --user --noninteractive --assumeyes io.github.huou07.or_app >/dev/null 2>&1 || true
           flatpak install --user --noninteractive --assumeyes "$bundle"
           flatpak list --user --app
           info="$(flatpak info --user io.github.huou07.or_app)"
