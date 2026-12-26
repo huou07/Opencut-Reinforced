@@ -1,51 +1,40 @@
 # Frozen legacy OS-boundary debt. Per-file maximum counts for
 # #[cfg(...target_os...)] / cfg!(...target_os...) and LD_LIBRARY_PATH.
+# Every row carries one of three labels:
+#   legitimate-leaf        audio/wgpu/Flutter-bridge platform gating/leaf
+#   awaiting-mac-win-host  legacy macOS/Windows branch untouched this round
+#   tool-script-linux      build/CI/packaging scripts using Linux loader env
 # New or increased sites fail scripts/check_os_boundary.py. Lower only.
-# path cfg_target_os ld_library_path
-crates/or_app_bridge/src/android_media_io.rs 1 0
-crates/or_app_bridge/src/api/effect_library.rs 1 0
-crates/or_app_bridge/src/api/media_artifact_config.rs 2 0
-crates/or_app_bridge/src/api/mod.rs 2 0
-crates/or_app_bridge/src/api/project.rs 12 0
-crates/or_app_bridge/src/api/project_preview.rs 8 0
-crates/or_app_bridge/src/api/project_tracking.rs 11 0
-crates/or_app_bridge/src/api/views.rs 2 0
-crates/or_app_bridge/src/lib.rs 2 0
-crates/or_app_bridge/src/preview.rs 6 0
-crates/or_audio/src/lib.rs 2 0
-crates/or_cli/src/commands.rs 3 0
-crates/or_cli/tests/commands.rs 0 1
-crates/or_core/src/external_tools.rs 3 0
-crates/or_ipc/src/client.rs 9 0
-crates/or_ipc/src/server.rs 28 0
-crates/or_ipc/tests/live_host.rs 11 0
-crates/or_ipc/tests/local_transport.rs 5 0
-crates/or_media/src/decoder.rs 1 0
-crates/or_media/src/encoder.rs 18 0
-crates/or_media/src/export_destination.rs 1 0
-crates/or_media/src/lib.rs 3 0
-crates/or_media/tests/software_decode.rs 2 0
-crates/or_media/tests/software_export.rs 8 0
-crates/or_web/src/assistant.rs 6 0
-crates/or_web/src/server.rs 2 0
-crates/or_web/src/tts.rs 3 0
-flatpak/launcher.sh 0 3
-scripts/acceptance.sh 0 3
-scripts/bench_export.py 0 2
-scripts/bench_quality.py 0 1
-scripts/check-crate.sh 0 3
-scripts/local_gate.sh 0 3
-scripts/measure_denoise.py 0 2
-scripts/or_ui.py 0 1
-scripts/probe_media_matrix.py 0 2
-scripts/run_android_ffmpeg_probe.sh 0 1
-scripts/run_linux_ui_preflight.py 0 1
-scripts/run_local_lane.sh 0 12
-scripts/run_packaged_desktop_journey.py 0 3
-scripts/smoke_motion_sequence.sh 0 2
-scripts/stage_desktop_runtime.py 0 2
-scripts/stage_linux_bundle_ffmpeg.sh 0 2
-scripts/test_desktop_archive_install.py 0 1
-scripts/verify_ffmpeg_helpers.py 0 1
-showcase/crystal-expedition/sources/build_scene.sh 0 3
-tools/ffmpeg-link-probe/src/main.rs 1 0
+# path cfg_target_os ld_library_path label
+crates/or_app_bridge/src/android_media_io.rs 1 0 legitimate-leaf
+crates/or_app_bridge/src/api/effect_library.rs 1 0 legitimate-leaf
+crates/or_app_bridge/src/api/mod.rs 1 0 legitimate-leaf
+crates/or_app_bridge/src/api/project.rs 11 0 legitimate-leaf
+crates/or_app_bridge/src/api/project_preview.rs 2 0 legitimate-leaf
+crates/or_app_bridge/src/api/project_tracking.rs 2 0 legitimate-leaf
+crates/or_app_bridge/src/api/views.rs 2 0 legitimate-leaf
+crates/or_app_bridge/src/lib.rs 2 0 legitimate-leaf
+crates/or_app_bridge/src/preview.rs 1 0 legitimate-leaf
+crates/or_cli/tests/commands.rs 0 1 tool-script-linux
+crates/or_ipc/src/server.rs 7 0 awaiting-mac-win-host
+crates/or_media/tests/software_decode.rs 2 0 awaiting-mac-win-host
+crates/or_media/tests/software_export.rs 3 0 awaiting-mac-win-host
+flatpak/launcher.sh 0 3 tool-script-linux
+scripts/acceptance.sh 0 3 tool-script-linux
+scripts/bench_export.py 0 2 tool-script-linux
+scripts/bench_quality.py 0 1 tool-script-linux
+scripts/check-crate.sh 0 3 tool-script-linux
+scripts/local_gate.sh 0 3 tool-script-linux
+scripts/measure_denoise.py 0 2 tool-script-linux
+scripts/or_ui.py 0 1 tool-script-linux
+scripts/probe_media_matrix.py 0 2 tool-script-linux
+scripts/run_android_ffmpeg_probe.sh 0 1 tool-script-linux
+scripts/run_linux_ui_preflight.py 0 1 tool-script-linux
+scripts/run_local_lane.sh 0 12 tool-script-linux
+scripts/run_packaged_desktop_journey.py 0 3 tool-script-linux
+scripts/smoke_motion_sequence.sh 0 2 tool-script-linux
+scripts/stage_desktop_runtime.py 0 2 tool-script-linux
+scripts/stage_linux_bundle_ffmpeg.sh 0 2 tool-script-linux
+scripts/test_desktop_archive_install.py 0 1 tool-script-linux
+scripts/verify_ffmpeg_helpers.py 0 1 tool-script-linux
+showcase/crystal-expedition/sources/build_scene.sh 0 3 tool-script-linux

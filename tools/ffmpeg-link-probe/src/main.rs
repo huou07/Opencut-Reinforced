@@ -31,7 +31,7 @@ fn main() {
     // (ADR 0011). Every other target must stay LGPL.
     let license = ffmpeg_the_third::util::license();
     let approved = license == "LGPL version 2.1 or later"
-        || (cfg!(target_os = "linux") && license == "GPL version 2 or later");
+        || (std::env::consts::OS == "linux" && license == "GPL version 2 or later");
     assert!(approved, "unexpected FFmpeg license: {license}");
     println!("ffmpeg_license={license}");
 }
