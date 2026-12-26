@@ -89,6 +89,9 @@ stage="$work/debian/$package_name"
 runtime="$stage/opt/opencut-reinforced"
 mkdir -p "$stage/DEBIAN" "$stage/usr/share/applications" "$stage/usr/share/doc/$package_name" "$runtime"
 cp -a "$bundle/." "$runtime/"
+# Strip any builder home-directory path embedded in Rust/FFmpeg metadata so
+# release bytes carry no personal build path.
+python3 "$repo_root/scripts/sanitize_bundle_paths.py" "$runtime" "$HOME"
 # Flutter's build tree can carry owner-only (0700) directory modes; a package
 # installed on a fresh machine must let the desktop user traverse /opt and read
 # the payload, so normalise the copied tree before building the archive.
