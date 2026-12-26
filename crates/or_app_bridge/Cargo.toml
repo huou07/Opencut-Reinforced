@@ -11,6 +11,7 @@ crate-type = ["cdylib", "staticlib", "lib"]
 [dependencies]
 flutter_rust_bridge = "=2.13.0"
 or_core = { path = "../or_core" }
+or_platform = { path = "../or_platform" }
 or_tools = { path = "../or_tools" }
 or_ai = { path = "../or_ai" }
 or_ipc = { path = "../or_ipc" }
@@ -28,6 +29,9 @@ or_media = { path = "../or_media" }
 or_motion = { path = "../or_motion" }
 or_render = { path = "../or_render" }
 or_web = { path = "../or_web" }
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+or_os_adapter_deb_x86 = { path = "../or_os_adapter_deb_x86" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "=0.22.4"

@@ -1,5 +1,5 @@
 use or_core::RationalTime;
-use or_runtime::{ViewerFrameLease, ViewerPixelOrder, ViewerTextureAdapter};
+use or_runtime::{ViewerFrameLease, ViewerTextureAdapter};
 use std::{
     ffi::c_void,
     slice,
@@ -46,10 +46,7 @@ pub(crate) fn publish_rgba_frame(
     timestamp: RationalTime,
     rgba: Vec<u8>,
 ) -> Result<(), or_runtime::ViewerTextureError> {
-    #[cfg(target_os = "linux")]
-    let order = ViewerPixelOrder::Rgba;
-    #[cfg(not(target_os = "linux"))]
-    let order = ViewerPixelOrder::Bgra;
+    let order = crate::platform::viewer_pixel_order();
     adapter().publish_rgba_ordered(generation, width, height, timestamp, rgba, order)
 }
 
@@ -60,10 +57,7 @@ pub(crate) fn publish_rgba_frame_shared(
     timestamp: RationalTime,
     rgba: std::sync::Arc<Vec<u8>>,
 ) -> Result<(), or_runtime::ViewerTextureError> {
-    #[cfg(target_os = "linux")]
-    let order = ViewerPixelOrder::Rgba;
-    #[cfg(not(target_os = "linux"))]
-    let order = ViewerPixelOrder::Bgra;
+    let order = crate::platform::viewer_pixel_order();
     adapter().publish_rgba_shared_ordered(generation, width, height, timestamp, rgba, order)
 }
 

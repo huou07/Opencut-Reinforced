@@ -90,6 +90,7 @@ pub(crate) enum CachePlatform {
     Unsupported,
 }
 
+#[allow(dead_code)]
 pub(crate) fn configured_media_artifact_cache_root(
     platform: CachePlatform,
     home: Option<PathBuf>,
@@ -115,28 +116,8 @@ pub(crate) fn configured_media_artifact_cache_root(
     }
 }
 
-fn non_empty_environment_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
 pub(crate) fn media_artifact_cache_root() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    let platform = CachePlatform::MacOs;
-    #[cfg(target_os = "linux")]
-    let platform = CachePlatform::Linux;
-    #[cfg(target_os = "windows")]
-    let platform = CachePlatform::Windows;
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    let platform = CachePlatform::Unsupported;
-
-    configured_media_artifact_cache_root(
-        platform,
-        non_empty_environment_path("HOME"),
-        non_empty_environment_path("XDG_CACHE_HOME"),
-        non_empty_environment_path("LOCALAPPDATA"),
-    )
+    crate::platform::media_artifact_cache_root()
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     env,
     ffi::OsStr,
-    fs::{self, DirBuilder, File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -826,16 +826,7 @@ impl TempDirectory {
     fn new(prefix: &str) -> io::Result<Self> {
         for _ in 0..8 {
             let path = env::temp_dir().join(format!("{prefix}{}", Uuid::new_v4()));
-            #[cfg(unix)]
-            let mut builder = DirBuilder::new();
-            #[cfg(not(unix))]
-            let builder = DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            match builder.create(&path) {
+            match crate::platform::create_private_dir(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
@@ -932,33 +923,7 @@ fn install_download(
 /// core reads it from here, so both sides share one rule instead of each
 /// spelling its own platform path.
 fn app_data_root() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    {
-        return env::var_os("HOME").map(PathBuf::from).map(|home| {
-            home.join("Library")
-                .join("Application Support")
-                .join("Opencut Reinforced")
-        });
-    }
-    #[cfg(target_os = "windows")]
-    {
-        return env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map(|root| root.join("Opencut Reinforced"));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        return env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .map(|home| home.join(".local/share"))
-            })
-            .map(|root| root.join("opencut-reinforced"));
-    }
-    #[allow(unreachable_code)]
-    None
+    crate::platform::transcription_data_root()
 }
 
 pub(crate) fn model_store_root() -> Option<PathBuf> {
@@ -969,11 +934,7 @@ fn helper_path(environment_name: &str, binary_name: &str) -> PathBuf {
     if let Some(path) = env::var_os(environment_name).filter(|value| !value.is_empty()) {
         return PathBuf::from(path);
     }
-    let file_name = if cfg!(windows) {
-        format!("{binary_name}.exe")
-    } else {
-        binary_name.to_owned()
-    };
+    let file_name = crate::platform::helper_binary_name(binary_name);
     if let Some(directory) = env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf))
