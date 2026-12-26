@@ -25,8 +25,8 @@ pub use decoder::{
 pub use encoder::{
     CopiedPrefix, ExportCapability, ExportEncodeError, ExportWriterOptions, FfmpegExportProfile,
     FfmpegExportWriter, FfmpegSoftwareExportWriter, MatroskaFfv1PcmS16leWriter, PreviewOpusOptions,
-    SoftwareExportProfile, check_export_destination, container_is_writable, copy_packets_until,
-    describe_export_capability, encode_ogg_opus, encode_ogg_opus_with_options,
+    SoftwareExportProfile, Yuv10EncoderLayout, check_export_destination, container_is_writable,
+    copy_packets_until, describe_export_capability, encode_ogg_opus, encode_ogg_opus_with_options,
     keyframe_interval_frames, probe_h264_encoders,
 };
 pub use gif::{

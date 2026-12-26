@@ -2819,6 +2819,8 @@ mod desktop {
                     pixels,
                     planes: None,
                     pending_planes: None,
+                    yuv10_planes: None,
+                    pending_yuv10: None,
                     pending_pixels: None,
                     shared_pixels: None,
                     error_code: None,
@@ -2837,6 +2839,29 @@ mod desktop {
                         pixels: Vec::new(),
                         planes: Some(planes),
                         pending_planes: None,
+                        yuv10_planes: None,
+                        pending_yuv10: None,
+                        pending_pixels: None,
+                        shared_pixels: None,
+                        error_code: None,
+                        error_message: None,
+                    })
+                }
+                RenderOutput::Yuv10(layout) => {
+                    let size = RenderSize::new(width, height).map_err(|error| {
+                        PreviewError::new("INVALID_RENDER_SIZE", error.to_string())
+                    })?;
+                    let planes = renderer()?
+                        .yuv10_from_pixels(size, &pixels, layout)
+                        .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
+                    Ok(Presentation {
+                        width,
+                        height,
+                        pixels: Vec::new(),
+                        planes: None,
+                        pending_planes: None,
+                        yuv10_planes: Some(planes),
+                        pending_yuv10: None,
                         pending_pixels: None,
                         shared_pixels: None,
                         error_code: None,
@@ -2962,6 +2987,8 @@ mod desktop {
                                 pixels: Vec::new(),
                                 planes: Some(planes),
                                 pending_planes: None,
+                                yuv10_planes: None,
+                                pending_yuv10: None,
                                 pending_pixels: None,
                                 shared_pixels: None,
                                 error_code: None,
@@ -3049,6 +3076,8 @@ mod desktop {
                                         pixels: Vec::new(),
                                         planes: Some(planes),
                                         pending_planes: None,
+                                        yuv10_planes: None,
+                                        pending_yuv10: None,
                                         pending_pixels: None,
                                         shared_pixels: None,
                                         error_code: None,
@@ -3075,6 +3104,8 @@ mod desktop {
                                 pixels,
                                 planes: None,
                                 pending_planes: None,
+                                yuv10_planes: None,
+                                pending_yuv10: None,
                                 pending_pixels: None,
                                 shared_pixels,
                                 error_code: None,
@@ -4060,51 +4091,71 @@ mod desktop {
             let renderer = renderer()?;
             or_render::trace::record_at("renderer_get", trace_renderer);
             let trace_composite = or_render::trace::start();
-            let (pixels, planes, pending_planes, pending_pixels) = match output {
-                RenderOutput::Packed => {
-                    let rendered = renderer
-                        .composite_layers_on(size, &layers, background)
-                        .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
-                    // Moving the readback out instead of cloning it saves a
-                    // full-frame copy: the export hands it straight to the
-                    // writer, which reads it once.
-                    (rendered.into_pixels(), None, None, None)
-                }
-                RenderOutput::PackedQueued => {
-                    // The same composition, copied but not waited for. The
-                    // writer resolves it a frame later, so the GPU's copy of
-                    // this frame overlaps the next frame's decode and draw.
-                    let pending = renderer
-                        .composite_layers_pending(size, &layers, background)
-                        .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?;
-                    (Vec::new(), None, None, Some(pending))
-                }
-                RenderOutput::Nv12 => {
-                    // Queued, not waited for: the export resolves this once the
-                    // frame reaches the writer, which is a frame later, so the
-                    // readback overlaps the next frame's decode and compositing.
-                    //
-                    // A stack with an adjustment layer cannot be queued: the grade
-                    // is a host-side pass that needs the backdrop back first. That
-                    // frame converts eagerly instead, so an export pays the wait
-                    // once per adjustment layer rather than losing the grade.
-                    match renderer.composite_layers_nv12_pending(size, &layers) {
-                        Ok(pending) => (Vec::new(), None, Some(pending), None),
-                        Err(or_render::RenderError::AdjustmentLayerNv12Unsupported) => {
-                            let planes =
-                                renderer
+            let (pixels, planes, pending_planes, yuv10_planes, pending_yuv10, pending_pixels) =
+                match output {
+                    RenderOutput::Packed => {
+                        let rendered = renderer
+                            .composite_layers_on(size, &layers, background)
+                            .map_err(|error| {
+                                PreviewError::new("RENDER_FAILED", error.to_string())
+                            })?;
+                        // Moving the readback out instead of cloning it saves a
+                        // full-frame copy: the export hands it straight to the
+                        // writer, which reads it once.
+                        (rendered.into_pixels(), None, None, None, None, None)
+                    }
+                    RenderOutput::PackedQueued => {
+                        // The same composition, copied but not waited for. The
+                        // writer resolves it a frame later, so the GPU's copy of
+                        // this frame overlaps the next frame's decode and draw.
+                        let pending = renderer
+                            .composite_layers_pending(size, &layers, background)
+                            .map_err(|error| {
+                                PreviewError::new("RENDER_FAILED", error.to_string())
+                            })?;
+                        (Vec::new(), None, None, None, None, Some(pending))
+                    }
+                    RenderOutput::Nv12 => {
+                        // Queued, not waited for: the export resolves this once the
+                        // frame reaches the writer, which is a frame later, so the
+                        // readback overlaps the next frame's decode and compositing.
+                        //
+                        // A stack with an adjustment layer cannot be queued: the grade
+                        // is a host-side pass that needs the backdrop back first. That
+                        // frame converts eagerly instead, so an export pays the wait
+                        // once per adjustment layer rather than losing the grade.
+                        match renderer.composite_layers_nv12_pending(size, &layers) {
+                            Ok(pending) => (Vec::new(), None, Some(pending), None, None, None),
+                            Err(or_render::RenderError::AdjustmentLayerNv12Unsupported) => {
+                                let planes = renderer
                                     .composite_layers_nv12(size, &layers)
                                     .map_err(|error| {
                                         PreviewError::new("RENDER_FAILED", error.to_string())
                                     })?;
-                            (Vec::new(), Some(planes), None, None)
-                        }
-                        Err(error) => {
-                            return Err(PreviewError::new("RENDER_FAILED", error.to_string()));
+                                (Vec::new(), Some(planes), None, None, None, None)
+                            }
+                            Err(error) => {
+                                return Err(PreviewError::new("RENDER_FAILED", error.to_string()));
+                            }
                         }
                     }
-                }
-            };
+                    RenderOutput::Yuv10(layout) => {
+                        match renderer.composite_layers_yuv10_pending(size, &layers, layout) {
+                            Ok(pending) => (Vec::new(), None, None, None, Some(pending), None),
+                            Err(or_render::RenderError::AdjustmentLayerNv12Unsupported) => {
+                                let planes = renderer
+                                    .composite_layers_yuv10(size, &layers, layout)
+                                    .map_err(|error| {
+                                        PreviewError::new("RENDER_FAILED", error.to_string())
+                                    })?;
+                                (Vec::new(), None, None, Some(planes), None, None)
+                            }
+                            Err(error) => {
+                                return Err(PreviewError::new("RENDER_FAILED", error.to_string()));
+                            }
+                        }
+                    }
+                };
             or_render::trace::record_at("composite", trace_composite);
             trace_record(|trace| &trace.compose, trace_compose);
             let trace_finish = trace_stage();
@@ -4120,6 +4171,8 @@ mod desktop {
                 pixels,
                 planes,
                 pending_planes,
+                yuv10_planes,
+                pending_yuv10,
                 pending_pixels,
                 shared_pixels: None,
                 error_code: decode_error.as_ref().map(|failure| failure.code.to_owned()),
@@ -6138,7 +6191,7 @@ mod desktop {
         if clip.blend != BlendMode::Normal {
             return false;
         }
-        !clip.packed_rgb || matches!(output, RenderOutput::Nv12)
+        !clip.packed_rgb || matches!(output, RenderOutput::Nv12 | RenderOutput::Yuv10(_))
     }
 
     /// Pixel formats that already hold interleaved RGB words, so a decoder can
@@ -6568,6 +6621,10 @@ mod desktop {
         /// for. The export resolves it on the writer thread, so this frame's
         /// colour conversion runs while the renderer decodes the next one.
         pending_planes: Option<or_render::PendingNv12Planes>,
+        /// 10-bit YUV planes (P010LE or planar YUV420P10LE) for a 10-bit export.
+        yuv10_planes: Option<or_render::Yuv10Planes>,
+        /// Queued 10-bit conversion, resolved on the writer thread.
+        pending_yuv10: Option<or_render::PendingYuv10Planes>,
         /// Set instead of `pixels` when the PACKED copy was queued but not waited
         /// for. The same pipeline, for the deliveries that encode RGBA.
         pending_pixels: Option<or_render::PendingRgbaPixels>,
@@ -6589,6 +6646,13 @@ mod desktop {
         fn resolve_planes(&mut self) -> Result<(), PreviewError> {
             if let Some(pending) = self.pending_planes.take() {
                 self.planes = Some(
+                    pending
+                        .resolve()
+                        .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?,
+                );
+            }
+            if let Some(pending) = self.pending_yuv10.take() {
+                self.yuv10_planes = Some(
                     pending
                         .resolve()
                         .map_err(|error| PreviewError::new("RENDER_FAILED", error.to_string()))?,
@@ -6886,6 +6950,8 @@ mod desktop {
         PackedQueued,
         /// NV12 planes, for the hardware H.264 encoder.
         Nv12,
+        /// 10-bit YUV planes, for HEVC/H.264 10-bit writers.
+        Yuv10(or_render::Yuv10Layout),
     }
 
     fn load_program(
@@ -9718,6 +9784,17 @@ mod desktop {
         // returning finished pixels for either packed variant.
         let render_output = if writer.accepts_nv12() {
             RenderOutput::Nv12
+        } else if let Some(layout) = writer.yuv10_layout() {
+            if output_size.0.is_multiple_of(4) && output_size.1.is_multiple_of(2) {
+                RenderOutput::Yuv10(match layout {
+                    or_media::Yuv10EncoderLayout::P010Le => or_render::Yuv10Layout::P010Le,
+                    or_media::Yuv10EncoderLayout::Planar420P10Le => {
+                        or_render::Yuv10Layout::Yuv420P10Le
+                    }
+                })
+            } else {
+                RenderOutput::PackedQueued
+            }
         } else {
             RenderOutput::PackedQueued
         };
@@ -9815,7 +9892,29 @@ mod desktop {
                     ExportStageTrace::record(&trace.resolve, resolve_started);
                 }
                 let encode_started = std::time::Instant::now();
-                if let Some(planes) = &frame.planes {
+                if let Some(yuv10) = &frame.yuv10 {
+                    match yuv10.layout() {
+                        or_render::Yuv10Layout::P010Le => writer
+                            .write_video_frame_p10(
+                                yuv10.plane(0).unwrap_or_default(),
+                                yuv10.plane(1).unwrap_or_default(),
+                                frame.width,
+                                frame.height,
+                                frame_index,
+                            )
+                            .map_err(|error| ExportFailure::engine(error.to_string()))?,
+                        or_render::Yuv10Layout::Yuv420P10Le => writer
+                            .write_video_frame_planar10(
+                                yuv10.plane(0).unwrap_or_default(),
+                                yuv10.plane(1).unwrap_or_default(),
+                                yuv10.plane(2).unwrap_or_default(),
+                                frame.width,
+                                frame.height,
+                                frame_index,
+                            )
+                            .map_err(|error| ExportFailure::engine(error.to_string()))?,
+                    }
+                } else if let Some(planes) = &frame.planes {
                     writer
                         .write_video_frame_nv12(
                             planes.luma(),
@@ -10000,6 +10099,7 @@ mod desktop {
         height: u32,
         pixels: Vec<u8>,
         planes: Option<or_render::Nv12Planes>,
+        yuv10: Option<or_render::Yuv10Planes>,
     }
 
     impl Presentation {
@@ -10024,6 +10124,7 @@ mod desktop {
                 height: self.height,
                 pixels,
                 planes: self.planes,
+                yuv10: self.yuv10_planes,
             })
         }
     }
@@ -21902,6 +22003,8 @@ mod desktop {
                 pixels: vec![red, green, blue, alpha],
                 planes: None,
                 pending_planes: None,
+                yuv10_planes: None,
+                pending_yuv10: None,
                 pending_pixels: None,
                 shared_pixels: None,
                 error_code: None,

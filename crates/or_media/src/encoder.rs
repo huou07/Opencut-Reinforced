@@ -928,6 +928,15 @@ pub struct ExportWriterOptions<'a> {
 /// Compatibility name for the previous software-only profile type.
 pub type SoftwareExportProfile = FfmpegExportProfile;
 
+/// Which 10-bit pixel layout the writer's encoder takes from the GPU.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Yuv10EncoderLayout {
+    /// Semi-planar 10-bit (VAAPI HEVC/H.264 main10).
+    P010Le,
+    /// Planar 10-bit (libx264/libx265/ProRes-like software 4:2:0).
+    Planar420P10Le,
+}
+
 /// Bounded-memory FFmpeg writer for the supported export profiles.
 ///
 /// Output is encoded in a private sibling staging directory and atomically moved
@@ -969,6 +978,8 @@ pub struct FfmpegExportWriter {
     packed_prep: Option<PackedVideoPrep>,
     /// Reused NV12 picture for direct GPU-plane submissions.
     nv12_frame: Option<frame::Video>,
+    /// Reused 10-bit picture for direct GPU-plane submissions.
+    yuv10_frame: Option<frame::Video>,
     /// The frame the worker converted for the previous submission, waiting for
     /// its turn at the encoder.
     committed: bool,
@@ -2051,6 +2062,7 @@ impl FfmpegExportWriter {
             audio_frames_encoded: 0,
             packed_prep: None,
             nv12_frame: None,
+            yuv10_frame: None,
             committed: false,
         })
     }
@@ -2207,6 +2219,145 @@ impl FfmpegExportWriter {
     /// (75 fps of synthetic 1080p frames against 23 fps).
     pub fn accepts_nv12(&self) -> bool {
         self.pixel_format == format::Pixel::NV12
+    }
+
+    /// Whether this writer takes 10-bit GPU-converted planes directly.
+    pub fn accepts_yuv10(&self) -> bool {
+        self.yuv10_layout().is_some()
+    }
+
+    /// Which 10-bit plane layout the selected encoder wants, if any.
+    pub fn yuv10_layout(&self) -> Option<Yuv10EncoderLayout> {
+        match self.pixel_format {
+            format::Pixel::P010LE => Some(Yuv10EncoderLayout::P010Le),
+            format::Pixel::YUV420P10LE => Some(Yuv10EncoderLayout::Planar420P10Le),
+            _ => None,
+        }
+    }
+
+    /// Submits one 10-bit frame already converted by the GPU, without a CPU
+    /// colour conversion. `luma`/`chroma` are P010LE bytes (high-aligned
+    /// u16 little-endian with interleaved chroma); `u`/`v` are planar
+    /// YUV420P10LE planes (low-aligned u16 little-endian).
+    fn submit_yuv10_frame(
+        &mut self,
+        width: u32,
+        height: u32,
+        frame_index: u64,
+        fill: impl FnOnce(&mut frame::Video) -> Result<(), ExportEncodeError>,
+    ) -> Result<(), ExportEncodeError> {
+        let mut encoded = match self.yuv10_frame.take() {
+            Some(frame)
+                if frame.width() == width
+                    && frame.height() == height
+                    && frame.format() == self.pixel_format =>
+            {
+                frame
+            }
+            _ => frame::Video::new(self.pixel_format, width, height),
+        };
+        fill(&mut encoded)?;
+        encoded.set_color_space(ffmpeg::color::Space::BT709);
+        encoded.set_color_range(ffmpeg::color::Range::MPEG);
+        encoded.set_color_primaries(ffmpeg::color::Primaries::BT709);
+        encoded.set_color_transfer_characteristic(ffmpeg::color::TransferCharacteristic::BT709);
+        encoded.set_pts(Some(i64::try_from(frame_index).map_err(|_| {
+            ExportEncodeError("video frame index exceeds the FFmpeg time base".to_owned())
+        })?));
+        let submitted = match &self.hardware_frames {
+            Some(pool) => unsafe {
+                // SAFETY: the pool belongs to this writer and the encoder is
+                // open on it; `encoded` is a live software frame in its format.
+                pool.send(self.video_encoder.as_mut_ptr(), encoded.as_ptr())
+            },
+            None => self
+                .video_encoder
+                .send_frame(&encoded)
+                .map_err(ExportEncodeError::from),
+        };
+        self.yuv10_frame = Some(encoded);
+        submitted?;
+        self.drain_video_packets()
+    }
+
+    /// Encodes one P010LE picture from GPU-converted planes.
+    pub fn write_video_frame_p10(
+        &mut self,
+        luma: &[u8],
+        chroma: &[u8],
+        width: u32,
+        height: u32,
+        frame_index: u64,
+    ) -> Result<(), ExportEncodeError> {
+        if self.yuv10_layout() != Some(Yuv10EncoderLayout::P010Le) {
+            return Err(ExportEncodeError(
+                "this export profile does not take P010LE frames".to_owned(),
+            ));
+        }
+        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+            return Err(ExportEncodeError(
+                "10-bit frames need even dimensions".to_owned(),
+            ));
+        }
+        let expected_luma = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(2))
+            .ok_or_else(|| ExportEncodeError("video frame size overflowed".to_owned()))?;
+        let expected_chroma = (width as usize / 2)
+            .checked_mul(height as usize / 2)
+            .and_then(|pairs| pairs.checked_mul(4))
+            .ok_or_else(|| ExportEncodeError("video frame size overflowed".to_owned()))?;
+        if luma.len() != expected_luma || chroma.len() != expected_chroma {
+            return Err(ExportEncodeError(
+                "rendered P010LE frame has an invalid byte length".to_owned(),
+            ));
+        }
+        self.submit_yuv10_frame(width, height, frame_index, |frame| {
+            copy_plane(frame, 0, luma, width as usize * 2, height);
+            copy_plane(frame, 1, chroma, width as usize * 2, height / 2);
+            Ok(())
+        })
+    }
+
+    /// Encodes one planar YUV420P10LE picture from GPU-converted planes.
+    pub fn write_video_frame_planar10(
+        &mut self,
+        luma: &[u8],
+        u: &[u8],
+        v: &[u8],
+        width: u32,
+        height: u32,
+        frame_index: u64,
+    ) -> Result<(), ExportEncodeError> {
+        if self.yuv10_layout() != Some(Yuv10EncoderLayout::Planar420P10Le) {
+            return Err(ExportEncodeError(
+                "this export profile does not take planar YUV420P10LE frames".to_owned(),
+            ));
+        }
+        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+            return Err(ExportEncodeError(
+                "10-bit frames need even dimensions".to_owned(),
+            ));
+        }
+        let expected_luma = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(2))
+            .ok_or_else(|| ExportEncodeError("video frame size overflowed".to_owned()))?;
+        let expected_chroma = (width as usize / 2)
+            .checked_mul(height as usize / 2)
+            .and_then(|pixels| pixels.checked_mul(2))
+            .ok_or_else(|| ExportEncodeError("video frame size overflowed".to_owned()))?;
+        if luma.len() != expected_luma || u.len() != expected_chroma || v.len() != expected_chroma {
+            return Err(ExportEncodeError(
+                "rendered YUV420P10LE frame has an invalid byte length".to_owned(),
+            ));
+        }
+        self.submit_yuv10_frame(width, height, frame_index, |frame| {
+            copy_plane(frame, 0, luma, width as usize * 2, height);
+            copy_plane(frame, 1, u, width as usize, height / 2);
+            copy_plane(frame, 2, v, width as usize, height / 2);
+            Ok(())
+        })
     }
 
     pub fn write_video_frame_nv12(

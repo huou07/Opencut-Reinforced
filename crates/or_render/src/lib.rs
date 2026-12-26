@@ -345,6 +345,8 @@ pub struct RenderDevice {
     nv12_chroma_pipeline: wgpu::RenderPipeline,
     nv12_compute_bind_group_layout: wgpu::BindGroupLayout,
     nv12_compute_pipeline: wgpu::ComputePipeline,
+    yuv10_compute_bind_group_layout: wgpu::BindGroupLayout,
+    yuv10_compute_pipeline: wgpu::ComputePipeline,
     nv12_layer_bind_group_layout: wgpu::BindGroupLayout,
     nv12_layer_pipeline: wgpu::RenderPipeline,
     /// The blend-mode pipeline: same geometry as the blit, but it samples the
@@ -399,6 +401,7 @@ pub struct RenderDevice {
     /// submit per frame — and, because each pipelined frame holds its own
     /// entry, lets a frame be converted while the next one is being composited.
     nv12_scratches: std::sync::Arc<Nv12ScratchPool>,
+    yuv10_scratches: std::sync::Arc<Yuv10ScratchPool>,
     /// Reusable packed readback buffers, keyed by size.
     rgba_readbacks: std::sync::Arc<RgbaReadbackPool>,
     /// Which conversion this device measured as faster: 0 unknown, 1 compute
@@ -1612,6 +1615,89 @@ fn fs_main(input: FullOutput) -> @location(0) vec4<f32> {
     let texel = textureLoad(source, at, 0);
     let rgb = graded(texel.rgb * 255.0) / 255.0;
     return vec4<f32>(rgb, texel.a);
+}
+"#;
+
+/// Converts one composited RGBA frame into 10-bit YUV planes on the GPU.
+///
+/// BT.709 primaries, limited (MPEG) range: Y is 64..940, chroma is 512±448.
+/// `layout` selects P010LE (interleaved UV, samples left-shifted by `shift`)
+/// or planar YUV420P10LE (three planes, low-aligned), writing into one tight
+/// buffer whose total size is `width * height * 3` bytes in both layouts.
+const YUV10_COMPUTE_SHADER: &str = r#"
+struct Yuv10Params {
+    /// width, height, shift (6 for P010, 0 for planar), layout (0 P010, 1 planar)
+    header: vec4<f32>,
+}
+
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> planes: array<u32>;
+@group(0) @binding(2) var<uniform> params: Yuv10Params;
+
+fn bt709_luma(rgb: vec3<f32>) -> f32 {
+    return dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+fn luma10(rgb: vec3<f32>) -> u32 {
+    let value = 64.0 + 876.0 * bt709_luma(rgb);
+    return u32(clamp(round(value), 0.0, 1023.0));
+}
+
+fn chroma10(rgb: vec3<f32>) -> vec2<u32> {
+    let luma = bt709_luma(rgb);
+    let u = 512.0 + 896.0 * (rgb.b - luma) / 1.8556;
+    let v = 512.0 + 896.0 * (rgb.r - luma) / 1.5748;
+    return vec2<u32>(
+        u32(clamp(round(u), 0.0, 1023.0)),
+        u32(clamp(round(v), 0.0, 1023.0)),
+    );
+}
+
+fn pack16(low: u32, high: u32) -> u32 {
+    return (low & 0xffffu) | ((high & 0xffffu) << 16u);
+}
+
+fn load_rgb(x: i32, y: i32) -> vec3<f32> {
+    return textureLoad(source, vec2<i32>(x, y), 0).rgb;
+}
+
+@compute @workgroup_size(8, 8)
+fn convert(@builtin(global_invocation_id) id: vec3<u32>) {
+    let w = u32(params.header.x + 0.5);
+    let h = u32(params.header.y + 0.5);
+    let shift = u32(params.header.z + 0.5);
+    let planar = params.header.w > 0.5;
+    let x = id.x * 4u;
+    let y = id.y * 2u;
+    if (x >= w || y >= h) {
+        return;
+    }
+    let a = load_rgb(i32(x), i32(y));
+    let b = load_rgb(i32(x + 1u), i32(y));
+    let c = load_rgb(i32(x + 2u), i32(y));
+    let d = load_rgb(i32(x + 3u), i32(y));
+    let e = load_rgb(i32(x), i32(y + 1u));
+    let f = load_rgb(i32(x + 1u), i32(y + 1u));
+    let g = load_rgb(i32(x + 2u), i32(y + 1u));
+    let k = load_rgb(i32(x + 3u), i32(y + 1u));
+    let luma_word = (y * w + x) / 2u;
+    planes[luma_word] = pack16(luma10(a) << shift, luma10(b) << shift);
+    planes[luma_word + 1u] = pack16(luma10(c) << shift, luma10(d) << shift);
+    let next_row = ((y + 1u) * w + x) / 2u;
+    planes[next_row] = pack16(luma10(e) << shift, luma10(f) << shift);
+    planes[next_row + 1u] = pack16(luma10(g) << shift, luma10(k) << shift);
+    let uv0 = chroma10((a + b + e + f) * 0.25);
+    let uv1 = chroma10((c + d + g + k) * 0.25);
+    if (!planar) {
+        let chroma_word = (w * h + (y / 2u) * w + x) / 2u;
+        planes[chroma_word] = pack16(uv0.x << shift, uv0.y << shift);
+        planes[chroma_word + 1u] = pack16(uv1.x << shift, uv1.y << shift);
+    } else {
+        let u_word = (w * h) / 2u + (y / 2u) * (w / 4u) + x / 4u;
+        planes[u_word] = pack16(uv0.x << shift, uv1.x << shift);
+        let v_word = (w * h * 5u) / 8u + (y / 2u) * (w / 4u) + x / 4u;
+        planes[v_word] = pack16(uv0.y << shift, uv1.y << shift);
+    }
 }
 "#;
 
@@ -2938,6 +3024,62 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 cache: None,
             });
 
+        let yuv10_compute_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("or_render.yuv10_compute_layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let yuv10_compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("or_render.yuv10_compute_shader"),
+            source: wgpu::ShaderSource::Wgsl(YUV10_COMPUTE_SHADER.into()),
+        });
+        let yuv10_compute_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("or_render.yuv10_compute_pipeline_layout"),
+                bind_group_layouts: &[&yuv10_compute_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let yuv10_compute_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("or_render.yuv10_compute_pipeline"),
+                layout: Some(&yuv10_compute_pipeline_layout),
+                module: &yuv10_compute_shader,
+                entry_point: Some("convert"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+
         let nv12_layer_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("or_render.nv12_layer_layout"),
@@ -3784,6 +3926,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             nv12_chroma_pipeline,
             nv12_compute_bind_group_layout,
             nv12_compute_pipeline,
+            yuv10_compute_bind_group_layout,
+            yuv10_compute_pipeline,
             nv12_layer_bind_group_layout,
             nv12_layer_pipeline,
             blend_bind_group_layout,
@@ -3813,6 +3957,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             unpremultiply_pipeline,
             premultiply_pipeline,
             nv12_scratches: std::sync::Arc::new(Nv12ScratchPool::default()),
+            yuv10_scratches: std::sync::Arc::new(Yuv10ScratchPool::default()),
             rgba_readbacks: std::sync::Arc::new(RgbaReadbackPool::default()),
             nv12_mode: std::sync::atomic::AtomicU8::new(0),
             compositor_pool: std::sync::Arc::new(Mutex::new(CompositorPool::default())),
@@ -4930,6 +5075,192 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // ordered behind that read.
         self.return_target(target);
         pending
+    }
+
+    /// Queues the GPU conversion of one RGBA texture into 10-bit YUV planes.
+    fn begin_texture_yuv10(
+        &self,
+        texture: &wgpu::Texture,
+        size: RenderSize,
+        layout: Yuv10Layout,
+    ) -> Result<PendingYuv10Planes, RenderError> {
+        let width = size.width();
+        let height = size.height();
+        if !width.is_multiple_of(4) || !height.is_multiple_of(2) {
+            return Err(RenderError::OddSizeForNv12 { size });
+        }
+        let source_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let lease = self.yuv10_scratches.lease(&self.device, size)?;
+        let (shift, layout_code) = match layout {
+            Yuv10Layout::P010Le => (6.0_f32, 0.0_f32),
+            Yuv10Layout::Yuv420P10Le => (0.0_f32, 1.0_f32),
+        };
+        let mut params = Vec::with_capacity(16);
+        for value in [width as f32, height as f32, shift, layout_code] {
+            params.extend_from_slice(&value.to_le_bytes());
+        }
+        let uniform = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.yuv10_params"),
+                contents: &params,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("or_render.yuv10_compute_bind_group"),
+            layout: &self.yuv10_compute_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&source_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: lease.tight_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("or_render.yuv10_compute_encoder"),
+            });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("or_render.yuv10_compute_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.yuv10_compute_pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(
+                width.div_ceil(4).div_ceil(8),
+                height.div_ceil(2).div_ceil(8),
+                1,
+            );
+        }
+        encoder.copy_buffer_to_buffer(&lease.tight_buffer, 0, &lease.buffer, 0, lease.tight_size);
+        let submission = self.queue.submit(Some(encoder.finish()));
+        let (sender, mapping) = std::sync::mpsc::channel();
+        lease
+            .buffer
+            .slice(..lease.tight_size)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result.map_err(|error| error.to_string()));
+            });
+        Ok(PendingYuv10Planes {
+            size,
+            layout,
+            lease: Some(lease),
+            submission,
+            mapping: Some(mapping),
+            device: self.device.clone(),
+            resolved: false,
+        })
+    }
+
+    /// Converts one RGBA texture into 10-bit YUV planes and waits for the copy.
+    pub fn readback_texture_yuv10(
+        &self,
+        texture: &wgpu::Texture,
+        size: RenderSize,
+        layout: Yuv10Layout,
+    ) -> Result<Yuv10Planes, RenderError> {
+        self.begin_texture_yuv10(texture, size, layout)?.resolve()
+    }
+
+    /// Converts packed RGBA pixels into 10-bit YUV planes on the GPU.
+    pub fn yuv10_from_pixels(
+        &self,
+        size: RenderSize,
+        pixels: &[u8],
+        layout: Yuv10Layout,
+    ) -> Result<Yuv10Planes, RenderError> {
+        let expected = (size.width() as usize)
+            .checked_mul(size.height() as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or(RenderError::InvalidSourceFrame)?;
+        if pixels.len() != expected {
+            return Err(RenderError::InvalidSourceFrame);
+        }
+        let mut source = self.checkout_source(
+            size.width(),
+            size.height(),
+            wgpu::TextureFormat::Rgba8Unorm,
+            None,
+        );
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.width() * 4),
+                rows_per_image: Some(size.height()),
+            },
+            wgpu::Extent3d {
+                width: size.width(),
+                height: size.height(),
+                depth_or_array_layers: 1,
+            },
+        );
+        let planes = self.readback_texture_yuv10(&source.texture, size, layout);
+        source.cache_key = None;
+        self.return_source(source);
+        planes
+    }
+
+    /// Composites the same stack and queues 10-bit YUV conversion without waiting.
+    pub fn composite_layers_yuv10_pending(
+        &self,
+        size: RenderSize,
+        layers: &[CompositorLayer<'_>],
+        layout: Yuv10Layout,
+    ) -> Result<PendingYuv10Planes, RenderError> {
+        if Self::has_adjustment(layers) {
+            if let Some(graded) =
+                self.composite_segmented_graded(size, layers, SyntheticColor::BLACK)?
+            {
+                let pending = self.begin_texture_yuv10(&graded.texture, size, layout);
+                self.return_target(graded);
+                return pending;
+            }
+            return Err(RenderError::AdjustmentLayerNv12Unsupported);
+        }
+        let target = self.checkout_target(size)?;
+        let pending = self
+            .compose_into(size, layers, &target.view)
+            .and_then(|()| self.begin_texture_yuv10(&target.texture, size, layout));
+        self.return_target(target);
+        pending
+    }
+
+    /// Composites the stack and reads back 10-bit YUV planes eagerly.
+    pub fn composite_layers_yuv10(
+        &self,
+        size: RenderSize,
+        layers: &[CompositorLayer<'_>],
+        layout: Yuv10Layout,
+    ) -> Result<Yuv10Planes, RenderError> {
+        if Self::has_adjustment(layers) {
+            if let Some(graded) =
+                self.composite_segmented_graded(size, layers, SyntheticColor::BLACK)?
+            {
+                let planes = self.readback_texture_yuv10(&graded.texture, size, layout);
+                self.return_target(graded);
+                return planes;
+            }
+            let pixels = self.composite_segmented(size, layers)?;
+            return self.yuv10_from_pixels(size, &pixels, layout);
+        }
+        let target = self.checkout_target(size)?;
+        let planes = self
+            .compose_into(size, layers, &target.view)
+            .and_then(|()| self.readback_texture_yuv10(&target.texture, size, layout));
+        self.return_target(target);
+        planes
     }
 
     /// Renders `layers` into a freshly allocated target owned by the frame.
@@ -8704,6 +9035,277 @@ fn nv12_luma_length(width: u32, height: u32) -> Option<usize> {
         return None;
     }
     (width as usize).checked_mul(height as usize)
+}
+
+/// Which 10-bit 4:2:0 layout a frame was converted into.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Yuv10Layout {
+    /// Semi-planar P010LE: 16-bit samples left-aligned in the high 10 bits,
+    /// luma plane then interleaved chroma pairs.
+    P010Le,
+    /// Planar YUV420P10LE: luma, U and V planes, samples in the low 10 bits.
+    Yuv420P10Le,
+}
+
+/// One 10-bit YUV picture: a single tight buffer in the requested layout.
+///
+/// Total size is `width * height * 3` bytes in both layouts (2 bytes per luma
+/// sample plus one byte of chroma per luma sample).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Yuv10Planes {
+    width: u32,
+    height: u32,
+    layout: Yuv10Layout,
+    data: Vec<u8>,
+}
+
+impl Yuv10Planes {
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub const fn layout(&self) -> Yuv10Layout {
+        self.layout
+    }
+
+    /// The whole tight picture buffer, in the layout this frame carries.
+    pub fn bytes(&self) -> &[u8] {
+        &self.data
+    }
+
+    pub const fn plane_count(&self) -> usize {
+        match self.layout {
+            Yuv10Layout::P010Le => 2,
+            Yuv10Layout::Yuv420P10Le => 3,
+        }
+    }
+
+    /// One plane's bytes. Plane 0 is luma; for P010 plane 1 is interleaved UV,
+    /// for planar planes 1 and 2 are U and V.
+    pub fn plane(&self, index: usize) -> Option<&[u8]> {
+        let luma = (self.width as usize)
+            .checked_mul(self.height as usize)?
+            .checked_mul(2)?;
+        match (self.layout, index) {
+            (_, 0) => self.data.get(..luma),
+            (Yuv10Layout::P010Le, 1) => self.data.get(luma..),
+            (Yuv10Layout::Yuv420P10Le, 1) => {
+                let half = luma / 2;
+                self.data.get(luma..luma + half / 2)
+            }
+            (Yuv10Layout::Yuv420P10Le, 2) => {
+                let half = luma / 2;
+                self.data.get(luma + half / 2..luma + half)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Reusable tight 10-bit conversion buffer and readback staging buffer.
+struct Yuv10Scratch {
+    size: RenderSize,
+    tight_buffer: wgpu::Buffer,
+    buffer: wgpu::Buffer,
+    tight_size: u64,
+}
+
+impl Yuv10Scratch {
+    fn new(device: &wgpu::Device, size: RenderSize) -> Result<Self, RenderError> {
+        let width = size.width();
+        let height = size.height();
+        if !width.is_multiple_of(4) || !height.is_multiple_of(2) {
+            return Err(RenderError::OddSizeForNv12 { size });
+        }
+        let tight = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(3))
+            .ok_or(RenderError::ReadbackSizeOverflow)?;
+        let tight_size = tight.div_ceil(4) * 4;
+        let tight_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("or_render.yuv10_tight"),
+            size: tight_size,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("or_render.yuv10_readback"),
+            size: tight_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Ok(Self {
+            size,
+            tight_buffer,
+            buffer,
+            tight_size,
+        })
+    }
+}
+
+#[derive(Default)]
+struct Yuv10ScratchPool {
+    entries: Mutex<Vec<Yuv10Scratch>>,
+}
+
+impl Yuv10ScratchPool {
+    fn lease(
+        self: &std::sync::Arc<Self>,
+        device: &wgpu::Device,
+        size: RenderSize,
+    ) -> Result<Yuv10ScratchLease, RenderError> {
+        {
+            let mut entries = self
+                .entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(index) = entries.iter().position(|entry| entry.size == size) {
+                return Ok(Yuv10ScratchLease {
+                    pool: std::sync::Arc::clone(self),
+                    entry: Some(entries.swap_remove(index)),
+                });
+            }
+        }
+        Ok(Yuv10ScratchLease {
+            pool: std::sync::Arc::clone(self),
+            entry: Some(Yuv10Scratch::new(device, size)?),
+        })
+    }
+
+    fn give_back(&self, entry: Yuv10Scratch) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if entries.first().is_some_and(|held| held.size != entry.size) {
+            entries.clear();
+        }
+        if holds_another(entries.len()) {
+            entries.push(entry);
+        }
+    }
+}
+
+struct Yuv10ScratchLease {
+    pool: std::sync::Arc<Yuv10ScratchPool>,
+    entry: Option<Yuv10Scratch>,
+}
+
+impl std::ops::Deref for Yuv10ScratchLease {
+    type Target = Yuv10Scratch;
+
+    fn deref(&self) -> &Self::Target {
+        self.entry
+            .as_ref()
+            .expect("a lease holds its entry until it is dropped")
+    }
+}
+
+impl Yuv10ScratchLease {
+    fn discard(mut self) {
+        self.entry = None;
+    }
+}
+
+impl Drop for Yuv10ScratchLease {
+    fn drop(&mut self) {
+        if let Some(entry) = self.entry.take() {
+            self.pool.give_back(entry);
+        }
+    }
+}
+
+/// 10-bit YUV planes the GPU is still producing.
+pub struct PendingYuv10Planes {
+    size: RenderSize,
+    layout: Yuv10Layout,
+    lease: Option<Yuv10ScratchLease>,
+    submission: wgpu::SubmissionIndex,
+    mapping: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    device: wgpu::Device,
+    resolved: bool,
+}
+
+impl Drop for PendingYuv10Planes {
+    fn drop(&mut self) {
+        if self.resolved {
+            return;
+        }
+        let waited = self
+            .device
+            .poll(wgpu::PollType::WaitForSubmissionIndex(
+                self.submission.clone(),
+            ))
+            .is_ok();
+        if waited && let Some(mapping) = self.mapping.take() {
+            let _ = mapping.recv();
+        }
+        match (waited, self.lease.take()) {
+            (true, Some(lease)) => lease.buffer.unmap(),
+            (false, Some(lease)) => lease.discard(),
+            (_, None) => {}
+        }
+    }
+}
+
+impl PendingYuv10Planes {
+    pub const fn size(&self) -> RenderSize {
+        self.size
+    }
+
+    pub fn resolve(mut self) -> Result<Yuv10Planes, RenderError> {
+        let mapping = self
+            .mapping
+            .take()
+            .expect("a pending readback holds its mapping until it resolves");
+        let trace_wait = crate::trace::start();
+        if let Err(error) = self.device.poll(wgpu::PollType::WaitForSubmissionIndex(
+            self.submission.clone(),
+        )) {
+            self.mapping = Some(mapping);
+            return Err(RenderError::DevicePoll {
+                message: error.to_string(),
+            });
+        }
+        mapping
+            .recv()
+            .map_err(|error| RenderError::ReadbackMap {
+                message: error.to_string(),
+            })?
+            .map_err(|message| RenderError::ReadbackMap { message })?;
+        crate::trace::record_at("rb_gpu_wait", trace_wait);
+        let lease = self
+            .lease
+            .as_ref()
+            .expect("a pending readback holds its lease until it resolves");
+        let usable = (self.size.width() as usize)
+            .checked_mul(self.size.height() as usize)
+            .and_then(|pixels| pixels.checked_mul(3))
+            .ok_or(RenderError::ReadbackSizeOverflow)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(usable)
+            .map_err(|_| RenderError::AllocationFailed)?;
+        {
+            let mapped = lease.buffer.slice(..).get_mapped_range();
+            data.extend_from_slice(&mapped[..usable]);
+        }
+        if let Some(lease) = self.lease.take() {
+            lease.buffer.unmap();
+        }
+        self.resolved = true;
+        Ok(Yuv10Planes {
+            width: self.size.width(),
+            height: self.size.height(),
+            layout: self.layout,
+            data,
+        })
+    }
 }
 
 impl fmt::Debug for RenderDevice {
@@ -14007,6 +14609,42 @@ mod tests {
                 max_diff <= 2,
                 "{kind:?} differed: max_diff={max_diff} differing={differing}"
             );
+        }
+    }
+
+    #[test]
+    fn gpu_yuv10_conversion_writes_both_layouts_when_adapter_is_available() {
+        let Some((device, _guard)) = shared_device() else {
+            return;
+        };
+        let (width, height) = (16_u32, 8_u32);
+        let pixels = layer_test_picture(width, height);
+        let size = RenderSize::new(width, height).unwrap();
+        let p010 = device
+            .yuv10_from_pixels(size, &pixels, Yuv10Layout::P010Le)
+            .expect("p010 conversion");
+        let planar = device
+            .yuv10_from_pixels(size, &pixels, Yuv10Layout::Yuv420P10Le)
+            .expect("planar conversion");
+        assert_eq!(p010.plane_count(), 2);
+        assert_eq!(planar.plane_count(), 3);
+        let luma_bytes = (width * height * 2) as usize;
+        assert_eq!(p010.plane(0).unwrap().len(), luma_bytes);
+        assert_eq!(p010.plane(1).unwrap().len(), luma_bytes / 2);
+        assert_eq!(planar.plane(0).unwrap().len(), luma_bytes);
+        assert_eq!(planar.plane(1).unwrap().len(), luma_bytes / 4);
+        assert_eq!(planar.plane(2).unwrap().len(), luma_bytes / 4);
+        let p010_luma = p010.plane(0).unwrap();
+        let planar_luma = planar.plane(0).unwrap();
+        for sample in 0..(width * height) as usize {
+            let p = u16::from_le_bytes([p010_luma[sample * 2], p010_luma[sample * 2 + 1]]);
+            let q = u16::from_le_bytes([planar_luma[sample * 2], planar_luma[sample * 2 + 1]]);
+            assert!(p <= 1023 << 6, "p010 sample out of range: {p}");
+            assert!(
+                (64..=940).contains(&q),
+                "planar luma outside BT.709 limited: {q}"
+            );
+            assert_eq!(p, q << 6, "p010 must be the same 10-bit value left-aligned");
         }
     }
 
