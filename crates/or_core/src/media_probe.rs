@@ -690,8 +690,15 @@ const IMPORT_AUDIO_CODECS: &[&str] = &[
 ];
 const MOV_FORMAT_NAMES: &[&str] = &["mov", "mp4", "m4a", "3gp", "3g2", "mj2"];
 const SINGLE_CONTAINER_FORMAT_NAMES: &[&str] = &["wav", "mp3", "ogg", "flac", "aiff", "avi"];
-const STILL_IMAGE_FORMAT_NAMES: &[&str] =
-    &["image2", "image2pipe", "jpeg_pipe", "png_pipe", "webp_pipe"];
+const STILL_IMAGE_FORMAT_NAMES: &[&str] = &[
+    "image2",
+    "image2pipe",
+    "jpeg_pipe",
+    "png_pipe",
+    "webp_pipe",
+    "tiff_pipe",
+    "exr_pipe",
+];
 const OGG_HEADER: &[u8; 4] = b"OggS";
 const FLAC_HEADER: &[u8; 4] = b"fLaC";
 const FORM_HEADER: &[u8; 4] = b"FORM";
@@ -845,7 +852,10 @@ fn still_image_codec_supported(format_names: &[String], codec: Option<&str>) -> 
         }
         // TIFF and OpenEXR arrive through the generic image2 demuxer rather
         // than a pipe of their own, so the demuxer is the whole question.
-        Some("tiff" | "exr") => generic_image_demuxer,
+        Some("tiff") => {
+            generic_image_demuxer || format_names.iter().any(|name| name == "tiff_pipe")
+        }
+        Some("exr") => generic_image_demuxer || format_names.iter().any(|name| name == "exr_pipe"),
         _ => false,
     }
 }
@@ -1173,7 +1183,12 @@ mod tests {
 
     #[test]
     fn import_matrix_accepts_tiff_and_openexr_stills() {
-        for (name, codec) in [("tiff", "tiff"), ("exr", "exr")] {
+        for (name, codec) in [
+            ("image2", "tiff"),
+            ("tiff_pipe", "tiff"),
+            ("image2", "exr"),
+            ("exr_pipe", "exr"),
+        ] {
             let json = format!(
                 r#"{{"format": {{"format_name":"image2"}},
                     "streams": [{{"index":0,"codec_type":"video","codec_name":"{codec}","width":64,"height":48}}]}}"#
