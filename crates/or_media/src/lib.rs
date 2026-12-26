@@ -3,6 +3,7 @@ pub mod audio_export;
 mod decoder;
 pub mod denoise;
 mod encoder;
+mod export_destination;
 pub mod gif;
 pub mod inventory;
 pub mod matting;
