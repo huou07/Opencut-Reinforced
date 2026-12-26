@@ -79,7 +79,6 @@ in_scope=(
   docs/reference/technology-review.md
   docs/reference/hardware-profiles.md
   docs/reference/media-capability-matrix.md
-  docs/reference/mission-report.md
   docs/reference/release.md
   docs/reference/developer-preview-install.md
   docs/evidence/claims/README.md

@@ -1,0 +1,81 @@
+# Active Product Roadmap
+
+Last reviewed: 2026-12-26
+
+Purpose: what is being built now, what acceptance means, what is deferred.
+Requirements: [product.md](product.md); capability contracts: [features/](../features/).
+Historical delivery prose moved to [archive/roadmap-delivery-log.md](../archive/roadmap-delivery-log.md).
+
+## Current focus (2026-12-26)
+
+- Architecture/docs/tools cleanup on local `main`: ownership-based splits of the
+  largest Rust files, schema-first docs, targeted check tool, sleep-free waits.
+  No runtime behaviour/API change; live app `/opt/opencut-reinforced` untouched.
+- Delivery baseline: local-first editor, version `0.1.32`, one Rust core shared by
+  Flutter UI, `or` CLI and agents; three desktop targets (macOS, Linux, Windows).
+- Owner mission restated 2026-11-09: a feature ships only when reachable through
+  the real interface, produces the right artifact, and keeps provenance. Details
+  and delivery receipts: archive delivery log + [docs/evidence/](../evidence/README.md).
+
+## Delivered focus (summary; receipts in evidence)
+
+| Area | Delivered | Evidence |
+|---|---|---|
+| Product surfaces | companion tools, provenance, templates, MotionScene/Lottie/glTF/HTML sidecars, remote web view | `docs/evidence/YYYY-MM/README.md` |
+| Quality | 1080p real-footage export, 2000-clip open, preview snapshot cost, mount-drift lane, three-host budget | [quality.md](quality.md) |
+| Architecture | control/realtime planes, wgpu spine, project format migrations, export handoff ADR 0028 | [docs/adr/README.md](../adr/README.md) |
+| On-device work | GPU grade/adjustments, vector paths, per-keyframe easing, Rive companion | ADRs 0016–0028 |
+
+## Acceptance target
+
+A beginner can install the built application on macOS, Windows or Linux, find
+their way in without a manual, and complete the core journeys through real pointer
+and keyboard interaction, with Rust-owned project state, save/reopen, actual
+preview and independently validated playable exports. A widget test, hidden
+command, screenshot or successful build alone is not a completed journey.
+
+## Open architecture items
+
+| Item | Status / trigger |
+|---|---|
+| `crates/or_app_bridge/src/preview.rs` (>20k lines) | active split: export/pipeline ownership; next seams after extraction |
+| `crates/or_render/src/lib.rs` (>17k lines) | shader data + readback pools already extractable; render graph next |
+| `crates/or_media/src/encoder.rs` | destination/staging + probe/scale seams; split when next touched |
+| `crates/or_app_bridge/src/api/project.rs`, `crates/or_web/src/server.rs`, `crates/or_core/src/timeline.rs` | roadmap: split only when a task must edit them |
+| `apps/or_app/lib/shell/app_shell.dart` | roadmap: extract only along ownership seams with tests |
+| Android packaging | paused; hermetic gates remain behind `OR_SKIP_ANDROID` switch |
+| DMA-BUF zero-copy | deferred (ADR 0028); host-mapped GPU handoff stays |
+
+## Deferred by the owner
+
+Cloud/generative AI providers (neural voices/music), translation/dubbing,
+advanced effects, animation-heavy showcase surfaces, Android packaging work,
+hosted CI claims, and cross-platform parity as a separate workstream (one shared
+product, not three). In-app template/text/sound library shipped as first-run
+surface (2026-11-05).
+
+## Longer-term inventory (not the active queue)
+
+| Stream | Capabilities | Gate |
+|---|---|---|
+| A Install/open/protect | safe create/open, guidance, recent, dirty guard, autosave, recovery, schema compatibility, install/upgrade/uninstall | Rust ownership, exact-base save, migrations, packaged journeys |
+| B Media in | multi-file/folder import, metadata/errors, thumbnails/waveforms, offline/relink, removal, SAF, bounded cache | permissions before ingest; missing/revoked media tested |
+| C Edit | selection, tracks/clips, insert/move/trim/split/ripple, undo/redo, keyboard/pointer/touch, zoom/scroll, snapping, properties, markers | one exact-time command/history source; persistence verified |
+| D Preview/audio/effects/text | seek/play/scrub/frame-step, audio sync, transforms, text/caption, effects/transitions, parity | bounded queues, immutable snapshots, deterministic fonts, measured baseline |
+| E Export | presets/destinations, explicit capabilities, progress/cancel/errors, valid output, repeatable packaged export | independent probe/playback |
+| F Assistance | transcripts, translation, analysis, generative assets, voice, provenance, review-before-apply | human paths first; provider-independent, no secrets to clients |
+| G Extensibility | stable command/API, captions/interchange, declarative templates/motion, reproducible builds | prefer formats/upstream over marketplace |
+| H Release quality | consistent design, parity, accessibility, signing, install/upgrade, performance | explicit platform matrix; unverified cells honest |
+| I Code-to-video | ingestion, tokenisation, `.ormotion.json`, materialisation, callouts, captions, templates | ADR 0007 contract, shared text path, zero provider calls |
+
+Dependency order: project open/recovery + packaged runtime → import/permissions →
+edit → preview/audio/effects/text → export; reviewable AI proposals only after
+human paths work.
+
+## Architecture direction
+
+Keep OR as a human-first, shared desktop product: versioned project format,
+exact-time editing model, Rust command/session/recovery authority, semantic CLI,
+Flutter UI, wgpu preview/export. Do not adopt a candidate on roadmap promises; no
+media-engine replacement without a concrete measured gap. Decisions live in
+[docs/adr/README.md](../adr/README.md).
