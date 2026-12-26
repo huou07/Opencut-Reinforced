@@ -20,7 +20,6 @@ pub fn install_active_platform() {
     {
         or_os_adapter_deb_x86::install_host();
     }
-    let _ = ensure_machine_profile();
 }
 
 /// Builds and freezes the process `MachineProfile` once, including the real

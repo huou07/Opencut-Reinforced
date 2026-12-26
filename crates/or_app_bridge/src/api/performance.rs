@@ -426,6 +426,7 @@ fn adapter_columns(
 /// pretending a running preview switched backends.
 pub fn set_graphics_preference(backend: String) -> Result<(), String> {
     crate::platform::install_active_platform();
+    let _ = crate::platform::ensure_machine_profile();
     crate::install_panic_logger();
     crate::preview::set_graphics_preference(&backend)
 }
