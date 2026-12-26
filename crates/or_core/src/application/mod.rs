@@ -160,6 +160,7 @@ mod export_profile_tests {
             performance: crate::ExportPerformance::default(),
             transparent_background: None,
             reuse_from: None,
+            settings: crate::ExportSettings::default(),
         })
         .unwrap();
         assert_eq!(value["request"]["quality"], "quality");

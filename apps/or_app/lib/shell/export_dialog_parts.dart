@@ -11,11 +11,40 @@ import '../design/or_typography.dart';
 /// size exactly.
 const exportResolutions = <(int?, String)>[
   (null, 'Match project'),
-  (2160, '2160p (4K)'),
-  (1440, '1440p'),
-  (1080, '1080p'),
-  (720, '720p'),
   (480, '480p'),
+  (720, '720p'),
+  (1080, '1080p'),
+  (1440, '1440p'),
+  (2160, '2160p (4K)'),
+  (2880, '2880p (5K)'),
+  (3240, '3240p (6K)'),
+  (4320, '4320p (8K)'),
+];
+
+/// Export FPS presets. `(-1, -1)` is the Custom sentinel.
+const exportFpsPresets = <(String, int?, int?)>[
+  ('Match project', null, null),
+  ('23.976 (24000/1001)', 24000, 1001),
+  ('24', 24, 1),
+  ('25', 25, 1),
+  ('29.97 (30000/1001)', 30000, 1001),
+  ('30', 30, 1),
+  ('50', 50, 1),
+  ('59.94 (60000/1001)', 60000, 1001),
+  ('60', 60, 1),
+  ('90', 90, 1),
+  ('120', 120, 1),
+  ('240', 240, 1),
+  ('Custom', -1, -1),
+];
+
+/// ProRes profiles offered by the QuickTime export.
+const exportProresProfiles = <(String, String)>[
+  ('proxy', '422 Proxy'),
+  ('lt', '422 LT'),
+  ('422', '422'),
+  ('hq', '422 HQ'),
+  ('4444', '4444 (alpha)'),
 ];
 
 class ExportDialogSection extends StatelessWidget {

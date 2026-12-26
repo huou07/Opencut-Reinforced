@@ -141,6 +141,7 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
         // A first export renders every frame; a re-render may name a
         // previous delivery here and copy what the project has not changed.
         reuse_from: None,
+        settings: or_core::ExportSettings::default(),
     };
 
     let ApplicationResponse::Export(started) = host
@@ -787,6 +788,7 @@ fn a_host_without_handlers_names_the_missing_runtime_instead_of_failing_silently
         performance: or_core::ExportPerformance::default(),
         transparent_background: None,
         reuse_from: None,
+        settings: or_core::ExportSettings::default(),
     };
     let ApplicationResponse::Export(answer) = host
         .handle_application_request(ApplicationRequest::Export(request))

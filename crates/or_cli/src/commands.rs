@@ -5385,6 +5385,7 @@ fn run_export_start(args: &[OsString], json: bool) -> Result<String, CliError> {
             performance,
             transparent_background,
             reuse_from,
+            settings: or_core::ExportSettings::default(),
         },
         json,
     )?;
@@ -5645,7 +5646,9 @@ fn resolve_export_profile(
         // A named profile and a contradicting extension would produce a correct
         // container behind the wrong file name, which every program that opens
         // files by extension then reports as corrupt.
-        (Some(named), Some(from_name)) if named != from_name && !named.writes_directory() => {
+        (Some(named), Some(from_name))
+            if named.extension() != from_name.extension() && !named.writes_directory() =>
+        {
             Err(CliError::usage(
                 json,
                 format!(
@@ -5684,40 +5687,31 @@ fn reuse_from_refusal(path: &std::path::Path, _json: bool) -> String {
 }
 
 fn parse_export_profile(value: &OsStr, json: bool) -> Result<ExportProfile, CliError> {
-    match value
+    let raw = value
         .to_str()
-        .ok_or_else(|| CliError::usage(json, "--profile must be valid UTF-8"))?
-    {
-        "mp4" | "mp4_h264_aac" => Ok(ExportProfile::Mp4H264Aac),
-        "webm" | "webm_vp9_opus" => Ok(ExportProfile::WebmVp9Opus),
-        // `mkv` and `matroska` are the names a person uses for this container, and the export
-        // itself writes .mkv and calls the format "Matroska" in its own refusals -- so a verb that
-        // answered "unknown" to both was refusing the product's own vocabulary.
-        "ffv1" | "matroska_ffv1_pcm_s16le" | "mkv" | "matroska" => {
-            Ok(ExportProfile::MatroskaFfv1PcmS16le)
-        }
-        "prores" | "prores_mov_pcm_s16le" | "mov" => Ok(ExportProfile::ProresMovPcmS16le),
-        "wav" | "wav_pcm_s16le" | "audio" => Ok(ExportProfile::WavPcmS16le),
-        "png" | "png_sequence" | "sequence" => Ok(ExportProfile::PngSequence),
-        _ => Err(CliError::usage(
-            json,
-            "--profile must be mp4, webm, ffv1 (mkv), prores (mov), wav, or png",
-        )),
+        .ok_or_else(|| CliError::usage(json, "--profile must be valid UTF-8"))?;
+    if let Some(profile) = ExportProfile::parse(raw) {
+        return Ok(profile);
     }
+    Err(CliError::usage(
+        json,
+        "--profile must be mp4, mp4_h265_aac, webm, webm_vp9_opus, webm_av1_opus, mp4_av1_aac, ffv1 (mkv), prores (mov), wav, or png",
+    ))
 }
 
 fn parse_export_quality(value: &OsStr, json: bool) -> Result<ExportQuality, CliError> {
-    match value
+    let raw = value
         .to_str()
-        .ok_or_else(|| CliError::usage(json, "--quality must be valid UTF-8"))?
-    {
+        .ok_or_else(|| CliError::usage(json, "--quality must be valid UTF-8"))?;
+    match raw {
         "quality" => Ok(ExportQuality::Quality),
-        "speed" => Ok(ExportQuality::Speed),
-        // "--quality must be quality or speed" reads as a tautology: the flag must be the flag.
-        // The two values ARE named quality and speed, so the sentence has to say what to type.
+        "speed" | "faster" => Ok(ExportQuality::Speed),
+        "balanced" => Ok(ExportQuality::Balanced),
+        "high" => Ok(ExportQuality::High),
+        "master" => Ok(ExportQuality::Master),
         _ => Err(CliError::usage(
             json,
-            "--quality must be `quality` or `speed`",
+            "--quality must be `speed` (faster), `balanced`, `quality`, `high` or `master`",
         )),
     }
 }

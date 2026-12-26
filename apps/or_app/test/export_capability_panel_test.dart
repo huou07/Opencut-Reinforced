@@ -78,9 +78,9 @@ void main() {
 
     // MP4 and ProRes are both missing on this build: the capability object
     // below names neither.
-    expect(find.text('Unavailable'), findsNWidgets(2));
-    // WebM, Matroska, WAV and the PNG sequence: only those two are missing,
-    // and a sequence asks no encoder of the build at all.
+    // MP4/ProRes plus the extended HEVC/AV1 rows are unavailable on this build;
+    // WebM, Matroska, WAV and PNG sequence are ready.
+    expect(find.text('Unavailable'), findsNWidgets(5));
     expect(find.text('Ready'), findsNWidgets(4));
     expect(
       find.byKey(const ValueKey('export-capability-caveat')),

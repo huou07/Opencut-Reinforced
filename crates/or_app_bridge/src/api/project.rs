@@ -2440,6 +2440,37 @@ impl ProjectHostHandle {
         performance_profile: Option<String>,
         preferred_h264_encoder: Option<String>,
         profile: Option<String>,
+        transparent_background: Option<bool>,
+        reuse_from: Option<String>,
+    ) -> ProjectExportJobView {
+        self.start_export_with_settings(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            destination,
+            quality,
+            short_side,
+            performance_profile,
+            preferred_h264_encoder,
+            profile,
+            transparent_background,
+            reuse_from,
+            super::views::ExportSettingsView::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_export_with_settings(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        destination: String,
+        quality: Option<String>,
+        short_side: Option<u32>,
+        performance_profile: Option<String>,
+        preferred_h264_encoder: Option<String>,
+        profile: Option<String>,
         // `None` means "this profile's own answer". The argument is optional so
         // an existing caller keeps the behaviour it had and a caller that asks
         // for a matte gets one where the container can carry it.
@@ -2448,18 +2479,9 @@ impl ProjectHostHandle {
         // instead of re-rendered. Optional so every existing caller keeps the
         // behaviour it had.
         reuse_from: Option<String>,
+        settings: super::views::ExportSettingsView,
     ) -> ProjectExportJobView {
-        // An optional argument keeps every existing generated caller compiling and
-        // gives an old client the quality preference rather than the fastest mode.
-        let quality = match quality
-            .as_deref()
-            .map(str::trim)
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("speed") => or_core::ExportQuality::Speed,
-            _ => or_core::ExportQuality::Quality,
-        };
+        let quality = or_core::ExportQuality::parse(quality.as_deref().unwrap_or("quality"));
         // The destination's extension decides the profile UNLESS the caller
         // named one, because a PNG sequence writes a FOLDER: a folder called
         // `episode-frames` carries no extension to read, so an extension rule
@@ -2505,7 +2527,7 @@ impl ProjectHostHandle {
                 .map(str::to_ascii_lowercase)
                 .as_deref()
                 .and_then(export_profile_for_extension)
-            && from_name != profile
+            && from_name.extension() != profile.extension()
             && !profile.writes_directory()
         {
             return export_job_view(ExportResponse::failure(
@@ -2586,6 +2608,7 @@ impl ProjectHostHandle {
             performance,
             transparent_background,
             reuse_from,
+            settings: settings.into(),
         })
     }
 
@@ -3807,6 +3830,19 @@ fn export_queue_item_view(item: &or_core::ExportQueueItem) -> ProjectExportQueue
         error_code: item.error_code.clone(),
         error_message: item.error_message.clone(),
         detail: item.detail.clone(),
+        codec: item.codec.clone(),
+        video_quality: item.video_quality.clone(),
+        width: item.width,
+        height: item.height,
+        fps_numerator: item.fps_numerator,
+        fps_denominator: item.fps_denominator,
+        bit_depth: item.bit_depth,
+        audio_codec: item.audio_codec.clone(),
+        audio_bitrate_bps: item.audio_bitrate_bps,
+        audio_sample_rate: item.audio_sample_rate,
+        audio_bit_depth: item.audio_bit_depth.clone(),
+        audio_channels: item.audio_channels,
+        prores_profile: item.prores_profile.clone(),
     }
 }
 
@@ -4002,6 +4038,11 @@ fn export_profile_for_wire(name: &str) -> Option<or_core::ExportProfile> {
         }
         "wav" | "wav_pcm_s16le" | "audio" => Some(or_core::ExportProfile::WavPcmS16le),
         "png" | "png_sequence" | "sequence" => Some(or_core::ExportProfile::PngSequence),
+        "mp4_h265_aac" | "mp4_hevc" | "mp4_hevc_aac" | "hevc" | "h265" => {
+            Some(or_core::ExportProfile::Mp4H265Aac)
+        }
+        "webm_av1_opus" | "av1_webm" | "webm_av1" => Some(or_core::ExportProfile::WebmAv1Opus),
+        "mp4_av1_aac" | "av1_mp4" | "mp4_av1" => Some(or_core::ExportProfile::Mp4Av1Aac),
         _ => None,
     }
 }
@@ -4012,6 +4053,7 @@ fn export_profile_for_extension(extension: &str) -> Option<or_core::ExportProfil
         "mp4" => Some(or_core::ExportProfile::Mp4H264Aac),
         "webm" => Some(or_core::ExportProfile::WebmVp9Opus),
         "mkv" => Some(or_core::ExportProfile::MatroskaFfv1PcmS16le),
+        "mov" => Some(or_core::ExportProfile::ProresMovPcmS16le),
         "wav" => Some(or_core::ExportProfile::WavPcmS16le),
         "png" => Some(or_core::ExportProfile::PngSequence),
         _ => None,
@@ -4025,6 +4067,9 @@ pub fn export_capabilities() -> ExportCapabilityView {
         or_media::FfmpegExportProfile::WebmVp9Opus => "webm_vp9_opus",
         or_media::FfmpegExportProfile::MatroskaFfv1PcmS16le => "matroska_ffv1_pcm_s16le",
         or_media::FfmpegExportProfile::ProresMovPcmS16le => "prores_mov_pcm_s16le",
+        or_media::FfmpegExportProfile::Mp4H265Aac => "mp4_h265_aac",
+        or_media::FfmpegExportProfile::WebmAv1Opus => "webm_av1_opus",
+        or_media::FfmpegExportProfile::Mp4Av1Aac => "mp4_av1_aac",
     };
     ExportCapabilityView {
         h264_encoder: capability.h264_encoder,
@@ -4034,6 +4079,28 @@ pub fn export_capabilities() -> ExportCapabilityView {
         lossless_available: capability.lossless_available,
         prores_available: capability.prores_available,
         preferred_profile: preferred_profile.to_owned(),
+        h265_encoder: capability.h265_encoder,
+        h265_available: capability.h265_available,
+        av1_encoder: capability.av1_encoder,
+        av1_available: capability.av1_available,
+        webm_av1_available: capability.webm_av1_available,
+        mp4_av1_available: capability.mp4_av1_available,
+        h264_max_dimension: capability.h264_max_dimension,
+        h265_max_dimension: capability.h265_max_dimension,
+        h264_10bit: capability.h264_10bit,
+        h265_10bit: capability.h265_10bit,
+        vp9_10bit: capability.vp9_10bit,
+        av1_10bit: capability.av1_10bit,
+        aac_available: capability.aac_available,
+        opus_available: capability.opus_available,
+        flac_available: capability.flac_available,
+        alac_available: capability.alac_available,
+        pcm24_available: capability.pcm24_available,
+        pcm_f32_available: capability.pcm_f32_available,
+        aac_max_bitrate_bps: capability.aac_max_bitrate_bps,
+        opus_max_bitrate_bps: capability.opus_max_bitrate_bps,
+        aac_max_sample_rate: capability.aac_max_sample_rate,
+        opus_max_sample_rate: capability.opus_max_sample_rate,
     }
 }
 

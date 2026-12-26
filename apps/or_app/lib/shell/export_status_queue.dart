@@ -216,11 +216,10 @@ class _QueueItemTitle extends StatelessWidget {
         Text(
           [
             profile,
-            if (item.resolution.isNotEmpty) item.resolution,
-            if (item.fps.isNotEmpty) '${item.fps} fps',
+            if (item.settingsSummary.isNotEmpty) item.settingsSummary,
             item.outputName,
           ].join(' · '),
-          maxLines: 1,
+          maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             fontSize: OrType.tinySize,

@@ -6022,6 +6022,58 @@ class _AppShellState extends State<AppShell> {
                     fontSize: OrType.metadataSize,
                   ),
                 ),
+                if (closed.codec.isNotEmpty ||
+                    closed.width > 0 ||
+                    closed.audioCodec.isNotEmpty) ...[
+                  const SizedBox(height: OrSpacing.x2),
+                  const Text(
+                    'Encoding settings',
+                    style: TextStyle(
+                      fontSize: OrType.metadataSize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    [
+                      if (closed.codec.isNotEmpty) closed.codec,
+                      if (closed.encoder.isNotEmpty) closed.encoder,
+                      if (closed.width > 0 && closed.height > 0)
+                        '${closed.width}×${closed.height}',
+                      if (closed.frameRateNumerator > 0 &&
+                          closed.frameRateDenominator > 0)
+                        '${closed.frameRateNumerator}/${closed.frameRateDenominator} fps',
+                      if (closed.videoQuality.isNotEmpty) closed.videoQuality,
+                      if (closed.bitDepth > 0) '${closed.bitDepth}-bit video',
+                      if (closed.proresProfile.isNotEmpty)
+                        'ProRes ${closed.proresProfile}',
+                      if (closed.videoBitrateBps > 0)
+                        '${(closed.videoBitrateBps / 1000000).toStringAsFixed(1)} Mbps',
+                      if (closed.videoCrf != null) 'CRF ${closed.videoCrf}',
+                      if (closed.audioCodec.isNotEmpty)
+                        closed.audioCodec == 'none'
+                            ? 'no audio'
+                            : [
+                                closed.audioCodec,
+                                if (closed.audioBitrateBps > 0)
+                                  '${(closed.audioBitrateBps / 1000).round()} kbps',
+                                if (closed.audioSampleRate > 0)
+                                  '${closed.audioSampleRate} Hz',
+                                if (closed.audioBitDepth.isNotEmpty)
+                                  closed.audioBitDepth == '32f'
+                                      ? '32-bit float'
+                                      : '${closed.audioBitDepth}-bit',
+                                if (closed.audioChannels > 0)
+                                  closed.audioChannels == 1 ? 'mono' : 'stereo',
+                              ].join(' '),
+                    ].join(' · '),
+                    key: const ValueKey('delivery-receipt-encoding'),
+                    style: const TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: OrType.metadataSize,
+                    ),
+                  ),
+                ],
                 // The exposure is listed apart from the clips because it is not a
                 // clip: every clip can be untouched while the shutter that
                 // gathered each frame's light, or the canvas every clip was
@@ -7367,60 +7419,165 @@ class _AppShellState extends State<AppShell> {
         var selected = defaultChoice.profile;
         var quality = defaultChoice.quality;
         int? shortSide = defaultChoice.shortSide;
-        // The choice belongs to the profile: a matte pass defaults to
-        // transparent and a delivery to black, and a profile change re-derives
-        // it rather than carrying a selection the new format cannot honour.
         var transparent = selected.defaultsToTransparent;
-        var advanced = !simple;
+        var exportSettings = ExportSettings.defaults.copyWith(
+          audioBitDepth: selected.isWav || selected.isProres ? '24' : '16',
+          proresProfile: selected.isProres ? 'hq' : null,
+        );
+        var customResolution = false;
+        int? customWidth;
+        int? customHeight;
+        var fpsChoice = 'Match project';
+        var customFpsText = '';
+        String? fpsError;
+        var customQuality = false;
+        var customCrfText = '';
+        var customBitrateText = '';
+        String? customPreset;
 
-        /// The size estimate for the current choices, recomputed whenever one of
-        /// them changes. It asks the ENGINE rather than multiplying a rate table
-        /// here, so the number a person reads is derived from the bitrates the
-        /// encoder actually spends.
+        int evenSide(int value) {
+          final rounded = value < 16 ? 16 : value;
+          return rounded & ~1;
+        }
+
+        ProjectRationalRate? effectiveExportRate() {
+          if (fpsChoice == 'Custom') {
+            return _parseExportRate(customFpsText);
+          }
+          for (final entry in exportFpsPresets) {
+            if (entry.$1 == fpsChoice && entry.$2 != null && entry.$3 != null) {
+              return ProjectRationalRate(entry.$2!, entry.$3!);
+            }
+          }
+          return null;
+        }
+
+        (int, int)? outputDimensions() {
+          if (customResolution) {
+            if (customWidth == null || customHeight == null) return null;
+            return (evenSide(customWidth!), evenSide(customHeight!));
+          }
+          final source = canvas;
+          if (source == null) return null;
+          final side = shortSide;
+          if (side == null || (side >= source.width && side >= source.height)) {
+            return (source.width, source.height);
+          }
+          if (source.width >= source.height) {
+            return ((side * source.width / source.height).round(), side);
+          }
+          return (side, (side * source.height / source.width).round());
+        }
+
+        String defaultAudioCodecFor(ExportProfile profile) => switch (profile) {
+          ExportProfile.mp4H264Aac ||
+          ExportProfile.mp4H265Aac ||
+          ExportProfile.mp4Av1Aac => 'aac',
+          ExportProfile.webmVp9Opus || ExportProfile.webmAv1Opus => 'opus',
+          ExportProfile.wavPcmS16le ||
+          ExportProfile.proresMovPcmS16le ||
+          ExportProfile.matroskaFfv1PcmS16le => 'pcm',
+          ExportProfile.pngSequence => 'none',
+        };
+
+        List<(String, String)> audioCodecChoices(ExportProfile profile) {
+          if (profile.isMp4) {
+            return const [('aac', 'AAC'), ('none', 'No audio')];
+          }
+          if (profile.isWebm) {
+            return const [('opus', 'Opus'), ('none', 'No audio')];
+          }
+          if (profile.isMatroska) {
+            return const [
+              ('flac', 'FLAC (lossless compressed)'),
+              ('pcm', 'PCM (uncompressed)'),
+              ('opus', 'Opus'),
+              ('none', 'No audio'),
+            ];
+          }
+          if (profile.isProres) {
+            return const [('pcm', 'PCM (uncompressed)'), ('none', 'No audio')];
+          }
+          if (profile.isWav) {
+            return const [('pcm', 'PCM (uncompressed)')];
+          }
+          return const [];
+        }
+
+        List<int> sampleRatesFor(String codec) {
+          if (codec == 'opus') return const [48000];
+          if (codec == 'aac') return const [44100, 48000, 96000];
+          return const [44100, 48000, 96000, 192000];
+        }
+
         Future<BigInt?> estimateFor(
           ExportProfile profile,
           ExportQuality chosen,
+          ExportSettings settings,
+          int? shortSide,
+          bool customResolution,
+          int? customWidth,
+          int? customHeight,
+          ProjectRationalRate? exportRate,
         ) async {
           final source = canvas;
-          final rate = frameRate;
-          if (source == null || frames <= BigInt.zero || rate == null) {
+          final projectRate = frameRate;
+          if (source == null || frames <= BigInt.zero || projectRate == null) {
             return null;
           }
-          // `shortSide` names the SHORTER edge, as the exporter reads it:
-          // 1080 on a 1920x1080 canvas is the canvas, and 1080 on a portrait
-          // 1080x1920 one is its width. Treating it as a width regardless
-          // turned a landscape export into a 1080x608 letterbox, which the
-          // printed size then reported as a smaller file rather than as the
-          // wrong shape.
-          final side = shortSide;
           final ProjectSequenceCanvas shaped;
-          if (side == null || side >= source.width && side >= source.height) {
+          if (customResolution && customWidth != null && customHeight != null) {
+            shaped = ProjectSequenceCanvas(
+              evenSide(customWidth),
+              evenSide(customHeight),
+            );
+          } else if (shortSide == null ||
+              (shortSide >= source.width && shortSide >= source.height)) {
             shaped = source;
           } else if (source.width >= source.height) {
             shaped = ProjectSequenceCanvas(
-              (side * source.width / source.height).round(),
-              side,
+              (shortSide * source.width / source.height).round(),
+              shortSide,
             );
           } else {
             shaped = ProjectSequenceCanvas(
-              side,
-              (side * source.height / source.width).round(),
+              shortSide,
+              (shortSide * source.height / source.width).round(),
             );
           }
+          final rate = exportRate ?? projectRate;
+          final seconds =
+              frames.toDouble() *
+              projectRate.denominator /
+              projectRate.numerator;
+          final exportFrames = BigInt.from(
+            (seconds * rate.numerator / rate.denominator).ceil().clamp(
+              1,
+              1 << 40,
+            ),
+          );
           return widget.projectGateway.exportSizeBound(
             profile: profile.wireName,
             width: shaped.width,
             height: shaped.height,
             quality: chosen.wireName,
-            frames: frames,
+            frames: exportFrames,
             frameRateNumerator: BigInt.from(rate.numerator),
             frameRateDenominator: BigInt.from(rate.denominator),
+            settings: settings,
           );
         }
 
         _ExportIntent? intent = simple
             ? _intentFor(selected, quality, shortSide, platformDefault)
             : null;
+
+        Future<void> showLastReceipt() async {
+          final receiptAt = _receiptFor(_activeProject?.projectId);
+          if (receiptAt == null) return;
+          await _openDeliveryReceipt(receiptAt);
+        }
+
         return StatefulBuilder(
           builder: (context, setDialogState) {
             void pickIntent(_ExportIntent next) {
@@ -7430,9 +7587,155 @@ class _AppShellState extends State<AppShell> {
                 selected = options.profile;
                 quality = options.quality;
                 shortSide = options.shortSide;
+                customResolution = false;
                 transparent = selected.defaultsToTransparent;
+                exportSettings = exportSettings.copyWith(
+                  clearAudioCodec: true,
+                  clearProresProfile: true,
+                  audioSampleRate: 48000,
+                  audioBitDepth: selected.isWav || selected.isProres
+                      ? '24'
+                      : '16',
+                  proresProfile: selected.isProres ? 'hq' : null,
+                  videoBitDepth: 8,
+                  clearVideoBitrate: true,
+                  clearVideoCrf: true,
+                );
               });
             }
+
+            void selectProfile(ExportProfile profile) {
+              setDialogState(() {
+                selected = profile;
+                intent = null;
+                transparent = profile.defaultsToTransparent;
+                customQuality = false;
+                exportSettings = exportSettings.copyWith(
+                  clearAudioCodec: true,
+                  audioSampleRate: 48000,
+                  audioBitDepth: profile.isWav || profile.isProres
+                      ? '24'
+                      : '16',
+                  proresProfile: profile.isProres ? 'hq' : null,
+                  clearProresProfile: !profile.isProres,
+                  videoBitDepth: profile == ExportProfile.proresMovPcmS16le
+                      ? 10
+                      : 8,
+                  clearVideoBitrate: true,
+                  clearVideoCrf: true,
+                );
+              });
+            }
+
+            final dimensions = outputDimensions();
+            final targetWidth = dimensions?.$1;
+            final targetHeight = dimensions?.$2;
+            final profileAudioCodec =
+                exportSettings.audioCodec ?? defaultAudioCodecFor(selected);
+            final normalizedCodec = selected.carriesAudio
+                ? profileAudioCodec
+                : 'none';
+            final opusLocked48k = normalizedCodec == 'opus';
+            final sampleRates = sampleRatesFor(normalizedCodec);
+            var audioSampleRate = exportSettings.audioSampleRate;
+            if (!sampleRates.contains(audioSampleRate)) {
+              audioSampleRate = opusLocked48k ? 48000 : 48000;
+            }
+            final lossyAudio =
+                normalizedCodec == 'aac' || normalizedCodec == 'opus';
+            final pcmAudio =
+                normalizedCodec == 'pcm' ||
+                normalizedCodec == 'flac' ||
+                normalizedCodec == 'alac';
+            final noAudio = normalizedCodec == 'none';
+            final effectiveSettings = exportSettings.copyWith(
+              exportFrameRateNumerator: effectiveExportRate()?.numerator,
+              exportFrameRateDenominator: effectiveExportRate()?.denominator,
+              clearExportFrameRate: effectiveExportRate() == null,
+              customWidth: customResolution ? evenSide(customWidth ?? 0) : null,
+              customHeight: customResolution
+                  ? evenSide(customHeight ?? 0)
+                  : null,
+              clearCustomSize: !customResolution,
+              videoCrf: customQuality
+                  ? int.tryParse(customCrfText.trim())
+                  : null,
+              clearVideoCrf: !customQuality || customCrfText.trim().isEmpty,
+              videoBitrateBps: customQuality
+                  ? ((double.tryParse(customBitrateText.trim()) ?? 0) * 1000000)
+                                .round()
+                                .clamp(0, 1000000000) ==
+                            0
+                        ? null
+                        : ((double.parse(customBitrateText.trim()) * 1000000)
+                                  .round())
+                              .clamp(1, 1000000000)
+                  : null,
+              clearVideoBitrate:
+                  !customQuality || customBitrateText.trim().isEmpty,
+              encodePreset: customQuality ? customPreset : null,
+              clearEncodePreset: !customQuality || customPreset == null,
+              proresProfile: selected.isProres
+                  ? (exportSettings.proresProfile ?? 'hq')
+                  : null,
+              clearProresProfile: !selected.isProres,
+              audioCodec: selected.carriesAudio ? normalizedCodec : null,
+              audioBitrateBps: lossyAudio
+                  ? (exportSettings.audioBitrateBps ??
+                        (normalizedCodec == 'aac' ? 192000 : 128000))
+                  : null,
+              clearAudioBitrate: !lossyAudio,
+              audioSampleRate: audioSampleRate,
+              audioBitDepth: pcmAudio ? exportSettings.audioBitDepth : '16',
+              audioChannels: noAudio ? 2 : exportSettings.audioChannels,
+            );
+
+            final customResolutionInvalid =
+                customResolution &&
+                (customWidth == null ||
+                    customHeight == null ||
+                    customWidth! < 16 ||
+                    customHeight! < 16 ||
+                    customWidth! > 7680 ||
+                    customHeight! > 7680 ||
+                    customWidth! <= 0 ||
+                    customHeight! <= 0);
+            final customFpsInvalid = fpsChoice == 'Custom' && fpsError != null;
+            final h264Limited =
+                selected == ExportProfile.mp4H264Aac &&
+                targetWidth != null &&
+                targetHeight != null &&
+                capability.h264MaxDimension > 0 &&
+                (targetWidth > capability.h264MaxDimension ||
+                    targetHeight > capability.h264MaxDimension);
+            final over4k =
+                (targetWidth ?? 0) * (targetHeight ?? 0) > 3840 * 2160;
+            final upscaled =
+                canvas != null &&
+                targetWidth != null &&
+                targetHeight != null &&
+                (targetWidth > canvas.width || targetHeight > canvas.height);
+
+            Widget pair(Widget first, Widget second) => LayoutBuilder(
+              builder: (context, constraints) => constraints.maxWidth < 360
+                  ? Column(
+                      children: [
+                        first,
+                        const SizedBox(height: OrSpacing.x2),
+                        second,
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Expanded(child: first),
+                        const SizedBox(width: OrSpacing.x2),
+                        Expanded(child: second),
+                      ],
+                    ),
+            );
+
+            Widget remount(Object state, Widget child) =>
+                KeyedSubtree(key: ValueKey(state), child: child);
 
             EncodingPlanView? planFor(String wire) {
               for (final plan
@@ -7446,62 +7749,50 @@ class _AppShellState extends State<AppShell> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const ExportDialogSection('Format'),
+                const ExportDialogSection('Format / Codec'),
                 for (final profile in profiles)
                   ExportChoiceTile(
+                    key: ValueKey('export-profile-${profile.wireName}'),
                     title: profile.label,
                     subtitle: profile.description,
                     selected: selected == profile,
-                    onTap: () => setDialogState(() {
-                      selected = profile;
-                      intent = null;
-                      transparent = profile.defaultsToTransparent;
-                    }),
+                    onTap: () => selectProfile(profile),
                   ),
-                if (selected.hasQualityChoice) ...[
-                  const ExportDialogSection('Quality'),
-                  for (final option in ExportQuality.values)
-                    ExportChoiceTile(
-                      title: option.label,
-                      subtitle: option.description,
-                      selected: quality == option,
-                      onTap: () => setDialogState(() {
-                        quality = option;
-                        intent = null;
+                if (selected.isProres) ...[
+                  const ExportDialogSection('ProRes profile'),
+                  remount(
+                    exportSettings.proresProfile ?? 'hq',
+                    DropdownButtonFormField<String>(
+                      key: const ValueKey('export-prores-profile'),
+                      initialValue: exportSettings.proresProfile ?? 'hq',
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        for (final entry in exportProresProfiles)
+                          DropdownMenuItem(
+                            value: entry.$1,
+                            child: Text(entry.$2),
+                          ),
+                      ],
+                      onChanged: (value) => setDialogState(() {
+                        if (value != null) {
+                          exportSettings = exportSettings.copyWith(
+                            proresProfile: value,
+                          );
+                        }
                       }),
                     ),
-                ],
-                // A stem renders no frames, so resolution and the encoder row
-                // below would be describing work that will not happen. They are
-                // replaced by the one fact the file will carry.
-                if (!selected.writesVideo) ...[
-                  const ExportDialogSection('Audio'),
-                  if (!_previewCarriesSound)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(
-                        'Nothing on this timeline makes a sound, so there would be '
-                        'nothing in this file. Add an audio clip, or export a picture '
-                        'instead.',
-                        key: const ValueKey('export-silent-project-note'),
-                        style: TextStyle(color: OrColors.warning),
-                      ),
-                    ),
-                  Text(
-                    '48 kHz stereo, 16-bit PCM. No picture is rendered, so this '
-                    'finishes far sooner than a video export of the same timeline.',
-                    key: const ValueKey('export-stem-note'),
-                    style: const TextStyle(
-                      color: OrColors.textSecondary,
-                      fontSize: OrType.metadataSize,
-                    ),
                   ),
-                ] else ...[
-                  const ExportDialogSection('Resolution'),
+                ],
+                const ExportDialogSection('Resolution'),
+                remount(
+                  '${shortSide ?? 'project'}-$customResolution',
                   DropdownButtonFormField<int?>(
                     key: const ValueKey('export-resolution'),
-                    initialValue: shortSide,
-                    hint: const Text('Match project'),
+                    initialValue: customResolution ? -1 : shortSide,
                     isExpanded: true,
                     decoration: const InputDecoration(
                       isDense: true,
@@ -7516,12 +7807,592 @@ class _AppShellState extends State<AppShell> {
                           value: option.$1,
                           child: Text(option.$2),
                         ),
+                      const DropdownMenuItem<int?>(
+                        key: ValueKey('export-resolution-custom'),
+                        value: -1,
+                        child: Text('Custom'),
+                      ),
                     ],
                     onChanged: (value) => setDialogState(() {
-                      shortSide = value;
+                      intent = null;
+                      if (value == -1) {
+                        customResolution = true;
+                        shortSide = null;
+                        customWidth ??= canvas?.width ?? 1920;
+                        customHeight ??= canvas?.height ?? 1080;
+                      } else {
+                        customResolution = false;
+                        shortSide = value;
+                      }
+                    }),
+                  ),
+                ),
+                if (customResolution) ...[
+                  const SizedBox(height: OrSpacing.x2),
+                  pair(
+                    TextFormField(
+                      key: const ValueKey('export-custom-width'),
+                      initialValue: customWidth?.toString() ?? '',
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                        labelText: 'Width (px)',
+                      ),
+                      onChanged: (value) => setDialogState(() {
+                        customWidth = int.tryParse(value.trim());
+                      }),
+                    ),
+                    TextFormField(
+                      key: const ValueKey('export-custom-height'),
+                      initialValue: customHeight?.toString() ?? '',
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                        labelText: 'Height (px)',
+                      ),
+                      onChanged: (value) => setDialogState(() {
+                        customHeight = int.tryParse(value.trim());
+                      }),
+                    ),
+                  ),
+                  if (customResolutionInvalid)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        'Enter width and height between 16 and 7680 pixels.',
+                        key: ValueKey('export-custom-resolution-error'),
+                        style: TextStyle(color: OrColors.warning),
+                      ),
+                    ),
+                ],
+                const SizedBox(height: OrSpacing.x1),
+                Text(
+                  dimensions != null
+                      ? 'Output: ${dimensions.$1} × ${dimensions.$2} pixels'
+                            '${customResolution ? ' (rounded to even dimensions)' : ''}'
+                      : shortSide == null
+                      ? 'The video keeps the shape you chose for the canvas.'
+                      : 'The short side is $shortSide pixels; the other side follows the canvas shape.',
+                  key: const ValueKey('export-resolution-hint'),
+                  style: const TextStyle(
+                    color: OrColors.textSecondary,
+                    fontSize: OrType.metadataSize,
+                  ),
+                ),
+                if (upscaled)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'This is larger than the project canvas (${canvas!.width}×${canvas.height}); '
+                      'upscaling does not create new source detail.',
+                      key: const ValueKey('export-upscale-warning'),
+                      style: const TextStyle(
+                        color: OrColors.warning,
+                        fontSize: OrType.metadataSize,
+                      ),
+                    ),
+                  ),
+                if (over4k)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Above 4K uses much more RAM, encoding time and disk space. '
+                      'OR streams one frame at a time and keeps cancellation clean.',
+                      key: const ValueKey('export-highres-warning'),
+                      style: const TextStyle(
+                        color: OrColors.warning,
+                        fontSize: OrType.metadataSize,
+                      ),
+                    ),
+                  ),
+                if (h264Limited)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'H.264 hardware is limited to '
+                      '${capability.h264MaxDimension}×${capability.h264MaxDimension} on this host. '
+                      'This export will automatically use software libx264 (or choose '
+                      'MP4 (HEVC), VP9 or ProRes for hardware encoding).',
+                      key: const ValueKey('export-h264-limit-warning'),
+                      style: const TextStyle(
+                        color: OrColors.warning,
+                        fontSize: OrType.metadataSize,
+                      ),
+                    ),
+                  ),
+                const ExportDialogSection('Export FPS'),
+                remount(
+                  '$fpsChoice-${effectiveExportRate()?.numerator}/${effectiveExportRate()?.denominator}',
+                  DropdownButtonFormField<String>(
+                    key: const ValueKey('export-fps'),
+                    initialValue: fpsChoice,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final entry in exportFpsPresets)
+                        DropdownMenuItem(
+                          key: ValueKey(
+                            'export-fps-${entry.$2 == -1 ? 'custom' : entry.$1}',
+                          ),
+                          value: entry.$1,
+                          child: Text(entry.$1),
+                        ),
+                    ],
+                    onChanged: (value) => setDialogState(() {
+                      if (value == null) return;
+                      fpsChoice = value;
+                      fpsError = null;
                       intent = null;
                     }),
                   ),
+                ),
+                if (fpsChoice == 'Custom') ...[
+                  const SizedBox(height: OrSpacing.x2),
+                  TextFormField(
+                    key: const ValueKey('export-fps-custom'),
+                    initialValue: customFpsText,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                      labelText: 'Export FPS (24, 29.97 or 30000/1001)',
+                      errorText: fpsError,
+                    ),
+                    onChanged: (value) => setDialogState(() {
+                      customFpsText = value;
+                      final parsed = _parseExportRate(value);
+                      fpsError = parsed == null
+                          ? 'Enter a rate between 1 and 240 fps or a valid num/den fraction.'
+                          : null;
+                    }),
+                  ),
+                ],
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Export FPS controls the delivered file only. Preview FPS / '
+                    'Remote preview frame rate in Settings stays separate.',
+                    key: ValueKey('export-fps-note'),
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.metadataSize,
+                    ),
+                  ),
+                ),
+                if (selected.hasQualityChoice || selected.isProres) ...[
+                  const ExportDialogSection(
+                    'Video quality / bitrate / bit depth',
+                  ),
+                  if (selected.hasQualityChoice) ...[
+                    for (final option in ExportQuality.values)
+                      ExportChoiceTile(
+                        key: ValueKey('export-quality-${option.wireName}'),
+                        title: option.label,
+                        subtitle: option.description,
+                        selected: !customQuality && quality == option,
+                        onTap: () => setDialogState(() {
+                          customQuality = false;
+                          quality = option;
+                          exportSettings = exportSettings.copyWith(
+                            clearVideoBitrate: true,
+                            clearVideoCrf: true,
+                          );
+                          intent = null;
+                        }),
+                      ),
+                    ExportChoiceTile(
+                      key: const ValueKey('export-quality-custom'),
+                      title: 'Custom',
+                      subtitle:
+                          'Choose CRF/CQ or target bitrate and encode preset.',
+                      selected: customQuality,
+                      onTap: () => setDialogState(() {
+                        customQuality = true;
+                        intent = null;
+                      }),
+                    ),
+                    if (customQuality) ...[
+                      pair(
+                        TextFormField(
+                          key: const ValueKey('export-custom-crf'),
+                          initialValue: customCrfText,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                            labelText: 'CRF / CQ (optional)',
+                          ),
+                          onChanged: (value) => setDialogState(() {
+                            customCrfText = value;
+                          }),
+                        ),
+                        TextFormField(
+                          key: const ValueKey('export-custom-bitrate'),
+                          initialValue: customBitrateText,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                            labelText: 'Target bitrate Mbps (optional)',
+                          ),
+                          onChanged: (value) => setDialogState(() {
+                            customBitrateText = value;
+                          }),
+                        ),
+                      ),
+                      const SizedBox(height: OrSpacing.x2),
+                      remount(
+                        customPreset ?? 'auto',
+                        DropdownButtonFormField<String>(
+                          key: const ValueKey('export-custom-preset'),
+                          initialValue: customPreset ?? 'auto',
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                            labelText: 'Encode preset',
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'auto',
+                              child: Text('Auto'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'veryfast',
+                              child: Text('veryfast'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'faster',
+                              child: Text('faster'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'medium',
+                              child: Text('medium'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'slow',
+                              child: Text('slow'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'veryslow',
+                              child: Text('veryslow'),
+                            ),
+                          ],
+                          onChanged: (value) => setDialogState(() {
+                            customPreset = value == 'auto' ? null : value;
+                          }),
+                        ),
+                      ),
+                    ],
+                  ],
+                  if (selected.hasBitDepthChoice) ...[
+                    const SizedBox(height: OrSpacing.x1),
+                    const Text(
+                      'Bit depth',
+                      style: TextStyle(
+                        color: OrColors.textMuted,
+                        fontSize: OrType.tinySize,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    remount(
+                      '${exportSettings.videoBitDepth}-${selected.wireName}',
+                      DropdownButtonFormField<int>(
+                        key: const ValueKey('export-bit-depth'),
+                        initialValue: exportSettings.videoBitDepth == 10
+                            ? 10
+                            : 8,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          const DropdownMenuItem(
+                            value: 8,
+                            child: Text('8-bit'),
+                          ),
+                          DropdownMenuItem(
+                            value: 10,
+                            enabled: capability.supports10Bit(selected),
+                            child: Text(
+                              capability.supports10Bit(selected)
+                                  ? '10-bit'
+                                  : '10-bit (not supported by this codec here)',
+                            ),
+                          ),
+                        ],
+                        onChanged: (value) {
+                          if (value == null) return;
+                          if (value == 10 &&
+                              !capability.supports10Bit(selected)) {
+                            return;
+                          }
+                          setDialogState(() {
+                            exportSettings = exportSettings.copyWith(
+                              videoBitDepth: value,
+                            );
+                          });
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+                const ExportDialogSection('Audio quality'),
+                if (!selected.carriesAudio)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'PNG sequence writes pictures only; audio controls are locked.',
+                      key: ValueKey('export-png-no-audio-note'),
+                      style: TextStyle(
+                        color: OrColors.textSecondary,
+                        fontSize: OrType.metadataSize,
+                      ),
+                    ),
+                  )
+                else ...[
+                  if (selected == ExportProfile.wavPcmS16le &&
+                      !_previewCarriesSound)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        'Nothing on this timeline makes a sound, so there would be '
+                        'nothing in this file. Add an audio clip, or export a picture '
+                        'instead.',
+                        key: ValueKey('export-silent-project-note'),
+                        style: TextStyle(color: OrColors.warning),
+                      ),
+                    ),
+                  remount(
+                    '$normalizedCodec-${selected.wireName}',
+                    DropdownButtonFormField<String>(
+                      key: const ValueKey('export-audio-codec'),
+                      initialValue: normalizedCodec,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                        labelText: 'Audio codec / mode',
+                      ),
+                      items: [
+                        for (final entry in audioCodecChoices(selected))
+                          DropdownMenuItem(
+                            key: ValueKey('export-audio-codec-${entry.$1}'),
+                            value: entry.$1,
+                            child: Text(entry.$2),
+                          ),
+                      ],
+                      onChanged: (value) => setDialogState(() {
+                        if (value == null) return;
+                        var next = exportSettings.copyWith(audioCodec: value);
+                        if (value == 'opus') {
+                          next = next.copyWith(audioSampleRate: 48000);
+                        }
+                        if (value == 'aac' &&
+                            !const [
+                              44100,
+                              48000,
+                              96000,
+                            ].contains(next.audioSampleRate)) {
+                          next = next.copyWith(audioSampleRate: 48000);
+                        }
+                        if (value == 'none') {
+                          next = next.copyWith(clearAudioBitrate: true);
+                        }
+                        exportSettings = next;
+                      }),
+                    ),
+                  ),
+                  if (selected.isMp4)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        'MP4 offers AAC or no audio. ALAC, FLAC and PCM are not '
+                        'enabled for MP4 in this build because player support varies.',
+                        style: TextStyle(
+                          color: OrColors.textMuted,
+                          fontSize: OrType.metadataSize,
+                        ),
+                      ),
+                    ),
+                  if (!noAudio && lossyAudio) ...[
+                    const SizedBox(height: OrSpacing.x2),
+                    remount(
+                      '$normalizedCodec-${exportSettings.audioBitrateBps}',
+                      DropdownButtonFormField<int>(
+                        key: const ValueKey('export-audio-bitrate'),
+                        initialValue:
+                            (exportSettings.audioBitrateBps ??
+                                (normalizedCodec == 'aac' ? 192000 : 128000)) ~/
+                            1000,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                          labelText: 'Audio bitrate',
+                        ),
+                        items: [
+                          for (final kbps
+                              in normalizedCodec == 'aac'
+                                  ? const [128, 192, 256, 320, 512]
+                                  : const [96, 128, 192, 256])
+                            if (kbps * 1000 <=
+                                (normalizedCodec == 'aac'
+                                    ? capability.aacMaxBitrateBps
+                                    : capability.opusMaxBitrateBps))
+                              DropdownMenuItem(
+                                value: kbps,
+                                child: Text('$kbps kbps'),
+                              ),
+                        ],
+                        onChanged: (value) => setDialogState(() {
+                          if (value != null) {
+                            exportSettings = exportSettings.copyWith(
+                              audioBitrateBps: value * 1000,
+                            );
+                          }
+                        }),
+                      ),
+                    ),
+                  ],
+                  if (!noAudio && (lossyAudio || pcmAudio)) ...[
+                    const SizedBox(height: OrSpacing.x2),
+                    pair(
+                      remount(
+                        '$normalizedCodec-$audioSampleRate',
+                        DropdownButtonFormField<int>(
+                          key: const ValueKey('export-audio-sample-rate'),
+                          initialValue: audioSampleRate,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                            labelText: 'Sample rate',
+                          ),
+                          items: [
+                            for (final rate in sampleRates)
+                              DropdownMenuItem(
+                                value: rate,
+                                child: Text(
+                                  rate == 44100
+                                      ? '44.1 kHz'
+                                      : '${rate ~/ 1000} kHz',
+                                ),
+                              ),
+                          ],
+                          onChanged: (value) => setDialogState(() {
+                            if (value != null) {
+                              exportSettings = exportSettings.copyWith(
+                                audioSampleRate: value,
+                              );
+                            }
+                          }),
+                        ),
+                      ),
+                      remount(
+                        exportSettings.audioChannels,
+                        DropdownButtonFormField<int>(
+                          key: const ValueKey('export-audio-channels'),
+                          initialValue: exportSettings.audioChannels,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                            labelText: 'Channels',
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 1, child: Text('Mono')),
+                            DropdownMenuItem(value: 2, child: Text('Stereo')),
+                          ],
+                          onChanged: (value) => setDialogState(() {
+                            if (value != null) {
+                              exportSettings = exportSettings.copyWith(
+                                audioChannels: value,
+                              );
+                            }
+                          }),
+                        ),
+                      ),
+                    ),
+                    if (opusLocked48k)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Opus encodes internally at 48 kHz, so 48 kHz is locked.',
+                          key: ValueKey('export-opus-48k-note'),
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.metadataSize,
+                          ),
+                        ),
+                      ),
+                  ],
+                  if (!noAudio && pcmAudio) ...[
+                    const SizedBox(height: OrSpacing.x2),
+                    remount(
+                      '${exportSettings.audioBitDepth}-$normalizedCodec',
+                      DropdownButtonFormField<String>(
+                        key: const ValueKey('export-audio-bit-depth'),
+                        initialValue:
+                            const [
+                              '16',
+                              '24',
+                              '32f',
+                            ].contains(exportSettings.audioBitDepth)
+                            ? exportSettings.audioBitDepth
+                            : '16',
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                          labelText: 'Audio bit depth',
+                        ),
+                        items: [
+                          const DropdownMenuItem(
+                            value: '16',
+                            child: Text('16-bit'),
+                          ),
+                          DropdownMenuItem(
+                            value: '24',
+                            enabled: capability.pcm24Available,
+                            child: const Text('24-bit'),
+                          ),
+                          if (normalizedCodec != 'flac')
+                            DropdownMenuItem(
+                              value: '32f',
+                              enabled: capability.pcmF32Available,
+                              child: const Text('32-bit float'),
+                            ),
+                        ],
+                        onChanged: (value) => setDialogState(() {
+                          if (value != null) {
+                            exportSettings = exportSettings.copyWith(
+                              audioBitDepth: value,
+                            );
+                          }
+                        }),
+                      ),
+                    ),
+                  ],
+                  if (noAudio)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        'No audio track will be written.',
+                        key: ValueKey('export-no-audio-note'),
+                        style: TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: OrType.metadataSize,
+                        ),
+                      ),
+                    ),
                 ],
                 if (performance != null && selected.writesVideo) ...[
                   const ExportDialogSection('Encoder'),
@@ -7556,309 +8427,250 @@ class _AppShellState extends State<AppShell> {
                     ),
                   ),
                 ],
-                const SizedBox(height: OrSpacing.x2),
+              ],
+            );
+
+            final content = Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (aiGenerationWarning != null) ...[
+                  Text(
+                    aiGenerationWarning,
+                    key: const ValueKey('export-ai-regeneration-warning'),
+                    style: const TextStyle(
+                      color: OrColors.warning,
+                      fontSize: OrType.metadataSize,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: OrSpacing.x2),
+                ],
+                if (simple) ...[
+                  const ExportDialogSection('What is this for?'),
+                  for (final option in _ExportIntent.values)
+                    ExportChoiceTile(
+                      key: ValueKey('export-intent-${option.name}'),
+                      title: option.title(platformDefault),
+                      subtitle: option.detail(platformDefault),
+                      selected: intent == option,
+                      onTap: () => pickIntent(option),
+                    ),
+                  if (kIsWeb)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        'A PNG sequence is packed as one ZIP archive on the '
+                        'host so this page can download it.',
+                        key: ValueKey('export-web-folder-note'),
+                        style: TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: OrType.metadataSize,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: OrSpacing.x2),
+                  Text(
+                    _exportSummary(selected, quality, shortSide),
+                    key: const ValueKey('export-summary'),
+                    style: const TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: OrType.metadataSize,
+                    ),
+                  ),
+                ],
+                advancedRows(),
+                if (selected.storesAlpha ||
+                    (selected.isProres &&
+                        (exportSettings.proresProfile ?? '') == '4444')) ...[
+                  const SizedBox(height: OrSpacing.x2),
+                  const ExportDialogSection('Background'),
+                  ExportChoiceTile(
+                    title: 'Transparent',
+                    subtitle:
+                        'Frames carry the alpha the timeline leaves '
+                        'unwritten, for laying over something else.',
+                    selected: transparent,
+                    key: const ValueKey('export-background-transparent'),
+                    onTap: () => setDialogState(() => transparent = true),
+                  ),
+                  ExportChoiceTile(
+                    title: 'Opaque black',
+                    subtitle:
+                        'Frames are finished pictures with nothing '
+                        'missing. Pick this to see them the way a player '
+                        'will.',
+                    selected: !transparent,
+                    key: const ValueKey('export-background-opaque'),
+                    onTap: () => setDialogState(() => transparent = false),
+                  ),
+                ],
+                if (reuseFor(selected) != null) ...[
+                  const SizedBox(height: OrSpacing.x2),
+                  const Text(
+                    'Frames this project has not changed are copied from '
+                    'the last sequence it delivered, so only the edited '
+                    'part is rendered again. Choosing the same folder '
+                    'again replaces it in place, once the new frames are '
+                    'written.',
+                    key: ValueKey('export-reuse-note'),
+                    style: TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.metadataSize,
+                    ),
+                  ),
+                ],
                 Text(
-                  shortSide == null
-                      ? 'The video keeps the shape you chose for the canvas.'
-                      : 'The short side is $shortSide pixels; the other side follows the canvas shape.',
-                  key: const ValueKey('export-resolution-hint'),
+                  selected.writesDirectory
+                      ? 'A receipt named after the folder is written '
+                            'beside it, so you can tell later which '
+                            'project and which settings produced these '
+                            'frames.'
+                      : 'A receipt named after the file is written '
+                            'beside it, so you can tell later which '
+                            'project and which settings produced this.',
+                  key: const ValueKey('export-receipt-note'),
                   style: const TextStyle(
-                    color: OrColors.textSecondary,
+                    color: OrColors.textMuted,
+                    fontSize: OrType.metadataSize,
+                  ),
+                ),
+                Builder(
+                  builder: (context) {
+                    final receiptAt = _receiptFor(_activeProject?.projectId);
+                    if (receiptAt == null) return const SizedBox.shrink();
+                    return Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        key: const ValueKey('export-open-last-receipt'),
+                        onPressed: () => unawaited(showLastReceipt()),
+                        child: const Text('Open the last receipt'),
+                      ),
+                    );
+                  },
+                ),
+                FutureBuilder<BigInt?>(
+                  future: estimateFor(
+                    selected,
+                    quality,
+                    effectiveSettings,
+                    shortSide,
+                    customResolution,
+                    customWidth,
+                    customHeight,
+                    effectiveExportRate(),
+                  ),
+                  builder: (context, snapshot) {
+                    final estimateBytes = snapshot.data;
+                    if (estimateBytes == null) {
+                      return const SizedBox.shrink();
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: OrSpacing.x2),
+                      child: Text(
+                        'At most about ${formatByteSize(estimateBytes)} '
+                        'at this shape, quality and length.',
+                        key: const ValueKey('export-size-estimate'),
+                        style: const TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: OrType.metadataSize,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                if (credits.isNotEmpty) ...[
+                  const SizedBox(height: OrSpacing.x2),
+                  Container(
+                    key: const ValueKey('export-credits'),
+                    padding: const EdgeInsets.all(OrSpacing.x2),
+                    decoration: BoxDecoration(
+                      color: OrColors.backgroundRaised,
+                      border: Border.all(color: OrColors.border),
+                      borderRadius: BorderRadius.circular(OrRadii.small),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          credits.length == 1
+                              ? 'This video owes one credit'
+                              : 'This video owes ${credits.length} credits',
+                          key: const ValueKey('export-credits-heading'),
+                          style: const TextStyle(
+                            color: OrColors.text,
+                            fontSize: OrType.metadataSize,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: OrSpacing.x1),
+                        for (final line in credits)
+                          Padding(
+                            padding: const EdgeInsets.only(top: OrSpacing.x1),
+                            child: SelectableText(
+                              line,
+                              style: const TextStyle(
+                                color: OrColors.textSecondary,
+                                fontSize: OrType.metadataSize,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: OrSpacing.x1),
+                        const Text(
+                          'Publish these lines with the video. They come '
+                          'from the licences of the sounds and templates '
+                          'this project uses.',
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.metadataSize,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: OrSpacing.x3),
+                Text(
+                  kIsWeb
+                      ? selected.writesDirectory
+                            ? 'The frames are written to a folder beside '
+                                  'the project on the host, and the '
+                                  'receipt offers it as one ZIP download.'
+                            : 'The file is written beside the project on '
+                                  'the host, and its receipt offers a '
+                                  'download.'
+                      : selected.writesDirectory
+                      ? 'Next you choose the folder the frames go into.'
+                      : 'Next you choose where to save the file.',
+                  key: const ValueKey('export-destination-hint'),
+                  style: const TextStyle(
+                    color: OrColors.textMuted,
                     fontSize: OrType.metadataSize,
                   ),
                 ),
               ],
             );
 
+            final screenHeight = MediaQuery.sizeOf(context).height;
+            final scrollArea = ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: (screenHeight * 0.66).clamp(220.0, 720.0),
+              ),
+              child: SingleChildScrollView(
+                key: const ValueKey('export-dialog-scroll'),
+                child: content,
+              ),
+            );
+
             return AlertDialog(
-              // The title names what will be produced. It said "Export video"
-              // when a stem was a new choice, which reads as a promise the
-              // dialog is about to break.
               title: Text(
                 selected.writesVideo || _previewCarriesSound
                     ? (selected.writesVideo ? 'Export video' : 'Export audio')
                     : 'Nothing to export as audio',
               ),
               content: SizedBox(
-                width: OrDialogSizes.width(context, 420),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (aiGenerationWarning != null) ...[
-                        Text(
-                          aiGenerationWarning,
-                          key: const ValueKey('export-ai-regeneration-warning'),
-                          style: const TextStyle(
-                            color: OrColors.warning,
-                            fontSize: OrType.metadataSize,
-                            height: 1.4,
-                          ),
-                        ),
-                        const SizedBox(height: OrSpacing.x2),
-                      ],
-                      if (simple) ...[
-                        const ExportDialogSection('What is this for?'),
-                        for (final option in _ExportIntent.values)
-                          ExportChoiceTile(
-                            key: ValueKey('export-intent-${option.name}'),
-                            title: option.title(platformDefault),
-                            subtitle: option.detail(platformDefault),
-                            selected: intent == option,
-                            onTap: () => pickIntent(option),
-                          ),
-                        if (kIsWeb)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              'A PNG sequence is packed as one ZIP archive on the '
-                              'host so this page can download it.',
-                              key: const ValueKey('export-web-folder-note'),
-                              style: const TextStyle(
-                                color: OrColors.textSecondary,
-                                fontSize: OrType.metadataSize,
-                              ),
-                            ),
-                          ),
-                        const SizedBox(height: OrSpacing.x2),
-                        Text(
-                          _exportSummary(selected, quality, shortSide),
-                          key: const ValueKey('export-summary'),
-                          style: const TextStyle(
-                            color: OrColors.textSecondary,
-                            fontSize: OrType.metadataSize,
-                          ),
-                        ),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton(
-                            key: const ValueKey('export-advanced-toggle'),
-                            onPressed: () =>
-                                setDialogState(() => advanced = !advanced),
-                            child: Text(
-                              advanced
-                                  ? 'Hide advanced settings'
-                                  : 'Advanced settings',
-                            ),
-                          ),
-                        ),
-                        if (advanced) advancedRows(),
-                      ] else
-                        advancedRows(),
-                      // A background is a question only some formats can
-                      // answer, and the answer changes what the file IS — a
-                      // matte or a finished picture. It sits outside the
-                      // advanced rows for that reason: a choice that decides
-                      // the kind of file must not be hidden behind a
-                      // disclosure.
-                      if (selected.storesAlpha) ...[
-                        const SizedBox(height: OrSpacing.x2),
-                        const ExportDialogSection('Background'),
-                        ExportChoiceTile(
-                          title: 'Transparent',
-                          subtitle:
-                              'Frames carry the alpha the timeline leaves '
-                              'unwritten, for laying over something else.',
-                          selected: transparent,
-                          key: const ValueKey('export-background-transparent'),
-                          onTap: () => setDialogState(() => transparent = true),
-                        ),
-                        ExportChoiceTile(
-                          title: 'Opaque black',
-                          subtitle:
-                              'Frames are finished pictures with nothing '
-                              'missing. Pick this to see them the way a player '
-                              'will.',
-                          selected: !transparent,
-                          key: const ValueKey('export-background-opaque'),
-                          onTap: () =>
-                              setDialogState(() => transparent = false),
-                        ),
-                      ],
-                      // A re-export that will copy most of its frames is worth
-                      // saying out loud: it is the difference between a minute
-                      // and ten, and a person who does not know it happened
-                      // reads a fast export as one that skipped work.
-                      if (reuseFor(selected) != null) ...[
-                        const SizedBox(height: OrSpacing.x2),
-                        Text(
-                          'Frames this project has not changed are copied from '
-                          'the last sequence it delivered, so only the edited '
-                          'part is rendered again. Choosing the same folder '
-                          'again replaces it in place, once the new frames are '
-                          'written.',
-                          key: const ValueKey('export-reuse-note'),
-                          style: const TextStyle(
-                            color: OrColors.textMuted,
-                            fontSize: OrType.metadataSize,
-                          ),
-                        ),
-                      ],
-                      // The export writes a receipt beside whatever it
-                      // produces, and the dialog said nothing about it: a file
-                      // appearing in the folder somebody chose, unannounced,
-                      // reads as a mistake or as clutter. It sits here rather
-                      // than among the advanced rows because the person who
-                      // meets the extra file is the one who chose the folder,
-                      // not the one who opened the encoder settings.
-                      Text(
-                        selected.writesDirectory
-                            ? 'A receipt named after the folder is written '
-                                  'beside it, so you can tell later which '
-                                  'project and which settings produced these '
-                                  'frames.'
-                            : 'A receipt named after the file is written '
-                                  'beside it, so you can tell later which '
-                                  'project and which settings produced this.',
-                        key: const ValueKey('export-receipt-note'),
-                        style: const TextStyle(
-                          color: OrColors.textMuted,
-                          fontSize: OrType.metadataSize,
-                        ),
-                      ),
-                      // The sentence promises a receipt a person can consult
-                      // later, and until now "later" meant leaving the app and
-                      // running a command. Offered only when there IS a delivery
-                      // to read: a button that opens nothing is worse than no
-                      // button, and the sequence folder is where the last
-                      // receipt sits.
-                      // Every profile writes a receipt, so the offer follows the
-                      // LAST DELIVERY of any kind rather than the sequence folder:
-                      // gating it on the reusable folder left a project that only ever
-                      // exported video with a sentence about a receipt and no way to
-                      // open one. The sequence folder wins when there is one, because
-                      // that is where the earlier export this dialog is talking about
-                      // delivered.
-                      Builder(
-                        builder: (context) {
-                          final receiptAt = _receiptFor(
-                            _activeProject?.projectId,
-                          );
-                          if (receiptAt == null) return const SizedBox.shrink();
-                          return Align(
-                            alignment: Alignment.centerLeft,
-                            child: TextButton(
-                              key: const ValueKey('export-open-last-receipt'),
-                              onPressed: () =>
-                                  unawaited(_openDeliveryReceipt(receiptAt)),
-                              child: const Text('Open the last receipt'),
-                            ),
-                          );
-                        },
-                      ),
-                      // Recomputed from the CURRENT choices rather than stored
-                      // in the dialog's state: an estimate left over from the
-                      // previous profile is a number about a file nobody is
-                      // going to write.
-                      FutureBuilder<BigInt?>(
-                        future: estimateFor(selected, quality),
-                        builder: (context, snapshot) {
-                          final estimateBytes = snapshot.data;
-                          if (estimateBytes == null) {
-                            return const SizedBox.shrink();
-                          }
-                          return Padding(
-                            padding: const EdgeInsets.only(
-                              bottom: OrSpacing.x2,
-                            ),
-                            child: Text(
-                              'At most about ${formatByteSize(estimateBytes)} '
-                              'at this shape, quality and length.',
-                              key: const ValueKey('export-size-estimate'),
-                              style: const TextStyle(
-                                color: OrColors.textSecondary,
-                                fontSize: OrType.metadataSize,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                      // The credits the finished video owes, in the catalogue's
-                      // own words. Shown at the moment somebody chooses where to
-                      // publish, which is the moment the obligation becomes real,
-                      // and not on a settings page they would have to think to
-                      // visit. A project of ordinary files owes nothing, so it
-                      // draws nothing here.
-                      if (credits.isNotEmpty) ...[
-                        const SizedBox(height: OrSpacing.x2),
-                        Container(
-                          key: const ValueKey('export-credits'),
-                          padding: const EdgeInsets.all(OrSpacing.x2),
-                          decoration: BoxDecoration(
-                            color: OrColors.backgroundRaised,
-                            border: Border.all(color: OrColors.border),
-                            borderRadius: BorderRadius.circular(OrRadii.small),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                credits.length == 1
-                                    ? 'This video owes one credit'
-                                    : 'This video owes ${credits.length} credits',
-                                key: const ValueKey('export-credits-heading'),
-                                style: const TextStyle(
-                                  color: OrColors.text,
-                                  fontSize: OrType.metadataSize,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: OrSpacing.x1),
-                              for (final line in credits)
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    top: OrSpacing.x1,
-                                  ),
-                                  child: SelectableText(
-                                    line,
-                                    style: const TextStyle(
-                                      color: OrColors.textSecondary,
-                                      fontSize: OrType.metadataSize,
-                                    ),
-                                  ),
-                                ),
-                              const SizedBox(height: OrSpacing.x1),
-                              const Text(
-                                'Publish these lines with the video. They come '
-                                'from the licences of the sounds and templates '
-                                'this project uses.',
-                                style: TextStyle(
-                                  color: OrColors.textMuted,
-                                  fontSize: OrType.metadataSize,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: OrSpacing.x3),
-                      Text(
-                        // A browser has no save panel: its picker answers the
-                        // project's own folder on the host, and the finished
-                        // export is downloaded from its receipt. Promising a
-                        // choice that will not appear is the same defect as a
-                        // destination the person did not pick.
-                        kIsWeb
-                            ? selected.writesDirectory
-                                  ? 'The frames are written to a folder beside '
-                                        'the project on the host, and the '
-                                        'receipt offers it as one ZIP download.'
-                                  : 'The file is written beside the project on '
-                                        'the host, and its receipt offers a '
-                                        'download.'
-                            : selected.writesDirectory
-                            ? 'Next you choose the folder the frames go into.'
-                            : 'Next you choose where to save the file.',
-                        key: const ValueKey('export-destination-hint'),
-                        style: const TextStyle(
-                          color: OrColors.textMuted,
-                          fontSize: OrType.metadataSize,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                width: OrDialogSizes.width(context, 460),
+                child: scrollArea,
               ),
               actions: [
                 TextButton(
@@ -7866,28 +8678,26 @@ class _AppShellState extends State<AppShell> {
                   child: const Text('Cancel'),
                 ),
                 FilledButton(
-                  // A disabled button rather than a confirmation followed by a refusal: the
-                  // engine refuses this request (EXPORT_NO_AUDIO) and it is right to, but a
-                  // person who has already chosen a destination should learn it here, where
-                  // the choice is, not after the dialog closes.
-                  onPressed: !selected.writesVideo && !_previewCarriesSound
+                  onPressed:
+                      (!selected.writesVideo && !_previewCarriesSound) ||
+                          customResolutionInvalid ||
+                          customFpsInvalid
                       ? null
                       : () => Navigator.of(context).pop((
                           profile: selected,
                           quality: quality,
-                          shortSide: shortSide,
+                          shortSide: customResolution ? null : shortSide,
                           performanceProfile: settings.performanceProfile,
                           preferredH264Encoder: settings.preferredH264Encoder,
-                          // Only a profile whose encoder has an alpha plane can be
-                          // asked; naming it for one that cannot would be a request
-                          // the host refuses.
-                          transparentBackground: selected.storesAlpha
+                          transparentBackground:
+                              (selected.storesAlpha ||
+                                  (selected.isProres &&
+                                      (exportSettings.proresProfile ?? '') ==
+                                          '4444'))
                               ? transparent
                               : null,
-                          // Only a sequence can reuse a delivery: an MP4 is one
-                          // inter-frame stream. The engine checks the folder itself,
-                          // so a stale answer costs a full render, never a wrong file.
                           reuseFrom: reuseFor(selected),
+                          settings: effectiveSettings,
                         )),
                   child: const Text('Continue'),
                 ),
@@ -12443,6 +13253,41 @@ extension on _ExportIntent {
     _ExportIntent.audio => 'A WAV of the mix, 48 kHz stereo. No picture is rendered, so it takes a fraction of the time.',
     _ExportIntent.sequence => 'Numbered PNG frames in a folder, with alpha. For a compositor, a grade or a matte pass.',
   };
+}
+
+/// Parses an Export FPS entry: `60`, `29.97` or a `num/den` fraction.
+ProjectRationalRate? _parseExportRate(String text) {
+  final trimmed = text.trim();
+  if (trimmed.isEmpty) return null;
+  int? numerator;
+  int? denominator;
+  if (trimmed.contains('/')) {
+    final parts = trimmed.split('/');
+    if (parts.length != 2) return null;
+    numerator = int.tryParse(parts[0].trim());
+    denominator = int.tryParse(parts[1].trim());
+  } else if (trimmed.contains('.')) {
+    final parts = trimmed.split('.');
+    if (parts.length != 2) return null;
+    final whole = int.tryParse(parts[0].isEmpty ? '0' : parts[0]);
+    final fraction = parts[1];
+    if (whole == null || fraction.isEmpty) return null;
+    final digits = fraction.length.clamp(1, 6);
+    final padded = fraction.padRight(digits, '0').substring(0, digits);
+    final frac = int.tryParse(padded);
+    if (frac == null) return null;
+    final scale = BigInt.from(10).pow(digits).toInt();
+    numerator = whole * scale + frac;
+    denominator = scale;
+  } else {
+    numerator = int.tryParse(trimmed);
+    denominator = 1;
+  }
+  if (numerator == null || denominator == null) return null;
+  if (numerator <= 0 || denominator <= 0) return null;
+  final value = numerator / denominator;
+  if (value < 1.0 || value > 240.0) return null;
+  return ProjectRationalRate(numerator, denominator);
 }
 
 ({ExportProfile profile, ExportQuality quality, int? shortSide}) _intentOptions(

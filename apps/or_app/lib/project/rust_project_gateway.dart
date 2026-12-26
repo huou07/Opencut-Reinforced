@@ -10,6 +10,7 @@ import 'package:or_viewer_texture/or_viewer_texture.dart';
 
 import 'ai_models.dart';
 import 'audio_bus_level.dart';
+import 'export_profile.dart';
 import 'gif_conversion.dart';
 import 'project_diagnostics.dart';
 import 'project_gateway.dart';
@@ -799,6 +800,23 @@ class RustProjectGateway
             ),
         ],
         sequenceDifferences: view.sequenceDifferences,
+        codec: view.codec,
+        width: view.width,
+        height: view.height,
+        frameRateNumerator: view.frameRateNumerator,
+        frameRateDenominator: view.frameRateDenominator,
+        encoder: view.encoder,
+        videoQuality: view.videoQuality,
+        bitDepth: view.bitDepth,
+        audioCodec: view.audioCodec,
+        audioBitrateBps: view.audioBitrateBps,
+        audioSampleRate: view.audioSampleRate,
+        audioBitDepth: view.audioBitDepth,
+        audioChannels: view.audioChannels,
+        proresProfile: view.proresProfile,
+        videoBitrateBps: view.videoBitrateBps.toInt(),
+        videoCrf: view.videoCrf,
+        encodePreset: view.encodePreset,
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
@@ -3492,15 +3510,27 @@ class RustProjectGateway
     required BigInt frames,
     required BigInt frameRateNumerator,
     required BigInt frameRateDenominator,
-  }) async => rust.exportSizeBound(
-    profile: profile,
-    width: width,
-    height: height,
-    quality: quality,
-    frames: frames,
-    frameRateNumerator: frameRateNumerator,
-    frameRateDenominator: frameRateDenominator,
-  );
+    ExportSettings? settings,
+  }) async => settings == null
+      ? rust.exportSizeBound(
+          profile: profile,
+          width: width,
+          height: height,
+          quality: quality,
+          frames: frames,
+          frameRateNumerator: frameRateNumerator,
+          frameRateDenominator: frameRateDenominator,
+        )
+      : rust.exportSizeBoundWithSettings(
+          profile: profile,
+          width: width,
+          height: height,
+          quality: quality,
+          frames: frames,
+          frameRateNumerator: frameRateNumerator,
+          frameRateDenominator: frameRateDenominator,
+          settings: _settingsView(settings),
+        );
 
   @override
   Future<ProjectExportJob> startExport(
@@ -3514,21 +3544,57 @@ class RustProjectGateway
     String? profile,
     bool? transparentBackground,
     String? reuseFrom,
+    ExportSettings? settings,
   }) async => _exportJob(
-    await _host(session).startExport(
-      projectId: current.projectId,
-      projectInstanceId: current.projectInstanceId,
-      expectedRevision: current.revision,
-      destination: destination,
-      quality: quality,
-      shortSide: shortSide,
-      performanceProfile: performanceProfile,
-      preferredH264Encoder: preferredH264Encoder,
-      profile: profile,
-      transparentBackground: transparentBackground,
-      reuseFrom: reuseFrom,
-    ),
+    await (settings == null
+        ? _host(session).startExport(
+            projectId: current.projectId,
+            projectInstanceId: current.projectInstanceId,
+            expectedRevision: current.revision,
+            destination: destination,
+            quality: quality,
+            shortSide: shortSide,
+            performanceProfile: performanceProfile,
+            preferredH264Encoder: preferredH264Encoder,
+            profile: profile,
+            transparentBackground: transparentBackground,
+            reuseFrom: reuseFrom,
+          )
+        : _host(session).startExportWithSettings(
+            projectId: current.projectId,
+            projectInstanceId: current.projectInstanceId,
+            expectedRevision: current.revision,
+            destination: destination,
+            quality: quality,
+            shortSide: shortSide,
+            performanceProfile: performanceProfile,
+            preferredH264Encoder: preferredH264Encoder,
+            profile: profile,
+            transparentBackground: transparentBackground,
+            reuseFrom: reuseFrom,
+            settings: _settingsView(settings),
+          )),
   );
+
+  static rust.ExportSettingsView _settingsView(ExportSettings settings) =>
+      rust.ExportSettingsView(
+        exportFrameRateNumerator: settings.exportFrameRateNumerator,
+        exportFrameRateDenominator: settings.exportFrameRateDenominator,
+        customWidth: settings.customWidth,
+        customHeight: settings.customHeight,
+        videoBitDepth: settings.videoBitDepth,
+        videoBitrateBps: settings.videoBitrateBps == null
+            ? null
+            : BigInt.from(settings.videoBitrateBps!),
+        videoCrf: settings.videoCrf,
+        encodePreset: settings.encodePreset,
+        proresProfile: settings.proresProfile,
+        audioCodec: settings.audioCodec,
+        audioBitrateBps: settings.audioBitrateBps,
+        audioSampleRate: settings.audioSampleRate,
+        audioBitDepth: settings.audioBitDepth,
+        audioChannels: settings.audioChannels,
+      );
 
   @override
   Future<ProjectExportJob> exportStatus(
@@ -3709,6 +3775,19 @@ class RustProjectGateway
     errorCode: value.errorCode,
     errorMessage: value.errorMessage,
     detail: value.detail,
+    codec: value.codec,
+    videoQuality: value.videoQuality,
+    width: value.width,
+    height: value.height,
+    fpsNumerator: value.fpsNumerator,
+    fpsDenominator: value.fpsDenominator,
+    bitDepth: value.bitDepth,
+    audioCodec: value.audioCodec,
+    audioBitrateBps: value.audioBitrateBps,
+    audioSampleRate: value.audioSampleRate,
+    audioBitDepth: value.audioBitDepth,
+    audioChannels: value.audioChannels,
+    proresProfile: value.proresProfile,
   );
 
   static ProjectExportQueueSnapshot _exportQueueSnapshot(

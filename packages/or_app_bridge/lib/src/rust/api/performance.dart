@@ -41,6 +41,27 @@ BigInt? exportSizeBound({
   frameRateDenominator: frameRateDenominator,
 );
 
+/// The size bound with the expanded per-job encoding settings.
+BigInt? exportSizeBoundWithSettings({
+  required String profile,
+  required int width,
+  required int height,
+  required String quality,
+  required BigInt frames,
+  required BigInt frameRateNumerator,
+  required BigInt frameRateDenominator,
+  required ExportSettingsView settings,
+}) => RustLib.instance.api.crateApiPerformanceExportSizeBoundWithSettings(
+  profile: profile,
+  width: width,
+  height: height,
+  quality: quality,
+  frames: frames,
+  frameRateNumerator: frameRateNumerator,
+  frameRateDenominator: frameRateDenominator,
+  settings: settings,
+);
+
 /// Reports this machine's execution-relevant facts and the plans they imply.
 ///
 /// A missing GPU is reported through `gpu_error` rather than failing the whole

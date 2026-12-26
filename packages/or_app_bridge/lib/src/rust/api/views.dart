@@ -9,7 +9,7 @@ import 'effect_library.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `failure`, `from_scopes`, `job_state_name`, `model_download_view`, `target_core`, `transcription_error`, `transcription_job_view`, `transcription_model_view`, `transcription_proposal_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 enum CaptionFileFormatView { srt, webVtt }
 
@@ -89,6 +89,26 @@ class DeliveryReceiptView {
   /// nobody checked.
   final bool compared;
 
+  /// Full delivery facts from the `.delivery.json` sidecar (empty/zero when an old
+  /// delivery never recorded them).
+  final String codec;
+  final int width;
+  final int height;
+  final int frameRateNumerator;
+  final int frameRateDenominator;
+  final String encoder;
+  final String videoQuality;
+  final int bitDepth;
+  final String audioCodec;
+  final int audioBitrateBps;
+  final int audioSampleRate;
+  final String audioBitDepth;
+  final int audioChannels;
+  final String proresProfile;
+  final BigInt videoBitrateBps;
+  final int? videoCrf;
+  final String? encodePreset;
+
   const DeliveryReceiptView({
     required this.path,
     required this.sidecar,
@@ -100,6 +120,23 @@ class DeliveryReceiptView {
     required this.differences,
     required this.sequenceDifferences,
     required this.compared,
+    required this.codec,
+    required this.width,
+    required this.height,
+    required this.frameRateNumerator,
+    required this.frameRateDenominator,
+    required this.encoder,
+    required this.videoQuality,
+    required this.bitDepth,
+    required this.audioCodec,
+    required this.audioBitrateBps,
+    required this.audioSampleRate,
+    required this.audioBitDepth,
+    required this.audioChannels,
+    required this.proresProfile,
+    required this.videoBitrateBps,
+    this.videoCrf,
+    this.encodePreset,
   });
 
   @override
@@ -113,7 +150,24 @@ class DeliveryReceiptView {
       belongsToThisProject.hashCode ^
       differences.hashCode ^
       sequenceDifferences.hashCode ^
-      compared.hashCode;
+      compared.hashCode ^
+      codec.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      frameRateNumerator.hashCode ^
+      frameRateDenominator.hashCode ^
+      encoder.hashCode ^
+      videoQuality.hashCode ^
+      bitDepth.hashCode ^
+      audioCodec.hashCode ^
+      audioBitrateBps.hashCode ^
+      audioSampleRate.hashCode ^
+      audioBitDepth.hashCode ^
+      audioChannels.hashCode ^
+      proresProfile.hashCode ^
+      videoBitrateBps.hashCode ^
+      videoCrf.hashCode ^
+      encodePreset.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -129,7 +183,24 @@ class DeliveryReceiptView {
           belongsToThisProject == other.belongsToThisProject &&
           differences == other.differences &&
           sequenceDifferences == other.sequenceDifferences &&
-          compared == other.compared;
+          compared == other.compared &&
+          codec == other.codec &&
+          width == other.width &&
+          height == other.height &&
+          frameRateNumerator == other.frameRateNumerator &&
+          frameRateDenominator == other.frameRateDenominator &&
+          encoder == other.encoder &&
+          videoQuality == other.videoQuality &&
+          bitDepth == other.bitDepth &&
+          audioCodec == other.audioCodec &&
+          audioBitrateBps == other.audioBitrateBps &&
+          audioSampleRate == other.audioSampleRate &&
+          audioBitDepth == other.audioBitDepth &&
+          audioChannels == other.audioChannels &&
+          proresProfile == other.proresProfile &&
+          videoBitrateBps == other.videoBitrateBps &&
+          videoCrf == other.videoCrf &&
+          encodePreset == other.encodePreset;
 }
 
 /// What the linked export engine carries on this host.
@@ -149,6 +220,28 @@ class ExportCapabilityView {
 
   /// The profile a new export dialog should select, by wire name.
   final String preferredProfile;
+  final String? h265Encoder;
+  final bool h265Available;
+  final String? av1Encoder;
+  final bool av1Available;
+  final bool webmAv1Available;
+  final bool mp4Av1Available;
+  final int h264MaxDimension;
+  final int h265MaxDimension;
+  final bool h26410Bit;
+  final bool h26510Bit;
+  final bool vp910Bit;
+  final bool av110Bit;
+  final bool aacAvailable;
+  final bool opusAvailable;
+  final bool flacAvailable;
+  final bool alacAvailable;
+  final bool pcm24Available;
+  final bool pcmF32Available;
+  final int aacMaxBitrateBps;
+  final int opusMaxBitrateBps;
+  final int aacMaxSampleRate;
+  final int opusMaxSampleRate;
 
   const ExportCapabilityView({
     this.h264Encoder,
@@ -158,6 +251,28 @@ class ExportCapabilityView {
     required this.losslessAvailable,
     required this.proresAvailable,
     required this.preferredProfile,
+    this.h265Encoder,
+    required this.h265Available,
+    this.av1Encoder,
+    required this.av1Available,
+    required this.webmAv1Available,
+    required this.mp4Av1Available,
+    required this.h264MaxDimension,
+    required this.h265MaxDimension,
+    required this.h26410Bit,
+    required this.h26510Bit,
+    required this.vp910Bit,
+    required this.av110Bit,
+    required this.aacAvailable,
+    required this.opusAvailable,
+    required this.flacAvailable,
+    required this.alacAvailable,
+    required this.pcm24Available,
+    required this.pcmF32Available,
+    required this.aacMaxBitrateBps,
+    required this.opusMaxBitrateBps,
+    required this.aacMaxSampleRate,
+    required this.opusMaxSampleRate,
   });
 
   @override
@@ -168,7 +283,29 @@ class ExportCapabilityView {
       webmAvailable.hashCode ^
       losslessAvailable.hashCode ^
       proresAvailable.hashCode ^
-      preferredProfile.hashCode;
+      preferredProfile.hashCode ^
+      h265Encoder.hashCode ^
+      h265Available.hashCode ^
+      av1Encoder.hashCode ^
+      av1Available.hashCode ^
+      webmAv1Available.hashCode ^
+      mp4Av1Available.hashCode ^
+      h264MaxDimension.hashCode ^
+      h265MaxDimension.hashCode ^
+      h26410Bit.hashCode ^
+      h26510Bit.hashCode ^
+      vp910Bit.hashCode ^
+      av110Bit.hashCode ^
+      aacAvailable.hashCode ^
+      opusAvailable.hashCode ^
+      flacAvailable.hashCode ^
+      alacAvailable.hashCode ^
+      pcm24Available.hashCode ^
+      pcmF32Available.hashCode ^
+      aacMaxBitrateBps.hashCode ^
+      opusMaxBitrateBps.hashCode ^
+      aacMaxSampleRate.hashCode ^
+      opusMaxSampleRate.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -181,7 +318,104 @@ class ExportCapabilityView {
           webmAvailable == other.webmAvailable &&
           losslessAvailable == other.losslessAvailable &&
           proresAvailable == other.proresAvailable &&
-          preferredProfile == other.preferredProfile;
+          preferredProfile == other.preferredProfile &&
+          h265Encoder == other.h265Encoder &&
+          h265Available == other.h265Available &&
+          av1Encoder == other.av1Encoder &&
+          av1Available == other.av1Available &&
+          webmAv1Available == other.webmAv1Available &&
+          mp4Av1Available == other.mp4Av1Available &&
+          h264MaxDimension == other.h264MaxDimension &&
+          h265MaxDimension == other.h265MaxDimension &&
+          h26410Bit == other.h26410Bit &&
+          h26510Bit == other.h26510Bit &&
+          vp910Bit == other.vp910Bit &&
+          av110Bit == other.av110Bit &&
+          aacAvailable == other.aacAvailable &&
+          opusAvailable == other.opusAvailable &&
+          flacAvailable == other.flacAvailable &&
+          alacAvailable == other.alacAvailable &&
+          pcm24Available == other.pcm24Available &&
+          pcmF32Available == other.pcmF32Available &&
+          aacMaxBitrateBps == other.aacMaxBitrateBps &&
+          opusMaxBitrateBps == other.opusMaxBitrateBps &&
+          aacMaxSampleRate == other.aacMaxSampleRate &&
+          opusMaxSampleRate == other.opusMaxSampleRate;
+}
+
+/// Per-job extended export settings crossing the bridge.
+class ExportSettingsView {
+  final int? exportFrameRateNumerator;
+  final int? exportFrameRateDenominator;
+  final int? customWidth;
+  final int? customHeight;
+  final int videoBitDepth;
+  final BigInt? videoBitrateBps;
+  final int? videoCrf;
+  final String? encodePreset;
+  final String? proresProfile;
+  final String? audioCodec;
+  final int? audioBitrateBps;
+  final int audioSampleRate;
+  final String audioBitDepth;
+  final int audioChannels;
+
+  const ExportSettingsView({
+    this.exportFrameRateNumerator,
+    this.exportFrameRateDenominator,
+    this.customWidth,
+    this.customHeight,
+    required this.videoBitDepth,
+    this.videoBitrateBps,
+    this.videoCrf,
+    this.encodePreset,
+    this.proresProfile,
+    this.audioCodec,
+    this.audioBitrateBps,
+    required this.audioSampleRate,
+    required this.audioBitDepth,
+    required this.audioChannels,
+  });
+
+  static Future<ExportSettingsView> default_() =>
+      RustLib.instance.api.crateApiViewsExportSettingsViewDefault();
+
+  @override
+  int get hashCode =>
+      exportFrameRateNumerator.hashCode ^
+      exportFrameRateDenominator.hashCode ^
+      customWidth.hashCode ^
+      customHeight.hashCode ^
+      videoBitDepth.hashCode ^
+      videoBitrateBps.hashCode ^
+      videoCrf.hashCode ^
+      encodePreset.hashCode ^
+      proresProfile.hashCode ^
+      audioCodec.hashCode ^
+      audioBitrateBps.hashCode ^
+      audioSampleRate.hashCode ^
+      audioBitDepth.hashCode ^
+      audioChannels.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExportSettingsView &&
+          runtimeType == other.runtimeType &&
+          exportFrameRateNumerator == other.exportFrameRateNumerator &&
+          exportFrameRateDenominator == other.exportFrameRateDenominator &&
+          customWidth == other.customWidth &&
+          customHeight == other.customHeight &&
+          videoBitDepth == other.videoBitDepth &&
+          videoBitrateBps == other.videoBitrateBps &&
+          videoCrf == other.videoCrf &&
+          encodePreset == other.encodePreset &&
+          proresProfile == other.proresProfile &&
+          audioCodec == other.audioCodec &&
+          audioBitrateBps == other.audioBitrateBps &&
+          audioSampleRate == other.audioSampleRate &&
+          audioBitDepth == other.audioBitDepth &&
+          audioChannels == other.audioChannels;
 }
 
 enum FontIdentityView { bundledInter, beVietnamPro }
@@ -1015,6 +1249,19 @@ class ProjectExportQueueItemView {
   final String? errorCode;
   final String? errorMessage;
   final String? detail;
+  final String codec;
+  final String videoQuality;
+  final int width;
+  final int height;
+  final int fpsNumerator;
+  final int fpsDenominator;
+  final int bitDepth;
+  final String audioCodec;
+  final int audioBitrateBps;
+  final int audioSampleRate;
+  final String audioBitDepth;
+  final int audioChannels;
+  final String proresProfile;
 
   const ProjectExportQueueItemView({
     required this.jobId,
@@ -1035,6 +1282,19 @@ class ProjectExportQueueItemView {
     this.errorCode,
     this.errorMessage,
     this.detail,
+    required this.codec,
+    required this.videoQuality,
+    required this.width,
+    required this.height,
+    required this.fpsNumerator,
+    required this.fpsDenominator,
+    required this.bitDepth,
+    required this.audioCodec,
+    required this.audioBitrateBps,
+    required this.audioSampleRate,
+    required this.audioBitDepth,
+    required this.audioChannels,
+    required this.proresProfile,
   });
 
   @override
@@ -1056,7 +1316,20 @@ class ProjectExportQueueItemView {
       positionInQueue.hashCode ^
       errorCode.hashCode ^
       errorMessage.hashCode ^
-      detail.hashCode;
+      detail.hashCode ^
+      codec.hashCode ^
+      videoQuality.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      fpsNumerator.hashCode ^
+      fpsDenominator.hashCode ^
+      bitDepth.hashCode ^
+      audioCodec.hashCode ^
+      audioBitrateBps.hashCode ^
+      audioSampleRate.hashCode ^
+      audioBitDepth.hashCode ^
+      audioChannels.hashCode ^
+      proresProfile.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1080,7 +1353,20 @@ class ProjectExportQueueItemView {
           positionInQueue == other.positionInQueue &&
           errorCode == other.errorCode &&
           errorMessage == other.errorMessage &&
-          detail == other.detail;
+          detail == other.detail &&
+          codec == other.codec &&
+          videoQuality == other.videoQuality &&
+          width == other.width &&
+          height == other.height &&
+          fpsNumerator == other.fpsNumerator &&
+          fpsDenominator == other.fpsDenominator &&
+          bitDepth == other.bitDepth &&
+          audioCodec == other.audioCodec &&
+          audioBitrateBps == other.audioBitrateBps &&
+          audioSampleRate == other.audioSampleRate &&
+          audioBitDepth == other.audioBitDepth &&
+          audioChannels == other.audioChannels &&
+          proresProfile == other.proresProfile;
 }
 
 class ProjectExportQueueResultView {

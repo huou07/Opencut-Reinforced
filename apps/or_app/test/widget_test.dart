@@ -26,6 +26,7 @@ import 'package:or_app/production/narration_settings.dart';
 import 'package:or_app/shell/job_center.dart';
 import 'package:or_app/project/export_capability.dart';
 import 'package:or_app/project/export_profile.dart';
+import 'package:or_app/support/web_preview_quality.dart';
 import 'package:or_app/project/project_file_picker.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/library/catalogue_bytes.dart';
@@ -8998,7 +8999,11 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('export-project')));
     await tester.pump();
+    await tester.ensureVisible(find.text('Faster'));
+    await tester.pump();
     await tester.tap(find.text('Faster'));
+    await tester.pump();
+    await tester.ensureVisible(find.text('Continue'));
     await tester.pump();
     await tester.tap(find.text('Continue'));
     await tester.pump();
@@ -15970,7 +15975,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Export video'), findsOneWidget);
     expect(find.byKey(const ValueKey('export-resolution')), findsOneWidget);
-    await tester.tap(find.text('Match project'));
+    await tester.tap(find.byKey(const ValueKey('export-resolution')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('export-resolution-720')).last);
     await tester.pumpAndSettle();
@@ -16012,7 +16017,7 @@ void main() {
         reason: 'a beginner picks an intent, not a container',
       );
     }
-    expect(find.text(defaultProfile.label), findsNothing);
+    expect(find.text(defaultProfile.label), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('export-intent-share')));
     await tester.pumpAndSettle();
@@ -16049,11 +16054,11 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('export-project')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('export-resolution')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('export-advanced-toggle')));
-    await tester.pumpAndSettle();
-
     expect(find.byKey(const ValueKey('export-resolution')), findsOneWidget);
+    expect(find.byKey(const ValueKey('export-fps')), findsOneWidget);
+    expect(find.byKey(const ValueKey('export-bit-depth')), findsOneWidget);
+    expect(find.byKey(const ValueKey('export-audio-codec')), findsOneWidget);
+    expect(find.byKey(const ValueKey('export-advanced-toggle')), findsNothing);
     expect(find.text('Matroska lossless'), findsOneWidget);
     // The format list grew with the audio-only profile, so the tile is below
     // the fold. Scrolling to it first is what a person does; tapping an
@@ -16066,6 +16071,284 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(picker.lastExportProfile, ExportProfile.matroskaFfv1PcmS16le);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'guided mode shows every export control by default on portrait and desktop',
+    (tester) async {
+      for (final size in const [Size(390, 844), Size(1440, 900)]) {
+        _setViewport(tester, size);
+        final defaultProfile = ExportProfile.defaultForPlatform;
+        final gateway = _FakeProjectGateway();
+        final picker = _FakeProjectPicker()
+          ..savePath = '/tmp/guided-all.orproj'
+          ..exportPath =
+              '/tmp/guided-all.${defaultProfile.writesDirectory ? 'png' : defaultProfile.extension}';
+        await _mount(
+          tester,
+          gateway: gateway,
+          picker: picker,
+          editorSettingsStore: _editorSettings(simpleMode: true),
+        );
+        await _createProject(tester, 'Guided all settings');
+        await tester.tap(find.byKey(const ValueKey('export-project')));
+        await tester.pumpAndSettle();
+        expect(find.text('Export video'), findsOneWidget);
+        for (final key in const [
+          'export-resolution',
+          'export-fps',
+          'export-quality-quality',
+          'export-audio-codec',
+          'export-bit-depth',
+        ]) {
+          expect(
+            find.byKey(ValueKey(key)),
+            findsOneWidget,
+            reason: '$key must be visible by default at $size',
+          );
+        }
+        expect(find.text('Format / Codec'.toUpperCase()), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('export-advanced-toggle')),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull, reason: 'no overflow at $size');
+        // Sticky footer actions stay present and hittable.
+        expect(find.widgetWithText(TextButton, 'Cancel'), findsOneWidget);
+        expect(find.widgetWithText(FilledButton, 'Continue'), findsOneWidget);
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Export video'), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+      }
+    },
+  );
+
+  testWidgets(
+    'export dialog sends independent FPS, 5K+, bit depth and audio settings',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/settings.orproj'
+        ..exportPath = '/tmp/settings.mp4';
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        editorSettingsStore: _editorSettings(simpleMode: true),
+      );
+      await _createProject(tester, 'Export settings');
+      await tester.tap(find.byKey(const ValueKey('export-project')));
+      await tester.pumpAndSettle();
+
+      // Select HEVC so 10-bit is supported.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-profile-mp4_h265_aac')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('export-profile-mp4_h265_aac')),
+      );
+      await tester.pumpAndSettle();
+
+      // 5K resolution.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-resolution')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-resolution')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-resolution-2880')).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('export-resolution-2880')).last,
+      );
+      await tester.pumpAndSettle();
+
+      // Export FPS = 60.
+      await tester.ensureVisible(find.byKey(const ValueKey('export-fps')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const ValueKey('export-fps')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-fps')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-fps-60')).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-fps-60')).last);
+      await tester.pumpAndSettle();
+
+      // 10-bit video.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-bit-depth')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-bit-depth')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('10-bit').last);
+      await tester.pumpAndSettle();
+
+      // Audio 320 kbps, 96 kHz AAC, mono.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-audio-bitrate')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-audio-bitrate')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('320 kbps').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-audio-sample-rate')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-audio-sample-rate')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('96 kHz').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-audio-channels')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-audio-channels')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mono').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+      await tester.pump();
+      await tester.pump();
+      expect(gateway.lastExportProfile, 'mp4_h265_aac');
+      expect(gateway.lastExportShortSide, 2880);
+      final sent = gateway.lastExportSettings;
+      expect(sent, isNotNull);
+      expect(sent!.exportFrameRateNumerator, 60);
+      expect(sent.exportFrameRateDenominator, 1);
+      expect(sent.videoBitDepth, 10);
+      expect(sent.audioCodec, 'aac');
+      expect(sent.audioBitrateBps, 320000);
+      expect(sent.audioSampleRate, 96000);
+      expect(sent.audioChannels, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'custom export resolution and custom FPS validate and round even',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/custom.orproj'
+        ..exportPath = '/tmp/custom.mp4';
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        editorSettingsStore: _editorSettings(simpleMode: true),
+      );
+      await _createProject(tester, 'Custom export');
+      await tester.tap(find.byKey(const ValueKey('export-project')));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-resolution')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-resolution')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-resolution-custom')).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('export-resolution-custom')).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('export-custom-width')),
+        '5119',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('export-custom-height')),
+        '2879',
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(find.byKey(const ValueKey('export-fps')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-fps')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-fps-custom')).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-fps-custom')).last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('export-fps-custom')),
+        '30000/1001',
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Continue'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+      await tester.pump();
+      await tester.pump();
+      final sent = gateway.lastExportSettings!;
+      expect(sent.customWidth, 5118);
+      expect(sent.customHeight, 2878);
+      expect(sent.exportFrameRateNumerator, 30000);
+      expect(sent.exportFrameRateDenominator, 1001);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('preview FPS stays separate from the export job FPS', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    await webPreviewQuality().setFpsOverride(24);
+    addTearDown(() => webPreviewQuality().setFpsOverride(null));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/preview-fps.orproj'
+      ..exportPath = '/tmp/preview-fps.mp4';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Preview fps independent');
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('export-fps')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-fps')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('export-fps-60')).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('export-fps-60')).last,
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(webPreviewQuality().fpsOverride, 24);
+    final sent = gateway.lastExportSettings!;
+    expect(sent.exportFrameRateNumerator, 60);
+    expect(sent.exportFrameRateDenominator, 1);
     expect(tester.takeException(), isNull);
   });
 
@@ -20185,6 +20468,7 @@ class _FakeProjectGateway implements ProjectGateway {
   int exportCancelCalls = 0;
   String? lastExportDestination;
   String? lastExportQuality;
+  ExportSettings? lastExportSettings;
   ProjectExportJob? _exportJob;
 
   void completeExport({String? detail}) {
@@ -22659,6 +22943,7 @@ class _FakeProjectGateway implements ProjectGateway {
     required BigInt frames,
     required BigInt frameRateNumerator,
     required BigInt frameRateDenominator,
+    ExportSettings? settings,
   }) async {
     // Mirrors `or_core::export_size_bound`: a rate-controlled profile is
     // bounded by its TARGET bitrate over the duration, a sequence by a tenth of
@@ -22713,6 +22998,7 @@ class _FakeProjectGateway implements ProjectGateway {
     String? profile,
     bool? transparentBackground,
     String? reuseFrom,
+    ExportSettings? settings,
   }) async {
     exportCalls++;
     lastExportDestination = destination;
@@ -22723,6 +23009,7 @@ class _FakeProjectGateway implements ProjectGateway {
     lastExportPreferredH264Encoder = preferredH264Encoder;
     lastExportProfile = profile;
     lastExportReuseFrom = reuseFrom;
+    lastExportSettings = settings;
     _exportJob = ProjectExportJob(
       succeeded: true,
       errorCode: '',

@@ -50,7 +50,7 @@ pub use application::{
     ApplicationRequest, ApplicationResponse, AssistantSessionSummaryView, AssistantSessionsView,
     CURRENT_TRANSACTION_SCHEMA_VERSION, ChangeSet, CommandCall, CommandDescriptor, CommandEnvelope,
     CommandResult, ExportPerformance, ExportProfile, ExportQuality, ExportRequest, ExportResponse,
-    LegacyTimelineClipState, MAX_MEDIA_PAGE_SIZE, MAX_TIMELINE_CLIP_PAGE_SIZE,
+    ExportSettings, LegacyTimelineClipState, MAX_MEDIA_PAGE_SIZE, MAX_TIMELINE_CLIP_PAGE_SIZE,
     MAX_TIMELINE_MARKER_PAGE_SIZE, MediaListPage, MotionMaterializeRequest,
     MotionMaterializeResponse, OperationError, OperationErrorCode, PortableQueryResult,
     ProjectChange, ProjectSession, ProjectSummary, QueryDescriptor, QueryEnvelope, QueryResult,
@@ -116,7 +116,8 @@ pub use external_tools::{
 };
 pub use hardware::{
     DecoderCandidate, EncoderCandidate, ExportEncodingPlan, PerformanceProfile, apply_canvas_floor,
-    audio_bitrate, export_size_bound, plan_h264_encoding, video_bitrate,
+    audio_bitrate, audio_bitrate_with_settings, export_size_bound, export_size_bound_with_settings,
+    plan_h264_encoding, video_bitrate,
 };
 pub use jobs::{
     EXPORT_SLOTS, ExportGate, ExportSlot, JobCancelError, JobCancelOutcome, JobContext, JobFailure,
@@ -223,9 +224,9 @@ pub use render_plan::{
 };
 
 pub use render_snapshot::{
-    ClipSnapshot, DeliveryRecord, DeliveryReuse, DeliveryTarget, RENDER_SNAPSHOT_SCHEMA_VERSION,
-    RenderSnapshot, SnapshotDifference, SnapshotSequence, delivery_sidecar_path, file_digest,
-    snapshot_sidecar_path,
+    ClipSnapshot, DeliveryEncoding, DeliveryRecord, DeliveryReuse, DeliveryTarget,
+    RENDER_SNAPSHOT_SCHEMA_VERSION, RenderSnapshot, SnapshotDifference, SnapshotSequence,
+    delivery_sidecar_path, file_digest, snapshot_sidecar_path,
 };
 pub use scene3d::{
     CameraKeyframe, CameraPose, EnvironmentKeyframe, LoftSection, MAX_SCENE3D_BYTES,

@@ -3216,6 +3216,7 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     required BigInt frames,
     required BigInt frameRateNumerator,
     required BigInt frameRateDenominator,
+    ExportSettings? settings,
   }) async {
     // Mirrors `or_core::export_size_bound`: a rate-controlled profile is
     // bounded by its TARGET bitrate over the duration, a sequence by a tenth of
@@ -3270,6 +3271,7 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     String? profile,
     bool? transparentBackground,
     String? reuseFrom,
+    ExportSettings? settings,
   }) => _gateway.startExport(
     session,
     current,
@@ -3281,6 +3283,7 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     profile: profile,
     transparentBackground: transparentBackground,
     reuseFrom: reuseFrom,
+    settings: settings,
   );
 
   @override

@@ -25,14 +25,52 @@ use super::views::{
 /// receipt: the delivered file's own facts still answer, and only the comparison is
 /// missing. That is different from a receipt that cannot be read, which the caller
 /// answers with `None` before reaching here.
+#[cfg(test)]
 fn describe_receipt(
     destination: String,
     sidecar: String,
     receipt: &or_core::RenderSnapshot,
     current: Option<&or_core::RenderSnapshot>,
 ) -> DeliveryReceiptView {
+    describe_receipt_with_delivery(destination, sidecar, receipt, current, None)
+}
+
+fn describe_receipt_with_delivery(
+    destination: String,
+    sidecar: String,
+    receipt: &or_core::RenderSnapshot,
+    current: Option<&or_core::RenderSnapshot>,
+    delivery: Option<&or_core::DeliveryRecord>,
+) -> DeliveryReceiptView {
+    let encoding = delivery.and_then(|record| record.encoding.as_ref());
+    let delivery_facts = |view: &mut DeliveryReceiptView| {
+        if let Some(record) = delivery {
+            view.width = record.width;
+            view.height = record.height;
+            view.frame_rate_numerator = record.frame_rate_numerator;
+            view.frame_rate_denominator = record.frame_rate_denominator;
+            view.encoder = record.encoder.clone().unwrap_or_default();
+            view.video_quality = record.quality.clone();
+        }
+        if let Some(encoding) = encoding {
+            view.codec = encoding.codec.clone();
+            view.video_quality = encoding.video_quality.clone();
+            view.bit_depth = encoding.bit_depth;
+            view.video_bitrate_bps = encoding.video_bitrate_bps.unwrap_or(0);
+            view.video_crf = encoding.video_crf;
+            view.encode_preset = encoding.encode_preset.clone();
+            view.prores_profile = encoding.prores_profile.clone().unwrap_or_default();
+            view.audio_codec = encoding.audio_codec.clone();
+            view.audio_bitrate_bps = encoding.audio_bitrate_bps;
+            view.audio_sample_rate = encoding.audio_sample_rate;
+            view.audio_bit_depth = encoding.audio_bit_depth.clone();
+            view.audio_channels = encoding.audio_channels;
+            view.frame_rate_numerator = encoding.export_frame_rate_numerator;
+            view.frame_rate_denominator = encoding.export_frame_rate_denominator;
+        }
+    };
     let Some(current) = current else {
-        return DeliveryReceiptView {
+        let mut view = DeliveryReceiptView {
             path: destination,
             sidecar,
             readable: true,
@@ -43,7 +81,26 @@ fn describe_receipt(
             differences: Vec::new(),
             sequence_differences: Vec::new(),
             compared: false,
+            codec: String::new(),
+            width: 0,
+            height: 0,
+            frame_rate_numerator: 0,
+            frame_rate_denominator: 0,
+            encoder: String::new(),
+            video_quality: String::new(),
+            bit_depth: 0,
+            audio_codec: String::new(),
+            audio_bitrate_bps: 0,
+            audio_sample_rate: 0,
+            audio_bit_depth: String::new(),
+            audio_channels: 0,
+            prores_profile: String::new(),
+            video_bitrate_bps: 0,
+            video_crf: None,
+            encode_preset: None,
         };
+        delivery_facts(&mut view);
+        return view;
     };
     // A receipt from ANOTHER project compares as "no differences", because
     // `differences` answers empty when the ids disagree. Reporting that as agreement
@@ -76,7 +133,7 @@ fn describe_receipt(
     } else {
         Vec::new()
     };
-    DeliveryReceiptView {
+    let mut view = DeliveryReceiptView {
         path: destination,
         sidecar,
         readable: true,
@@ -87,7 +144,26 @@ fn describe_receipt(
         differences,
         sequence_differences: sequence,
         compared: true,
-    }
+        codec: String::new(),
+        width: 0,
+        height: 0,
+        frame_rate_numerator: 0,
+        frame_rate_denominator: 0,
+        encoder: String::new(),
+        video_quality: String::new(),
+        bit_depth: 0,
+        audio_codec: String::new(),
+        audio_bitrate_bps: 0,
+        audio_sample_rate: 0,
+        audio_bit_depth: String::new(),
+        audio_channels: 0,
+        prores_profile: String::new(),
+        video_bitrate_bps: 0,
+        video_crf: None,
+        encode_preset: None,
+    };
+    delivery_facts(&mut view);
+    view
 }
 
 impl ProjectHostHandle {
@@ -586,12 +662,18 @@ impl ProjectHostHandle {
         let sidecar = or_core::snapshot_sidecar_path(std::path::Path::new(&destination));
         let text = std::fs::read_to_string(&sidecar).ok()?;
         let receipt: or_core::RenderSnapshot = serde_json::from_str(&text).ok()?;
+        let delivery = std::fs::read(or_core::delivery_sidecar_path(std::path::Path::new(
+            &destination,
+        )))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<or_core::DeliveryRecord>(&bytes).ok());
         let current = self.host.render_snapshot().ok();
-        Some(describe_receipt(
+        Some(describe_receipt_with_delivery(
             destination,
             sidecar.to_string_lossy().into_owned(),
             &receipt,
             current.as_ref(),
+            delivery.as_ref(),
         ))
     }
 

@@ -85,6 +85,7 @@ export 'src/rust/api/performance.dart'
         PerformanceReportView,
         encodingPlan,
         exportSizeBound,
+        exportSizeBoundWithSettings,
         performanceReport,
         setGraphicsPreference;
 export 'src/rust/api/project_animation.dart';

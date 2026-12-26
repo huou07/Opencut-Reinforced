@@ -256,4 +256,59 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('queue rows summarise per-job export snapshot fields', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final item = ProjectExportQueueItem(
+      jobId: 'snap-1',
+      projectId: 'p',
+      projectInstanceId: 'i',
+      projectName: 'Snapshot project',
+      sequenceName: 'Main timeline',
+      projectRevision: BigInt.one,
+      profile: 'mp4_h265_aac',
+      quality: 'master',
+      resolution: '7680x4320',
+      fps: '60/1',
+      outputPath: '/out/snap.mp4',
+      status: 'running',
+      currentFrame: BigInt.from(10),
+      totalFrames: BigInt.from(60),
+      positionInQueue: 0,
+      codec: 'HEVC',
+      videoQuality: 'master',
+      width: 7680,
+      height: 4320,
+      fpsNumerator: 60,
+      fpsDenominator: 1,
+      bitDepth: 10,
+      audioCodec: 'aac',
+      audioBitrateBps: 320000,
+      audioSampleRate: 96000,
+      audioBitDepth: '16',
+      audioChannels: 2,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ExportStatusQueuePanel(
+            queue: ValueNotifier(ProjectExportQueueSnapshot(running: item)),
+            onCancel: (_) async {},
+            onReorder: (_, _) async {},
+            onClearFinished: () async {},
+            onClose: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('60 fps'), findsOneWidget);
+    expect(find.textContaining('7680×4320'), findsOneWidget);
+    expect(find.textContaining('10-bit'), findsOneWidget);
+    expect(find.textContaining('aac 320 kbps'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -50,6 +50,29 @@ enum ExportProfile {
     label: 'PNG sequence',
     description:
         'One numbered PNG per frame, with alpha. For a compositor or a grade.',
+  ),
+  mp4H265Aac(
+    wireName: 'mp4_h265_aac',
+    extension: 'mp4',
+    mimeType: 'video/mp4',
+    label: 'MP4 (H.265 / HEVC)',
+    description:
+        'HEVC/H.265 video with AAC audio. Best choice for 5K, 6K and 8K.',
+  ),
+  webmAv1Opus(
+    wireName: 'webm_av1_opus',
+    extension: 'webm',
+    mimeType: 'video/webm',
+    label: 'WebM (AV1 / Opus)',
+    description:
+        'AV1 video with Opus audio: small files when this host can encode AV1.',
+  ),
+  mp4Av1Aac(
+    wireName: 'mp4_av1_aac',
+    extension: 'mp4',
+    mimeType: 'video/mp4',
+    label: 'MP4 (AV1 / AAC)',
+    description: 'AV1 video in MP4 with AAC audio.',
   );
 
   const ExportProfile({
@@ -72,7 +95,11 @@ enum ExportProfile {
   /// construction, so offering a quality ladder would promise a trade the
   /// writer cannot make.
   bool get hasQualityChoice =>
-      this == ExportProfile.mp4H264Aac || this == ExportProfile.webmVp9Opus;
+      this == ExportProfile.mp4H264Aac ||
+      this == ExportProfile.webmVp9Opus ||
+      this == ExportProfile.mp4H265Aac ||
+      this == ExportProfile.webmAv1Opus ||
+      this == ExportProfile.mp4Av1Aac;
 
   /// Whether this profile writes a FOLDER rather than one file.
   ///
@@ -110,6 +137,25 @@ enum ExportProfile {
   /// A sequence is pictures alone, so a dialog that offers an audio codec for it
   /// would offer a stream the writer does not create.
   bool get carriesAudio => this != ExportProfile.pngSequence;
+
+  /// Whether this profile writes a video stream whose codec has a bit-depth choice.
+  bool get hasBitDepthChoice =>
+      hasQualityChoice || this == ExportProfile.proresMovPcmS16le;
+
+  /// The containers/formats whose audio can be chosen.
+  bool get isMp4 =>
+      this == ExportProfile.mp4H264Aac ||
+      this == ExportProfile.mp4H265Aac ||
+      this == ExportProfile.mp4Av1Aac;
+
+  bool get isWebm =>
+      this == ExportProfile.webmVp9Opus || this == ExportProfile.webmAv1Opus;
+
+  bool get isMatroska => this == ExportProfile.matroskaFfv1PcmS16le;
+
+  bool get isProres => this == ExportProfile.proresMovPcmS16le;
+
+  bool get isWav => this == ExportProfile.wavPcmS16le;
 
   /// Every profile is offered on every desktop platform.
   ///
@@ -159,15 +205,30 @@ enum ExportProfile {
 /// and MP4. Quality is the default: an export is usually the last thing a project
 /// does, and the local encoder is faster than the renderer at delivery sizes.
 enum ExportQuality {
+  speed(
+    wireName: 'speed',
+    label: 'Faster',
+    description: 'Quickest encode, smallest file, softer picture.',
+  ),
+  balanced(
+    wireName: 'balanced',
+    label: 'Balanced',
+    description: 'A middle setting between Faster and Quality.',
+  ),
   quality(
     wireName: 'quality',
     label: 'Quality',
     description: 'Slower encode, cleaner picture, larger file.',
   ),
-  speed(
-    wireName: 'speed',
-    label: 'Faster',
-    description: 'Quickest encode, smallest file, softer picture.',
+  high(
+    wireName: 'high',
+    label: 'High',
+    description: 'A cleaner, larger delivery for review and archive.',
+  ),
+  master(
+    wireName: 'master',
+    label: 'Master (near-lossless)',
+    description: 'Very high bitrate and quality; large files and slow encode.',
   );
 
   const ExportQuality({
@@ -181,4 +242,91 @@ enum ExportQuality {
   final String description;
 
   static ExportQuality get defaultChoice => ExportQuality.quality;
+}
+
+/// Per-job extended export settings shared by the dialog, queue and bridge.
+class ExportSettings {
+  const ExportSettings({
+    this.exportFrameRateNumerator,
+    this.exportFrameRateDenominator,
+    this.customWidth,
+    this.customHeight,
+    this.videoBitDepth = 8,
+    this.videoBitrateBps,
+    this.videoCrf,
+    this.encodePreset,
+    this.proresProfile,
+    this.audioCodec,
+    this.audioBitrateBps,
+    this.audioSampleRate = 48000,
+    this.audioBitDepth = '16',
+    this.audioChannels = 2,
+  });
+
+  final int? exportFrameRateNumerator;
+  final int? exportFrameRateDenominator;
+  final int? customWidth;
+  final int? customHeight;
+  final int videoBitDepth;
+  final int? videoBitrateBps;
+  final int? videoCrf;
+  final String? encodePreset;
+  final String? proresProfile;
+  final String? audioCodec;
+  final int? audioBitrateBps;
+  final int audioSampleRate;
+  final String audioBitDepth;
+  final int audioChannels;
+
+  static const defaults = ExportSettings();
+
+  ExportSettings copyWith({
+    int? exportFrameRateNumerator,
+    int? exportFrameRateDenominator,
+    bool clearExportFrameRate = false,
+    int? customWidth,
+    int? customHeight,
+    bool clearCustomSize = false,
+    int? videoBitDepth,
+    int? videoBitrateBps,
+    bool clearVideoBitrate = false,
+    int? videoCrf,
+    bool clearVideoCrf = false,
+    String? encodePreset,
+    bool clearEncodePreset = false,
+    String? proresProfile,
+    bool clearProresProfile = false,
+    String? audioCodec,
+    bool clearAudioCodec = false,
+    int? audioBitrateBps,
+    bool clearAudioBitrate = false,
+    int? audioSampleRate,
+    String? audioBitDepth,
+    int? audioChannels,
+  }) => ExportSettings(
+    exportFrameRateNumerator: clearExportFrameRate
+        ? null
+        : exportFrameRateNumerator ?? this.exportFrameRateNumerator,
+    exportFrameRateDenominator: clearExportFrameRate
+        ? null
+        : exportFrameRateDenominator ?? this.exportFrameRateDenominator,
+    customWidth: clearCustomSize ? null : customWidth ?? this.customWidth,
+    customHeight: clearCustomSize ? null : customHeight ?? this.customHeight,
+    videoBitDepth: videoBitDepth ?? this.videoBitDepth,
+    videoBitrateBps: clearVideoBitrate
+        ? null
+        : videoBitrateBps ?? this.videoBitrateBps,
+    videoCrf: clearVideoCrf ? null : videoCrf ?? this.videoCrf,
+    encodePreset: clearEncodePreset ? null : encodePreset ?? this.encodePreset,
+    proresProfile: clearProresProfile
+        ? null
+        : proresProfile ?? this.proresProfile,
+    audioCodec: clearAudioCodec ? null : audioCodec ?? this.audioCodec,
+    audioBitrateBps: clearAudioBitrate
+        ? null
+        : audioBitrateBps ?? this.audioBitrateBps,
+    audioSampleRate: audioSampleRate ?? this.audioSampleRate,
+    audioBitDepth: audioBitDepth ?? this.audioBitDepth,
+    audioChannels: audioChannels ?? this.audioChannels,
+  );
 }

@@ -6465,11 +6465,29 @@ fn export_size_bound(request: &Request) -> Response {
             "profile must be one of mp4, webm, ffv1, wav or png",
         );
     };
-    let bound = or_core::export_size_bound(
+    let mut settings = or_core::ExportSettings::default();
+    if let Some(value) = number("bit_depth") {
+        settings.video_bit_depth = value as u8;
+    }
+    settings.video_bitrate_bps = number("video_bitrate_bps");
+    settings.video_crf = number("video_crf").map(|value| value as u32);
+    settings.audio_codec = request.param("audio_codec").map(str::to_owned);
+    settings.audio_bitrate_bps = number("audio_bitrate_bps").map(|value| value as u32);
+    if let Some(value) = number("audio_sample_rate") {
+        settings.audio_sample_rate = value as u32;
+    }
+    if let Some(value) = request.param("audio_bit_depth") {
+        settings.audio_bit_depth = value.to_owned();
+    }
+    if let Some(value) = number("audio_channels") {
+        settings.audio_channels = value as u32;
+    }
+    let bound = or_core::export_size_bound_with_settings(
         profile,
         width as u32,
         height as u32,
         or_core::ExportQuality::parse(request.param("quality").unwrap_or("quality")),
+        &settings,
         frames,
         numerator,
         denominator,

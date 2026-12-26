@@ -167,6 +167,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DeliveryReceiptView dco_decode_box_autoadd_delivery_receipt_view(dynamic raw);
 
   @protected
+  ExportSettingsView dco_decode_box_autoadd_export_settings_view(dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_32(dynamic raw);
 
   @protected
@@ -321,6 +324,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExportCapabilityView dco_decode_export_capability_view(dynamic raw);
+
+  @protected
+  ExportSettingsView dco_decode_export_settings_view(dynamic raw);
 
   @protected
   ExternalToolLaunch dco_decode_external_tool_launch(dynamic raw);
@@ -1241,6 +1247,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ExportSettingsView sse_decode_box_autoadd_export_settings_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_box_autoadd_f_32(SseDeserializer deserializer);
 
   @protected
@@ -1443,6 +1454,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExportCapabilityView sse_decode_export_capability_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExportSettingsView sse_decode_export_settings_view(
     SseDeserializer deserializer,
   );
 
@@ -2595,6 +2611,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_export_settings_view(
+    ExportSettingsView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer);
 
   @protected
@@ -2843,6 +2865,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_export_capability_view(
     ExportCapabilityView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_export_settings_view(
+    ExportSettingsView self,
     SseSerializer serializer,
   );
 

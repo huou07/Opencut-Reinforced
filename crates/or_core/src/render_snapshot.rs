@@ -934,6 +934,49 @@ mod tests {
     }
 }
 
+/// The encoding parameters actually used for a delivery, carried in its receipt.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DeliveryEncoding {
+    pub codec: String,
+    pub video_quality: String,
+    pub bit_depth: u32,
+    pub video_bitrate_bps: Option<u64>,
+    pub video_crf: Option<u32>,
+    pub encode_preset: Option<String>,
+    pub prores_profile: Option<String>,
+    pub audio_codec: String,
+    pub audio_bitrate_bps: u32,
+    pub audio_sample_rate: u32,
+    pub audio_bit_depth: String,
+    pub audio_channels: u32,
+    pub export_frame_rate_numerator: u32,
+    pub export_frame_rate_denominator: u32,
+}
+
+impl DeliveryEncoding {
+    /// Whether an old delivery record written before these fields existed
+    /// still describes the default encoding this build would choose now.
+    pub fn is_legacy_compatible(&self) -> bool {
+        let expected_depth = if self.codec == "ProRes" { 10 } else { 8 };
+        let expected_audio_bitrate = match self.audio_codec.as_str() {
+            "aac" => 192_000,
+            "opus" => 128_000,
+            "pcm" | "none" => 0,
+            _ => return false,
+        };
+        self.video_bitrate_bps.is_none()
+            && self.video_crf.is_none()
+            && self.encode_preset.is_none()
+            && self.prores_profile.is_none()
+            && self.bit_depth == expected_depth
+            && self.audio_bitrate_bps == expected_audio_bitrate
+            && self.audio_sample_rate == 48_000
+            && self.audio_bit_depth == "16"
+            && self.audio_channels == 2
+    }
+}
+
 /// What a previous encoded delivery was, so a re-export can say whether it would
 /// produce the same file.
 ///
@@ -979,6 +1022,9 @@ pub struct DeliveryRecord {
     /// The digest of the published bytes.
     pub content_digest: String,
     pub bytes: u64,
+    /// Full encoding settings that produced the bytes, when recorded.
+    #[serde(default)]
+    pub encoding: Option<DeliveryEncoding>,
 }
 
 /// Where a delivery records what it was.
@@ -1084,6 +1130,7 @@ mod delivery_record_tests {
             frame_rate_denominator: 1,
             content_digest: "def".to_owned(),
             bytes: 4096,
+            encoding: None,
         };
         let encoded = serde_json::to_string(&record).expect("encode");
         let read: DeliveryRecord = serde_json::from_str(&encoded).expect("decode");
@@ -1144,6 +1191,7 @@ pub struct DeliveryTarget {
     pub height: u32,
     pub frame_rate_numerator: u32,
     pub frame_rate_denominator: u32,
+    pub encoding: Option<DeliveryEncoding>,
 }
 
 impl DeliveryTarget {
@@ -1212,6 +1260,19 @@ impl DeliveryTarget {
                 (None, None) => "the encoder could not be compared".to_owned(),
             });
         }
+        match (&record.encoding, &self.encoding) {
+            (Some(recorded), Some(target)) if recorded != target => {
+                return DeliveryReuse::refused(
+                    "this delivery used different video or audio encoding settings from this render",
+                );
+            }
+            (None, Some(target)) if !target.is_legacy_compatible() => {
+                return DeliveryReuse::refused(
+                    "this delivery has no extended encoding record, so it cannot stand for these custom video or audio settings",
+                );
+            }
+            _ => {}
+        }
         DeliveryReuse::Whole
     }
 }
@@ -1230,6 +1291,7 @@ mod delivery_target_tests {
             height: 1080,
             frame_rate_numerator: 30,
             frame_rate_denominator: 1,
+            encoding: None,
         }
     }
 
@@ -1247,6 +1309,7 @@ mod delivery_target_tests {
             frame_rate_denominator: 1,
             content_digest: "bytes".to_owned(),
             bytes: 4096,
+            encoding: None,
         }
     }
 
@@ -1342,6 +1405,7 @@ mod delivery_interval_tests {
             keyframe_interval_frames: 30,
             content_digest: "0123456789abcdef".to_owned(),
             bytes: 1234,
+            encoding: None,
         }
     }
 

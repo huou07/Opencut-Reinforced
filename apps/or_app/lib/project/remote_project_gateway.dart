@@ -18,6 +18,7 @@ import 'ai_models.dart';
 import 'audio_bus_level.dart';
 import 'gif_conversion.dart';
 import 'project_diagnostics.dart';
+import 'export_profile.dart';
 import 'project_gateway.dart';
 import 'track_effect_fields.dart';
 import 'web_media_import.dart';
@@ -2512,7 +2513,31 @@ class RemoteProjectGateway
     required BigInt frames,
     required BigInt frameRateNumerator,
     required BigInt frameRateDenominator,
+    ExportSettings? settings,
   }) async {
+    final extra = <String>[];
+    if (settings != null) {
+      extra.add('bit_depth=${settings.videoBitDepth}');
+      extra.add('audio_sample_rate=${settings.audioSampleRate}');
+      extra.add(
+        'audio_bit_depth=${Uri.encodeQueryComponent(settings.audioBitDepth)}',
+      );
+      extra.add('audio_channels=${settings.audioChannels}');
+      if (settings.videoBitrateBps != null) {
+        extra.add('video_bitrate_bps=${settings.videoBitrateBps}');
+      }
+      if (settings.videoCrf != null) {
+        extra.add('video_crf=${settings.videoCrf}');
+      }
+      if (settings.audioCodec != null) {
+        extra.add(
+          'audio_codec=${Uri.encodeQueryComponent(settings.audioCodec!)}',
+        );
+      }
+      if (settings.audioBitrateBps != null) {
+        extra.add('audio_bitrate_bps=${settings.audioBitrateBps}');
+      }
+    }
     final answer = await transport.get(
       '/api/export/size-bound'
       '?profile=${Uri.encodeQueryComponent(profile)}'
@@ -2521,7 +2546,8 @@ class RemoteProjectGateway
       '&quality=${Uri.encodeQueryComponent(quality)}'
       '&frames=$frames'
       '&frame_rate_numerator=$frameRateNumerator'
-      '&frame_rate_denominator=$frameRateDenominator',
+      '&frame_rate_denominator=$frameRateDenominator'
+      '${extra.isEmpty ? '' : '&${extra.join('&')}'}',
     );
     final refusal = answer['code'];
     if (refusal is String) {
@@ -2559,6 +2585,7 @@ class RemoteProjectGateway
     String? profile,
     bool? transparentBackground,
     String? reuseFrom,
+    ExportSettings? settings,
   }) async {
     await ensureAttached();
     final identity = _identityForSession(session);
@@ -2569,6 +2596,25 @@ class RemoteProjectGateway
     if (preferredH264Encoder != null) {
       performance['preferred_h264_encoder'] = preferredH264Encoder;
     }
+    final settingsJson = settings == null
+        ? null
+        : <String, Object?>{
+            'export_frame_rate_numerator': settings.exportFrameRateNumerator,
+            'export_frame_rate_denominator':
+                settings.exportFrameRateDenominator,
+            'custom_width': settings.customWidth,
+            'custom_height': settings.customHeight,
+            'video_bit_depth': settings.videoBitDepth,
+            'video_bitrate_bps': settings.videoBitrateBps,
+            'video_crf': settings.videoCrf,
+            'encode_preset': settings.encodePreset,
+            'prores_profile': settings.proresProfile,
+            'audio_codec': settings.audioCodec,
+            'audio_bitrate_bps': settings.audioBitrateBps,
+            'audio_sample_rate': settings.audioSampleRate,
+            'audio_bit_depth': settings.audioBitDepth,
+            'audio_channels': settings.audioChannels,
+          };
     final answer = await transport.post('/api/export/start', {
       'kind': 'export',
       'request': {
@@ -2585,6 +2631,7 @@ class RemoteProjectGateway
           'performance': ?(performance.isEmpty ? null : performance),
           'transparent_background': ?transparentBackground,
           'reuse_from': ?reuseFrom,
+          'settings': ?settingsJson,
         },
       },
     });
@@ -2745,6 +2792,19 @@ class RemoteProjectGateway
       errorCode: optional('error_code'),
       errorMessage: optional('error_message'),
       detail: optional('detail'),
+      codec: _string(value, 'codec', fallback: ''),
+      videoQuality: _string(value, 'video_quality', fallback: ''),
+      width: count('width'),
+      height: count('height'),
+      fpsNumerator: count('fps_numerator'),
+      fpsDenominator: count('fps_denominator'),
+      bitDepth: count('bit_depth'),
+      audioCodec: _string(value, 'audio_codec', fallback: ''),
+      audioBitrateBps: count('audio_bitrate_bps'),
+      audioSampleRate: count('audio_sample_rate'),
+      audioBitDepth: _string(value, 'audio_bit_depth', fallback: ''),
+      audioChannels: count('audio_channels'),
+      proresProfile: _string(value, 'prores_profile', fallback: ''),
     );
   }
 
@@ -6253,6 +6313,25 @@ class RemoteProjectGateway
       compared: _flag(value, 'compared'),
       differences: differences,
       sequenceDifferences: sequenceDifferences,
+      codec: _string(value, 'codec'),
+      width: _integer(value, 'width'),
+      height: _integer(value, 'height'),
+      frameRateNumerator: _integer(value, 'frame_rate_numerator'),
+      frameRateDenominator: _integer(value, 'frame_rate_denominator'),
+      encoder: _string(value, 'encoder'),
+      videoQuality: _string(value, 'video_quality'),
+      bitDepth: _integer(value, 'bit_depth'),
+      audioCodec: _string(value, 'audio_codec'),
+      audioBitrateBps: _integer(value, 'audio_bitrate_bps'),
+      audioSampleRate: _integer(value, 'audio_sample_rate'),
+      audioBitDepth: _string(value, 'audio_bit_depth'),
+      audioChannels: _integer(value, 'audio_channels'),
+      proresProfile: _string(value, 'prores_profile'),
+      videoBitrateBps: _integer(value, 'video_bitrate_bps'),
+      videoCrf: value['video_crf'] is int ? value['video_crf'] as int : null,
+      encodePreset: value['encode_preset'] is String
+          ? value['encode_preset'] as String
+          : null,
     );
   }
 

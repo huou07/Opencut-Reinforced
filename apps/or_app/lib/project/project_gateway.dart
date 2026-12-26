@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'export_profile.dart';
 import 'project_error_message.dart';
 import 'track_effect_fields.dart';
 import '../support/file_name.dart';
@@ -87,6 +88,23 @@ class DeliveryReceipt {
     required this.compared,
     required this.differences,
     this.sequenceDifferences = const [],
+    this.codec = '',
+    this.width = 0,
+    this.height = 0,
+    this.frameRateNumerator = 0,
+    this.frameRateDenominator = 0,
+    this.encoder = '',
+    this.videoQuality = '',
+    this.bitDepth = 0,
+    this.audioCodec = '',
+    this.audioBitrateBps = 0,
+    this.audioSampleRate = 0,
+    this.audioBitDepth = '',
+    this.audioChannels = 0,
+    this.proresProfile = '',
+    this.videoBitrateBps = 0,
+    this.videoCrf,
+    this.encodePreset,
   });
 
   /// The delivered file or sequence folder the receipt sits beside.
@@ -113,6 +131,23 @@ class DeliveryReceipt {
   /// Empty on a receipt written before the engine recorded them, which is why it
   /// defaults rather than being required.
   final List<String> sequenceDifferences;
+  final String codec;
+  final int width;
+  final int height;
+  final int frameRateNumerator;
+  final int frameRateDenominator;
+  final String encoder;
+  final String videoQuality;
+  final int bitDepth;
+  final String audioCodec;
+  final int audioBitrateBps;
+  final int audioSampleRate;
+  final String audioBitDepth;
+  final int audioChannels;
+  final String proresProfile;
+  final int videoBitrateBps;
+  final int? videoCrf;
+  final String? encodePreset;
 
   /// Whether the project would render the same settings the receipt recorded.
   ///
@@ -1706,6 +1741,19 @@ class ProjectExportQueueItem {
     this.errorCode,
     this.errorMessage,
     this.detail,
+    this.codec = '',
+    this.videoQuality = '',
+    this.width = 0,
+    this.height = 0,
+    this.fpsNumerator = 0,
+    this.fpsDenominator = 0,
+    this.bitDepth = 0,
+    this.audioCodec = '',
+    this.audioBitrateBps = 0,
+    this.audioSampleRate = 0,
+    this.audioBitDepth = '',
+    this.audioChannels = 0,
+    this.proresProfile = '',
   });
 
   final String jobId;
@@ -1726,6 +1774,54 @@ class ProjectExportQueueItem {
   final String? errorCode;
   final String? errorMessage;
   final String? detail;
+  final String codec;
+  final String videoQuality;
+  final int width;
+  final int height;
+  final int fpsNumerator;
+  final int fpsDenominator;
+  final int bitDepth;
+  final String audioCodec;
+  final int audioBitrateBps;
+  final int audioSampleRate;
+  final String audioBitDepth;
+  final int audioChannels;
+  final String proresProfile;
+
+  /// One short line describing the job's snapshot (FPS, resolution, quality, audio).
+  String get settingsSummary {
+    final parts = <String>[];
+    if (fpsNumerator > 0 && fpsDenominator > 0) {
+      final rate = fpsNumerator / fpsDenominator;
+      final label = (rate - rate.round()).abs() < 0.001
+          ? '${rate.round()}'
+          : rate.toStringAsFixed(2);
+      parts.add('$label fps');
+    } else if (fps.isNotEmpty) {
+      parts.add('$fps fps');
+    }
+    if (width > 0 && height > 0) {
+      parts.add('$width×$height');
+    } else if (resolution.isNotEmpty) {
+      parts.add(resolution);
+    }
+    if (codec.isNotEmpty) parts.add(codec);
+    if (bitDepth > 0) parts.add('$bitDepth-bit');
+    if (videoQuality.isNotEmpty) parts.add(videoQuality);
+    if (audioCodec.isNotEmpty) {
+      parts.add(switch (audioCodec) {
+        'none' => 'no audio',
+        'aac' || 'opus' when audioBitrateBps > 0 =>
+          '$audioCodec ${(audioBitrateBps / 1000).round()} kbps',
+        'pcm' =>
+          audioBitDepth == '32f'
+              ? 'PCM 32-bit float'
+              : 'PCM $audioBitDepth-bit',
+        _ => audioCodec,
+      });
+    }
+    return parts.join(' · ');
+  }
 
   bool get isRunning => status == 'running';
   bool get isWaiting => status == 'waiting';
@@ -5961,6 +6057,7 @@ abstract interface class ProjectGateway {
     required BigInt frames,
     required BigInt frameRateNumerator,
     required BigInt frameRateDenominator,
+    ExportSettings? settings,
   });
 
   Future<ProjectExportJob> startExport(
@@ -5981,6 +6078,9 @@ abstract interface class ProjectGateway {
     /// A previous delivery of this project, whose frames the engine may copy
     /// where the project has not changed them. `null` renders every frame.
     String? reuseFrom,
+
+    /// Per-job extended export choices (FPS, resolution, bit depth, audio).
+    ExportSettings? settings,
   });
   Future<ProjectExportJob> exportStatus(
     ProjectSessionHandle session,

@@ -22,6 +22,9 @@ typedef ExportOptions = ({
   /// A previous delivery of this project whose unchanged frames the engine may
   /// copy instead of re-rendering. Null renders every frame.
   String? reuseFrom,
+
+  /// Per-job extended export choices (Export FPS, resolution, bit depth, audio).
+  ExportSettings settings,
 });
 
 /// Where an export is in its life, for the compact UI that shows frame counts.
@@ -282,6 +285,7 @@ class ExportFlow extends ChangeNotifier {
         profile: choice.profile.wireName,
         transparentBackground: choice.transparentBackground,
         reuseFrom: choice.reuseFrom,
+        settings: choice.settings,
       );
       if (!_isCurrent(session)) {
         await _discard(destination);
@@ -725,6 +729,10 @@ String? exportRefusalSentence(String code) => switch (code) {
     'That performance setting is not one this build recognises.',
   'INVALID_EXPORT_DESTINATION' =>
     'That destination cannot be exported to. Choose a file name or a folder.',
+  'EXPORT_FRAME_RATE_INVALID' => 'That Export FPS is not valid. Enter a positive rate or fraction between 1 and 240.',
+  'EXPORT_RESOLUTION_INVALID' => 'That custom resolution is not valid. Choose even dimensions between 16 and 7680 pixels.',
+  'EXPORT_BIT_DEPTH_UNSUPPORTED' => 'The selected codec does not support that bit depth. Choose 8-bit or another codec.',
+  'EXPORT_AUDIO_INVALID' => 'That audio setting is not valid. Choose a supported codec, sample rate and channel count.',
   // An export REPLACES its destination, so this refusal is the one that protects work: the file
   // named is one the project is reading, and writing over it would leave a render where a source
   // used to be. It says WHICH file, because the person can see that file in the library.
@@ -748,14 +756,10 @@ String? exportRefusalSentence(String code) => switch (code) {
   // request's own refusals, and a cancelled JOB reports its code on the record, so
   // neither shape was covered by the table that was written for the first shape.
   'EXPORT_QUEUE_FULL' => 'Another export is already queued or running on this machine. Wait for it to finish, then export again.',
-  'EXPORT_DESTINATION_IN_USE' =>
-    'Another queued or running export already writes to that destination. Choose a different file name.',
-  'EXPORT_JOB_NOT_WAITING' =>
-    'That export has already started, so its place in the waiting list cannot be changed.',
-  'EXPORT_JOB_RUNNING' =>
-    'The export that is already running cannot be reordered. Wait for it to finish or cancel it in the queue.',
-  'EXPORT_QUEUE_INDEX_INVALID' =>
-    'That place in the waiting list is no longer available. The queue has been refreshed.',
+  'EXPORT_DESTINATION_IN_USE' => 'Another queued or running export already writes to that destination. Choose a different file name.',
+  'EXPORT_JOB_NOT_WAITING' => 'That export has already started, so its place in the waiting list cannot be changed.',
+  'EXPORT_JOB_RUNNING' => 'The export that is already running cannot be reordered. Wait for it to finish or cancel it in the queue.',
+  'EXPORT_QUEUE_INDEX_INVALID' => 'That place in the waiting list is no longer available. The queue has been refreshed.',
   'EXPORT_JOB_ALREADY_FINISHED' =>
     'That export has already finished, so the queue cannot change it.',
   'EXPORT_JOB_CAPACITY' => 'This window has run as many exports as it remembers. Wait for the active ones to finish, then export again.',

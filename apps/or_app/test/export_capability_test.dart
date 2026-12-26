@@ -42,9 +42,19 @@ void main() {
       );
       expect(capability.caveat, isEmpty);
       expect(capability.deliveryIsLimited, isFalse);
-      for (final profile in ExportProfile.values) {
+      for (final profile in [
+        ExportProfile.mp4H264Aac,
+        ExportProfile.webmVp9Opus,
+        ExportProfile.matroskaFfv1PcmS16le,
+        ExportProfile.proresMovPcmS16le,
+        ExportProfile.wavPcmS16le,
+        ExportProfile.pngSequence,
+      ]) {
         expect(capability.supports(profile), isTrue);
       }
+      expect(capability.supports(ExportProfile.mp4H265Aac), isFalse);
+      expect(capability.supports(ExportProfile.webmAv1Opus), isFalse);
+      expect(capability.supports(ExportProfile.mp4Av1Aac), isFalse);
     });
 
     test('a build without H.264 says so and starts on WebM', () {

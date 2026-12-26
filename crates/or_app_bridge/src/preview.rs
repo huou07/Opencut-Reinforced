@@ -571,6 +571,7 @@ mod desktop {
                     performance,
                     transparent_background,
                     reuse_from,
+                    settings,
                 } => {
                     if project_id != session.project_id()
                         || project_instance_id != session.project_instance_id()
@@ -612,6 +613,9 @@ mod desktop {
                         ExportProfile::ProresMovPcmS16le => ("mov", "QuickTime"),
                         ExportProfile::WavPcmS16le => ("wav", "WAV"),
                         ExportProfile::PngSequence => ("png", "PNG sequence"),
+                        ExportProfile::Mp4H265Aac => ("mp4", "MP4 (HEVC)"),
+                        ExportProfile::WebmAv1Opus => ("webm", "WebM (AV1)"),
+                        ExportProfile::Mp4Av1Aac => ("mp4", "MP4 (AV1)"),
                     };
                     // A sequence writes a FOLDER, so the extension rule that
                     // keeps a file profile from producing `movie.mp4` full of
@@ -661,7 +665,16 @@ mod desktop {
                     }
                     // What background the frames composite over, decided by one
                     // function so the rule is assertable without a host.
-                    let transparent = match background_choice(profile, transparent_background) {
+                    let prores_4444 = profile == ExportProfile::ProresMovPcmS16le
+                        && settings
+                            .prores_profile
+                            .as_deref()
+                            .is_some_and(|name| name.eq_ignore_ascii_case("4444"));
+                    let transparent = match background_choice_with_alpha(
+                        profile,
+                        transparent_background,
+                        prores_4444,
+                    ) {
                         Ok(transparent) => transparent,
                         Err((code, message)) => return ExportResponse::failure(code, message),
                     };
@@ -685,11 +698,40 @@ mod desktop {
                             return ExportResponse::failure(error.code, error.message);
                         }
                     };
-                    let Some(frame_rate) = program.frame_rate else {
+                    let Some(project_frame_rate) = program.frame_rate else {
                         return ExportResponse::failure(
                             "SEQUENCE_FRAME_RATE_REQUIRED",
                             "set the sequence frame rate before exporting",
                         );
+                    };
+                    let frame_rate = if settings.export_frame_rate_numerator.is_some()
+                        || settings.export_frame_rate_denominator.is_some()
+                    {
+                        let (Some(numerator), Some(denominator)) = (
+                            settings.export_frame_rate_numerator,
+                            settings.export_frame_rate_denominator,
+                        ) else {
+                            return ExportResponse::failure(
+                                "EXPORT_FRAME_RATE_INVALID",
+                                "an export frame rate needs both a numerator and a denominator",
+                            );
+                        };
+                        let Ok(rate) = or_core::RationalRate::new(numerator, denominator) else {
+                            return ExportResponse::failure(
+                                "EXPORT_FRAME_RATE_INVALID",
+                                "the export frame rate must be positive",
+                            );
+                        };
+                        let value = f64::from(numerator) / f64::from(denominator);
+                        if !(1.0..=240.0).contains(&value) {
+                            return ExportResponse::failure(
+                                "EXPORT_FRAME_RATE_INVALID",
+                                "the export frame rate must be between 1 and 240 fps",
+                            );
+                        }
+                        rate
+                    } else {
+                        project_frame_rate
                     };
                     let Some(content_end) = program.content_end.filter(|end| end.is_positive())
                     else {
@@ -735,14 +777,60 @@ mod desktop {
                         Ok(short_side) => short_side,
                         Err((code, message)) => return ExportResponse::failure(code, message),
                     };
-                    let output_size = export_size(
-                        program.canvas,
-                        short_side,
-                        program
-                            .video_clips
-                            .iter()
-                            .find_map(|clip| clip.source_dimensions),
-                    );
+                    let output_size = match (settings.custom_width, settings.custom_height) {
+                        (Some(width), Some(height)) => {
+                            let lowest = or_core::SequenceCanvas::MIN_SIDE;
+                            let highest = or_core::SequenceCanvas::MAX_SIDE;
+                            if !(lowest..=highest).contains(&width)
+                                || !(lowest..=highest).contains(&height)
+                            {
+                                return ExportResponse::failure(
+                                    "EXPORT_RESOLUTION_INVALID",
+                                    format!(
+                                        "a custom resolution must be between {lowest} and {highest} pixels on each side"
+                                    ),
+                                );
+                            }
+                            let wide = u64::from(width.max(height));
+                            let narrow = u64::from(width.min(height));
+                            if wide > narrow * 4 {
+                                return ExportResponse::failure(
+                                    "EXPORT_RESOLUTION_INVALID",
+                                    "a custom resolution cannot be more than four times wider than it is tall",
+                                );
+                            }
+                            (
+                                even_dimension(f64::from(width)),
+                                even_dimension(f64::from(height)),
+                            )
+                        }
+                        (None, None) => export_size(
+                            program.canvas,
+                            short_side,
+                            program
+                                .video_clips
+                                .iter()
+                                .find_map(|clip| clip.source_dimensions),
+                        ),
+                        _ => {
+                            return ExportResponse::failure(
+                                "EXPORT_RESOLUTION_INVALID",
+                                "a custom resolution needs both a width and a height",
+                            );
+                        }
+                    };
+                    if !matches!(settings.video_bit_depth, 8 | 10) {
+                        return ExportResponse::failure(
+                            "EXPORT_BIT_DEPTH_UNSUPPORTED",
+                            "choose 8-bit or 10-bit video",
+                        );
+                    }
+                    if !matches!(settings.audio_channels, 1 | 2) {
+                        return ExportResponse::failure(
+                            "EXPORT_AUDIO_INVALID",
+                            "choose mono or stereo audio",
+                        );
+                    }
                     // The snapshot the export will leave BESIDE its output. Taken
                     // here, from the document the render is about to read, because
                     // this is the only point where both the resolved settings and
@@ -763,10 +851,47 @@ mod desktop {
                     // plan travels as an owned value rather than a borrow of a
                     // document the caller may still be holding.
                     let plan_for_job = plan.clone();
+                    let settings_for_job = settings.clone();
                     let render_resources = Arc::clone(&self.render_resources);
                     let project_name = session.project().name().to_owned();
                     let sequence_name = "Main timeline".to_owned();
                     let destination_text = destination.to_string_lossy().into_owned();
+                    let snapshot_codec = match profile {
+                        ExportProfile::MatroskaFfv1PcmS16le => "FFV1",
+                        ExportProfile::WebmVp9Opus => "VP9",
+                        ExportProfile::Mp4H264Aac => "H.264",
+                        ExportProfile::ProresMovPcmS16le => "ProRes",
+                        ExportProfile::WavPcmS16le => "PCM",
+                        ExportProfile::PngSequence => "PNG",
+                        ExportProfile::Mp4H265Aac => "HEVC",
+                        ExportProfile::WebmAv1Opus | ExportProfile::Mp4Av1Aac => "AV1",
+                    };
+                    let snapshot_audio_codec = match profile {
+                        ExportProfile::PngSequence => "none".to_owned(),
+                        ExportProfile::WavPcmS16le => "pcm".to_owned(),
+                        ExportProfile::Mp4H264Aac
+                        | ExportProfile::Mp4H265Aac
+                        | ExportProfile::Mp4Av1Aac => settings
+                            .audio_codec
+                            .clone()
+                            .unwrap_or_else(|| "aac".to_owned()),
+                        ExportProfile::WebmVp9Opus | ExportProfile::WebmAv1Opus => settings
+                            .audio_codec
+                            .clone()
+                            .unwrap_or_else(|| "opus".to_owned()),
+                        ExportProfile::MatroskaFfv1PcmS16le | ExportProfile::ProresMovPcmS16le => {
+                            settings
+                                .audio_codec
+                                .clone()
+                                .unwrap_or_else(|| "pcm".to_owned())
+                        }
+                    };
+                    let snapshot_audio_bitrate = match snapshot_audio_codec.as_str() {
+                        "none" => 0,
+                        "aac" => settings.audio_bitrate_bps.unwrap_or(192_000).min(512_000),
+                        "opus" => settings.audio_bitrate_bps.unwrap_or(128_000).min(256_000),
+                        _ => 0,
+                    };
                     let queue_request = or_core::ExportQueueRequest {
                         project_id: project_id.to_string(),
                         project_instance_id: project_instance_id.to_string(),
@@ -780,6 +905,23 @@ mod desktop {
                         output_path: destination_text,
                         total_frames: frame_count,
                         initial_detail: None,
+                        codec: snapshot_codec.to_owned(),
+                        video_quality: quality.wire_name(),
+                        width: output_size.0,
+                        height: output_size.1,
+                        fps_numerator: frame_rate.numerator(),
+                        fps_denominator: frame_rate.denominator(),
+                        bit_depth: if profile == ExportProfile::ProresMovPcmS16le {
+                            10
+                        } else {
+                            u32::from(settings.video_bit_depth)
+                        },
+                        audio_codec: snapshot_audio_codec,
+                        audio_bitrate_bps: snapshot_audio_bitrate,
+                        audio_sample_rate: settings.audio_sample_rate,
+                        audio_bit_depth: settings.audio_bit_depth.clone(),
+                        audio_channels: settings.audio_channels,
+                        prores_profile: settings.prores_profile.clone().unwrap_or_default(),
                         run: Box::new(move |job| {
                             let cancellation = CancellationToken::new();
                             let watcher_cancellation = cancellation.clone();
@@ -809,6 +951,7 @@ mod desktop {
                                 profile,
                                 quality,
                                 performance,
+                                settings_for_job,
                                 output_size,
                                 frame_count,
                                 frame_rate,
@@ -8481,12 +8624,21 @@ mod desktop {
     /// where the caller asked for absence, which is exactly the defect the PNG
     /// sequence had before it asked for a transparent background. Filling the
     /// hole with black while reporting success is a worse answer than saying no.
+    #[cfg(test)]
     pub(super) fn background_choice(
         profile: ExportProfile,
         requested: Option<bool>,
     ) -> Result<bool, (&'static str, String)> {
+        background_choice_with_alpha(profile, requested, false)
+    }
+
+    pub(super) fn background_choice_with_alpha(
+        profile: ExportProfile,
+        requested: Option<bool>,
+        stores_alpha_extra: bool,
+    ) -> Result<bool, (&'static str, String)> {
         let transparent = requested.unwrap_or_else(|| profile.default_transparent_background());
-        if transparent && !profile.stores_alpha() {
+        if transparent && !profile.stores_alpha() && !stores_alpha_extra {
             return Err((
                 "ALPHA_NOT_SUPPORTED",
                 format!(
@@ -8590,6 +8742,7 @@ mod desktop {
         profile: ExportProfile,
         quality: ExportQuality,
         performance: or_core::ExportPerformance,
+        settings: or_core::ExportSettings,
         output_size: (u32, u32),
         frame_count: u64,
         frame_rate: RationalRate,
@@ -8669,6 +8822,10 @@ mod desktop {
                 exported_audio_frames,
                 job,
                 cancellation,
+                &settings,
+                quality,
+                frame_rate,
+                snapshot.as_ref(),
             );
         }
         // A sequence writes PNG files directly and carries no audio track at
@@ -8697,6 +8854,9 @@ mod desktop {
             ExportProfile::WebmVp9Opus => or_media::FfmpegExportProfile::WebmVp9Opus,
             ExportProfile::Mp4H264Aac => or_media::FfmpegExportProfile::Mp4H264Aac,
             ExportProfile::ProresMovPcmS16le => or_media::FfmpegExportProfile::ProresMovPcmS16le,
+            ExportProfile::Mp4H265Aac => or_media::FfmpegExportProfile::Mp4H265Aac,
+            ExportProfile::WebmAv1Opus => or_media::FfmpegExportProfile::WebmAv1Opus,
+            ExportProfile::Mp4Av1Aac => or_media::FfmpegExportProfile::Mp4Av1Aac,
             // Handled above: a stem and a sequence never reach the video writer.
             ExportProfile::WavPcmS16le | ExportProfile::PngSequence => {
                 unreachable!("the stem and the sequence take their own paths")
@@ -8717,6 +8877,7 @@ mod desktop {
                 height: output_size.1,
                 frame_rate_numerator: frame_rate.numerator(),
                 frame_rate_denominator: frame_rate.denominator(),
+                settings: settings.clone(),
             },
         )
         .map_err(|error| ExportFailure::engine(error.to_string()))?;
@@ -8735,6 +8896,7 @@ mod desktop {
             output_size,
             frame_rate,
             Some(writer.video_encoder_name()),
+            &settings,
             &delivered_path,
         );
         if reuse.is_whole() {
@@ -9114,6 +9276,7 @@ mod desktop {
                 bytes: std::fs::metadata(&delivered_path)
                     .map(|metadata| metadata.len())
                     .unwrap_or(0),
+                encoding: Some(delivery_encoding(profile, quality, frame_rate, &settings)),
             };
             if !record.content_digest.is_empty()
                 && publish_delivery_record(
@@ -9758,6 +9921,68 @@ mod desktop {
 
     // Nine of these are the programme, the destination and the clock; the last
     // two are the reuse decision, which is why the count grew past clippy's line.
+    fn delivery_encoding(
+        profile: ExportProfile,
+        quality: ExportQuality,
+        frame_rate: RationalRate,
+        settings: &or_core::ExportSettings,
+    ) -> or_core::DeliveryEncoding {
+        let audio_codec = match profile {
+            ExportProfile::Mp4H264Aac | ExportProfile::Mp4H265Aac | ExportProfile::Mp4Av1Aac => {
+                settings
+                    .audio_codec
+                    .clone()
+                    .unwrap_or_else(|| "aac".to_owned())
+            }
+            ExportProfile::WebmVp9Opus | ExportProfile::WebmAv1Opus => settings
+                .audio_codec
+                .clone()
+                .unwrap_or_else(|| "opus".to_owned()),
+            ExportProfile::MatroskaFfv1PcmS16le
+            | ExportProfile::ProresMovPcmS16le
+            | ExportProfile::WavPcmS16le => settings
+                .audio_codec
+                .clone()
+                .unwrap_or_else(|| "pcm".to_owned()),
+            ExportProfile::PngSequence => "none".to_owned(),
+        };
+        let audio_bitrate_bps = match audio_codec.as_str() {
+            "aac" => settings.audio_bitrate_bps.unwrap_or(192_000).min(512_000),
+            "opus" => settings.audio_bitrate_bps.unwrap_or(128_000).min(256_000),
+            _ => 0,
+        };
+        or_core::DeliveryEncoding {
+            codec: match profile {
+                ExportProfile::MatroskaFfv1PcmS16le => "FFV1",
+                ExportProfile::WebmVp9Opus => "VP9",
+                ExportProfile::Mp4H264Aac => "H.264",
+                ExportProfile::ProresMovPcmS16le => "ProRes",
+                ExportProfile::WavPcmS16le => "PCM",
+                ExportProfile::PngSequence => "PNG",
+                ExportProfile::Mp4H265Aac => "HEVC",
+                ExportProfile::WebmAv1Opus | ExportProfile::Mp4Av1Aac => "AV1",
+            }
+            .to_owned(),
+            video_quality: quality.wire_name(),
+            bit_depth: if profile == ExportProfile::ProresMovPcmS16le {
+                10
+            } else {
+                u32::from(settings.video_bit_depth)
+            },
+            video_bitrate_bps: settings.video_bitrate_bps,
+            video_crf: settings.video_crf,
+            encode_preset: settings.encode_preset.clone(),
+            prores_profile: settings.prores_profile.clone(),
+            audio_codec,
+            audio_bitrate_bps,
+            audio_sample_rate: settings.audio_sample_rate,
+            audio_bit_depth: settings.audio_bit_depth.clone(),
+            audio_channels: settings.audio_channels,
+            export_frame_rate_numerator: frame_rate.numerator(),
+            export_frame_rate_denominator: frame_rate.denominator(),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     /// Decides whether an encoded delivery can be published again as it stands.
     ///
@@ -9776,6 +10001,7 @@ mod desktop {
         output_size: (u32, u32),
         frame_rate: RationalRate,
         current_encoder: Option<&str>,
+        settings: &or_core::ExportSettings,
         destination: &std::path::Path,
     ) -> or_core::DeliveryReuse {
         let Some(snapshot) = snapshot else {
@@ -9814,6 +10040,7 @@ mod desktop {
             height: output_size.1,
             frame_rate_numerator: frame_rate.numerator(),
             frame_rate_denominator: frame_rate.denominator(),
+            encoding: Some(delivery_encoding(profile, quality, frame_rate, settings)),
         };
         let decision = target.accepts(&record);
         if !decision.is_whole() {
@@ -10004,13 +10231,33 @@ mod desktop {
         exported_audio_frames: u64,
         job: &JobContext,
         cancellation: &CancellationToken,
+        settings: &or_core::ExportSettings,
+        quality: ExportQuality,
+        frame_rate: RationalRate,
+        snapshot: Option<&or_core::RenderSnapshot>,
     ) -> Result<(), ExportFailure> {
-        let mut writer = or_media::WavPcmExportWriter::create(&destination).map_err(|error| {
-            ExportFailure::new("EXPORT_DESTINATION_NOT_WRITABLE", error.to_string())
-        })?;
+        let mut writer = or_media::WavPcmExportWriter::create_with_settings(&destination, settings)
+            .map_err(|error| {
+                ExportFailure::new("EXPORT_DESTINATION_NOT_WRITABLE", error.to_string())
+            })?;
+        let format_description = format!(
+            "{} Hz {} {} PCM",
+            settings.audio_sample_rate,
+            if settings.audio_channels_checked() == 1 {
+                "mono"
+            } else {
+                "stereo"
+            },
+            match settings.audio_bit_depth.as_str() {
+                "24" => "24-bit",
+                "32f" => "32-bit float",
+                _ => "16-bit",
+            }
+        );
+        let delivered_path = destination.clone();
         job.report_detail(format!(
             "Writing {} ({}).",
-            or_media::STEM_FORMAT_DESCRIPTION,
+            format_description,
             destination.display()
         ));
         let mut audio_cursor = 0_u64;
@@ -10041,6 +10288,55 @@ mod desktop {
             .finish()
             .map_err(|error| ExportFailure::new("EXPORT_PUBLISH_FAILED", error.to_string()))?;
         job.report_progress(1, 1);
+        if let Some(snapshot) = snapshot {
+            let sidecar = snapshot_sidecar_path(&delivered_path, ExportProfile::WavPcmS16le);
+            let _ = publish_render_snapshot(&sidecar, snapshot);
+            let encoding = or_core::DeliveryEncoding {
+                codec: "PCM".to_owned(),
+                video_quality: quality.wire_name(),
+                bit_depth: 0,
+                video_bitrate_bps: None,
+                video_crf: None,
+                encode_preset: None,
+                prores_profile: None,
+                audio_codec: "pcm".to_owned(),
+                audio_bitrate_bps: settings.audio_sample_rate
+                    * settings.audio_channels_checked()
+                    * match settings.audio_bit_depth.as_str() {
+                        "24" => 24,
+                        "32f" => 32,
+                        _ => 16,
+                    },
+                audio_sample_rate: settings.audio_sample_rate,
+                audio_bit_depth: settings.audio_bit_depth.clone(),
+                audio_channels: settings.audio_channels,
+                export_frame_rate_numerator: frame_rate.numerator(),
+                export_frame_rate_denominator: frame_rate.denominator(),
+            };
+            let record = or_core::DeliveryRecord {
+                schema_version: 1,
+                snapshot_digest: snapshot.digest.clone(),
+                profile: ExportProfile::WavPcmS16le.wire_name(),
+                quality: quality.wire_name(),
+                encoder: None,
+                width: 0,
+                height: 0,
+                frame_rate_numerator: frame_rate.numerator(),
+                frame_rate_denominator: frame_rate.denominator(),
+                keyframe_interval_frames: 0,
+                content_digest: or_core::file_digest(&delivered_path).unwrap_or_default(),
+                bytes: std::fs::metadata(&delivered_path)
+                    .map(|metadata| metadata.len())
+                    .unwrap_or(0),
+                encoding: Some(encoding),
+            };
+            if !record.content_digest.is_empty() {
+                let _ = publish_delivery_record(
+                    &or_core::delivery_sidecar_path(&delivered_path),
+                    &record,
+                );
+            }
+        }
         Ok(())
     }
 
@@ -15135,6 +15431,7 @@ mod desktop {
                     ExportProfile::Mp4H264Aac,
                     ExportQuality::Quality,
                     or_core::ExportPerformance::default(),
+                    or_core::ExportSettings::default(),
                     dimensions,
                     frames,
                     rate,
@@ -15254,6 +15551,7 @@ mod desktop {
                     ExportProfile::Mp4H264Aac,
                     ExportQuality::Quality,
                     or_core::ExportPerformance::default(),
+                    or_core::ExportSettings::default(),
                     (1920, 1080),
                     FRAMES,
                     rate,
@@ -15528,6 +15826,7 @@ mod desktop {
                         ExportProfile::Mp4H264Aac,
                         ExportQuality::Quality,
                         or_core::ExportPerformance::default(),
+                        or_core::ExportSettings::default(),
                         (320, 180),
                         10,
                         rate,
@@ -15621,6 +15920,7 @@ mod desktop {
                 frame_rate_denominator: 1,
                 content_digest: or_core::file_digest(&destination).expect("the file digests"),
                 bytes: 31,
+                encoding: None,
             };
             publish_delivery_record(&or_core::delivery_sidecar_path(&destination), &record)
                 .expect("the record lands beside the file");
@@ -15633,6 +15933,7 @@ mod desktop {
                     (320, 180),
                     RationalRate::new(30, 1).expect("rate"),
                     None,
+                    &or_core::ExportSettings::default(),
                     &destination,
                 )
             };
@@ -15919,6 +16220,7 @@ mod desktop {
                     ExportProfile::WebmVp9Opus,
                     ExportQuality::Speed,
                     or_core::ExportPerformance::default(),
+                    or_core::ExportSettings::default(),
                     (320, 180),
                     frame_count,
                     RationalRate::new(30, 1).expect("rate"),
@@ -16066,6 +16368,7 @@ mod desktop {
                     ExportProfile::WebmVp9Opus,
                     ExportQuality::Speed,
                     or_core::ExportPerformance::default(),
+                    or_core::ExportSettings::default(),
                     (320, 180),
                     frame_count,
                     RationalRate::new(30, 1).expect("rate"),
@@ -16268,6 +16571,7 @@ mod desktop {
                         ExportProfile::Mp4H264Aac,
                         ExportQuality::Speed,
                         or_core::ExportPerformance::default(),
+                        or_core::ExportSettings::default(),
                         (320, 180),
                         45,
                         rate,
@@ -16373,6 +16677,7 @@ mod desktop {
                     ExportProfile::Mp4H264Aac,
                     ExportQuality::Quality,
                     or_core::ExportPerformance::default(),
+                    or_core::ExportSettings::default(),
                     (1920, 1080),
                     120,
                     rate,
@@ -16473,6 +16778,7 @@ mod desktop {
                         ExportProfile::WebmVp9Opus,
                         quality,
                         or_core::ExportPerformance::default(),
+                        or_core::ExportSettings::default(),
                         (640, 360),
                         60,
                         rate,
@@ -16635,6 +16941,7 @@ mod desktop {
                     ExportProfile::Mp4H264Aac,
                     ExportQuality::Quality,
                     or_core::ExportPerformance::default(),
+                    or_core::ExportSettings::default(),
                     size,
                     frames,
                     rate,
@@ -16786,6 +17093,7 @@ mod desktop {
                     ExportProfile::MatroskaFfv1PcmS16le,
                     ExportQuality::Quality,
                     or_core::ExportPerformance::default(),
+                    or_core::ExportSettings::default(),
                     (1920, 1080),
                     FRAMES,
                     rate,
@@ -16932,6 +17240,9 @@ mod desktop {
                     ExportProfile::ProresMovPcmS16le => {
                         Some(or_media::FfmpegExportProfile::ProresMovPcmS16le)
                     }
+                    ExportProfile::Mp4H265Aac => Some(or_media::FfmpegExportProfile::Mp4H265Aac),
+                    ExportProfile::WebmAv1Opus => Some(or_media::FfmpegExportProfile::WebmAv1Opus),
+                    ExportProfile::Mp4Av1Aac => Some(or_media::FfmpegExportProfile::Mp4Av1Aac),
                     ExportProfile::WavPcmS16le | ExportProfile::PngSequence => None,
                 }) else {
                     return;
@@ -17170,6 +17481,7 @@ mod desktop {
                     export_profile,
                     quality,
                     or_core::ExportPerformance::default(),
+                    or_core::ExportSettings::default(),
                     (width, height),
                     frames,
                     rate,
@@ -17370,6 +17682,7 @@ mod desktop {
                     profile,
                     quality,
                     or_core::ExportPerformance::default(),
+                    or_core::ExportSettings::default(),
                     (width, height),
                     frames,
                     rate,
@@ -20676,6 +20989,312 @@ mod desktop {
                 .expect("the NV12 request produced planes")
         }
     }
+    #[cfg(test)]
+    mod extended_export_backend_tests {
+        use super::*;
+        use std::sync::Arc;
+
+        fn write_tone(path: &std::path::Path, sample_rate: u32, freq: f64) {
+            let frames = sample_rate as usize;
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(b"RIFF");
+            let data_len = (frames * 2 * 2) as u32;
+            bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+            bytes.extend_from_slice(b"WAVEfmt ");
+            bytes.extend_from_slice(&16_u32.to_le_bytes());
+            bytes.extend_from_slice(&1_u16.to_le_bytes());
+            bytes.extend_from_slice(&2_u16.to_le_bytes());
+            bytes.extend_from_slice(&sample_rate.to_le_bytes());
+            bytes.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+            bytes.extend_from_slice(&4_u16.to_le_bytes());
+            bytes.extend_from_slice(&16_u16.to_le_bytes());
+            bytes.extend_from_slice(b"data");
+            bytes.extend_from_slice(&data_len.to_le_bytes());
+            for index in 0..frames {
+                let value = ((std::f64::consts::TAU * freq * index as f64 / sample_rate as f64)
+                    .sin()
+                    * 0.25
+                    * 32767.0) as i16;
+                let stereo = value / 2;
+                bytes.extend_from_slice(&stereo.to_le_bytes());
+                bytes.extend_from_slice(&stereo.to_le_bytes());
+            }
+            std::fs::write(path, bytes).expect("tone fixture writes");
+        }
+
+        fn test_program(tone: &std::path::Path) -> PreviewProgram {
+            let document = or_core::ProjectDocument::new("extended export");
+            let duration = RationalTime::new(1, 1).expect("one second");
+            let text = TextClip {
+                shader: None,
+                text: "A".to_owned(),
+                formatting: TextFormatting {
+                    size_milli_points: 40_000,
+                    ..TextFormatting::DEFAULT
+                },
+                layer_order: 0,
+                timeline_start: RationalTime::ZERO,
+                duration,
+                transform: Transform::IDENTITY,
+                crop: Crop::NONE,
+                opacity: Opacity::OPAQUE,
+                blend: BlendMode::Normal,
+                mask: None,
+                chroma_key: None,
+                corner_pin: None,
+                curves: None,
+                wheels: None,
+                lut: None,
+                animation: ClipAnimation::default(),
+                effects: Vec::new(),
+                bypassed: 0,
+                transition_in: None,
+                transition_out: None,
+                adjustment: false,
+                track_effects: Vec::new(),
+                track_bypassed: 0,
+            };
+            let audio = AudioClip {
+                id: "tone".to_owned(),
+                source: MediaSourceRef::from_file_path(tone).expect("tone source"),
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration,
+                playback_rate: RationalRate::ONE,
+                settings: AudioSettings::DEFAULT,
+                track_gain_millidecibels: 0,
+                track_pan_basis_points: 0,
+                track_id: or_core::TrackId::generate(),
+                bus: None,
+                bus_send_basis_points: 10_000,
+                bus_send_is_pre_fader: false,
+            };
+            PreviewProgram {
+                key: ProgramKey {
+                    project_id: document.id(),
+                    project_instance_id: ProjectInstanceId::generate(),
+                    revision: document.revision(),
+                },
+                frame_rate: Some(RationalRate::new(24, 1).expect("24 fps")),
+                content_end: Some(duration),
+                canvas: Some(or_core::SequenceCanvas::new(640, 360).expect("canvas")),
+                shutter: or_core::ShutterInterval::CLOSED,
+                video_clips: Vec::new(),
+                text_clips: vec![text],
+                audio_clips: vec![audio],
+                audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
+            }
+        }
+
+        fn resources() -> RenderResources {
+            RenderResources {
+                budgets: RuntimeBudgets::new(
+                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                    BudgetLimits::new(8, 32 * 1024 * 1024).expect("audio budget"),
+                    BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                ),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+            }
+        }
+
+        fn probe(path: &std::path::Path) -> serde_json::Value {
+            let output = std::process::Command::new(or_core::ffprobe_executable())
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "stream=codec_type,r_frame_rate,avg_frame_rate,duration,sample_rate,channels,bits_per_sample:format=duration",
+                    "-of",
+                    "json",
+                ])
+                .arg(path)
+                .output()
+                .expect("ffprobe runs");
+            assert!(
+                output.status.success(),
+                "ffprobe failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            serde_json::from_slice(&output.stdout).expect("ffprobe JSON")
+        }
+
+        fn stream<'a>(json: &'a serde_json::Value, kind: &str) -> &'a serde_json::Value {
+            json["streams"]
+                .as_array()
+                .expect("streams")
+                .iter()
+                .find(|stream| stream["codec_type"] == kind)
+                .unwrap_or_else(|| panic!("missing {kind} stream in {json}"))
+        }
+
+        fn duration_value(stream: &serde_json::Value, fallback: &serde_json::Value) -> f64 {
+            stream["duration"]
+                .as_str()
+                .or_else(|| fallback["format"]["duration"].as_str())
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(0.0)
+        }
+
+        #[test]
+        fn consecutive_queue_jobs_keep_independent_export_fps_and_av_sync() {
+            let scratch = or_scratch::Scratch::new("queue-export-fps");
+            let tone = scratch.join("tone.wav");
+            write_tone(&tone, 48_000, 440.0);
+            let program = Arc::new(test_program(&tone));
+            let snapshot =
+                or_core::RenderSnapshot::of(&or_core::ProjectDocument::new("extended export"));
+            let render_resources = Arc::new(resources());
+            let queue = Arc::new(or_core::ExportQueueCoordinator::new(4, 4));
+            let mut job_ids = Vec::new();
+            for (name, numerator, denominator) in [("sixty", 60u32, 1u32), ("twentyfour", 24, 1)] {
+                let destination = scratch.join(&format!("{name}.mp4"));
+                let program = Arc::clone(&program);
+                let render_resources = Arc::clone(&render_resources);
+                let snapshot = snapshot.clone();
+                let target = destination.clone();
+                let settings = or_core::ExportSettings {
+                    export_frame_rate_numerator: Some(numerator),
+                    export_frame_rate_denominator: Some(denominator),
+                    ..or_core::ExportSettings::default()
+                };
+                let rate = RationalRate::new(numerator, denominator).expect("rate");
+                let frame_count = rate
+                    .frame_index_ceil(program.content_end.expect("end"))
+                    .expect("frames");
+                let request = or_core::ExportQueueRequest {
+                    project_id: "p".to_owned(),
+                    project_instance_id: "i".to_owned(),
+                    project_name: "Project".to_owned(),
+                    sequence_name: "Main".to_owned(),
+                    project_revision: 1,
+                    profile: ExportProfile::Mp4H264Aac.wire_name(),
+                    quality: ExportQuality::Quality.wire_name(),
+                    resolution: "640x360".to_owned(),
+                    fps: format!("{numerator}/{denominator}"),
+                    output_path: target.to_string_lossy().into_owned(),
+                    total_frames: frame_count,
+                    initial_detail: None,
+                    codec: "H.264".to_owned(),
+                    video_quality: "quality".to_owned(),
+                    width: 640,
+                    height: 360,
+                    fps_numerator: numerator,
+                    fps_denominator: denominator,
+                    bit_depth: 8,
+                    audio_codec: "aac".to_owned(),
+                    audio_bitrate_bps: 192_000,
+                    audio_sample_rate: 48_000,
+                    audio_bit_depth: "16".to_owned(),
+                    audio_channels: 2,
+                    prores_profile: String::new(),
+                    run: Box::new(move |job| {
+                        let cancellation = CancellationToken::new();
+                        let outcome = export_program(
+                            program,
+                            target,
+                            ExportProfile::Mp4H264Aac,
+                            ExportQuality::Quality,
+                            or_core::ExportPerformance::default(),
+                            settings,
+                            (640, 360),
+                            frame_count,
+                            rate,
+                            render_resources,
+                            job,
+                            &cancellation,
+                            Some(snapshot),
+                            false,
+                            None,
+                            None,
+                        );
+                        match outcome {
+                            Ok(()) => Ok(()),
+                            Err(failure) if failure.cancelled => {
+                                Err(or_core::ExportQueueFailure::cancelled(failure.detail))
+                            }
+                            Err(failure) => Err(or_core::ExportQueueFailure::failed(
+                                failure.code,
+                                failure.detail,
+                            )),
+                        }
+                    }),
+                };
+                let item = queue.enqueue(request).expect("queued");
+                job_ids.push((item.job_id, destination, numerator, denominator));
+            }
+            let deadline = Instant::now() + Duration::from_secs(180);
+            loop {
+                let snapshot = queue.snapshot();
+                if job_ids.iter().all(|(id, ..)| {
+                    snapshot
+                        .item(*id)
+                        .is_some_and(|item| item.status.is_terminal())
+                }) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "queue export did not finish: {:?}",
+                    queue.snapshot()
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            for (job_id, destination, numerator, denominator) in job_ids {
+                let snapshot = queue.snapshot();
+                let item = snapshot.item(job_id).expect("history item");
+                assert_eq!(
+                    item.status,
+                    or_core::ExportQueueStatus::Succeeded,
+                    "{name}: {item:?}",
+                    name = destination.display()
+                );
+                let json = probe(&destination);
+                let video = stream(&json, "video");
+                let audio = stream(&json, "audio");
+                assert_eq!(
+                    video["r_frame_rate"],
+                    format!("{numerator}/{denominator}"),
+                    "each job keeps its own export fps"
+                );
+                assert_eq!(
+                    video["avg_frame_rate"],
+                    format!("{numerator}/{denominator}")
+                );
+                let video_duration = duration_value(video, &json);
+                let audio_duration = duration_value(audio, &json);
+                let container_duration = json["format"]["duration"]
+                    .as_str()
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                assert!(
+                    (video_duration - 1.0).abs() < 0.12,
+                    "{destination:?}: video duration {video_duration}"
+                );
+                assert!(
+                    (container_duration - 1.0).abs() < 0.12,
+                    "{destination:?}: container duration {container_duration}"
+                );
+                assert!(
+                    (video_duration - audio_duration).abs() < 0.12,
+                    "{destination:?}: A/V durations differ video={video_duration} audio={audio_duration}"
+                );
+                let record: or_core::DeliveryRecord = serde_json::from_slice(
+                    &std::fs::read(or_core::delivery_sidecar_path(&destination))
+                        .expect("delivery record"),
+                )
+                .expect("delivery record json");
+                let encoding = record.encoding.expect("encoding snapshot");
+                assert_eq!(encoding.export_frame_rate_numerator, numerator);
+                assert_eq!(encoding.export_frame_rate_denominator, denominator);
+                assert_eq!(encoding.audio_codec, "aac");
+                assert_eq!(encoding.audio_sample_rate, 48_000);
+                assert_eq!(encoding.audio_channels, 2);
+            }
+        }
+    }
 }
 
 #[cfg(not(any(
@@ -21282,6 +21901,7 @@ mod export_destination_tests {
             performance: or_core::ExportPerformance::default(),
             transparent_background: None,
             reuse_from: None,
+            settings: or_core::ExportSettings::default(),
         }
     }
 
@@ -21307,6 +21927,7 @@ mod export_destination_tests {
             performance: or_core::ExportPerformance::default(),
             transparent_background: None,
             reuse_from: None,
+            settings: or_core::ExportSettings::default(),
         };
         let runtime = PreviewRuntime::default();
         let response = runtime.submit_export_for_testing(&session, request);
@@ -21412,6 +22033,7 @@ mod export_gate_tests {
                 performance: or_core::ExportPerformance::default(),
                 transparent_background: None,
                 reuse_from: None,
+                settings: or_core::ExportSettings::default(),
             },
         );
         // The gate is no longer what answers. This project has no frame rate, so
@@ -21796,6 +22418,7 @@ mod delivery_reuse_tests {
             frame_rate_denominator: 1,
             content_digest: or_core::file_digest(path).expect("digest"),
             bytes: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+            encoding: None,
         }
     }
 
@@ -21819,6 +22442,7 @@ mod delivery_reuse_tests {
             (640, 360),
             RationalRate::new(30, 1).expect("rate"),
             Some("h264_vaapi"),
+            &or_core::ExportSettings::default(),
             &destination,
         );
         assert!(decision.is_whole(), "{decision:?}");
@@ -21842,6 +22466,7 @@ mod delivery_reuse_tests {
             (640, 360),
             RationalRate::new(30, 1).expect("rate"),
             Some("h264_vaapi"),
+            &or_core::ExportSettings::default(),
             &destination,
         );
         assert!(!decision.is_whole(), "an edited file was reused");
@@ -21868,6 +22493,7 @@ mod delivery_reuse_tests {
             (640, 360),
             RationalRate::new(30, 1).expect("rate"),
             Some("h264_vaapi"),
+            &or_core::ExportSettings::default(),
             &destination,
         );
         assert!(!decision.is_whole());
@@ -21895,6 +22521,7 @@ mod delivery_reuse_tests {
             (640, 360),
             RationalRate::new(30, 1).expect("rate"),
             Some("h264_nvenc"),
+            &or_core::ExportSettings::default(),
             &destination,
         );
         assert!(!decision.is_whole());
@@ -21918,6 +22545,7 @@ mod delivery_reuse_tests {
             (640, 360),
             RationalRate::new(30, 1).expect("rate"),
             Some("h264_vaapi"),
+            &or_core::ExportSettings::default(),
             &destination,
         );
         assert!(!decision.is_whole());

@@ -70,6 +70,34 @@ pub struct ExportQueueItem {
     pub error_code: Option<String>,
     pub error_message: Option<String>,
     pub detail: Option<String>,
+    /// Full per-job snapshot added for the extended export dialog. Defaults on
+    /// old records so a stored/serialized queue item still reads.
+    #[serde(default)]
+    pub codec: String,
+    #[serde(default)]
+    pub video_quality: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub fps_numerator: u32,
+    #[serde(default)]
+    pub fps_denominator: u32,
+    #[serde(default)]
+    pub bit_depth: u32,
+    #[serde(default)]
+    pub audio_codec: String,
+    #[serde(default)]
+    pub audio_bitrate_bps: u32,
+    #[serde(default)]
+    pub audio_sample_rate: u32,
+    #[serde(default)]
+    pub audio_bit_depth: String,
+    #[serde(default)]
+    pub audio_channels: u32,
+    #[serde(default)]
+    pub prores_profile: String,
 }
 
 /// Everything known about the queue at one instant.
@@ -149,6 +177,19 @@ pub struct ExportQueueRequest {
     pub output_path: String,
     pub total_frames: u64,
     pub initial_detail: Option<String>,
+    pub codec: String,
+    pub video_quality: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps_numerator: u32,
+    pub fps_denominator: u32,
+    pub bit_depth: u32,
+    pub audio_codec: String,
+    pub audio_bitrate_bps: u32,
+    pub audio_sample_rate: u32,
+    pub audio_bit_depth: String,
+    pub audio_channels: u32,
+    pub prores_profile: String,
     pub run: Box<dyn FnOnce(&JobContext) -> Result<(), ExportQueueFailure> + Send + 'static>,
 }
 
@@ -354,6 +395,19 @@ impl ExportQueueCoordinator {
             error_code: None,
             error_message: None,
             detail: request.initial_detail,
+            codec: request.codec,
+            video_quality: request.video_quality,
+            width: request.width,
+            height: request.height,
+            fps_numerator: request.fps_numerator,
+            fps_denominator: request.fps_denominator,
+            bit_depth: request.bit_depth,
+            audio_codec: request.audio_codec,
+            audio_bitrate_bps: request.audio_bitrate_bps,
+            audio_sample_rate: request.audio_sample_rate,
+            audio_bit_depth: request.audio_bit_depth,
+            audio_channels: request.audio_channels,
+            prores_profile: request.prores_profile,
         };
         state.waiting.push_back(WaitingJob {
             item: item.clone(),

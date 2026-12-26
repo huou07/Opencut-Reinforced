@@ -3419,6 +3419,19 @@ fn the_global_export_queue_routes_reorder_cancel_and_stream_via_http_sse() {
             output_path: output,
             total_frames: 30,
             initial_detail: None,
+            codec: "h264".to_owned(),
+            video_quality: "quality".to_owned(),
+            width: 1280,
+            height: 720,
+            fps_numerator: 30,
+            fps_denominator: 1,
+            bit_depth: 8,
+            audio_codec: "aac".to_owned(),
+            audio_bitrate_bps: 192_000,
+            audio_sample_rate: 48_000,
+            audio_bit_depth: "16".to_owned(),
+            audio_channels: 2,
+            prores_profile: String::new(),
             run: Box::new(move |job| {
                 if let Some(gate) = gate {
                     gate.wait(job);

@@ -142,6 +142,7 @@ fn write_fixture(scratch: &Scratch, destination: &Path, frames_wanted: u64) {
             height: 180,
             frame_rate_numerator: 30,
             frame_rate_denominator: 1,
+            settings: or_core::ExportSettings::default(),
         },
     )
     .expect("a writer opens");
@@ -242,6 +243,7 @@ fn a_writer_that_copied_a_prefix_and_encoded_the_rest_matches_a_straight_export(
                 height: 180,
                 frame_rate_numerator: 30,
                 frame_rate_denominator: 1,
+                settings: or_core::ExportSettings::default(),
             },
         )
         .expect("a writer opens");
@@ -367,6 +369,7 @@ fn a_spliced_export_costs_less_than_rendering_every_frame() {
             height: 180,
             frame_rate_numerator: 30,
             frame_rate_denominator: 1,
+            settings: or_core::ExportSettings::default(),
         },
     )
     .expect("a writer opens");

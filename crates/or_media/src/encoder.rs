@@ -104,6 +104,14 @@ struct HardwareFrames {
 impl HardwareFrames {
     /// Opens the driver and allocates the surface pool.
     fn vaapi(width: u32, height: u32) -> Result<Self, ExportEncodeError> {
+        Self::vaapi_with_format(width, height, format::Pixel::NV12)
+    }
+
+    fn vaapi_with_format(
+        width: u32,
+        height: u32,
+        sw_format: format::Pixel,
+    ) -> Result<Self, ExportEncodeError> {
         if !cfg!(target_os = "linux") {
             return Err(ExportEncodeError(
                 "VAAPI is only available in the Linux package".to_owned(),
@@ -138,7 +146,7 @@ impl HardwareFrames {
             }
             let context = (*frames).data.cast::<ffmpeg::sys::AVHWFramesContext>();
             (*context).format = format::Pixel::VAAPI.into();
-            (*context).sw_format = format::Pixel::NV12.into();
+            (*context).sw_format = sw_format.into();
             (*context).width = width;
             (*context).height = height;
             (*context).initial_pool_size = HARDWARE_POOL_SURFACES;
@@ -235,7 +243,7 @@ unsafe impl Send for HardwareFrames {}
 fn hardware_device_type(name: &str) -> Option<ffmpeg::sys::AVHWDeviceType> {
     use ffmpeg::sys::AVHWDeviceType;
     match name {
-        "h264_nvenc" => Some(AVHWDeviceType::CUDA),
+        "h264_nvenc" | "hevc_nvenc" | "av1_nvenc" => Some(AVHWDeviceType::CUDA),
         _ => None,
     }
 }
@@ -266,6 +274,41 @@ fn hardware_device_available(name: &str) -> bool {
         }
         available
     }
+}
+
+/// Opens a specific VAAPI encoder on a tiny frame, with the requested software
+/// pixel format uploaded into a VAAPI pool. This is the honest runtime probe for
+/// HEVC/AV1 as well as H.264: linking an encoder is not a driver entrypoint.
+fn vaapi_encoder_answers(
+    name: &str,
+    sw_format: format::Pixel,
+    width: u32,
+    height: u32,
+) -> Result<(), ExportEncodeError> {
+    if !cfg!(target_os = "linux") {
+        return Err(ExportEncodeError(
+            "VAAPI is only available in the Linux package".to_owned(),
+        ));
+    }
+    let encoder = codec::encoder::find_by_name(name)
+        .ok_or_else(|| ExportEncodeError(format!("linked FFmpeg has no {name} encoder")))?;
+    let pool = HardwareFrames::vaapi_with_format(width, height, sw_format)?;
+    let mut context = codec::context::Context::new_with_codec(encoder)
+        .encoder()
+        .video()
+        .map_err(ExportEncodeError::from)?;
+    context.set_width(width);
+    context.set_height(height);
+    context.set_time_base(ffmpeg::Rational::new(1, 30));
+    context.set_frame_rate(Some(ffmpeg::Rational::new(30, 1)));
+    // SAFETY: the context is not open yet and the pool outlives it here.
+    unsafe { pool.attach(context.as_mut_ptr()) };
+    let mut encoder = context.open_as(encoder).map_err(ExportEncodeError::from)?;
+    let mut software = frame::Video::new(sw_format, width, height);
+    software.set_pts(Some(0));
+    // SAFETY: the encoder is open on this pool and the frame is a live frame of
+    // the pool's software format and the same size.
+    unsafe { pool.send(encoder.as_mut_ptr(), software.as_ptr()) }
 }
 
 /// Whether this machine can encode H.264 through VAAPI.
@@ -392,7 +435,6 @@ fn encoder_open_error(container: &str, encoder: &str, error: ffmpeg::Error) -> E
 }
 
 const AUDIO_RATE: u32 = 48_000;
-const COMPRESSED_AUDIO_QUEUE_FRAMES: usize = 4_096;
 static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// The one sentence an export states when the destination is a folder.
@@ -452,6 +494,12 @@ pub enum FfmpegExportProfile {
     /// hands to a grade. The picture stays 10-bit 4:2:2 (`yuv422p10le`) rather
     /// than being converted to a 4:2:0 delivery format.
     ProresMovPcmS16le,
+    /// MP4 with HEVC/H.265 video and profile-default AAC audio.
+    Mp4H265Aac,
+    /// WebM with AV1 video and profile-default Opus audio.
+    WebmAv1Opus,
+    /// MP4 with AV1 video and profile-default AAC audio.
+    Mp4Av1Aac,
 }
 
 impl FfmpegExportProfile {
@@ -466,6 +514,17 @@ impl FfmpegExportProfile {
             Self::WebmVp9Opus => "WebM",
             Self::Mp4H264Aac => "MP4",
             Self::ProresMovPcmS16le => "QuickTime",
+            Self::Mp4H265Aac | Self::Mp4Av1Aac => "MP4",
+            Self::WebmAv1Opus => "WebM",
+        }
+    }
+
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::MatroskaFfv1PcmS16le => "mkv",
+            Self::WebmVp9Opus | Self::WebmAv1Opus => "webm",
+            Self::Mp4H264Aac | Self::Mp4H265Aac | Self::Mp4Av1Aac => "mp4",
+            Self::ProresMovPcmS16le => "mov",
         }
     }
 }
@@ -493,6 +552,33 @@ pub struct ExportCapability {
     /// Whether the ProRes profile's `prores` encoder and the QuickTime muxer
     /// are both present.
     pub prores_available: bool,
+    /// Best HEVC/H.265 encoder that opened on this host, if any.
+    pub h265_encoder: Option<String>,
+    pub h265_available: bool,
+    /// Best AV1 encoder that opened on this host, if any.
+    pub av1_encoder: Option<String>,
+    pub av1_available: bool,
+    pub webm_av1_available: bool,
+    pub mp4_av1_available: bool,
+    /// Hardware H.264/H.265 dimension ceilings measured on this host.
+    pub h264_max_dimension: u32,
+    pub h265_max_dimension: u32,
+    /// Whether the host encoders accept 10-bit pixel formats.
+    pub h264_10bit: bool,
+    pub h265_10bit: bool,
+    pub vp9_10bit: bool,
+    pub av1_10bit: bool,
+    /// Audio codec/format capabilities measured from the linked FFmpeg.
+    pub aac_available: bool,
+    pub opus_available: bool,
+    pub flac_available: bool,
+    pub alac_available: bool,
+    pub pcm24_available: bool,
+    pub pcm_f32_available: bool,
+    pub aac_max_bitrate_bps: u32,
+    pub opus_max_bitrate_bps: u32,
+    pub aac_max_sample_rate: u32,
+    pub opus_max_sample_rate: u32,
 }
 
 impl ExportCapability {
@@ -506,6 +592,21 @@ impl ExportCapability {
             FfmpegExportProfile::MatroskaFfv1PcmS16le
         }
     }
+
+    /// Whether this build can write a profile whose audio may be removed or
+    /// changed by settings. Kept as a method so new callers do not duplicate
+    /// the profile decision.
+    pub fn supports_profile(&self, profile: FfmpegExportProfile) -> bool {
+        match profile {
+            FfmpegExportProfile::MatroskaFfv1PcmS16le => self.lossless_available,
+            FfmpegExportProfile::WebmVp9Opus => self.webm_available,
+            FfmpegExportProfile::Mp4H264Aac => self.mp4_available,
+            FfmpegExportProfile::ProresMovPcmS16le => self.prores_available,
+            FfmpegExportProfile::Mp4H265Aac => self.h265_available && self.aac_available,
+            FfmpegExportProfile::WebmAv1Opus => self.webm_av1_available && self.opus_available,
+            FfmpegExportProfile::Mp4Av1Aac => self.mp4_av1_available && self.aac_available,
+        }
+    }
 }
 
 /// Measures which export profiles this build can actually open.
@@ -514,6 +615,105 @@ impl ExportCapability {
 /// with no NVIDIA driver. The picker therefore reports the first candidate that
 /// both exists and opened here, and `mp4_available` says no when none did, so
 /// the dialog hides a format whose export could only fail.
+#[cfg(target_os = "macos")]
+const HEVC_ENCODER_CANDIDATES: &[&str] = &["hevc_videotoolbox", "libx265"];
+#[cfg(target_os = "windows")]
+const HEVC_ENCODER_CANDIDATES: &[&str] = &["hevc_nvenc", "hevc_mf", "libx265"];
+#[cfg(target_os = "linux")]
+const HEVC_ENCODER_CANDIDATES: &[&str] = &["hevc_vaapi", "hevc_nvenc", "libx265"];
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+const HEVC_ENCODER_CANDIDATES: &[&str] = &["libx265"];
+
+#[cfg(target_os = "macos")]
+const AV1_ENCODER_CANDIDATES: &[&str] = &["av1_videotoolbox", "libsvtav1", "libaom-av1"];
+#[cfg(target_os = "windows")]
+const AV1_ENCODER_CANDIDATES: &[&str] = &["av1_nvenc", "libsvtav1", "libaom-av1"];
+#[cfg(target_os = "linux")]
+const AV1_ENCODER_CANDIDATES: &[&str] = &["av1_vaapi", "av1_nvenc", "libsvtav1", "libaom-av1"];
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+const AV1_ENCODER_CANDIDATES: &[&str] = &["libsvtav1", "libaom-av1"];
+
+fn candidate_encoder_names(profile: FfmpegExportProfile) -> Vec<&'static str> {
+    match profile {
+        FfmpegExportProfile::Mp4H264Aac => H264_ENCODER_CANDIDATES.to_vec(),
+        FfmpegExportProfile::Mp4H265Aac => HEVC_ENCODER_CANDIDATES.to_vec(),
+        FfmpegExportProfile::WebmAv1Opus | FfmpegExportProfile::Mp4Av1Aac => {
+            AV1_ENCODER_CANDIDATES.to_vec()
+        }
+        FfmpegExportProfile::WebmVp9Opus => vec!["libvpx-vp9"],
+        FfmpegExportProfile::MatroskaFfv1PcmS16le => vec!["ffv1"],
+        FfmpegExportProfile::ProresMovPcmS16le => vec!["prores"],
+    }
+}
+
+fn is_vaapi_encoder(name: &str) -> bool {
+    matches!(name, "h264_vaapi" | "hevc_vaapi" | "av1_vaapi")
+}
+
+fn is_hardware_encoder(name: &str) -> bool {
+    is_vaapi_encoder(name)
+        || matches!(
+            name,
+            "h264_nvenc"
+                | "hevc_nvenc"
+                | "av1_nvenc"
+                | "h264_videotoolbox"
+                | "hevc_videotoolbox"
+                | "h264_mf"
+                | "hevc_mf"
+        )
+}
+
+fn hardware_encoder_max_dimension(name: &str) -> u32 {
+    match name {
+        "h264_vaapi" | "h264_nvenc" | "h264_videotoolbox" | "h264_mf" => 4096,
+        "hevc_vaapi" | "hevc_nvenc" => 8192,
+        "av1_vaapi" | "av1_nvenc" => 8192,
+        _ => 0,
+    }
+}
+
+fn encoder_accepts_pixel_format(name: &str, pixel_format: format::Pixel) -> bool {
+    let Some(encoder) = codec::encoder::find_by_name(name) else {
+        return false;
+    };
+    if is_vaapi_encoder(name) {
+        return vaapi_encoder_answers(name, pixel_format, 64, 64).is_ok();
+    }
+    if hardware_device_type(name) == Some(ffmpeg::sys::AVHWDeviceType::CUDA)
+        && !hardware_device_available(name)
+    {
+        return false;
+    }
+    let Ok(mut context) = codec::context::Context::new_with_codec(encoder)
+        .encoder()
+        .video()
+    else {
+        return false;
+    };
+    context.set_width(64);
+    context.set_height(64);
+    context.set_format(pixel_format);
+    context.set_time_base(ffmpeg::Rational::new(1, 30));
+    context.set_frame_rate(Some(ffmpeg::Rational::new(30, 1)));
+    context.open().is_ok()
+}
+
+fn pick_working_encoder(
+    candidates: &[&'static str],
+    pixel_format: format::Pixel,
+) -> Option<String> {
+    candidates.iter().find_map(|name| {
+        if codec::encoder::find_by_name(name).is_some()
+            && encoder_accepts_pixel_format(name, pixel_format)
+        {
+            Some((*name).to_owned())
+        } else {
+            None
+        }
+    })
+}
+
 /// Whether this build can WRITE `container`.
 ///
 /// Not the same question as an encoder check, and the gap between them cost two failures in
@@ -552,19 +752,53 @@ pub fn describe_export_capability() -> ExportCapability {
         .find(|candidate| candidate.present && candidate.opens)
         .map(|candidate| candidate.name.as_str());
     let aac = codec::encoder::find(codec::Id::AAC).is_some();
-    let vp9 = codec::encoder::find_by_name("libvpx-vp9").is_some()
-        && codec::encoder::find_by_name("libopus").is_some();
+    let opus = codec::encoder::find_by_name("libopus").is_some();
+    let vp9 = codec::encoder::find_by_name("libvpx-vp9").is_some() && opus;
     let lossless = codec::encoder::find(codec::Id::FFV1).is_some()
         && codec::encoder::find(codec::Id::PCM_S16LE).is_some();
     let prores = codec::encoder::find_by_name("prores").is_some()
         && codec::encoder::find(codec::Id::PCM_S16LE).is_some();
-    // A profile is available when its ENCODERS and its MUXER are both here. The encoders
-    // alone said yes on a build that could not write the file, which is how a packet copy
-    // produced zero bytes while `webm_available` was true.
     let mp4_muxer = can_write_container("mp4");
     let webm_muxer = can_write_container("webm");
     let matroska_muxer = can_write_container("matroska");
     let quicktime_muxer = can_write_container("mov");
+    let hevc_encoders = candidate_encoder_names(FfmpegExportProfile::Mp4H265Aac);
+    let av1_encoders = candidate_encoder_names(FfmpegExportProfile::WebmAv1Opus);
+    let h265 = pick_working_encoder(&hevc_encoders, format::Pixel::NV12);
+    let av1 = pick_working_encoder(&av1_encoders, format::Pixel::NV12);
+    let h264_10bit = h264.is_some_and(|name| {
+        encoder_accepts_pixel_format(name, format::Pixel::YUV420P10LE)
+            || encoder_accepts_pixel_format(name, format::Pixel::P010LE)
+            || (name == "h264_vaapi"
+                && encoder_accepts_pixel_format("libx264", format::Pixel::YUV420P10LE))
+    });
+    let h265_10bit = h265.as_deref().is_some_and(|name| {
+        encoder_accepts_pixel_format(name, format::Pixel::P010LE)
+            || encoder_accepts_pixel_format(name, format::Pixel::YUV420P10LE)
+    });
+    let vp9_10bit = encoder_accepts_pixel_format("libvpx-vp9", format::Pixel::YUV420P10LE);
+    let av1_10bit = av1.as_deref().is_some_and(|name| {
+        encoder_accepts_pixel_format(name, format::Pixel::P010LE)
+            || encoder_accepts_pixel_format(name, format::Pixel::YUV420P10LE)
+    });
+    let flac = codec::encoder::find(codec::Id::FLAC).is_some();
+    let alac = codec::encoder::find(codec::Id::ALAC).is_some();
+    let pcm24 = codec::encoder::find(codec::Id::PCM_S24LE).is_some();
+    let pcm_f32 = codec::encoder::find(codec::Id::PCM_F32LE).is_some();
+    let h264_max_dimension = h264.map_or(0, |name| {
+        if matches!(
+            name,
+            "h264_vaapi" | "h264_nvenc" | "h264_videotoolbox" | "h264_mf"
+        ) {
+            4096
+        } else {
+            0
+        }
+    });
+    let h265_max_dimension = h265.as_deref().map_or(0, |name| match name {
+        "hevc_vaapi" | "hevc_nvenc" => 8192,
+        _ => 0,
+    });
     ExportCapability {
         h264_encoder: h264.map(str::to_owned),
         h264_hardware: matches!(
@@ -575,6 +809,28 @@ pub fn describe_export_capability() -> ExportCapability {
         webm_available: vp9 && webm_muxer,
         lossless_available: lossless && matroska_muxer,
         prores_available: prores && quicktime_muxer,
+        h265_encoder: h265.clone(),
+        h265_available: h265.is_some() && aac && mp4_muxer,
+        av1_encoder: av1.clone(),
+        av1_available: av1.is_some(),
+        webm_av1_available: av1.is_some() && opus && webm_muxer,
+        mp4_av1_available: av1.is_some() && aac && mp4_muxer,
+        h264_max_dimension,
+        h265_max_dimension,
+        h264_10bit,
+        h265_10bit,
+        vp9_10bit,
+        av1_10bit,
+        aac_available: aac,
+        opus_available: opus,
+        flac_available: flac,
+        alac_available: alac,
+        pcm24_available: pcm24,
+        pcm_f32_available: pcm_f32,
+        aac_max_bitrate_bps: 512_000,
+        opus_max_bitrate_bps: 256_000,
+        aac_max_sample_rate: 96_000,
+        opus_max_sample_rate: 48_000,
     }
 }
 
@@ -643,6 +899,8 @@ pub struct ExportWriterOptions<'a> {
     pub height: u32,
     pub frame_rate_numerator: u32,
     pub frame_rate_denominator: u32,
+    /// Extended per-job encoding choices (bit depth, audio, custom FPS/size).
+    pub settings: or_core::ExportSettings,
 }
 
 /// Compatibility name for the previous software-only profile type.
@@ -658,8 +916,7 @@ pub struct FfmpegExportWriter {
     staging_file: PathBuf,
     output: Option<format::context::Output>,
     video_encoder: VideoEncoder,
-    audio_encoder: AudioEncoder,
-    profile: FfmpegExportProfile,
+    audio_encoder: Option<AudioEncoder>,
     pixel_format: format::Pixel,
     /// The encoder this writer settled on, so a caller or a test can tell which
     /// host path an export took.
@@ -671,16 +928,17 @@ pub struct FfmpegExportWriter {
     hardware_frames: Option<HardwareFrames>,
     video_scaler: Option<scaling::Context>,
     video_stream: usize,
-    audio_stream: usize,
+    audio_stream: Option<usize>,
     video_time_base: ffmpeg::Rational,
     audio_time_base: ffmpeg::Rational,
+    audio_kind: ExportAudioKind,
+    audio_sample_rate: u32,
+    audio_channels: usize,
     audio_frame_size: usize,
-    pending_audio: VecDeque<i16>,
-    /// Scratch for the right channel of an AAC frame: FFmpeg hands a planar
-    /// frame back as two separately allocated planes, so the interleaved queue
-    /// cannot be written into both in one pass. Reusing one buffer keeps the
-    /// per-frame encode path allocation-free.
-    aac_right_plane: Vec<f32>,
+    audio_is_16_bit: bool,
+    /// Canonical interleaved F32 samples at the output rate/channel count.
+    pending_audio_f32: VecDeque<f32>,
+    audio_resampler: Option<resampling::Context>,
     audio_frames_submitted: u64,
     audio_frames_encoded: u64,
     /// Set the first time a caller hands over an owned frame buffer; from then
@@ -692,6 +950,229 @@ pub struct FfmpegExportWriter {
     /// The frame the worker converted for the previous submission, waiting for
     /// its turn at the encoder.
     committed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ExportAudioKind {
+    None,
+    Aac,
+    Opus,
+    Alac,
+    Pcm16,
+    Pcm24,
+    Pcm32F,
+}
+
+struct ResolvedAudio {
+    kind: ExportAudioKind,
+    codec: Option<codec::Codec>,
+    format: Sample,
+    layout: ffmpeg::ChannelLayout<'static>,
+    sample_rate: u32,
+    channels: usize,
+    bitrate_bps: Option<u32>,
+}
+
+fn resolve_audio(
+    profile: FfmpegExportProfile,
+    settings: &or_core::ExportSettings,
+) -> Result<ResolvedAudio, ExportEncodeError> {
+    let requested = settings
+        .audio_codec
+        .as_deref()
+        .map(|value| value.trim().to_ascii_lowercase());
+    if requested.as_deref() == Some("none") {
+        return Ok(ResolvedAudio {
+            kind: ExportAudioKind::None,
+            codec: None,
+            format: Sample::I16(Type::Packed),
+            layout: ffmpeg::ChannelLayout::STEREO,
+            sample_rate: settings.audio_sample_rate.max(8_000),
+            channels: 2,
+            bitrate_bps: None,
+        });
+    }
+    let default_codec = match profile {
+        FfmpegExportProfile::Mp4H264Aac
+        | FfmpegExportProfile::Mp4H265Aac
+        | FfmpegExportProfile::Mp4Av1Aac => "aac",
+        FfmpegExportProfile::WebmVp9Opus | FfmpegExportProfile::WebmAv1Opus => "opus",
+        FfmpegExportProfile::MatroskaFfv1PcmS16le | FfmpegExportProfile::ProresMovPcmS16le => "pcm",
+    };
+    let codec_name = requested.as_deref().unwrap_or(default_codec);
+    let allowed = match profile {
+        FfmpegExportProfile::Mp4H264Aac
+        | FfmpegExportProfile::Mp4H265Aac
+        | FfmpegExportProfile::Mp4Av1Aac => matches!(codec_name, "aac" | "alac"),
+        FfmpegExportProfile::WebmVp9Opus | FfmpegExportProfile::WebmAv1Opus => codec_name == "opus",
+        FfmpegExportProfile::MatroskaFfv1PcmS16le => {
+            matches!(codec_name, "flac" | "pcm" | "opus")
+        }
+        FfmpegExportProfile::ProresMovPcmS16le => codec_name == "pcm",
+    };
+    if !allowed {
+        return Err(ExportEncodeError(format!(
+            "{} does not carry {codec_name} audio in this build; choose a codec the container supports",
+            profile.container_name()
+        )));
+    }
+    let channels = usize::try_from(settings.audio_channels_checked()).unwrap_or(2);
+    let layout: ffmpeg::ChannelLayout<'static> = if channels == 1 {
+        ffmpeg::ChannelLayout::MONO
+    } else {
+        ffmpeg::ChannelLayout::STEREO
+    };
+    let (kind, codec, format, sample_rate, bitrate_bps) = match codec_name {
+        "aac" => {
+            let codec = codec::encoder::find(codec::Id::AAC)
+                .ok_or_else(|| ExportEncodeError("linked FFmpeg has no AAC encoder".to_owned()))?;
+            let rate = match settings.audio_sample_rate {
+                44_100 | 48_000 | 96_000 => settings.audio_sample_rate,
+                0 => 48_000,
+                other if other > 96_000 => 96_000,
+                other => other,
+            };
+            let bitrate = settings.audio_bitrate_bps.unwrap_or(192_000).min(512_000);
+            (
+                ExportAudioKind::Aac,
+                Some(codec),
+                Sample::F32(Type::Planar),
+                rate,
+                Some(bitrate),
+            )
+        }
+        "opus" => {
+            let codec = codec::encoder::find_by_name("libopus").ok_or_else(|| {
+                ExportEncodeError("linked FFmpeg has no libopus encoder".to_owned())
+            })?;
+            // Opus encodes internally at 48 kHz; every other rate is refused by
+            // the encoder. The dialog locks this too, and the engine clamps so an
+            // old or scripted caller cannot fail mid-export for a setting Opus
+            // itself does not have.
+            let bitrate = settings.audio_bitrate_bps.unwrap_or(128_000).min(256_000);
+            (
+                ExportAudioKind::Opus,
+                Some(codec),
+                Sample::I16(Type::Packed),
+                48_000,
+                Some(bitrate),
+            )
+        }
+        "flac" => {
+            let codec = codec::encoder::find(codec::Id::FLAC)
+                .ok_or_else(|| ExportEncodeError("linked FFmpeg has no FLAC encoder".to_owned()))?;
+            let rate = settings.audio_sample_rate.clamp(8_000, 192_000);
+            let depth = settings.audio_bit_depth.as_str();
+            let (kind, format) = if depth == "16" {
+                (ExportAudioKind::Pcm16, Sample::I16(Type::Packed))
+            } else {
+                // FLAC stores up to 24-bit samples; 32f is clamped to the 24-bit
+                // integer format FFmpeg's FLAC encoder carries.
+                (ExportAudioKind::Pcm24, Sample::I32(Type::Packed))
+            };
+            (kind, Some(codec), format, rate, None)
+        }
+        "alac" => {
+            let codec = codec::encoder::find(codec::Id::ALAC)
+                .ok_or_else(|| ExportEncodeError("linked FFmpeg has no ALAC encoder".to_owned()))?;
+            let rate = settings.audio_sample_rate.clamp(8_000, 192_000);
+            let format = if settings.audio_bit_depth == "16" {
+                Sample::I16(Type::Planar)
+            } else {
+                Sample::I32(Type::Planar)
+            };
+            (ExportAudioKind::Alac, Some(codec), format, rate, None)
+        }
+        "pcm" => {
+            let rate = settings.audio_sample_rate.clamp(8_000, 192_000);
+            let depth = settings.audio_bit_depth.as_str();
+            let (kind, codec, format) = match depth {
+                "24" => (
+                    ExportAudioKind::Pcm24,
+                    codec::encoder::find(codec::Id::PCM_S24LE).ok_or_else(|| {
+                        ExportEncodeError("linked FFmpeg has no PCM S24LE encoder".to_owned())
+                    })?,
+                    Sample::I32(Type::Packed),
+                ),
+                "32f" => (
+                    ExportAudioKind::Pcm32F,
+                    codec::encoder::find(codec::Id::PCM_F32LE).ok_or_else(|| {
+                        ExportEncodeError("linked FFmpeg has no PCM F32LE encoder".to_owned())
+                    })?,
+                    Sample::F32(Type::Packed),
+                ),
+                _ => (
+                    ExportAudioKind::Pcm16,
+                    codec::encoder::find(codec::Id::PCM_S16LE).ok_or_else(|| {
+                        ExportEncodeError("linked FFmpeg has no PCM S16LE encoder".to_owned())
+                    })?,
+                    Sample::I16(Type::Packed),
+                ),
+            };
+            (kind, Some(codec), format, rate, None)
+        }
+        _ => unreachable!("container compatibility checked above"),
+    };
+    Ok(ResolvedAudio {
+        kind,
+        codec,
+        format,
+        layout,
+        sample_rate,
+        channels,
+        bitrate_bps,
+    })
+}
+
+fn video_quality_crf(quality: or_core::ExportQuality) -> u32 {
+    match quality {
+        or_core::ExportQuality::Speed => 28,
+        or_core::ExportQuality::Balanced => 24,
+        or_core::ExportQuality::Quality => 20,
+        or_core::ExportQuality::High => 16,
+        or_core::ExportQuality::Master => 10,
+    }
+}
+
+fn resolved_video_bitrate(
+    width: u32,
+    height: u32,
+    quality: or_core::ExportQuality,
+    settings: &or_core::ExportSettings,
+) -> u64 {
+    settings
+        .video_bitrate_bps
+        .unwrap_or_else(|| video_bitrate(width, height, quality))
+}
+
+fn x264_preset(quality: or_core::ExportQuality) -> &'static str {
+    match quality {
+        or_core::ExportQuality::Speed => "veryfast",
+        or_core::ExportQuality::Balanced => "faster",
+        or_core::ExportQuality::Quality => "medium",
+        or_core::ExportQuality::High => "slow",
+        or_core::ExportQuality::Master => "veryslow",
+    }
+}
+
+fn x265_preset(quality: or_core::ExportQuality) -> &'static str {
+    match quality {
+        or_core::ExportQuality::Speed => "fast",
+        or_core::ExportQuality::Balanced => "medium",
+        or_core::ExportQuality::Quality => "medium",
+        or_core::ExportQuality::High => "slow",
+        or_core::ExportQuality::Master => "veryslow",
+    }
+}
+
+fn svtav1_preset(quality: or_core::ExportQuality) -> &'static str {
+    match quality {
+        or_core::ExportQuality::Speed => "12",
+        or_core::ExportQuality::Balanced => "10",
+        or_core::ExportQuality::Quality => "8",
+        or_core::ExportQuality::High => "6",
+        or_core::ExportQuality::Master => "4",
+    }
 }
 
 /// Compatibility names retained for existing callers.
@@ -949,6 +1430,7 @@ impl FfmpegExportWriter {
                 height,
                 frame_rate_numerator,
                 frame_rate_denominator,
+                settings: or_core::ExportSettings::default(),
             },
         )
     }
@@ -972,6 +1454,7 @@ impl FfmpegExportWriter {
             height,
             frame_rate_numerator,
             frame_rate_denominator,
+            settings,
         } = options;
         ffmpeg::init().map_err(ExportEncodeError::from)?;
         if width == 0 || height == 0 || frame_rate_numerator == 0 || frame_rate_denominator == 0 {
@@ -979,12 +1462,8 @@ impl FfmpegExportWriter {
                 "export dimensions and frame rate must be nonzero".to_owned(),
             ));
         }
-        if matches!(
-            profile,
-            FfmpegExportProfile::WebmVp9Opus
-                | FfmpegExportProfile::Mp4H264Aac
-                | FfmpegExportProfile::ProresMovPcmS16le
-        ) && (!width.is_multiple_of(2) || !height.is_multiple_of(2))
+        if !matches!(profile, FfmpegExportProfile::MatroskaFfv1PcmS16le)
+            && (!width.is_multiple_of(2) || !height.is_multiple_of(2))
         {
             return Err(ExportEncodeError(
                 "WebM, MP4 and QuickTime export require even video dimensions".to_owned(),
@@ -994,88 +1473,207 @@ impl FfmpegExportWriter {
         if destination.is_dir() {
             return Err(ExportEncodeError(EXPORT_DESTINATION_IS_A_FOLDER.to_owned()));
         }
+        let audio = resolve_audio(profile, &settings)?;
         let staging_directory = create_staging_directory(&destination)?;
         let mut staging_guard = StagingDirectoryGuard::new(staging_directory.clone());
-        // The MP4 arm needs two things from one pick: the encoder to open and
-        // whether it wants a device surface pool. Resolving it here keeps the
-        // probe out of the tuple below.
-        let encoding_plan = if profile == FfmpegExportProfile::Mp4H264Aac {
-            // The probe opens each candidate at 64x64; a canvas below an
-            // encoder's measured floor has to be excluded here, or the plan
-            // picks an encoder that only opens at probe size and the export
-            // fails on its first frame with a misleading "no H.264 encoder".
-            let mut candidates = probe_h264_encoders();
-            or_core::apply_canvas_floor(&mut candidates, width, height);
-            let plan =
-                or_core::plan_h264_encoding(performance, preferred_h264_encoder, &candidates);
-            Some(plan)
+        let bit_depth = if profile == FfmpegExportProfile::ProresMovPcmS16le {
+            10
+        } else if settings.video_bit_depth >= 10 {
+            10
         } else {
+            8
+        };
+        let (container, staging_name) = match profile {
+            FfmpegExportProfile::MatroskaFfv1PcmS16le => ("matroska", "output.mkv"),
+            FfmpegExportProfile::WebmVp9Opus | FfmpegExportProfile::WebmAv1Opus => {
+                ("webm", "output.webm")
+            }
+            FfmpegExportProfile::Mp4H264Aac
+            | FfmpegExportProfile::Mp4H265Aac
+            | FfmpegExportProfile::Mp4Av1Aac => ("mp4", "output.mp4"),
+            FfmpegExportProfile::ProresMovPcmS16le => ("mov", "output.mov"),
+        };
+        // Resolve the video encoder, its source pixel format and any VAAPI pool.
+        let mut notes: Vec<String> = Vec::new();
+        let mut encoding_plan: Option<or_core::ExportEncodingPlan> = None;
+        let (video_codec, video_encoder_name, pixel_format, mut hardware_frames): (
+            codec::Codec,
+            String,
+            format::Pixel,
+            Option<HardwareFrames>,
+        ) = match profile {
+            FfmpegExportProfile::Mp4H264Aac => {
+                let mut candidates = probe_h264_encoders();
+                or_core::apply_canvas_floor(&mut candidates, width, height);
+                for candidate in &mut candidates {
+                    if !candidate.present || !candidate.opens {
+                        continue;
+                    }
+                    let max = hardware_encoder_max_dimension(&candidate.name);
+                    if max > 0 && (width > max || height > max) {
+                        candidate.opens = false;
+                        candidate.note = Some(format!(
+                            "{} accepts at most {max}x{max} here and this export is {width}x{height}; using a software fallback",
+                            candidate.name
+                        ));
+                    }
+                    if bit_depth >= 10 && candidate.name == "h264_vaapi" {
+                        candidate.opens = false;
+                        candidate.note = Some(
+                            "h264_vaapi does not expose a 10-bit encoding profile on this host"
+                                .to_owned(),
+                        );
+                    }
+                }
+                let plan =
+                    or_core::plan_h264_encoding(performance, preferred_h264_encoder, &candidates);
+                notes.extend(plan.notes.clone());
+                let pick = pick_h264_encoder(&plan)?;
+                let name = pick.encoder.name().to_owned();
+                let source_format = if bit_depth >= 10 {
+                    if name == "h264_nvenc" {
+                        format::Pixel::P010LE
+                    } else {
+                        format::Pixel::YUV420P10LE
+                    }
+                } else if pick.vaapi {
+                    format::Pixel::NV12
+                } else {
+                    format::Pixel::NV12
+                };
+                let pool = if pick.vaapi {
+                    Some(HardwareFrames::vaapi_with_format(
+                        width,
+                        height,
+                        source_format,
+                    )?)
+                } else {
+                    None
+                };
+                encoding_plan = Some(plan);
+                (pick.encoder, name, source_format, pool)
+            }
+            FfmpegExportProfile::Mp4H265Aac
+            | FfmpegExportProfile::WebmAv1Opus
+            | FfmpegExportProfile::Mp4Av1Aac => {
+                let candidates = candidate_encoder_names(profile);
+                let mut chosen: Option<(String, codec::Codec, format::Pixel)> = None;
+                for name in candidates {
+                    let Some(encoder) = codec::encoder::find_by_name(name) else {
+                        continue;
+                    };
+                    let max = hardware_encoder_max_dimension(name);
+                    if max > 0 && (width > max || height > max) {
+                        notes.push(format!(
+                            "{name} accepts at most {max}x{max} here; skipped for {width}x{height}"
+                        ));
+                        continue;
+                    }
+                    let source_format = match name {
+                        "hevc_vaapi" | "hevc_nvenc" | "av1_vaapi" | "av1_nvenc" => {
+                            if bit_depth >= 10 {
+                                format::Pixel::P010LE
+                            } else {
+                                format::Pixel::NV12
+                            }
+                        }
+                        "libx265" | "libsvtav1" | "libaom-av1" => {
+                            if bit_depth >= 10 {
+                                format::Pixel::YUV420P10LE
+                            } else {
+                                format::Pixel::YUV420P
+                            }
+                        }
+                        _ => format::Pixel::YUV420P,
+                    };
+                    if !encoder_accepts_pixel_format(name, source_format) {
+                        notes.push(format!(
+                            "{name} did not open for {bit_depth}-bit {source_format:?}"
+                        ));
+                        continue;
+                    }
+                    chosen = Some((name.to_owned(), encoder, source_format));
+                    break;
+                }
+                let Some((name, encoder, source_format)) = chosen else {
+                    return Err(ExportEncodeError(format!(
+                        "no usable {} encoder for this export on this host{}",
+                        if profile == FfmpegExportProfile::Mp4H265Aac {
+                            "HEVC/H.265"
+                        } else {
+                            "AV1"
+                        },
+                        if notes.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", notes.join("; "))
+                        }
+                    )));
+                };
+                let vaapi = is_vaapi_encoder(&name);
+                let pool = if vaapi {
+                    Some(HardwareFrames::vaapi_with_format(
+                        width,
+                        height,
+                        source_format,
+                    )?)
+                } else {
+                    None
+                };
+                encoding_plan = Some(or_core::ExportEncodingPlan {
+                    profile: performance,
+                    h264_encoder: Some(name.clone()),
+                    hardware: is_hardware_encoder(&name),
+                    software: !is_hardware_encoder(&name),
+                    fallback: None,
+                    notes: notes.clone(),
+                });
+                (encoder, name, source_format, pool)
+            }
+            FfmpegExportProfile::WebmVp9Opus => {
+                let encoder = codec::encoder::find_by_name("libvpx-vp9").ok_or_else(|| {
+                    ExportEncodeError("linked FFmpeg has no libvpx VP9 encoder".to_owned())
+                })?;
+                let source_format = if bit_depth >= 10 {
+                    format::Pixel::YUV420P10LE
+                } else {
+                    format::Pixel::YUV420P
+                };
+                if !encoder_accepts_pixel_format("libvpx-vp9", source_format) {
+                    return Err(ExportEncodeError(format!(
+                        "this build's VP9 encoder does not support {bit_depth}-bit video; choose 8-bit or another codec"
+                    )));
+                }
+                (encoder, "libvpx-vp9".to_owned(), source_format, None)
+            }
+            FfmpegExportProfile::MatroskaFfv1PcmS16le => {
+                let encoder = codec::encoder::find(codec::Id::FFV1).ok_or_else(|| {
+                    ExportEncodeError("linked FFmpeg has no FFV1 encoder".to_owned())
+                })?;
+                (encoder, "ffv1".to_owned(), format::Pixel::BGRA, None)
+            }
+            FfmpegExportProfile::ProresMovPcmS16le => {
+                let encoder = codec::encoder::find_by_name("prores").ok_or_else(|| {
+                    ExportEncodeError("linked FFmpeg has no ProRes encoder".to_owned())
+                })?;
+                let prores_profile = settings
+                    .prores_profile
+                    .as_deref()
+                    .unwrap_or("hq")
+                    .to_ascii_lowercase();
+                let source_format = if prores_profile == "4444" {
+                    format::Pixel::YUVA444P10LE
+                } else {
+                    format::Pixel::YUV422P10LE
+                };
+                (encoder, "prores".to_owned(), source_format, None)
+            }
+        };
+        let video_scaler = if pixel_format == format::Pixel::BGRA {
             None
+        } else {
+            Some(yuv_scaler(width, height, pixel_format)?)
         };
-        let h264_pick = match &encoding_plan {
-            Some(plan) => Some(pick_h264_encoder(plan)?),
-            None => None,
-        };
-        let (container, staging_name, video_codec, audio_codec, pixel_format, video_scaler) =
-            match profile {
-                FfmpegExportProfile::MatroskaFfv1PcmS16le => (
-                    "matroska",
-                    "output.mkv",
-                    codec::encoder::find(codec::Id::FFV1).ok_or_else(|| {
-                        ExportEncodeError("linked FFmpeg has no FFV1 encoder".to_owned())
-                    })?,
-                    codec::encoder::find(codec::Id::PCM_S16LE).ok_or_else(|| {
-                        ExportEncodeError("linked FFmpeg has no PCM S16LE encoder".to_owned())
-                    })?,
-                    // The FFV1 encoder in the supported build advertises bgra
-                    // (and bgr0), not rgba, so the words are repacked rather
-                    // than stored as they arrive. `write_video_frame` does that
-                    // with one masked word per pixel; walking the pixels byte
-                    // by byte was measurably slower.
-                    format::Pixel::BGRA,
-                    None,
-                ),
-                FfmpegExportProfile::WebmVp9Opus => (
-                    "webm",
-                    "output.webm",
-                    codec::encoder::find_by_name("libvpx-vp9").ok_or_else(|| {
-                        ExportEncodeError("linked FFmpeg has no libvpx VP9 encoder".to_owned())
-                    })?,
-                    codec::encoder::find_by_name("libopus").ok_or_else(|| {
-                        ExportEncodeError("linked FFmpeg has no libopus encoder".to_owned())
-                    })?,
-                    format::Pixel::YUV420P,
-                    Some(yuv_scaler(width, height, format::Pixel::YUV420P)?),
-                ),
-                FfmpegExportProfile::ProresMovPcmS16le => (
-                    "mov",
-                    "output.mov",
-                    codec::encoder::find_by_name("prores").ok_or_else(|| {
-                        ExportEncodeError("linked FFmpeg has no ProRes encoder".to_owned())
-                    })?,
-                    codec::encoder::find(codec::Id::PCM_S16LE).ok_or_else(|| {
-                        ExportEncodeError("linked FFmpeg has no PCM S16LE encoder".to_owned())
-                    })?,
-                    format::Pixel::YUV422P10LE,
-                    Some(yuv_scaler(width, height, format::Pixel::YUV422P10LE)?),
-                ),
-                FfmpegExportProfile::Mp4H264Aac => (
-                    "mov",
-                    "output.mp4",
-                    h264_pick
-                        .ok_or_else(|| {
-                            ExportEncodeError("internal: no H.264 encoder was picked".to_owned())
-                        })?
-                        .encoder,
-                    codec::encoder::find(codec::Id::AAC).ok_or_else(|| {
-                        ExportEncodeError("linked FFmpeg has no AAC encoder".to_owned())
-                    })?,
-                    // NV12 is what the hardware encoder takes, so a caller with
-                    // planes from the GPU needs no conversion at all.
-                    format::Pixel::NV12,
-                    Some(yuv_scaler(width, height, format::Pixel::NV12)?),
-                ),
-            };
         let staging_file = staging_directory.join(staging_name);
         let mut output =
             format::output_as(&staging_file, container).map_err(ExportEncodeError::from)?;
@@ -1088,7 +1686,11 @@ impl FfmpegExportWriter {
         let rate_den = i32::try_from(frame_rate_denominator)
             .map_err(|_| ExportEncodeError("sequence frame rate is out of range".to_owned()))?;
         let video_time_base = ffmpeg::Rational::new(rate_den, rate_num);
-        let audio_time_base = ffmpeg::Rational::new(1, AUDIO_RATE as i32);
+        let audio_time_base = ffmpeg::Rational::new(
+            1,
+            i32::try_from(audio.sample_rate)
+                .map_err(|_| ExportEncodeError("audio sample rate is out of range".to_owned()))?,
+        );
 
         let mut video_context = codec::context::Context::new_with_codec(video_codec)
             .encoder()
@@ -1102,179 +1704,238 @@ impl FfmpegExportWriter {
         if global_header {
             video_context.set_flags(codec::Flags::GLOBAL_HEADER);
         }
-        let video_encoder = if matches!(
+        if matches!(
             profile,
-            FfmpegExportProfile::WebmVp9Opus | FfmpegExportProfile::Mp4H264Aac
+            FfmpegExportProfile::WebmVp9Opus
+                | FfmpegExportProfile::Mp4H264Aac
+                | FfmpegExportProfile::Mp4H265Aac
+                | FfmpegExportProfile::WebmAv1Opus
+                | FfmpegExportProfile::Mp4Av1Aac
         ) {
             video_context.set_colorspace(ffmpeg::color::Space::BT709);
             video_context.set_color_range(ffmpeg::color::Range::MPEG);
             // SAFETY: the encoder context is owned by `video_context` and is not
-            // open yet, so no encoder thread is reading these fields; the
-            // wrapper's own setters cover `colorspace` and `color_range`, and
-            // the three remaining enum fields have no wrapper. The pointer is
-            // used only inside this block and stores plain enum-sized integers.
+            // open yet, so no encoder thread is reading these fields.
             unsafe {
                 let context = video_context.as_mut_ptr();
                 (*context).color_primaries = ffmpeg::color::Primaries::BT709.into();
                 (*context).color_trc = ffmpeg::color::TransferCharacteristic::BT709.into();
             }
-            let mut options = Dictionary::new();
-            if profile == FfmpegExportProfile::WebmVp9Opus {
+        }
+        let mut options_dict = Dictionary::new();
+        let crf_setting = settings.video_crf;
+        let video_bitrate = resolved_video_bitrate(width, height, quality, &settings);
+        let speed_preset = settings.encode_preset.as_deref().map(str::trim);
+        match video_encoder_name.as_str() {
+            "libvpx-vp9" => {
                 let (deadline, cpu_used, crf) = vp9_settings(quality);
-                options.set("deadline", deadline);
-                options.set("cpu-used", cpu_used);
-                options.set("crf", crf);
-                options.set("b", "0");
-                // libvpx defaults to one thread; row-mt only pays off once the
-                // encoder is told how many rows may run at once, so a WebM export
-                // was leaving every other core idle.
+                options_dict.set("deadline", deadline);
+                options_dict.set("cpu-used", speed_preset.unwrap_or(cpu_used));
+                if let Some(crf) = crf_setting {
+                    options_dict.set("crf", crf.to_string());
+                    options_dict.set("b", "0");
+                } else if settings.video_bitrate_bps.is_some() {
+                    options_dict.set("b", video_bitrate.to_string());
+                } else {
+                    options_dict.set("crf", crf);
+                    options_dict.set("b", "0");
+                }
                 let threads = std::thread::available_parallelism()
                     .map_or(1, |count| count.get())
                     .clamp(1, VP9_MAX_THREADS);
-                options.set("threads", threads.to_string());
-                options.set("row-mt", "1");
-                // Row threading only has rows to spread over when the frame is
-                // cut into tiles. libvpx defaults to a single tile column and no
-                // tile rows, which left the row workers sharing one tile.
+                options_dict.set("threads", threads.to_string());
+                options_dict.set("row-mt", "1");
                 let (tile_columns, tile_rows) = vp9_tiles(width, height, quality);
-                options.set("tile-columns", tile_columns.to_string());
-                options.set("tile-rows", tile_rows.to_string());
-                // A named keyframe interval, so a boundary is a fact about this build rather
-                // than about whichever library version happened to open the encoder.
-                options.set(
+                options_dict.set("tile-columns", tile_columns.to_string());
+                options_dict.set("tile-rows", tile_rows.to_string());
+                options_dict.set(
                     "g",
                     keyframe_interval_frames(frame_rate_numerator, frame_rate_denominator)
                         .to_string(),
                 );
-            } else {
-                options.set("b", video_bitrate(width, height, quality).to_string());
-                options.set(
+            }
+            "libx264" => {
+                options_dict.set("preset", speed_preset.unwrap_or(x264_preset(quality)));
+                if let Some(crf) = crf_setting {
+                    options_dict.set("crf", crf.to_string());
+                } else {
+                    options_dict.set("b", video_bitrate.to_string());
+                }
+                options_dict.set(
                     "g",
                     keyframe_interval_frames(frame_rate_numerator, frame_rate_denominator)
                         .to_string(),
                 );
-                if video_codec.name() == "h264_nvenc" {
-                    // NVENC's own speed ladder is its preset. Leaving it at the
-                    // default spends the same time on a Speed export as on a
-                    // Quality one, which is the opposite of what the preference
-                    // asks for.
-                    options.set("preset", nvenc_preset(quality));
-                } else if video_codec.name() == "h264_vaapi" {
-                    // VAAPI answers "No quality level set; using default (20)"
-                    // without this, and the driver's default is the same for a
-                    // Speed export and a Quality one.
-                    options.set("quality", vaapi_quality(quality).to_string());
-                    // Submission depth. The library default of 2 leaves the GPU
-                    // idle between frames when the caller hands frames over
-                    // faster than the encoder drains them: on the UHD 770 host a
-                    // 1080p MP4+text export went from ~194 fps to ~198-204 fps at
-                    // a depth of 4, with the same output size, and 8 or 16 added
-                    // nothing. `OR_VAAPI_ASYNC_DEPTH` re-measures another host.
-                    // The low-power VDENC path is the faster H.264 encoder on
-                    // this class of GPU; `vaapi_low_power_available` has already
-                    // proven the driver opens it.
-                    if vaapi_low_power_available() {
-                        options.set("low_power", "1");
-                    }
-                    let depth = std::env::var("OR_VAAPI_ASYNC_DEPTH")
-                        .ok()
-                        .and_then(|value| value.parse::<u32>().ok())
-                        .filter(|depth| *depth > 0)
-                        .unwrap_or(VAAPI_ASYNC_DEPTH);
-                    options.set("async_depth", depth.to_string());
-                    // Experiment hook for driver-side options (low-power VDENC,
-                    // rate-control mode). Format: `key=value,key=value`.
-                    if let Ok(raw) = std::env::var("OR_VAAPI_OPTIONS") {
-                        for pair in raw.split(',').filter(|pair| !pair.is_empty()) {
-                            if let Some((key, value)) = pair.split_once('=') {
-                                options.set(key.trim(), value.trim());
-                            }
+                if width > 4096 || height > 4096 {
+                    options_dict.set("level", "6.2");
+                }
+            }
+            "libx265" => {
+                options_dict.set("preset", speed_preset.unwrap_or(x265_preset(quality)));
+                options_dict.set(
+                    "crf",
+                    crf_setting
+                        .unwrap_or_else(|| video_quality_crf(quality).min(51))
+                        .to_string(),
+                );
+                options_dict.set(
+                    "g",
+                    keyframe_interval_frames(frame_rate_numerator, frame_rate_denominator)
+                        .to_string(),
+                );
+            }
+            "libsvtav1" => {
+                options_dict.set("preset", speed_preset.unwrap_or(svtav1_preset(quality)));
+                options_dict.set(
+                    "crf",
+                    crf_setting
+                        .unwrap_or_else(|| video_quality_crf(quality).min(63))
+                        .to_string(),
+                );
+            }
+            "libaom-av1" => {
+                options_dict.set(
+                    "cpu-used",
+                    if quality == or_core::ExportQuality::Speed {
+                        "8"
+                    } else {
+                        "4"
+                    },
+                );
+                options_dict.set(
+                    "crf",
+                    crf_setting
+                        .unwrap_or_else(|| video_quality_crf(quality).min(63))
+                        .to_string(),
+                );
+                if settings.video_bitrate_bps.is_some() && crf_setting.is_none() {
+                    options_dict.set("b", video_bitrate.to_string());
+                }
+            }
+            "h264_nvenc" | "hevc_nvenc" | "av1_nvenc" => {
+                options_dict.set("preset", speed_preset.unwrap_or(nvenc_preset(quality)));
+                if let Some(crf) = crf_setting {
+                    options_dict.set("rc", "constqp");
+                    options_dict.set("qp", crf.to_string());
+                } else {
+                    options_dict.set("rc", "vbr");
+                    options_dict.set("b", video_bitrate.to_string());
+                }
+                options_dict.set(
+                    "g",
+                    keyframe_interval_frames(frame_rate_numerator, frame_rate_denominator)
+                        .to_string(),
+                );
+                if video_encoder_name == "hevc_nvenc" && bit_depth >= 10 {
+                    options_dict.set("profile", "main10");
+                }
+            }
+            "h264_vaapi" | "hevc_vaapi" | "av1_vaapi" => {
+                options_dict.set("quality", vaapi_quality(quality).to_string());
+                if video_encoder_name == "h264_vaapi" && vaapi_low_power_available() {
+                    options_dict.set("low_power", "1");
+                }
+                let depth = std::env::var("OR_VAAPI_ASYNC_DEPTH")
+                    .ok()
+                    .and_then(|value| value.parse::<u32>().ok())
+                    .filter(|depth| *depth > 0)
+                    .unwrap_or(VAAPI_ASYNC_DEPTH);
+                options_dict.set("async_depth", depth.to_string());
+                if let Some(crf) = crf_setting {
+                    options_dict.set("rc_mode", "CQP");
+                    options_dict.set("qp", crf.to_string());
+                } else {
+                    options_dict.set("b", video_bitrate.to_string());
+                }
+                options_dict.set(
+                    "g",
+                    keyframe_interval_frames(frame_rate_numerator, frame_rate_denominator)
+                        .to_string(),
+                );
+                if video_encoder_name == "hevc_vaapi" && bit_depth >= 10 {
+                    options_dict.set("profile", "main10");
+                }
+                if let Ok(raw) = std::env::var("OR_VAAPI_OPTIONS") {
+                    for pair in raw.split(',').filter(|pair| !pair.is_empty()) {
+                        if let Some((key, value)) = pair.split_once('=') {
+                            options_dict.set(key.trim(), value.trim());
                         }
                     }
                 }
             }
-            // A VAAPI encoder reads surfaces from its own pool, so the pool is
-            // attached before the encoder opens and every frame is uploaded
-            // into it on the way in.
-            let hardware_frames = if h264_pick.is_some_and(|pick| pick.vaapi) {
-                let pool = HardwareFrames::vaapi(width, height)?;
-                // SAFETY: the encoder has not opened, and the pool is moved
-                // into the writer below, so it outlives the encoder.
-                unsafe { pool.attach(video_context.as_mut_ptr()) };
-                Some(pool)
-            } else {
-                None
-            };
-            video_context
-                .open_as_with(video_codec, options)
-                .map_err(|error| {
-                    encoder_open_error(profile.container_name(), video_codec.name(), error)
-                })
-                .map(|encoder| (encoder, hardware_frames))?
-        } else {
-            // FFV1 slices are independent, so the lossless profile can encode
-            // them at once. libavcodec starts an encoder with one thread, and
-            // the single-threaded FFV1 pass was the longest stage of an MKV
-            // export on every host. Capped low: each slice context holds its
-            // own picture buffers, and past this point the memory price grows
-            // faster than the time it saves.
-            let mut options = Dictionary::new();
-            if profile == FfmpegExportProfile::MatroskaFfv1PcmS16le {
+            "ffv1" => {
                 let threads = std::thread::available_parallelism()
                     .map_or(1, |count| count.get())
                     .clamp(1, FFV1_MAX_THREADS);
-                options.set("threads", threads.to_string());
-                options.set("thread_type", "slice");
+                options_dict.set("threads", threads.to_string());
+                options_dict.set("thread_type", "slice");
             }
-            (
-                video_context
-                    .open_as_with(video_codec, options)
-                    .map_err(ExportEncodeError::from)?,
-                None,
-            )
+            "prores" => {
+                let prores_profile = settings
+                    .prores_profile
+                    .as_deref()
+                    .unwrap_or("hq")
+                    .to_ascii_lowercase();
+                let profile_name = match prores_profile.as_str() {
+                    "proxy" | "422_proxy" => "0",
+                    "lt" | "422_lt" => "1",
+                    "422" | "standard" => "2",
+                    "4444" => "4",
+                    "4444xq" => "5",
+                    "hq" | "422_hq" => "3",
+                    _ => "3",
+                };
+                options_dict.set("profile", profile_name);
+                options_dict.set("vendor", "fmpg");
+            }
+            _ => {}
+        }
+        if let Some(pool) = hardware_frames.as_ref() {
+            // SAFETY: the encoder has not opened, and the pool is moved into the
+            // writer below so it outlives the encoder.
+            unsafe { pool.attach(video_context.as_mut_ptr()) };
+        }
+        let open_result = video_context
+            .open_as_with(video_codec, options_dict)
+            .map_err(|error| {
+                encoder_open_error(profile.container_name(), video_codec.name(), error)
+            });
+        let (video_encoder, hardware_frames) = match open_result {
+            Ok(encoder) => (encoder, hardware_frames.take()),
+            Err(error) => return Err(error),
         };
-        let (video_encoder, hardware_frames) = video_encoder;
 
-        let mut audio_context = codec::context::Context::new_with_codec(audio_codec)
-            .encoder()
-            .audio()
-            .map_err(ExportEncodeError::from)?;
-        audio_context.set_rate(AUDIO_RATE as i32);
-        let audio_format = if profile == FfmpegExportProfile::Mp4H264Aac {
-            Sample::F32(Type::Planar)
-        } else {
-            Sample::I16(Type::Packed)
-        };
-        audio_context.set_format(audio_format);
-        audio_context.set_ch_layout(ffmpeg::ChannelLayout::STEREO);
-        audio_context.set_time_base(audio_time_base);
-        let audio_rate = or_core::audio_bitrate(match profile {
-            FfmpegExportProfile::MatroskaFfv1PcmS16le => {
-                or_core::ExportProfile::MatroskaFfv1PcmS16le
+        // Audio encoder + stream, unless this job asked for No audio.
+        let mut audio_encoder: Option<AudioEncoder> = None;
+        let mut audio_frame_size = 0_usize;
+        if let Some(audio_codec) = audio.codec {
+            let mut audio_context = codec::context::Context::new_with_codec(audio_codec)
+                .encoder()
+                .audio()
+                .map_err(ExportEncodeError::from)?;
+            audio_context.set_rate(
+                i32::try_from(audio.sample_rate).map_err(|_| {
+                    ExportEncodeError("audio sample rate is out of range".to_owned())
+                })?,
+            );
+            audio_context.set_format(audio.format);
+            audio_context.set_ch_layout(audio.layout.clone());
+            audio_context.set_time_base(audio_time_base);
+            if let Some(bitrate) = audio.bitrate_bps {
+                audio_context.set_bit_rate(bitrate as usize);
             }
-            FfmpegExportProfile::WebmVp9Opus => or_core::ExportProfile::WebmVp9Opus,
-            FfmpegExportProfile::Mp4H264Aac => or_core::ExportProfile::Mp4H264Aac,
-            FfmpegExportProfile::ProresMovPcmS16le => or_core::ExportProfile::ProresMovPcmS16le,
-        });
-        if audio_rate > 0 {
-            audio_context.set_bit_rate(audio_rate as usize);
-        }
-        if global_header {
-            audio_context.set_flags(codec::Flags::GLOBAL_HEADER);
-        }
-        let audio_encoder = audio_context
-            .open_as(audio_codec)
-            .map_err(ExportEncodeError::from)?;
-        let audio_frame_size = usize::try_from(audio_encoder.frame_size())
-            .map_err(|_| ExportEncodeError("audio encoder frame size is invalid".to_owned()))?;
-        if matches!(
-            profile,
-            FfmpegExportProfile::WebmVp9Opus | FfmpegExportProfile::Mp4H264Aac
-        ) && (audio_frame_size == 0 || audio_frame_size > AUDIO_RATE as usize)
-        {
-            return Err(ExportEncodeError(
-                "compressed audio frame size is outside the bounded export limit".to_owned(),
-            ));
+            if global_header {
+                audio_context.set_flags(codec::Flags::GLOBAL_HEADER);
+            }
+            let opened = audio_context.open_as(audio_codec).map_err(|error| {
+                ExportEncodeError(format!(
+                    "{} audio could not be encoded here: {error}",
+                    profile.container_name()
+                ))
+            })?;
+            let declared = usize::try_from(opened.frame_size()).unwrap_or(0);
+            audio_frame_size = if declared > 0 { declared } else { 1024 };
+            audio_encoder = Some(opened);
         }
 
         let video_stream = {
@@ -1289,18 +1950,41 @@ impl FfmpegExportWriter {
             index
         };
 
-        let audio_stream = {
-            let mut stream = output
-                .add_stream(audio_codec)
-                .map_err(ExportEncodeError::from)?;
-            let index = stream.index();
-            stream.set_time_base(audio_time_base);
-            stream.set_parameters(codec::Parameters::from(&audio_encoder));
-            index
-        };
+        let audio_stream =
+            if let (Some(audio_codec), Some(encoder)) = (audio.codec, audio_encoder.as_ref()) {
+                let mut stream = output
+                    .add_stream(audio_codec)
+                    .map_err(ExportEncodeError::from)?;
+                let index = stream.index();
+                stream.set_time_base(audio_time_base);
+                stream.set_parameters(codec::Parameters::from(encoder));
+                Some(index)
+            } else {
+                None
+            };
         output.write_header().map_err(ExportEncodeError::from)?;
         staging_guard.keep();
 
+        let use_passthrough_audio = audio.kind != ExportAudioKind::None
+            && audio.sample_rate == AUDIO_RATE
+            && audio.channels == 2;
+        let audio_resampler = if audio.kind == ExportAudioKind::None || use_passthrough_audio {
+            None
+        } else {
+            Some(
+                resampling::Context::get2(
+                    Sample::I16(Type::Packed),
+                    ffmpeg::ChannelLayout::STEREO,
+                    AUDIO_RATE,
+                    Sample::F32(Type::Packed),
+                    audio.layout,
+                    audio.sample_rate,
+                )
+                .map_err(ExportEncodeError::from)?,
+            )
+        };
+
+        let audio_be_is_16_bit = audio.format == Sample::I16(Type::Planar);
         Ok(Self {
             destination,
             staging_directory,
@@ -1308,9 +1992,8 @@ impl FfmpegExportWriter {
             output: Some(output),
             video_encoder,
             audio_encoder,
-            profile,
             pixel_format,
-            video_encoder_name: video_codec.name().to_owned(),
+            video_encoder_name,
             encoding_plan,
             hardware_frames,
             video_scaler,
@@ -1318,9 +2001,13 @@ impl FfmpegExportWriter {
             audio_stream,
             video_time_base,
             audio_time_base,
+            audio_kind: audio.kind,
+            audio_sample_rate: audio.sample_rate,
+            audio_channels: audio.channels,
             audio_frame_size,
-            pending_audio: VecDeque::new(),
-            aac_right_plane: Vec::new(),
+            audio_is_16_bit: audio_be_is_16_bit,
+            pending_audio_f32: VecDeque::new(),
+            audio_resampler,
             audio_frames_submitted: 0,
             audio_frames_encoded: 0,
             packed_prep: None,
@@ -1430,9 +2117,17 @@ impl FfmpegExportWriter {
     /// Hands one already-prepared picture to the encoder and writes whatever
     /// packets it produces.
     fn submit_prepared_frame(&mut self, encoded: frame::Video) -> Result<(), ExportEncodeError> {
-        self.video_encoder
-            .send_frame(&encoded)
-            .map_err(ExportEncodeError::from)?;
+        if let Some(pool) = &self.hardware_frames {
+            // SAFETY: the pool belongs to this writer and the encoder is open on
+            // it; `encoded` is a live software frame in the pool's format.
+            unsafe {
+                pool.send(self.video_encoder.as_mut_ptr(), encoded.as_ptr())?;
+            }
+        } else {
+            self.video_encoder
+                .send_frame(&encoded)
+                .map_err(ExportEncodeError::from)?;
+        }
         self.drain_video_packets()
     }
 
@@ -1536,7 +2231,12 @@ impl FfmpegExportWriter {
         self.drain_video_packets()
     }
 
-    /// Encodes interleaved stereo samples at an exact 48 kHz sample-frame offset.
+    /// Encodes interleaved stereo samples from the mixer.
+    ///
+    /// The mixer always runs at 48 kHz stereo; the writer converts to the chosen
+    /// audio rate/channels (when they differ) and to the codec's sample format.
+    /// The timeline clock stays tied to the video frame times, so changing Export
+    /// FPS never changes audio speed: both streams still span the same duration.
     pub fn write_audio_frames(
         &mut self,
         samples: &[i16],
@@ -1547,176 +2247,271 @@ impl FfmpegExportWriter {
                 "stereo audio requires pairs of samples".to_owned(),
             ));
         }
-        if samples.is_empty() {
+        if samples.is_empty() || self.audio_kind == ExportAudioKind::None {
             return Ok(());
         }
-        let frame_count = samples.len() / 2;
-        if matches!(
-            self.profile,
-            FfmpegExportProfile::WebmVp9Opus | FfmpegExportProfile::Mp4H264Aac
-        ) {
+        if self.audio_resampler.is_none() {
             if sample_frame_offset != self.audio_frames_submitted {
                 return Err(ExportEncodeError(
                     "compressed audio samples must use consecutive sample-frame offsets".to_owned(),
                 ));
             }
+            let frames = (samples.len() / 2) as u64;
             self.audio_frames_submitted = self
                 .audio_frames_submitted
-                .checked_add(frame_count as u64)
+                .checked_add(frames)
                 .ok_or_else(|| ExportEncodeError("audio sample count overflowed".to_owned()))?;
-            for bounded_chunk in samples.chunks(COMPRESSED_AUDIO_QUEUE_FRAMES * 2) {
-                self.pending_audio.extend(bounded_chunk.iter().copied());
-                while self.pending_audio.len() / 2 >= self.audio_frame_size {
-                    if self.profile == FfmpegExportProfile::WebmVp9Opus {
-                        self.encode_opus_frame(self.audio_frame_size)?;
-                    } else {
-                        self.encode_aac_frame(self.audio_frame_size)?;
-                    }
-                }
+            for pair in samples.chunks_exact(2) {
+                self.pending_audio_f32
+                    .push_back(f32::from(pair[0]) / 32768.0);
+                self.pending_audio_f32
+                    .push_back(f32::from(pair[1]) / 32768.0);
             }
+            return self.drain_audio_blocks(false);
+        }
+        // Resampled path: feed the resampler in bounded chunks so even a long
+        // export holds only a few thousand samples per call.
+        for chunk in samples.chunks(8_192 * 2) {
+            let frames = chunk.len() / 2;
+            self.audio_frames_submitted = self.audio_frames_submitted.saturating_add(frames as u64);
+            let mut input = frame::Audio::new(
+                Sample::I16(Type::Packed),
+                frames,
+                ffmpeg::ChannelLayoutMask::STEREO,
+            );
+            input.set_rate(AUDIO_RATE);
+            {
+                let data = input.data_mut(0);
+                let byte_count = frames * 2 * std::mem::size_of::<i16>();
+                for (index, sample) in chunk.iter().enumerate() {
+                    data[index * 2..index * 2 + 2].copy_from_slice(&sample.to_le_bytes());
+                }
+                let _ = byte_count;
+            }
+            let capacity = ((frames as u64 * self.audio_sample_rate as u64) / AUDIO_RATE as u64
+                + 1024) as usize;
+            let mut output = frame::Audio::new(
+                Sample::F32(Type::Packed),
+                capacity,
+                if self.audio_channels == 1 {
+                    ffmpeg::ChannelLayoutMask::MONO
+                } else {
+                    ffmpeg::ChannelLayoutMask::STEREO
+                },
+            );
+            output.set_rate(self.audio_sample_rate);
+            let resampler = self
+                .audio_resampler
+                .as_mut()
+                .expect("resampler exists on this path");
+            resampler
+                .run(&input, &mut output)
+                .map_err(ExportEncodeError::from)?;
+            self.append_f32_output(&output);
+        }
+        self.drain_audio_blocks(false)
+    }
+
+    fn append_f32_output(&mut self, output: &frame::Audio) {
+        let frames = output.samples();
+        if frames == 0 {
+            return;
+        }
+        let values = frames * self.audio_channels;
+        let bytes = values * std::mem::size_of::<f32>();
+        let data = output.data(0);
+        if data.len() < bytes {
+            return;
+        }
+        for chunk in data[..bytes].chunks_exact(4) {
+            self.pending_audio_f32
+                .push_back(f32::from_ne_bytes(chunk.try_into().unwrap()));
+        }
+    }
+
+    fn drain_audio_blocks(&mut self, final_block: bool) -> Result<(), ExportEncodeError> {
+        if self.audio_encoder.is_none() || self.audio_kind == ExportAudioKind::None {
             return Ok(());
         }
-        let mut encoded = frame::Audio::new(
-            Sample::I16(Type::Packed),
-            frame_count,
-            ffmpeg::ChannelLayoutMask::STEREO,
-        );
-        encoded.set_rate(AUDIO_RATE);
-        let byte_count = std::mem::size_of_val(samples);
-        let data = encoded.data_mut(0);
-        if data.len() < byte_count {
-            return Err(ExportEncodeError(
-                "FFmpeg allocated a short PCM frame".to_owned(),
-            ));
+        let channels = self.audio_channels;
+        let block_size = self.audio_frame_size.max(1);
+        loop {
+            let available = self.pending_audio_f32.len() / channels;
+            if available == 0 || (available < block_size && !final_block) {
+                break;
+            }
+            let count = available.min(block_size);
+            let pad_to_block = final_block
+                && count < block_size
+                && matches!(
+                    self.audio_kind,
+                    ExportAudioKind::Aac
+                        | ExportAudioKind::Alac
+                        | ExportAudioKind::Pcm24
+                        | ExportAudioKind::Pcm16
+                );
+            let frame_count = if pad_to_block { block_size } else { count };
+            let mut samples: Vec<f32> = self.pending_audio_f32.drain(..count * channels).collect();
+            if pad_to_block {
+                samples.resize(frame_count * channels, 0.0);
+            }
+            let pts = i64::try_from(self.audio_frames_encoded).map_err(|_| {
+                ExportEncodeError("audio sample offset exceeds the output time base".to_owned())
+            })?;
+            self.audio_frames_encoded = self
+                .audio_frames_encoded
+                .checked_add(frame_count as u64)
+                .ok_or_else(|| {
+                ExportEncodeError("encoded audio sample count overflowed".to_owned())
+            })?;
+            let mut encoded = match self.audio_kind {
+                ExportAudioKind::Aac => {
+                    let mut frame = frame::Audio::new(
+                        Sample::F32(Type::Planar),
+                        frame_count,
+                        if channels == 1 {
+                            ffmpeg::ChannelLayoutMask::MONO
+                        } else {
+                            ffmpeg::ChannelLayoutMask::STEREO
+                        },
+                    );
+                    frame.set_rate(self.audio_sample_rate);
+                    for channel in 0..channels {
+                        let plane = frame.plane_mut::<f32>(channel);
+                        for index in 0..frame_count {
+                            plane[index] = samples[index * channels + channel].clamp(-1.0, 1.0);
+                        }
+                    }
+                    frame
+                }
+                ExportAudioKind::Opus | ExportAudioKind::Pcm16 => {
+                    let layout_mask = if channels == 1 {
+                        ffmpeg::ChannelLayoutMask::MONO
+                    } else {
+                        ffmpeg::ChannelLayoutMask::STEREO
+                    };
+                    let mut frame =
+                        frame::Audio::new(Sample::I16(Type::Packed), frame_count, layout_mask);
+                    frame.set_rate(self.audio_sample_rate);
+                    let data = frame.data_mut(0);
+                    let byte_count = frame_count * channels * std::mem::size_of::<i16>();
+                    if data.len() < byte_count {
+                        return Err(ExportEncodeError(
+                            "FFmpeg allocated a short audio frame".to_owned(),
+                        ));
+                    }
+                    for (index, value) in samples.iter().enumerate() {
+                        let sample = (value.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+                        data[index * 2..index * 2 + 2].copy_from_slice(&sample.to_le_bytes());
+                    }
+                    frame
+                }
+                ExportAudioKind::Pcm24 => {
+                    let layout_mask = if channels == 1 {
+                        ffmpeg::ChannelLayoutMask::MONO
+                    } else {
+                        ffmpeg::ChannelLayoutMask::STEREO
+                    };
+                    let mut frame =
+                        frame::Audio::new(Sample::I32(Type::Packed), frame_count, layout_mask);
+                    frame.set_rate(self.audio_sample_rate);
+                    let data = frame.data_mut(0);
+                    let byte_count = frame_count * channels * std::mem::size_of::<i32>();
+                    if data.len() < byte_count {
+                        return Err(ExportEncodeError(
+                            "FFmpeg allocated a short audio frame".to_owned(),
+                        ));
+                    }
+                    for (index, value) in samples.iter().enumerate() {
+                        let sample = (value.clamp(-1.0, 1.0) * 2_147_483_647.0).round() as i32;
+                        data[index * 4..index * 4 + 4].copy_from_slice(&sample.to_le_bytes());
+                    }
+                    frame
+                }
+                ExportAudioKind::Alac => {
+                    let is_16 = self.audio_format_is_16bit();
+                    if is_16 {
+                        let mut frame = frame::Audio::new(
+                            Sample::I16(Type::Planar),
+                            frame_count,
+                            if channels == 1 {
+                                ffmpeg::ChannelLayoutMask::MONO
+                            } else {
+                                ffmpeg::ChannelLayoutMask::STEREO
+                            },
+                        );
+                        frame.set_rate(self.audio_sample_rate);
+                        for channel in 0..channels {
+                            let plane = frame.plane_mut::<i16>(channel);
+                            for index in 0..frame_count {
+                                plane[index] = (samples[index * channels + channel]
+                                    .clamp(-1.0, 1.0)
+                                    * 32_767.0)
+                                    .round() as i16;
+                            }
+                        }
+                        frame
+                    } else {
+                        let mut frame = frame::Audio::new(
+                            Sample::I32(Type::Planar),
+                            frame_count,
+                            if channels == 1 {
+                                ffmpeg::ChannelLayoutMask::MONO
+                            } else {
+                                ffmpeg::ChannelLayoutMask::STEREO
+                            },
+                        );
+                        frame.set_rate(self.audio_sample_rate);
+                        for channel in 0..channels {
+                            let plane = frame.plane_mut::<i32>(channel);
+                            for index in 0..frame_count {
+                                plane[index] = (samples[index * channels + channel]
+                                    .clamp(-1.0, 1.0)
+                                    * 2_147_483_647.0)
+                                    .round() as i32;
+                            }
+                        }
+                        frame
+                    }
+                }
+                ExportAudioKind::Pcm32F => {
+                    let layout_mask = if channels == 1 {
+                        ffmpeg::ChannelLayoutMask::MONO
+                    } else {
+                        ffmpeg::ChannelLayoutMask::STEREO
+                    };
+                    let mut frame =
+                        frame::Audio::new(Sample::F32(Type::Packed), frame_count, layout_mask);
+                    frame.set_rate(self.audio_sample_rate);
+                    let data = frame.data_mut(0);
+                    let byte_count = frame_count * channels * std::mem::size_of::<f32>();
+                    if data.len() < byte_count {
+                        return Err(ExportEncodeError(
+                            "FFmpeg allocated a short audio frame".to_owned(),
+                        ));
+                    }
+                    for (index, value) in samples.iter().enumerate() {
+                        data[index * 4..index * 4 + 4]
+                            .copy_from_slice(&value.clamp(-1.0, 1.0).to_ne_bytes());
+                    }
+                    frame
+                }
+                ExportAudioKind::None => unreachable!(),
+            };
+            encoded.set_pts(Some(pts));
+            if let Some(encoder) = self.audio_encoder.as_mut() {
+                encoder
+                    .send_frame(&encoded)
+                    .map_err(|e| ExportEncodeError(format!("audio send_frame: {e}")))?;
+            }
+            self.drain_audio_packets()
+                .map_err(|e| ExportEncodeError(format!("audio drain: {e}")))?;
         }
-        let (sample_bytes, _) = data[..byte_count].as_chunks_mut::<2>();
-        for (sample, bytes) in samples.iter().zip(sample_bytes) {
-            bytes.copy_from_slice(&sample.to_le_bytes());
-        }
-        encoded.set_pts(Some(i64::try_from(sample_frame_offset).map_err(|_| {
-            ExportEncodeError("audio sample offset exceeds the FFmpeg time base".to_owned())
-        })?));
-        self.audio_encoder
-            .send_frame(&encoded)
-            .map_err(ExportEncodeError::from)?;
-        self.drain_audio_packets()
+        Ok(())
     }
 
-    fn encode_opus_frame(&mut self, frame_count: usize) -> Result<(), ExportEncodeError> {
-        if frame_count == 0 || frame_count > self.audio_frame_size {
-            return Err(ExportEncodeError(
-                "Opus frame sample count is outside the encoder limit".to_owned(),
-            ));
-        }
-        let sample_count = frame_count
-            .checked_mul(2)
-            .ok_or_else(|| ExportEncodeError("audio frame size overflowed".to_owned()))?;
-        if self.pending_audio.len() < sample_count {
-            return Err(ExportEncodeError(
-                "Opus input queue ended inside an audio frame".to_owned(),
-            ));
-        }
-        let mut encoded = frame::Audio::new(
-            Sample::I16(Type::Packed),
-            frame_count,
-            ffmpeg::ChannelLayoutMask::STEREO,
-        );
-        encoded.set_rate(AUDIO_RATE);
-        let data = encoded.data_mut(0);
-        let byte_count = sample_count
-            .checked_mul(std::mem::size_of::<i16>())
-            .ok_or_else(|| ExportEncodeError("audio byte count overflowed".to_owned()))?;
-        if data.len() < byte_count {
-            return Err(ExportEncodeError(
-                "FFmpeg allocated a short Opus frame".to_owned(),
-            ));
-        }
-        let (sample_bytes, _) = data[..byte_count].as_chunks_mut::<2>();
-        // The length check above makes this zip exact, so no sample is dropped
-        // and no queue read can fail inside the frame.
-        for (bytes, sample) in sample_bytes
-            .iter_mut()
-            .zip(self.pending_audio.drain(..sample_count))
-        {
-            bytes.copy_from_slice(&sample.to_le_bytes());
-        }
-        encoded.set_pts(Some(i64::try_from(self.audio_frames_encoded).map_err(
-            |_| ExportEncodeError("audio sample offset exceeds the output time base".to_owned()),
-        )?));
-        self.audio_frames_encoded = self
-            .audio_frames_encoded
-            .checked_add(frame_count as u64)
-            .ok_or_else(|| ExportEncodeError("encoded audio sample count overflowed".to_owned()))?;
-        self.audio_encoder
-            .send_frame(&encoded)
-            .map_err(ExportEncodeError::from)?;
-        self.drain_audio_packets()
-    }
-
-    fn encode_aac_frame(&mut self, frame_count: usize) -> Result<(), ExportEncodeError> {
-        if frame_count == 0 || frame_count != self.audio_frame_size {
-            return Err(ExportEncodeError(
-                "AAC input must contain one complete encoder frame".to_owned(),
-            ));
-        }
-        let plane_bytes = frame_count
-            .checked_mul(std::mem::size_of::<f32>())
-            .ok_or_else(|| ExportEncodeError("AAC audio frame size overflowed".to_owned()))?;
-        let mut encoded = frame::Audio::new(
-            Sample::F32(Type::Planar),
-            frame_count,
-            ffmpeg::ChannelLayoutMask::STEREO,
-        );
-        encoded.set_rate(AUDIO_RATE);
-        if encoded.data(0).len() < plane_bytes {
-            return Err(ExportEncodeError(
-                "FFmpeg allocated a short AAC frame".to_owned(),
-            ));
-        }
-        let sample_count = frame_count
-            .checked_mul(2)
-            .ok_or_else(|| ExportEncodeError("AAC audio frame size overflowed".to_owned()))?;
-        if self.pending_audio.len() < sample_count {
-            return Err(ExportEncodeError(
-                "AAC input queue ended inside an encoder frame".to_owned(),
-            ));
-        }
-        // Planar stereo splits the interleaved queue across two planes, so the
-        // right channel is staged in a reused buffer while the left channel is
-        // written in place. The length check above makes every read infallible.
-        let right_plane = &mut self.aac_right_plane;
-        right_plane.clear();
-        right_plane.reserve(frame_count);
-        let mut queue = self.pending_audio.drain(..sample_count);
-        for sample in encoded.plane_mut::<f32>(0) {
-            let left_sample = queue.next().ok_or_else(|| {
-                ExportEncodeError("AAC input queue ended inside an encoder frame".to_owned())
-            })?;
-            let right_sample = queue.next().ok_or_else(|| {
-                ExportEncodeError("AAC input queue ended inside an encoder frame".to_owned())
-            })?;
-            *sample = f32::from(left_sample) / 32768.0;
-            right_plane.push(f32::from(right_sample) / 32768.0);
-        }
-        drop(queue);
-        let right_plane_frame = encoded.plane_mut::<f32>(1);
-        if right_plane_frame.len() < frame_count {
-            return Err(ExportEncodeError(
-                "FFmpeg allocated a short AAC frame".to_owned(),
-            ));
-        }
-        right_plane_frame[..frame_count].copy_from_slice(right_plane);
-        encoded.set_pts(Some(i64::try_from(self.audio_frames_encoded).map_err(
-            |_| ExportEncodeError("audio sample offset exceeds the output time base".to_owned()),
-        )?));
-        self.audio_frames_encoded = self
-            .audio_frames_encoded
-            .checked_add(frame_count as u64)
-            .ok_or_else(|| ExportEncodeError("encoded audio sample count overflowed".to_owned()))?;
-        self.audio_encoder
-            .send_frame(&encoded)
-            .map_err(ExportEncodeError::from)?;
-        self.drain_audio_packets()
+    fn audio_format_is_16bit(&self) -> bool {
+        self.audio_is_16_bit
     }
 
     /// Flushes both codecs and atomically replaces the chosen destination.
@@ -1813,31 +2608,39 @@ impl FfmpegExportWriter {
     }
 
     pub fn finish(mut self) -> Result<(), ExportEncodeError> {
-        if self.profile == FfmpegExportProfile::WebmVp9Opus && !self.pending_audio.is_empty() {
-            self.encode_opus_frame(self.pending_audio.len() / 2)?;
-        }
-        if self.profile == FfmpegExportProfile::Mp4H264Aac && !self.pending_audio.is_empty() {
-            let missing_samples = self.audio_frame_size - self.pending_audio.len() / 2;
-            for _ in 0..missing_samples * 2 {
-                self.pending_audio.push_back(0);
+        // Flush resampler delay before the last audio block is submitted.
+        if let Some(mut resampler) = self.audio_resampler.take() {
+            loop {
+                let capacity = (self.audio_sample_rate as usize / 4).max(256);
+                let mut output = frame::Audio::new(
+                    Sample::F32(Type::Packed),
+                    capacity,
+                    if self.audio_channels == 1 {
+                        ffmpeg::ChannelLayoutMask::MONO
+                    } else {
+                        ffmpeg::ChannelLayoutMask::STEREO
+                    },
+                );
+                output.set_rate(self.audio_sample_rate);
+                let produced = resampler
+                    .flush(&mut output)
+                    .map_err(ExportEncodeError::from)?;
+                let samples = output.samples();
+                if samples > 0 {
+                    self.append_f32_output(&output);
+                }
+                if samples == 0 || produced.is_none() {
+                    break;
+                }
             }
-            self.encode_aac_frame(self.audio_frame_size)?;
         }
-        if self.profile == FfmpegExportProfile::WebmVp9Opus
-            && self.audio_frames_encoded != self.audio_frames_submitted
-        {
-            return Err(ExportEncodeError(
-                "Opus encoder sample count does not match submitted audio".to_owned(),
-            ));
-        }
-        if self.profile == FfmpegExportProfile::Mp4H264Aac
-            && (self.audio_frames_encoded < self.audio_frames_submitted
-                || self.audio_frames_encoded - self.audio_frames_submitted
-                    >= self.audio_frame_size as u64)
-        {
-            return Err(ExportEncodeError(
-                "AAC encoder sample count does not cover the submitted audio".to_owned(),
-            ));
+        self.drain_audio_blocks(true)?;
+        if let Some(encoder) = self.audio_encoder.as_mut() {
+            encoder
+                .send_eof()
+                .map_err(|e| ExportEncodeError(format!("audio send_eof: {e}")))?;
+            self.drain_audio_packets()
+                .map_err(|e| ExportEncodeError(format!("audio eof drain: {e}")))?;
         }
         // Any frame the preparation worker still holds has to reach the
         // encoder before its end-of-stream marker, in submission order.
@@ -1847,10 +2650,6 @@ impl FfmpegExportWriter {
             .send_eof()
             .map_err(ExportEncodeError::from)?;
         self.drain_video_packets()?;
-        self.audio_encoder
-            .send_eof()
-            .map_err(ExportEncodeError::from)?;
-        self.drain_audio_packets()?;
         let mut output = self.output.take().expect("export output is open");
         output.write_trailer().map_err(ExportEncodeError::from)?;
         drop(output);
@@ -1883,14 +2682,24 @@ impl FfmpegExportWriter {
     }
 
     fn drain_audio_packets(&mut self) -> Result<(), ExportEncodeError> {
+        let Some(stream_index) = self.audio_stream else {
+            return Ok(());
+        };
         loop {
             let mut packet = ffmpeg::Packet::empty();
-            match self.audio_encoder.receive_packet(&mut packet) {
+            let received = match self.audio_encoder.as_mut() {
+                Some(encoder) => encoder.receive_packet(&mut packet),
+                None => return Ok(()),
+            };
+            match received {
                 Ok(()) => {
-                    packet.set_stream(self.audio_stream);
+                    if packet.size() == 0 {
+                        continue;
+                    }
+                    packet.set_stream(stream_index);
                     packet.rescale_ts(
                         self.audio_time_base,
-                        stream_time_base(self.output.as_ref(), self.audio_stream)?,
+                        stream_time_base(self.output.as_ref(), stream_index)?,
                     );
                     packet
                         .write_interleaved(self.output.as_mut().expect("export output is open"))
@@ -1898,7 +2707,9 @@ impl FfmpegExportWriter {
                 }
                 Err(ffmpeg::Error::Eof) => break,
                 Err(error) if is_again(error) => break,
-                Err(error) => return Err(ExportEncodeError::from(error)),
+                Err(error) => {
+                    return Err(ExportEncodeError(format!("audio receive_packet: {error}")));
+                }
             }
         }
         Ok(())
@@ -2432,6 +3243,9 @@ const fn vp9_settings(quality: ExportQuality) -> (&'static str, &'static str, &'
     match quality {
         ExportQuality::Quality => ("good", "4", "32"),
         ExportQuality::Speed => ("realtime", "8", "36"),
+        ExportQuality::Balanced => ("good", "6", "34"),
+        ExportQuality::High => ("good", "2", "27"),
+        ExportQuality::Master => ("best", "1", "18"),
     }
 }
 
@@ -2445,8 +3259,8 @@ const fn vp9_settings(quality: ExportQuality) -> (&'static str, &'static str, &'
 fn vp9_tiles(width: u32, height: u32, quality: ExportQuality) -> (u32, u32) {
     if width >= 1280 && height >= 720 {
         match quality {
-            ExportQuality::Quality => (2, 1),
             ExportQuality::Speed => (2, 2),
+            _ => (2, 1),
         }
     } else if width >= 640 {
         (1, 0)
@@ -2463,6 +3277,9 @@ const fn nvenc_preset(quality: ExportQuality) -> &'static str {
     match quality {
         ExportQuality::Quality => "p5",
         ExportQuality::Speed => "p2",
+        ExportQuality::Balanced => "p4",
+        ExportQuality::High => "p6",
+        ExportQuality::Master => "p7",
     }
 }
 
@@ -2478,6 +3295,9 @@ const fn vaapi_quality(quality: ExportQuality) -> u8 {
     match quality {
         ExportQuality::Quality => 2,
         ExportQuality::Speed => 7,
+        ExportQuality::Balanced => 4,
+        ExportQuality::High => 1,
+        ExportQuality::Master => 1,
     }
 }
 
@@ -3169,6 +3989,9 @@ mod quality_tests {
             FfmpegExportProfile::WebmVp9Opus => capability.webm_available,
             FfmpegExportProfile::MatroskaFfv1PcmS16le => capability.lossless_available,
             FfmpegExportProfile::ProresMovPcmS16le => capability.prores_available,
+            FfmpegExportProfile::Mp4H265Aac => capability.h265_available,
+            FfmpegExportProfile::WebmAv1Opus => capability.webm_av1_available,
+            FfmpegExportProfile::Mp4Av1Aac => capability.mp4_av1_available,
         };
         assert!(preferred_available, "{preferred:?} is not available");
     }
@@ -3310,6 +4133,7 @@ mod destination_tests {
                 height: 240,
                 frame_rate_numerator: 30,
                 frame_rate_denominator: 1,
+                settings: or_core::ExportSettings::default(),
             },
         )
         .map(|_| ())

@@ -84,6 +84,7 @@ class _FakeGateway implements ProjectGateway {
     String? profile,
     bool? transparentBackground,
     String? reuseFrom,
+    ExportSettings? settings,
   }) async {
     startCalls += 1;
     lastTransparentBackground = transparentBackground;
@@ -245,6 +246,7 @@ ExportFlow _flow({
         preferredH264Encoder: null,
         reuseFrom: null,
         transparentBackground: null,
+        settings: ExportSettings.defaults,
       ),
   chooseFrameRate:
       chooseFrameRate ?? () async => const ProjectRationalRate(30, 1),
@@ -498,6 +500,7 @@ void main() {
         preferredH264Encoder: null,
         reuseFrom: null,
         transparentBackground: null,
+        settings: ExportSettings.defaults,
       ),
     );
 
@@ -699,6 +702,7 @@ void main() {
         preferredH264Encoder: null,
         reuseFrom: '/tmp/earlier-frames',
         transparentBackground: true,
+        settings: ExportSettings.defaults,
       ),
     );
 
@@ -728,6 +732,7 @@ void main() {
           preferredH264Encoder: null,
           reuseFrom: null,
           transparentBackground: true,
+          settings: ExportSettings.defaults,
         ),
       );
 

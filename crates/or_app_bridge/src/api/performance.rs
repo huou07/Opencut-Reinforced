@@ -6,8 +6,7 @@
 
 use flutter_rust_bridge::frb;
 use or_core::{
-    DecoderCandidate, EncoderCandidate, ExportEncodingPlan, ExportQuality, PerformanceProfile,
-    plan_h264_encoding,
+    DecoderCandidate, EncoderCandidate, ExportEncodingPlan, PerformanceProfile, plan_h264_encoding,
 };
 use or_render::RenderAdapterInfo;
 
@@ -96,6 +95,34 @@ pub fn export_size_bound(
         width,
         height,
         quality,
+        frames,
+        frame_rate_numerator,
+        frame_rate_denominator,
+    )
+}
+
+/// The size bound with the expanded per-job encoding settings.
+#[frb(sync)]
+#[allow(clippy::too_many_arguments)]
+pub fn export_size_bound_with_settings(
+    profile: String,
+    width: u32,
+    height: u32,
+    quality: String,
+    frames: u64,
+    frame_rate_numerator: u64,
+    frame_rate_denominator: u64,
+    settings: crate::api::views::ExportSettingsView,
+) -> Option<u64> {
+    let profile = or_core::ExportProfile::parse(&profile)?;
+    let quality = or_core::ExportQuality::parse(&quality);
+    let settings: or_core::ExportSettings = settings.into();
+    or_core::export_size_bound_with_settings(
+        profile,
+        width,
+        height,
+        quality,
+        &settings,
         frames,
         frame_rate_numerator,
         frame_rate_denominator,
@@ -198,10 +225,7 @@ impl EncodingPlanView {
     fn from_plan(plan: &ExportEncodingPlan) -> Self {
         Self {
             profile: plan.profile.wire_name().to_owned(),
-            quality: match plan.profile.default_quality() {
-                ExportQuality::Quality => "quality".to_owned(),
-                ExportQuality::Speed => "speed".to_owned(),
-            },
+            quality: plan.profile.default_quality().wire_name(),
             h264_encoder: plan.h264_encoder.clone(),
             hardware: plan.hardware,
             software: plan.software,

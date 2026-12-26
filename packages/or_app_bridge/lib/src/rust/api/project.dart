@@ -1416,6 +1416,21 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     String? reuseFrom,
   });
 
+  Future<ProjectExportJobView> startExportWithSettings({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String destination,
+    String? quality,
+    int? shortSide,
+    String? performanceProfile,
+    String? preferredH264Encoder,
+    String? profile,
+    bool? transparentBackground,
+    String? reuseFrom,
+    required ExportSettingsView settings,
+  });
+
   Future<ProjectTranscriptionJobView> startTranscription({
     required String projectId,
     required String projectInstanceId,

@@ -158,6 +158,7 @@ class ExportQueueController extends ChangeNotifier {
     String? performanceProfile,
     String? preferredH264Encoder,
     bool? transparentBackground,
+    ExportSettings? settings,
   }) async {
     try {
       final current = await gateway.summary(session);
@@ -171,6 +172,7 @@ class ExportQueueController extends ChangeNotifier {
         preferredH264Encoder: preferredH264Encoder,
         profile: profile.wireName,
         transparentBackground: transparentBackground,
+        settings: settings,
       );
       if (result.jobId.isNotEmpty) trackSession(session, result.jobId);
       await refresh();
@@ -201,6 +203,12 @@ class ExportQueueController extends ChangeNotifier {
         ..write(entry.errorMessage)
         ..write('|')
         ..write(entry.detail)
+        ..write('|')
+        ..write(entry.codec)
+        ..write('|')
+        ..write(entry.bitDepth)
+        ..write('|')
+        ..write(entry.audioCodec)
         ..write(';');
     }
 

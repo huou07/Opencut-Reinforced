@@ -933,6 +933,9 @@ fn vp9_settings(quality: ExportQuality) -> (&'static str, &'static str, &'static
     match quality {
         ExportQuality::Speed => ("realtime", "8", "36"),
         ExportQuality::Quality => ("good", "4", "32"),
+        ExportQuality::Balanced => ("good", "6", "34"),
+        ExportQuality::High => ("good", "2", "27"),
+        ExportQuality::Master => ("best", "1", "18"),
     }
 }
 

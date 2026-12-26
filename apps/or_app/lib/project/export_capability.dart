@@ -18,6 +18,28 @@ class ExportCapability {
     this.losslessAvailable = false,
     this.proresAvailable = false,
     this.preferredProfile = ExportProfile.mp4H264Aac,
+    this.h265Encoder,
+    this.h265Available = false,
+    this.av1Encoder,
+    this.av1Available = false,
+    this.webmAv1Available = false,
+    this.mp4Av1Available = false,
+    this.h264MaxDimension = 0,
+    this.h265MaxDimension = 0,
+    this.h26410Bit = false,
+    this.h26510Bit = false,
+    this.vp910Bit = false,
+    this.av110Bit = false,
+    this.aacAvailable = true,
+    this.opusAvailable = true,
+    this.flacAvailable = true,
+    this.alacAvailable = false,
+    this.pcm24Available = true,
+    this.pcmF32Available = true,
+    this.aacMaxBitrateBps = 512000,
+    this.opusMaxBitrateBps = 256000,
+    this.aacMaxSampleRate = 96000,
+    this.opusMaxSampleRate = 48000,
   });
 
   /// What the app assumes when the engine cannot be asked (a unit test, or a
@@ -28,6 +50,15 @@ class ExportCapability {
     webmAvailable: true,
     losslessAvailable: true,
     proresAvailable: true,
+    h265Available: true,
+    h265Encoder: 'hevc_vaapi',
+    h264MaxDimension: 4096,
+    h265MaxDimension: 8192,
+    h26410Bit: true,
+    h26510Bit: true,
+    flacAvailable: true,
+    pcm24Available: true,
+    pcmF32Available: true,
   );
 
   factory ExportCapability.fromRust(rust.ExportCapabilityView view) =>
@@ -39,6 +70,28 @@ class ExportCapability {
         losslessAvailable: view.losslessAvailable,
         proresAvailable: view.proresAvailable,
         preferredProfile: _profileFromWire(view.preferredProfile),
+        h265Encoder: view.h265Encoder,
+        h265Available: view.h265Available,
+        av1Encoder: view.av1Encoder,
+        av1Available: view.av1Available,
+        webmAv1Available: view.webmAv1Available,
+        mp4Av1Available: view.mp4Av1Available,
+        h264MaxDimension: view.h264MaxDimension,
+        h265MaxDimension: view.h265MaxDimension,
+        h26410Bit: view.h26410Bit,
+        h26510Bit: view.h26510Bit,
+        vp910Bit: view.vp910Bit,
+        av110Bit: view.av110Bit,
+        aacAvailable: view.aacAvailable,
+        opusAvailable: view.opusAvailable,
+        flacAvailable: view.flacAvailable,
+        alacAvailable: view.alacAvailable,
+        pcm24Available: view.pcm24Available,
+        pcmF32Available: view.pcmF32Available,
+        aacMaxBitrateBps: view.aacMaxBitrateBps,
+        opusMaxBitrateBps: view.opusMaxBitrateBps,
+        aacMaxSampleRate: view.aacMaxSampleRate,
+        opusMaxSampleRate: view.opusMaxSampleRate,
       );
 
   final String? h264Encoder;
@@ -48,19 +101,50 @@ class ExportCapability {
   final bool losslessAvailable;
   final bool proresAvailable;
   final ExportProfile preferredProfile;
+  final String? h265Encoder;
+  final bool h265Available;
+  final String? av1Encoder;
+  final bool av1Available;
+  final bool webmAv1Available;
+  final bool mp4Av1Available;
+  final int h264MaxDimension;
+  final int h265MaxDimension;
+  final bool h26410Bit;
+  final bool h26510Bit;
+  final bool vp910Bit;
+  final bool av110Bit;
+  final bool aacAvailable;
+  final bool opusAvailable;
+  final bool flacAvailable;
+  final bool alacAvailable;
+  final bool pcm24Available;
+  final bool pcmF32Available;
+  final int aacMaxBitrateBps;
+  final int opusMaxBitrateBps;
+  final int aacMaxSampleRate;
+  final int opusMaxSampleRate;
 
   bool supports(ExportProfile profile) => switch (profile) {
     ExportProfile.mp4H264Aac => mp4Available,
     ExportProfile.webmVp9Opus => webmAvailable,
     ExportProfile.matroskaFfv1PcmS16le => losslessAvailable,
     ExportProfile.proresMovPcmS16le => proresAvailable,
-    // A stem needs one PCM encoder, which every packaged build carries. There
-    // is no hardware path and no rate control, so nothing here can fail to
-    // open on a host where a video export would.
     ExportProfile.wavPcmS16le => true,
-    // A sequence needs no encoder at all: `or_media` writes the PNGs itself, so
-    // whether FFmpeg carries a PNG encoder is not a question this format asks.
     ExportProfile.pngSequence => true,
+    ExportProfile.mp4H265Aac => h265Available,
+    ExportProfile.webmAv1Opus => webmAv1Available && opusAvailable,
+    ExportProfile.mp4Av1Aac => mp4Av1Available && aacAvailable,
+  };
+
+  bool supports10Bit(ExportProfile profile) => switch (profile) {
+    ExportProfile.mp4H264Aac => h26410Bit,
+    ExportProfile.mp4H265Aac => h26510Bit,
+    ExportProfile.webmVp9Opus => vp910Bit,
+    ExportProfile.webmAv1Opus || ExportProfile.mp4Av1Aac => av110Bit,
+    ExportProfile.proresMovPcmS16le => true,
+    ExportProfile.matroskaFfv1PcmS16le ||
+    ExportProfile.wavPcmS16le ||
+    ExportProfile.pngSequence => false,
   };
 
   /// True when the build has no lossy delivery format and only lossless works.
@@ -80,6 +164,8 @@ class ExportCapability {
       if (mp4Available) 'MP4 (${_h264Label()})',
       if (webmAvailable) 'WebM (VP9)',
       if (losslessAvailable) 'Lossless (FFV1)',
+      if (h265Available) 'MP4 (HEVC)',
+      if (av1Available) 'AV1',
       if (proresAvailable) 'ProRes (QuickTime)',
     ];
     return 'This build exports ${parts.join(', ')}.';
@@ -120,6 +206,9 @@ class ExportCapability {
     'prores_mov_pcm_s16le' => ExportProfile.proresMovPcmS16le,
     'wav_pcm_s16le' => ExportProfile.wavPcmS16le,
     'png_sequence' => ExportProfile.pngSequence,
+    'mp4_h265_aac' => ExportProfile.mp4H265Aac,
+    'webm_av1_opus' => ExportProfile.webmAv1Opus,
+    'mp4_av1_aac' => ExportProfile.mp4Av1Aac,
     _ => ExportProfile.mp4H264Aac,
   };
 }
