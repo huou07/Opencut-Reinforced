@@ -123,7 +123,6 @@ const int kPreviewFrameCacheVersion = 2;
 /// Millisecond jitter inside one frame lands on the same key, so scrubbing a
 /// few milliseconds off a cached frame still hits tier 1/2/3 and never asks
 /// the host to encode it again.
-
 String previewFrameCacheKey({
   required String projectKey,
   required int revision,

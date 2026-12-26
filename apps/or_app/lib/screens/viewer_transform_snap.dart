@@ -28,6 +28,7 @@ class ViewerTransformSnapper {
   final double snapDistance;
 
   /// How far the raw feature must travel past the guide before the snap breaks.
+  ///
   /// A small hysteresis stops flicker at the threshold while still releasing
   /// within a couple of pixels of continued movement.
   final double releaseDistance;

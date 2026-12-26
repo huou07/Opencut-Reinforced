@@ -21,6 +21,12 @@ if [[ -z "$python_executable" ]] || ! "$python_executable" -c 'import sys; raise
   exit 1
 fi
 PATH="$(dirname "$python_executable"):$PATH"
+# Cargo is installed under $HOME/.cargo/bin on the owner hosts but is not always
+# inherited by a non-login shell; resolve it once here instead of failing the
+# licence gate with a PATH error.
+if ! command -v cargo >/dev/null 2>&1 && [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+  PATH="$HOME/.cargo/bin:$PATH"
+fi
 export PATH
 
 failed=0
@@ -32,6 +38,19 @@ max_bytes=$((25 * 1024 * 1024))
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
   failed=1
+}
+
+# Run one hermetic suite quietly: passing suites print nothing, a failure prints
+# the suite's own output so the one failing line is not buried in transcripts.
+run_test() {
+  local label="$1"
+  shift
+  local output
+  if output="$("$@" 2>&1)"; then
+    return 0
+  fi
+  printf '%s\n' "$output" >&2
+  fail "$label"
 }
 
 required_files=(
@@ -308,17 +327,13 @@ fi
 
 # The routing validator is the only gate that sees an orphaned document, so its
 # reject-a-broken-tree behaviour needs its own regression guard.
-if ! python3 scripts/test_check_doc_routing.py; then
-  fail "the documentation routing validator regression checks failed"
-fi
+run_test "the documentation routing validator regression checks failed" python3 scripts/test_check_doc_routing.py
 
 # The link checker's archive and skill-root exemptions are prefix tests, and a
 # prefix test written against "docs/archive/" silently stops matching on Windows
 # because `Path` re-spells the separator. Its regression guard pins the
 # host-independent spelling.
-if ! python3 scripts/test_check_doc_links.py; then
-  fail "the documentation link checker regression checks failed"
-fi
+run_test "the documentation link checker regression checks failed" python3 scripts/test_check_doc_links.py
 
 if ! python3 scripts/check_claims.py; then
   failed=1
@@ -328,9 +343,7 @@ fi
 # reject-a-fabricated-receipt behaviour needs its own regression guard. It also
 # needs full history, which is why repo-hygiene.yml checks out with
 # `fetch-depth: 0` instead of the default shallow clone.
-if ! python3 scripts/test_check_claims.py; then
-  fail "the claim-evidence validator regression checks failed"
-fi
+run_test "the claim-evidence validator regression checks failed" python3 scripts/test_check_claims.py
 
 # `or_core` owns canonical project state, so GPU, media, audio, text-shaping,
 # scripting and AI-runtime layers must not be reachable from it. This replaces
@@ -359,19 +372,13 @@ fi
 if ! python3 scripts/check-dart-doc-comments.py; then
   failed=1
 fi
-if ! python3 scripts/test_check_dart_doc_comments.py >/dev/null; then
-  python3 scripts/test_check_dart_doc_comments.py || true
-  fail "the Dart doc-comment guard's own checks failed"
-fi
+run_test "the Dart doc-comment guard's own checks failed" python3 scripts/test_check_dart_doc_comments.py
 
 # The acceptance gate's own reporting has to be checkable without running it.
 # It once printed `PROJECT_ACCEPTANCE=FAIL — 0 check(s) failed:` while a lane had
 # just failed, because three hand-written arms set the flag without naming the
 # lane; the summary and the machine-readable report then both read as green.
-if ! python3 scripts/test_acceptance_report.py >/dev/null; then
-  python3 scripts/test_acceptance_report.py || true
-  fail "the acceptance gate reporting checks failed"
-fi
+run_test "the acceptance gate reporting checks failed" python3 scripts/test_acceptance_report.py
 
 # The bounded Linux preflight depends on cache preparation that no compiler
 # exercises: staging project-local Cargo/pub caches, probing write access, and
@@ -379,9 +386,7 @@ fi
 # confusing permission error minutes into a native run, so its hermetic unit
 # tests run with the other gates.
 if [[ "$host_os" == "Linux" ]]; then
-  if ! python3 scripts/test_linux_ui_preflight.py; then
-    fail "the bounded Linux preflight preparation checks failed"
-  fi
+  run_test "the bounded Linux preflight preparation checks failed" python3 scripts/test_linux_ui_preflight.py
 else
   printf 'SKIP: Linux UI preflight tests require Linux (current host: %s)\n' "$host_os"
 fi
@@ -399,18 +404,12 @@ else
   # them dead weight: nothing could fail if they rotted. They need no device or
   # network. `test_verify_android_saf_recovery.py` imports the verifier as
   # `scripts.verify_android_saf_recovery`, so it runs as a module from the root.
-  if ! python3 -m scripts.test_verify_android_saf_recovery; then
-    fail "the Android SAF recovery report checks failed"
-  fi
+  run_test "the Android SAF recovery report checks failed" python3 -m scripts.test_verify_android_saf_recovery
 
-  if ! python3 scripts/test_android_preview_runner.py; then
-    fail "the Android preview runner control-flow checks failed"
-  fi
+  run_test "the Android preview runner control-flow checks failed" python3 scripts/test_android_preview_runner.py
 
   # The licence stager decides whether the Linux package carries the x264 text.
-  if ! python3 scripts/test_stage_codec_licences.py; then
-    fail "the codec licence stager checks failed"
-  fi
+  run_test "the codec licence stager checks failed" python3 scripts/test_stage_codec_licences.py
 
   # Every third-party crate in the locked graph is checked against one allowlist.
   # The claim in the licensing page goes stale the moment a dependency is added, and
@@ -421,10 +420,8 @@ else
     # exit through the same branch as a licence finding, so a PATH without
     # Cargo reported "a third-party crate is outside the licence allowlist".
     fail "the licence audit needs cargo on PATH (export PATH=\"$HOME/.cargo/bin:$PATH\"); it is not installed or not visible here"
-  fi
-  if ! python3 scripts/licence_audit.py >/dev/null 2>&1; then
-    python3 scripts/licence_audit.py || true
-    fail "a third-party crate is outside the licence allowlist (see docs/reference/security-licensing.md)"
+  else
+    run_test "a third-party crate is outside the licence allowlist (see docs/reference/security-licensing.md)" python3 scripts/licence_audit.py
   fi
 
   # `--disable-asm` does not merely drop the hand-written assembly: FFmpeg's
@@ -432,18 +429,14 @@ else
   # cost 1.59x on the WebM writer row and 1.5x on decode. The flag is now absent
   # from every recipe, and a prefix that still carries it must fail verification
   # instead of being reused from the build cache.
-  if ! python3 scripts/test_verify_ffmpeg_helpers.py; then
-    fail "the FFmpeg build-configuration checks failed"
-  fi
+  run_test "the FFmpeg build-configuration checks failed" python3 scripts/test_verify_ffmpeg_helpers.py
 
   # The local Android lane must keep reporting BLOCKED for a host precondition and
   # DIRTY for a dirty tree, and must never claim acceptance. Those rules are what
   # stop a local guest run from being mistaken for Android acceptance, so they are
   # checked without a device.
   if [[ "$host_os" == "Linux" ]]; then
-    if ! python3 scripts/test_android_lane.py; then
-      fail "the local Android lane control-flow checks failed"
-    fi
+    run_test "the local Android lane control-flow checks failed" python3 scripts/test_android_lane.py
   else
     printf 'SKIP: Android lane shell tests require Linux (current host: %s)\n' "$host_os"
   fi
@@ -453,9 +446,7 @@ else
   # running; these checks pin the port, the named port conflict and the guest size
   # without a device, an emulator or /dev/kvm.
   if [[ "$host_os" == "Linux" ]]; then
-    if ! python3 scripts/test_android_emulator_start.py; then
-      fail "the Android emulator start checks failed"
-    fi
+    run_test "the Android emulator start checks failed" python3 scripts/test_android_emulator_start.py
   else
     printf 'SKIP: Android emulator-start shell tests require Linux (current host: %s)\n' "$host_os"
   fi
@@ -463,55 +454,41 @@ else
   # A native method is declared in Kotlin, wrapped in C++ and implemented in Rust. It can
   # be declared and never implemented, which crashed the app with UnsatisfiedLinkError the
   # first time a preview source set changed.
-  if ! python3 scripts/test_android_jni_bridge.py; then
-    fail "the Android JNI bridge checks failed"
-  fi
+  run_test "the Android JNI bridge checks failed" python3 scripts/test_android_jni_bridge.py
 
   # The Android plugin's epoch counters must stay scoped to the state each guards: a
   # preview request cancelling an in-flight source registration dropped selected files from
   # an import, which no local test can exercise without a device.
-  if ! python3 scripts/test_android_registration_epoch.py; then
-    fail "the Android registration epoch checks failed"
-  fi
+  run_test "the Android registration epoch checks failed" python3 scripts/test_android_registration_epoch.py
 
 fi
 
 # The shared native UI lock is per UID and outside any one project, so a sibling
 # build can hold it; a lane that then died with a bare errno cost an afternoon.
 # These checks pin the exclusion, release and named-refusal behaviour hermetically.
-if ! python3 scripts/test_ui_native_lock.py; then
-  fail "the shared native UI lock checks failed"
-fi
+run_test "the shared native UI lock checks failed" python3 scripts/test_ui_native_lock.py
 
 # The performance budget is only meaningful if a breach fails and every row
 # declares where its threshold came from. Those properties are checked without a
 # compiler or a GPU; the injected-regression command that proves a real slowdown
 # trips the CLI row is documented in docs/reference/quality.md and run at phase boundaries.
-if ! python3 scripts/test_bench_quality.py; then
-  fail "the performance budget checks failed"
-fi
+run_test "the performance budget checks failed" python3 scripts/test_bench_quality.py
 
 # The UI harness is the instrument behind every interface claim. Its scenario
 # contract (semantic selectors only, validated before anything runs, the negative
 # control that must fail loudly) is checked without Xvfb or a device.
-if ! python3 scripts/test_or_ui.py; then
-  fail "the UI harness contract checks failed"
-fi
+run_test "the UI harness contract checks failed" python3 scripts/test_or_ui.py
 
 # A packaged desktop bundle must carry the application entrypoint, not the
 # integration-test listener that `flutter test -d <device>` builds into the same
 # directory. The 2026-10-19 preview shipped that test build and opened to a black
 # screen; this guard is checked hermetically on fake bundles.
-if ! python3 scripts/test_check_app_bundle.py; then
-  fail "the packaged app-bundle entrypoint checks failed"
-fi
+run_test "the packaged app-bundle entrypoint checks failed" python3 scripts/test_check_app_bundle.py
 
 # The aggregate release gate is the only check meant to block a merge, so its
 # logic must reject `skipped`/`neutral`/`cancelled` as well as `failure`. If this
 # logic rots, the gate silently becomes a rubber stamp.
-if ! python3 scripts/test_release_gate.py; then
-  fail "the aggregate release-gate logic checks failed"
-fi
+run_test "the aggregate release-gate logic checks failed" python3 scripts/test_release_gate.py
 
 # The two satellite catalogues ship code and prose, and each has its own test
 # suite. Until 2026-12-08 nothing in this gate ran them, so the checked-in agent
