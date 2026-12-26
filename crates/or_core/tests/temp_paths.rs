@@ -50,6 +50,11 @@ const REVIEWED: &[(&str, &str)] = &[
          container, and removes the file it wrote in the same function",
     ),
     (
+        "crates/or_platform/src/lib.rs",
+        "PortableFallback paths: runtime dir falls back to the OS temp directory before/\
+         without a concrete OS adapter; callers own their own subfolders and cleanup",
+    ),
+    (
         "crates/or_render/src/scene3d_import.rs",
         "persistent Blender conversion cache under or-scene3d-converter-cache; converted \
          outputs are reused by later imports while temporary outputs and logs are removed \
