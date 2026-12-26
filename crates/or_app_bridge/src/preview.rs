@@ -18267,6 +18267,7 @@ mod desktop {
         #[test]
         #[ignore = "benchmark; set OR_PROJECT_BENCH to a .orproj path"]
         fn export_project_benchmark() {
+            crate::platform::install_active_platform();
             let project_path = std::env::var("OR_PROJECT_BENCH")
                 .unwrap_or_else(|_| "/tmp/or-bench/project.orproj".to_owned());
             if !std::path::Path::new(&project_path).exists() {

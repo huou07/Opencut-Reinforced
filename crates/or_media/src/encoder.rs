@@ -247,6 +247,17 @@ fn hardware_device_available(name: &str) -> bool {
     let Some(device_type) = hardware_device_type(name) else {
         return true;
     };
+    // The CUDA device is probed once per process: NVENC H.264/HEVC/AV1 share
+    // the same driver and re-opening it on every encoder made startup logs
+    // repeat the same CUDA failure three times.
+    if device_type == ffmpeg::sys::AVHWDeviceType::CUDA {
+        static CUDA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        return *CUDA.get_or_init(|| hardware_device_available_uncached(device_type));
+    }
+    hardware_device_available_uncached(device_type)
+}
+
+fn hardware_device_available_uncached(device_type: ffmpeg::sys::AVHWDeviceType) -> bool {
     // SAFETY: the device name is a NUL-terminated C string built beside this
     // block and kept alive for the call; every out-parameter starts as a null
     // pointer that FFmpeg either fills or leaves null, and each ref is released
