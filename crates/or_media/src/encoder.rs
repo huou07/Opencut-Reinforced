@@ -1761,6 +1761,7 @@ impl FfmpegExportWriter {
                 | FfmpegExportProfile::Mp4H265Aac
                 | FfmpegExportProfile::WebmAv1Opus
                 | FfmpegExportProfile::Mp4Av1Aac
+                | FfmpegExportProfile::ProresMovPcmS16le
         ) {
             video_context.set_colorspace(ffmpeg::color::Space::BT709);
             video_context.set_color_range(ffmpeg::color::Range::MPEG);
