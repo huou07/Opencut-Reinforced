@@ -6557,7 +6557,7 @@ class _TimelinePointerSurfaceState extends State<_TimelinePointerSurface> {
   int? _pointer;
   Offset? _start;
   bool _dragging = false;
-  DateTime? _lastTapAt;
+  Duration? _lastTapAt;
   Offset? _lastTapPosition;
 
   void _handleDown(PointerDownEvent event) {
@@ -6591,14 +6591,15 @@ class _TimelinePointerSurfaceState extends State<_TimelinePointerSurface> {
     if (_dragging) {
       widget.onPanEnd?.call(DragEndDetails(primaryVelocity: 0));
     } else {
-      final now = DateTime.now();
+      final now = event.timeStamp;
       final lastAt = _lastTapAt;
       final lastPosition = _lastTapPosition;
       final doubleTap =
           widget.onDoubleTap != null &&
           lastAt != null &&
           lastPosition != null &&
-          now.difference(lastAt) <= const Duration(milliseconds: 350) &&
+          now >= lastAt &&
+          now - lastAt <= const Duration(milliseconds: 350) &&
           (lastPosition - event.position).distance <= kTouchSlop * 2;
       if (doubleTap) {
         _lastTapAt = null;

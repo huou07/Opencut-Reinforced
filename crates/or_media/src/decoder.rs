@@ -592,7 +592,13 @@ fn is_still_image_format(name: &str) -> bool {
     name.split(',').map(str::trim).any(|format| {
         matches!(
             format,
-            "image2" | "image2pipe" | "jpeg_pipe" | "png_pipe" | "webp_pipe"
+            "image2"
+                | "image2pipe"
+                | "jpeg_pipe"
+                | "png_pipe"
+                | "webp_pipe"
+                | "tiff_pipe"
+                | "exr_pipe"
         )
     })
 }
