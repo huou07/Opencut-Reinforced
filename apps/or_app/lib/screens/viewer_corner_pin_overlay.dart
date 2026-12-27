@@ -26,6 +26,7 @@ class ViewerCornerPinOverlay extends StatefulWidget {
     required this.onCommit,
     this.onPreview,
     this.enabled = true,
+    this.onInteractionChanged,
   });
 
   /// Sequence resolution. The overlay is laid over the drawn frame, so this is
@@ -40,6 +41,7 @@ class ViewerCornerPinOverlay extends StatefulWidget {
   /// commands; a host that ignores it still gets the committed value.
   final ValueChanged<ProjectTimelineVisualSettings>? onPreview;
   final bool enabled;
+  final ValueChanged<bool>? onInteractionChanged;
 
   @override
   State<ViewerCornerPinOverlay> createState() => _ViewerCornerPinOverlayState();
@@ -75,6 +77,7 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
   /// update. Committing there would push a command that changes nothing and
   /// leave an undo entry for a selection.
   bool _edited = false;
+  bool _interacting = false;
 
   ProjectTimelineVisualSettings get _current => _draft ?? widget.settings;
 
@@ -229,6 +232,10 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
   /// corners follow the hand from where it landed.
   void _begin(_PinDrag kind, Offset global, int? corner) {
     if (!widget.enabled) return;
+    if (!_interacting) {
+      _interacting = true;
+      widget.onInteractionChanged?.call(true);
+    }
     final base = widget.settings;
     if (base.cornerPin == null) return;
     final uv = maskMap(
@@ -332,6 +339,10 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
       _dragStartUv = null;
       _edited = false;
     });
+    if (_interacting) {
+      _interacting = false;
+      widget.onInteractionChanged?.call(false);
+    }
     if (committed != null && widget.enabled) widget.onCommit(committed);
   }
 }

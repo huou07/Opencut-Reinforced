@@ -416,7 +416,15 @@ reap_lane_daemons() { # before_pids
     kill -0 "$pid" 2>/dev/null || continue
     kill "$pid" 2>/dev/null || true
   done
-  sleep 2
+  reap_deadline=$((SECONDS + 2))
+  while ((SECONDS < reap_deadline)); do
+    remaining_running=0
+    for pid in "${stop[@]}"; do
+      kill -0 "$pid" 2>/dev/null && remaining_running=1
+    done
+    ((remaining_running == 0)) && break
+    sleep 0.1
+  done
   for pid in "${stop[@]}"; do
     kill -0 "$pid" 2>/dev/null || continue
     kill -9 "$pid" 2>/dev/null || true

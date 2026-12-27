@@ -40,6 +40,11 @@ require_tool() {
   command -v "$1" >/dev/null 2>&1 || missing+=("missing tool on PATH: $1 (install the package that provides it)")
 }
 
+require_file "$repo_root/flatpak/io.github.huou07.or_app.metainfo.xml" non-empty
+for icon_size in 16 32 48 64 128 256 512; do
+  require_file "$repo_root/apps/or_app/linux/packaging/icons/io.github.huou07.or_app-$icon_size.png" non-empty
+done
+
 if [[ ! -d "$bundle" ]]; then
   echo "packaging failed: the Flutter Linux bundle does not exist: $bundle" >&2
   echo "  build it first, for example: (cd apps/or_app && flutter build linux --debug)" >&2
@@ -84,12 +89,23 @@ stage="$work/debian/$package_name"
 runtime="$stage/opt/opencut-reinforced"
 mkdir -p "$stage/DEBIAN" "$stage/usr/share/applications" "$stage/usr/share/doc/$package_name" "$runtime"
 cp -a "$bundle/." "$runtime/"
+# Strip any builder home-directory path embedded in Rust/FFmpeg metadata so
+# release bytes carry no personal build path.
+python3 "$repo_root/scripts/sanitize_bundle_paths.py" "$runtime" "$HOME"
 # Flutter's build tree can carry owner-only (0700) directory modes; a package
 # installed on a fresh machine must let the desktop user traverse /opt and read
 # the payload, so normalise the copied tree before building the archive.
 chmod -R u+rwX,go+rX "$runtime"
 rm -f "$runtime/ffmpeg-link-probe"
 install -m 644 "$repo_root/apps/or_app/linux/packaging/$desktop_entry" "$stage/usr/share/applications/$desktop_entry"
+install -Dm644 "$repo_root/flatpak/io.github.huou07.or_app.metainfo.xml" "$stage/usr/share/metainfo/io.github.huou07.or_app.metainfo.xml"
+for icon_size in 16 32 48 64 128 256 512; do
+  install -Dm644 "$repo_root/apps/or_app/linux/packaging/icons/io.github.huou07.or_app-$icon_size.png" \
+    "$stage/usr/share/icons/hicolor/${icon_size}x${icon_size}/apps/io.github.huou07.or_app.png"
+done
+if command -v appstreamcli >/dev/null 2>&1; then
+  appstreamcli validate --no-net "$repo_root/flatpak/io.github.huou07.or_app.metainfo.xml"
+fi
 install -m 644 "$repo_root/LICENSE" "$stage/usr/share/doc/$package_name/copyright"
 # GPLv3 §6: a binary distribution must be accompanied by the offer of its
 # corresponding source. Debian packaging keeps that in the same doc directory.
@@ -162,7 +178,7 @@ package_entries="$(dpkg-deb --contents "$output")"
 #   the installed package offers no source at /usr/share/doc/opencut-reinforced/SOURCE.txt
 # half an hour after the package was built, and this loop is the place that could have said
 # so at build time. A file this script writes and no step reads is a file nobody knows about.
-for entry in "usr/share/applications/$desktop_entry" "usr/share/doc/$package_name/copyright" "usr/share/doc/$package_name/SOURCE.txt" "opt/opencut-reinforced/or_app"; do
+for entry in "usr/share/applications/$desktop_entry" "usr/share/metainfo/io.github.huou07.or_app.metainfo.xml" "usr/share/icons/hicolor/256x256/apps/io.github.huou07.or_app.png" "usr/share/doc/$package_name/copyright" "usr/share/doc/$package_name/SOURCE.txt" "opt/opencut-reinforced/or_app"; do
   grep -F "./$entry" <<< "$package_entries"
 done
 for notice in licenses/FFmpeg/COPYING.LGPLv2.1 licenses/FFmpeg/FFmpeg-NOTICE.txt licenses/Opus/COPYING licenses/libvpx/LICENSE licenses/libvpx/PATENTS; do

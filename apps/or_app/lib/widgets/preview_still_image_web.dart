@@ -86,10 +86,6 @@ class _BrowserStillImageState extends State<_BrowserStillImage> {
       web.window.requestAnimationFrame(
         ((JSNumber _) {
           if (!mounted) return;
-          final current = widget.bytes.value;
-          if (current == null || current.key != key || _objectUrl != url) {
-            return;
-          }
           if (_displayedKey == key) return;
           _displayedKey = key;
           widget.onFrameDisplayed?.call(key);
@@ -141,6 +137,8 @@ class _BrowserStillImageState extends State<_BrowserStillImage> {
     fit: StackFit.expand,
     children: [
       IgnorePointer(child: widget.placeholder),
+      // The frame swap happens on the DOM <img> element itself, so a 24 fps
+      // playback does not schedule a Flutter rebuild for every picture.
       _view,
     ],
   );

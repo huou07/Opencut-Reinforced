@@ -1,6 +1,6 @@
 # Opencut Reinforced — Agent Guide
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-26
 
 OR is a local-first video editor with one Rust-owned project core shared by the
 Flutter UI, the `or` CLI and agents. It is **GPL-3.0-or-later from commit
@@ -19,13 +19,26 @@ something you have already decided.
 | Features — one document per user capability, with its contract and gaps | You are changing something a user can see or invoke | `docs/features/README.md` |
 | Design — visual language and the UX invariants a UI change must hold | Any visual, layout, copy or interaction decision | `docs/design/README.md` |
 | Platforms — macOS, Linux and Windows specifics: build, packaging, backends, profiling, limits | The task depends on one operating system's behaviour | `docs/platforms/README.md` |
-| Operations — the work loop, evidence ladder, host commands, permissions, git, docs upkeep, the reply/artifact language rule, skills | You are doing the work rather than reading about it | `docs/operations/README.md` |
+| Operations — the work loop, evidence ladder, host commands, permissions, git, docs upkeep, language rule, skills | You are doing the work rather than reading about it | `docs/operations/README.md` |
 | Reference — product inventory, roadmap, quality bar, measured rows, capability matrices, tooling, release | You need a fact, a number or an existing script | `docs/reference/README.md` |
 | Evidence — dated receipts, measurements and investigation history | You need the original observation behind a durable row | `docs/evidence/README.md` |
 | Decisions — recorded architecture decisions and their status | You are questioning why a boundary is where it is | `docs/adr/README.md` |
 | History — archived plans, delivery logs and superseded documents | You need historical detail, not current truth | `docs/archive/README.md` |
 | Repository gate — required files, whitespace, links, freshness, claims, `or_core` dependencies | Before committing | `scripts/check-repo.sh` |
 | Acceptance gate — source gate plus Rust/Flutter lanes and the local performance budget | You need the broadest local check before declaring an increment done | `scripts/acceptance.sh` |
+| Working conventions — complexity budget, targeted tests, ownership-based monoliths, post-task rule | Before the first edit of any task | `docs/operations/workflow.md` |
+
+| Task | Read first | Run |
+|---|---|---|
+| Behaviour change | owning spec → feature doc → architecture | targeted crate test, then `scripts/check-crate.sh <crate>` |
+| Bug fix | owning spec/architecture → testing | `scripts/check-crate.sh <crate> --filter <name>` |
+| Rust refactor | architecture → this guide's conventions | `scripts/check-crate.sh <crate> --no-test` → tests |
+| Docs/tools/routing | `docs/operations/docs-maintenance.md` | `bash scripts/check-repo.sh` |
+| UI/UX change | design index → feature doc → ui-harness | `or_ui.py`, `flutter test --no-pub` |
+| Platform work | platforms index → one OS page | platform page commands |
+| Cross-platform / OS adapter | `docs/reference/platform-capabilities.md` + ADR 0029 | `scripts/check-crate.sh or_platform` / `or_os_adapter_deb_x86`, `python3 scripts/check_os_boundary.py` |
+| Release/package | reference release + platform page | acceptance gate |
 
 One rule: when you add, move or rename documentation, follow
-`docs/operations/docs-maintenance.md`. Do not add a second rule here.
+`docs/operations/docs-maintenance.md`; working conventions live in
+`docs/operations/workflow.md`. Do not add a second rule here.

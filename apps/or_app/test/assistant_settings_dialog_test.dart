@@ -27,7 +27,18 @@ void main() {
     });
     addTearDown(() async {
       controller.dispose();
-      await support.delete(recursive: true);
+      // A store write started by dispose may still be landing in the temp
+      // folder when the recursive delete starts; retry briefly instead of
+      // turning a cleanup race into a suite failure.
+      for (var attempt = 0; attempt < 20; attempt++) {
+        try {
+          await support.delete(recursive: true);
+          break;
+        } on FileSystemException {
+          if (attempt == 19) rethrow;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+      }
     });
 
     await tester.pumpWidget(

@@ -248,8 +248,8 @@ pub fn is_valid_project_media_path(path: &str) -> bool {
         && path.split('/').all(|segment| {
             !segment.is_empty()
                 && !segment.starts_with('.')
-                && !segment.contains([':', '*', '?', '"', '<', '>', '|'])
                 && segment.trim() == segment
+                && or_platform::portable_file_name_is_safe(segment)
         })
 }
 
@@ -389,14 +389,7 @@ pub fn project_relative_media_path(path: &Path, project_dir: &Path) -> Option<St
             absolute.strip_prefix(&dir).ok()?.to_path_buf()
         }
     };
-    let mut parts = Vec::new();
-    for component in relative.components() {
-        let std::path::Component::Normal(part) = component else {
-            return None;
-        };
-        parts.push(part.to_str()?);
-    }
-    let relative = parts.join("/");
+    let relative = or_platform::portable_relative_path(&relative)?;
     is_valid_project_media_path(&relative).then_some(relative)
 }
 
@@ -1962,11 +1955,29 @@ mod tests {
             "other/tone.wav",
             "media/",
             "media/a:b.wav",
+            "media/CON.wav",
+            "media/aux",
+            "media/trailing.",
+            "media/trailing ",
+            "media/a*b.wav",
+            "media/a?.wav",
+            "media/a<b.wav",
+            "media/a|b.wav",
         ] {
             assert!(
                 MediaSourceRef::project_file(invalid).is_err(),
                 "{invalid:?} must not be a project media path"
             );
+        }
+        // Case and Unicode NFD spellings stay byte-for-byte intact; validation
+        // refuses illegal names without rewriting a project on Linux.
+        for valid in [
+            "media/Clip.MP4",
+            "media/cafe\u{0301}.wav",
+            "media/contrast.wav",
+        ] {
+            let source = MediaSourceRef::project_file(valid).expect("portable media path");
+            assert_eq!(source.project_relative_path(), Some(valid));
         }
     }
 }

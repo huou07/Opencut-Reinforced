@@ -198,6 +198,39 @@ fn the_artifact_service_draws_pictures_without_a_helper_program() {
     }
 
     or_media::install_linked_runtime();
+    // The contract is that the service draws in-process when no program is
+    // named. A developer or CI shell may export OR_FFMPEG_PATH/OR_FFPROBE_PATH
+    // to point helper-process tests at a system binary; scrub those two names
+    // for the duration of this test so it measures the promised lane instead
+    // of the shell's override. Only this test in this binary reads them.
+    struct ScrubbedHelperEnvironment {
+        saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+    impl Drop for ScrubbedHelperEnvironment {
+        fn drop(&mut self) {
+            for (name, value) in self.saved.drain(..) {
+                // SAFETY: this binary's other tests never read the process
+                // environment, and this test restores both names on drop.
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(name, value),
+                        None => std::env::remove_var(name),
+                    }
+                }
+            }
+        }
+    }
+    let _scrubbed_helpers = ScrubbedHelperEnvironment {
+        saved: ["OR_FFMPEG_PATH", "OR_FFPROBE_PATH"]
+            .into_iter()
+            .map(|name| {
+                let value = std::env::var_os(name);
+                // SAFETY: see the Drop impl above.
+                unsafe { std::env::remove_var(name) };
+                (name, value)
+            })
+            .collect(),
+    };
     let scratch = or_scratch::Scratch::new("or-artifacts-in-process");
     let item = prepare_media_import(&fixture("long720_h264_aac.mp4")).expect("import the fixture");
     let service = MediaArtifactService::new(MediaArtifactServiceConfig::new(

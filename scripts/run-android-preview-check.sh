@@ -199,10 +199,18 @@ if [[ "$case_name" == saf ]]; then
       printf '124\n' > "$lifecycle_status_file"
       exit 1
     fi
-    # Let Android complete the move-to-background transition before simulating
-    # the launcher action. Starting an activity from OR's background process is
-    # blocked on API 36; the host shell launches through Android's real launcher.
-    sleep 1.5
+    # Wait for Android to finish the move-to-background transition before
+    # simulating the launcher action. Starting an activity from OR's background
+    # process is blocked on API 36; the host shell launches through Android's real
+    # launcher. Poll the resumed activity rather than sleeping a fixed interval.
+    background_deadline=$((SECONDS + 10))
+    while ((SECONDS < background_deadline)); do
+      if ! timeout 5s adb -s "$android_device_id" shell dumpsys activity activities 2>/dev/null \
+        | grep -E 'ResumedActivity|topResumedActivity' | grep -q "$app_id"; then
+        break
+      fi
+      sleep 0.1
+    done
     date -u '+Launcher request started: %Y-%m-%dT%H:%M:%SZ'
     if timeout 30s adb -s "$android_device_id" shell monkey -p "$app_id" 1; then
       printf '0\n' > "$lifecycle_status_file"

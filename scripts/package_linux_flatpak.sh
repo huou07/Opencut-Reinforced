@@ -66,6 +66,7 @@ trap 'rm -rf "$work"' EXIT
 src="$work/src"
 mkdir -p "$src/bundle"
 cp -a "$bundle/." "$src/bundle/"
+python3 "$repo_root/scripts/sanitize_bundle_paths.py" "$src/bundle" "$HOME"
 # Normalise owner-only build-tree directory modes so the sandboxed app can read
 # its own payload when installed for a normal user.
 chmod -R u+rwX,go+rX "$src/bundle"

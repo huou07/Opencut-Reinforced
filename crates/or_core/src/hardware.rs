@@ -236,7 +236,11 @@ pub fn export_size_bound(
                     .saturating_add(audio_bitrate(profile).saturating_mul(seconds) / 8),
             )
         }
-        crate::ExportProfile::Mp4H264Aac | crate::ExportProfile::WebmVp9Opus => {
+        crate::ExportProfile::Mp4H264Aac
+        | crate::ExportProfile::WebmVp9Opus
+        | crate::ExportProfile::Mp4H265Aac
+        | crate::ExportProfile::WebmAv1Opus
+        | crate::ExportProfile::Mp4Av1Aac => {
             let video = video_bitrate(width, height, quality).saturating_mul(seconds) / 8;
             let audio = audio_bitrate(profile).saturating_mul(seconds) / 8;
             Some(video.saturating_add(audio))
@@ -277,6 +281,81 @@ pub fn video_bitrate(width: u32, height: u32, quality: ExportQuality) -> u64 {
     match quality {
         ExportQuality::Quality => (base + base / 2).clamp(500_000, 12_000_000),
         ExportQuality::Speed => base,
+        ExportQuality::Balanced => (base + base / 4).clamp(500_000, 12_000_000),
+        ExportQuality::High => (base * 2).clamp(500_000, 24_000_000),
+        ExportQuality::Master => (base * 3).clamp(500_000, 40_000_000),
+    }
+}
+
+/// The same estimate with explicit per-job bitrate/audio choices.
+///
+/// `export_size_bound` above keeps its historical signature for old callers; the
+/// dialog and bridge use this form so the estimate follows the resolution, FPS,
+/// custom bitrate, bit depth and audio bitrate actually selected.
+#[allow(clippy::too_many_arguments)]
+pub fn export_size_bound_with_settings(
+    profile: crate::ExportProfile,
+    width: u32,
+    height: u32,
+    quality: ExportQuality,
+    settings: &crate::ExportSettings,
+    frames: u64,
+    frame_rate_numerator: u64,
+    frame_rate_denominator: u64,
+) -> Option<u64> {
+    if frames == 0 || frame_rate_numerator == 0 || frame_rate_denominator == 0 {
+        return None;
+    }
+    let seconds =
+        (frames.saturating_mul(frame_rate_denominator) / frame_rate_numerator.max(1)).max(1);
+    let pixels = u64::from(width) * u64::from(height);
+    let bit_depth_factor = if settings.video_bit_depth >= 10 {
+        13
+    } else {
+        10
+    };
+    let audio = audio_bitrate_with_settings(profile, settings);
+    let video_for = || {
+        if let Some(bitrate) = settings.video_bitrate_bps {
+            return bitrate;
+        }
+        if let Some(crf) = settings.video_crf {
+            // A lower CRF spends more bits; 0 is near-lossless, 51 is tiny.
+            let factor = (60u64.saturating_sub(u64::from(crf))).clamp(4, 60);
+            return (pixels.saturating_mul(factor) / 8).clamp(250_000, 250_000_000);
+        }
+        video_bitrate(width, height, quality).saturating_mul(bit_depth_factor) / 10
+    };
+    match profile {
+        crate::ExportProfile::WavPcmS16le => Some(audio.saturating_mul(seconds) / 8),
+        crate::ExportProfile::PngSequence => {
+            let per_frame = pixels.saturating_mul(1) / 10;
+            Some(per_frame.saturating_mul(frames))
+        }
+        crate::ExportProfile::MatroskaFfv1PcmS16le => {
+            let per_frame = pixels.saturating_mul(4) / 100;
+            Some(
+                per_frame
+                    .saturating_mul(frames)
+                    .saturating_add(audio.saturating_mul(seconds) / 8),
+            )
+        }
+        crate::ExportProfile::Mp4H264Aac
+        | crate::ExportProfile::WebmVp9Opus
+        | crate::ExportProfile::Mp4H265Aac
+        | crate::ExportProfile::WebmAv1Opus
+        | crate::ExportProfile::Mp4Av1Aac => {
+            let video = video_for().saturating_mul(seconds) / 8;
+            Some(video.saturating_add(audio.saturating_mul(seconds) / 8))
+        }
+        crate::ExportProfile::ProresMovPcmS16le => {
+            let per_frame = pixels / 2;
+            Some(
+                per_frame
+                    .saturating_mul(frames)
+                    .saturating_add(audio.saturating_mul(seconds) / 8),
+            )
+        }
     }
 }
 
@@ -294,10 +373,60 @@ pub fn audio_bitrate(profile: crate::ExportProfile) -> u64 {
         crate::ExportProfile::MatroskaFfv1PcmS16le
         | crate::ExportProfile::WavPcmS16le
         | crate::ExportProfile::ProresMovPcmS16le => 48_000 * 2 * 16,
-        crate::ExportProfile::WebmVp9Opus => 128_000,
-        crate::ExportProfile::Mp4H264Aac => 192_000,
+        crate::ExportProfile::WebmVp9Opus | crate::ExportProfile::WebmAv1Opus => 128_000,
+        crate::ExportProfile::Mp4H264Aac
+        | crate::ExportProfile::Mp4H265Aac
+        | crate::ExportProfile::Mp4Av1Aac => 192_000,
         // A sequence writes no audio stream at all.
         crate::ExportProfile::PngSequence => 0,
+    }
+}
+
+/// Estimated audio bitrate for an explicit audio choice.
+pub fn audio_bitrate_with_settings(
+    profile: crate::ExportProfile,
+    settings: &crate::ExportSettings,
+) -> u64 {
+    if settings
+        .audio_codec
+        .as_deref()
+        .is_some_and(|codec| codec.eq_ignore_ascii_case("none"))
+    {
+        return 0;
+    }
+    let channels = u64::from(settings.audio_channels_checked());
+    let rate = u64::from(settings.audio_sample_rate.max(8_000));
+    let bit_depth = match settings.audio_bit_depth.as_str() {
+        "24" => 24,
+        "32f" => 32,
+        _ => 16,
+    };
+    let pcm = rate * channels * bit_depth;
+    match settings
+        .audio_codec
+        .as_deref()
+        .map(|c| c.to_ascii_lowercase())
+    {
+        Some(codec) if codec == "aac" => u64::from(settings.audio_bitrate_bps.unwrap_or(192_000)),
+        Some(codec) if codec == "opus" => u64::from(settings.audio_bitrate_bps.unwrap_or(128_000)),
+        Some(codec) if codec == "flac" => pcm * 3 / 5,
+        Some(codec) if codec == "alac" => pcm * 7 / 10,
+        Some(codec) if codec == "pcm" => pcm,
+        Some(_) => 0,
+        None => match profile {
+            crate::ExportProfile::MatroskaFfv1PcmS16le
+            | crate::ExportProfile::WavPcmS16le
+            | crate::ExportProfile::ProresMovPcmS16le => pcm,
+            crate::ExportProfile::WebmVp9Opus | crate::ExportProfile::WebmAv1Opus => {
+                u64::from(settings.audio_bitrate_bps.unwrap_or(128_000))
+            }
+            crate::ExportProfile::Mp4H264Aac
+            | crate::ExportProfile::Mp4H265Aac
+            | crate::ExportProfile::Mp4Av1Aac => {
+                u64::from(settings.audio_bitrate_bps.unwrap_or(192_000))
+            }
+            crate::ExportProfile::PngSequence => 0,
+        },
     }
 }
 

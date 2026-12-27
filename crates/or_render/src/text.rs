@@ -29,7 +29,10 @@ const BE_VIETNAM_PRO_BOLD: &[u8] =
 /// How many rasterised text canvases stay warm. A title or a caption block is
 /// usually identical for many consecutive frames, so re-shaping and redrawing
 /// it every frame was pure waste in preview and export.
-const TEXT_CACHE_CAPACITY: usize = 8;
+const TEXT_CACHE_CAPACITY: usize = 16;
+/// Byte bound for cached text canvases, so increasing the entry count cannot
+/// keep an unbounded number of 1080p layers alive.
+const TEXT_CACHE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Eq)]
 struct TextCacheKey {
@@ -181,6 +184,7 @@ impl TextInkBounds {
         height: 0,
     };
 
+    #[cfg(test)]
     fn of_rgba(pixels: &[u8], width: u32, height: u32) -> Self {
         let width_px = usize::try_from(width).unwrap_or(0);
         let height_px = usize::try_from(height).unwrap_or(0);
@@ -351,10 +355,9 @@ impl TextRasterizer {
             scale_milli: scale.0,
         };
         self.stats.rasterized = self.stats.rasterized.saturating_add(1);
-        let pixels: Arc<[u8]> = self
-            .rasterize_spans_uncached(text, spans, formatting, width, height, scale)?
-            .into();
-        let bounds = TextInkBounds::of_rgba(&pixels, width, height);
+        let (drawn, bounds) =
+            self.rasterize_spans_inner(text, spans, formatting, width, height, scale)?;
+        let pixels: Arc<[u8]> = drawn.into();
         let id = next_layer_id();
         self.cache.push(CachedTextLayer {
             key,
@@ -362,8 +365,17 @@ impl TextRasterizer {
             id,
             bounds,
         });
-        while self.cache.len() > TEXT_CACHE_CAPACITY {
-            self.cache.remove(0);
+        let mut bytes: usize = self.cache.iter().map(|entry| entry.pixels.len()).sum();
+        let mut removed = 0usize;
+        while removed < self.cache.len()
+            && (self.cache.len() - removed > TEXT_CACHE_CAPACITY
+                || (bytes > TEXT_CACHE_BUDGET_BYTES && self.cache.len() - removed > 1))
+        {
+            bytes = bytes.saturating_sub(self.cache[removed].pixels.len());
+            removed += 1;
+        }
+        if removed > 0 {
+            self.cache.drain(0..removed);
         }
         Ok(RasterizedText { pixels, id, bounds })
     }
@@ -466,6 +478,19 @@ impl TextRasterizer {
         height: u32,
         scale: RenderScale,
     ) -> Result<Vec<u8>, TextRasterError> {
+        self.rasterize_spans_inner(text, spans, formatting, width, height, scale)
+            .map(|(pixels, _)| pixels)
+    }
+
+    fn rasterize_spans_inner(
+        &mut self,
+        text: &str,
+        spans: &[(usize, usize, TextColor)],
+        formatting: TextFormatting,
+        width: u32,
+        height: u32,
+        scale: RenderScale,
+    ) -> Result<(Vec<u8>, TextInkBounds), TextRasterError> {
         if !(MIN_TEXT_SIZE_MILLI_POINTS..=MAX_TEXT_SIZE_MILLI_POINTS)
             .contains(&formatting.size_milli_points)
         {
@@ -572,6 +597,20 @@ impl TextRasterizer {
             anchored + shift_y
         });
 
+        // Track ink bounds as pixels are written instead of rescanning the full
+        // canvas afterwards; the answer matches TextInkBounds::of_rgba exactly.
+        let width_px = width;
+        let height_px = height;
+        let mut ink_left = width_px;
+        let mut ink_top = height_px;
+        let mut ink_right = 0usize;
+        let mut ink_bottom = 0usize;
+        let mut mark_ink = |x: usize, y: usize| {
+            ink_left = ink_left.min(x);
+            ink_top = ink_top.min(y);
+            ink_right = ink_right.max(x + 1);
+            ink_bottom = ink_bottom.max(y + 1);
+        };
         // The background is one box behind the whole block, sized from the real
         // shaped glyph bounds rather than from a character-count estimate.
         if let Some(background) = formatting.background {
@@ -607,7 +646,7 @@ impl TextRasterizer {
                 let background_alpha = (u32::from(background.color.alpha)
                     * u32::from(formatting.opacity_basis_points)
                     / 10_000) as u8;
-                if background_alpha > 0 {
+                if background_alpha > 0 && top < bottom && left < right {
                     for y in top..bottom {
                         for x in left..right {
                             let index = (y * width + x) * 4;
@@ -617,6 +656,8 @@ impl TextRasterizer {
                             pixels[index + 3] = background_alpha;
                         }
                     }
+                    mark_ink(left, top);
+                    mark_ink(right - 1, bottom - 1);
                 }
             }
         }
@@ -662,11 +703,22 @@ impl TextRasterizer {
                         pixels[index + 1] = green;
                         pixels[index + 2] = blue;
                         pixels[index + 3] = alpha as u8;
+                        mark_ink(x as usize, y as usize);
                     },
                 );
             }
         }
-        Ok(pixels)
+        let bounds = if ink_left >= ink_right || ink_top >= ink_bottom {
+            TextInkBounds::EMPTY
+        } else {
+            TextInkBounds {
+                x: ink_left as u32,
+                y: ink_top as u32,
+                width: (ink_right - ink_left) as u32,
+                height: (ink_bottom - ink_top) as u32,
+            }
+        };
+        Ok((pixels, bounds))
     }
 }
 
@@ -757,6 +809,38 @@ fn styled_attrs<'a>(
 mod tests {
     use super::{RenderScale, TextRasterError, TextRasterizer};
     use or_core::{TextAlignment, TextColor, TextFormatting, TextVerticalAnchor, TextWeight};
+
+    #[test]
+    fn incremental_ink_bounds_match_the_full_canvas_scan() {
+        use super::TextInkBounds;
+        let mut rasterizer = TextRasterizer::new();
+        let formatting = or_core::TextFormatting {
+            size_milli_points: 26_000,
+            color: or_core::TextColor {
+                red: 10,
+                green: 20,
+                blue: 30,
+                alpha: 200,
+            },
+            ..or_core::TextFormatting::DEFAULT
+        };
+        let spans = [(0usize, 5usize, or_core::TextColor::WHITE)];
+        let layer = rasterizer
+            .rasterize_spans_cached(
+                "Title",
+                &spans,
+                formatting,
+                320,
+                180,
+                super::RenderScale::UNITY,
+            )
+            .unwrap();
+        assert_eq!(
+            layer.bounds,
+            TextInkBounds::of_rgba(&layer.pixels, 320, 180),
+            "bounds tracked while drawing must match a full-canvas scan"
+        );
+    }
 
     #[test]
     fn layer_ids_are_unique_across_rasterizers() {

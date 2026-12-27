@@ -25,19 +25,16 @@ pub enum Platform {
 }
 
 impl Platform {
-    /// The platform this build runs on.
-    pub const fn current() -> Self {
-        #[cfg(target_os = "macos")]
-        {
-            Self::MacOs
-        }
-        #[cfg(target_os = "windows")]
-        {
-            Self::Windows
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            Self::Linux
+    /// The platform this build runs on, read from the shared `or_platform`
+    /// adapter identity (the composition root installs it; a direct crate test
+    /// sees the portable fallback's std identity).
+    pub fn current() -> Self {
+        match or_platform::host().identity().os {
+            or_platform::OsFamily::MacOs => Self::MacOs,
+            or_platform::OsFamily::Windows => Self::Windows,
+            or_platform::OsFamily::Linux
+            | or_platform::OsFamily::Android
+            | or_platform::OsFamily::Other => Self::Linux,
         }
     }
 

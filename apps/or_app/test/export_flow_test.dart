@@ -84,6 +84,7 @@ class _FakeGateway implements ProjectGateway {
     String? profile,
     bool? transparentBackground,
     String? reuseFrom,
+    ExportSettings? settings,
   }) async {
     startCalls += 1;
     lastTransparentBackground = transparentBackground;
@@ -245,6 +246,7 @@ ExportFlow _flow({
         preferredH264Encoder: null,
         reuseFrom: null,
         transparentBackground: null,
+        settings: ExportSettings.defaults,
       ),
   chooseFrameRate:
       chooseFrameRate ?? () async => const ProjectRationalRate(30, 1),
@@ -457,6 +459,29 @@ void main() {
     flow.dispose();
   });
 
+  test('the progress notifier tracks frames and its final state', () async {
+    final gateway = _FakeGateway();
+    final picker = _FakePicker();
+    final flow = _flow(gateway: gateway, picker: picker);
+    await flow.start(_Session());
+    expect(flow.progress.value.phase, ExportProgressPhase.running);
+    expect(flow.progress.value.compactLabel, '3/9');
+
+    gateway.status = ProjectExportJob(
+      succeeded: true,
+      errorCode: '',
+      message: '',
+      jobId: '7',
+      state: 'succeeded',
+      progressCompleted: BigInt.from(9),
+      progressTotal: BigInt.from(9),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(flow.progress.value.phase, ExportProgressPhase.completed);
+    expect(flow.progress.value.compactLabel, '9/9');
+    flow.dispose();
+  });
+
   test('a sequence names its profile and its folder to the host', () async {
     // A sequence writes a FOLDER, so the extension the engine used to derive a
     // profile from is not there to read. The flow must therefore name the
@@ -475,6 +500,7 @@ void main() {
         preferredH264Encoder: null,
         reuseFrom: null,
         transparentBackground: null,
+        settings: ExportSettings.defaults,
       ),
     );
 
@@ -590,6 +616,25 @@ void main() {
   });
 
   test(
+    'a second export can be started while the first is still active',
+    () async {
+      final gateway = _FakeGateway();
+      final picker = _FakePicker();
+      final flow = _flow(gateway: gateway, picker: picker);
+      await flow.start(_Session());
+      expect(gateway.startCalls, 1);
+      expect(flow.isActive, isTrue);
+      await flow.start(_Session());
+      expect(
+        gateway.startCalls,
+        2,
+        reason: 'the main Export button must always enqueue another job',
+      );
+      flow.dispose();
+    },
+  );
+
+  test(
     'a project without a frame rate gets one before the options dialog',
     () async {
       final gateway = _FakeGateway()..sequenceFrameRate = null;
@@ -657,6 +702,7 @@ void main() {
         preferredH264Encoder: null,
         reuseFrom: '/tmp/earlier-frames',
         transparentBackground: true,
+        settings: ExportSettings.defaults,
       ),
     );
 
@@ -686,6 +732,7 @@ void main() {
           preferredH264Encoder: null,
           reuseFrom: null,
           transparentBackground: true,
+          settings: ExportSettings.defaults,
         ),
       );
 

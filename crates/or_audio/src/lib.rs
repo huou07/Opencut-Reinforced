@@ -1077,20 +1077,10 @@ pub use meter::{
     energy_to_lufs, measure as measure_levels,
 };
 
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 mod device;
 
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 pub use device::{AudioDeviceOutput, AudioDeviceOutputError};
 
 #[cfg(test)]

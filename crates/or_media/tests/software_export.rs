@@ -1,5 +1,5 @@
 use ffmpeg_the_third as ffmpeg;
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(unix, windows))]
 use or_media::{FfmpegExportProfile, FfmpegExportWriter};
 use or_media::{FfmpegSoftwareExportWriter, MatroskaFfv1PcmS16leWriter, SoftwareExportProfile};
 use std::{
@@ -12,8 +12,16 @@ static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 struct TestDirectory(PathBuf);
 
+fn install_test_host() {
+    #[cfg(unix)]
+    {
+        let _ = or_os_adapter_deb_x86::install_host();
+    }
+}
+
 impl TestDirectory {
     fn new() -> Self {
+        install_test_host();
         loop {
             let sequence = TEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
@@ -36,7 +44,7 @@ impl TestDirectory {
         self.0.join("profile.webm")
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[cfg(any(unix, windows))]
     fn mp4_file(&self) -> PathBuf {
         self.0.join("profile.mp4")
     }
@@ -191,7 +199,7 @@ fn writer_publishes_webm_with_vp9_and_opus_streams() {
     assert!(fs::metadata(&path).unwrap().len() < 1_000_000);
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(unix, windows))]
 #[test]
 fn the_encoders_that_read_gpu_planes_accept_nv12_frames() {
     ffmpeg::init().unwrap();
@@ -252,7 +260,7 @@ fn the_encoders_that_read_gpu_planes_accept_nv12_frames() {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(unix, windows))]
 #[test]
 fn writer_publishes_mp4_with_the_host_h264_encoder_and_aac_streams() {
     ffmpeg::init().unwrap();
@@ -364,7 +372,14 @@ fn drain_audio(
 fn decoder_drain_complete(error: ffmpeg::Error) -> bool {
     match error {
         ffmpeg::Error::Eof => true,
-        ffmpeg::Error::Other { errno } => errno == if cfg!(target_os = "macos") { 35 } else { 11 },
+        ffmpeg::Error::Other { errno } => {
+            errno
+                == if or_platform::host().identity().os == or_platform::OsFamily::MacOs {
+                    35
+                } else {
+                    11
+                }
+        }
         _ => false,
     }
 }
@@ -483,7 +498,7 @@ fn dropping_an_incomplete_export_preserves_destination_and_removes_staging() {
             .path();
         assert!(staging.is_dir());
         #[cfg(unix)]
-        {
+        if or_platform::host().capabilities().unix_mode_bits {
             use std::os::unix::fs::PermissionsExt;
 
             assert_eq!(

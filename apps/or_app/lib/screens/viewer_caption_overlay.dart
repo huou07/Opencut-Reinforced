@@ -22,6 +22,7 @@ class ViewerCaptionOverlay extends StatelessWidget {
     required this.onCommit,
     this.onEditText,
     this.enabled = true,
+    this.onInteractionChanged,
   });
 
   /// Sequence resolution, so stored milli-points map to the drawn frame.
@@ -33,6 +34,7 @@ class ViewerCaptionOverlay extends StatelessWidget {
   /// Called on a double click over the text block.
   final VoidCallback? onEditText;
   final bool enabled;
+  final ValueChanged<bool>? onInteractionChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +53,7 @@ class ViewerCaptionOverlay extends StatelessWidget {
       onCommit: onCommit,
       onDoubleTap: onEditText,
       enabled: enabled,
+      onInteractionChanged: onInteractionChanged,
     );
   }
 }

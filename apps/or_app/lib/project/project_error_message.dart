@@ -436,6 +436,13 @@ String projectErrorMessage(
   'COMMAND_NOT_ALLOWED_IN_TRANSACTION' ||
   'EMPTY_TRANSACTION' => 'That group of edits cannot be applied as one step. Make the edits one at a time.',
 
+  // Read-only host facts on the Web surface. The page shows these when the
+  // host route cannot answer; they are host/contract failures, not edits.
+  'WEB_MACHINE_PROFILE_UNREADABLE' =>
+    'The host could not describe this machine. Reopen Settings and try again.',
+  'WEB_EXPORT_CAPABILITIES_UNREADABLE' => 'The host could not describe its export encoders. Exports still use the default for the file type.',
+  'WEB_AUDIO_ENCODE_FAILED' => 'The page could not encode preview audio. Press play again, or choose another audio output.',
+
   // A job id that no longer exists: finished, cancelled, or from a session that has gone.
   'JOB_NOT_FOUND' => 'That job is no longer running. Its result, if it finished, is at its destination.',
 
@@ -799,6 +806,16 @@ String? previewErrorMessage(String? code, String? message) {
     'SCENE3D_RENDER_FAILED' =>
       'The 3D scene could not be rendered. Check its model and scene settings.',
     'WEB_INVALID_TIME' => 'The page asked for a preview at a time OR could not read. Move the playhead and try again.',
+    // Codec names the preview/export paths embed in refusal text; the banner
+    // keeps a human sentence if one of these names ever reaches it as a code.
+    'AV1' =>
+      'The AV1 path could not prepare this frame. Try another codec or export.',
+    'FFV1' => 'The FFV1 path could not prepare this frame. Try another codec or export.',
+    'HEVC' => 'The HEVC path could not prepare this frame. Try another codec or export.',
+    'PCM' => 'The PCM path could not prepare this frame. Try another audio format or export.',
+    'PNG' => 'The PNG path could not prepare this frame. Try another format or export.',
+    'VP9' =>
+      'The VP9 path could not prepare this frame. Try another codec or export.',
     _ => message,
   };
 }

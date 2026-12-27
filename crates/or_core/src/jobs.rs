@@ -54,7 +54,10 @@ pub fn export_slot_count() -> usize {
 }
 
 /// The measured constant, named so a lane can assert it and a document can cite it.
-pub const EXPORT_SLOTS: usize = 2;
+///
+/// Kept at one to match the process-wide sequential [`crate::export_queue`]
+/// coordinator, which is now the production queue for every export.
+pub const EXPORT_SLOTS: usize = 1;
 
 /// A machine-wide limit on concurrent exports.
 ///

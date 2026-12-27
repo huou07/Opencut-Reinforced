@@ -853,6 +853,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
   /// the next clip and say nothing about why.
   bool _maskEditing = false;
 
+  /// True while a canvas transform/mask/pin drag is in progress. Fed to the
+  /// timeline so playhead-follow yields instead of scrolling mid-edit.
+  final ValueNotifier<bool> _viewerTransformEditing = ValueNotifier(false);
+
   /// Whether the viewer is placing the four corners instead of the picture. A
   /// tool, not a preference: it is cleared whenever the selection changes, for
   /// the same reason mask mode is.
@@ -875,6 +879,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
   void toggleSnapping() => setState(() => _snapEnabled = !_snapEnabled);
   bool _mobileSheetRefreshScheduled = false;
   late final ValueNotifier<ProjectPreviewState?> _previewState;
+  final ValueNotifier<ProjectRationalTime?> _playheadNotifier = ValueNotifier(
+    null,
+  );
   final ValueNotifier<int> _mobileSheetRevision = ValueNotifier(0);
   late final MotionLibraryController _motionLibrary;
 
@@ -1168,9 +1175,18 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
       _selectedClipId = null;
       _selectedTrackKind = null;
     }
+    if (projectIdentityChanged) {
+      _previewState.value = null;
+      _playheadNotifier.value = null;
+    }
     if (projectIdentityChanged ||
         oldWidget.project?.revision != widget.project?.revision) {
-      _previewState.value = null;
+      // Keep the previous preview state across an ordinary revision change: a
+      // transform commit bumps the revision, and blanking this notifier made the
+      // timeline playhead flash null and dropped the preview contentEnd for a
+      // frame, which could clamp the timeline's horizontal scroll offset to a
+      // different segment. The viewer refresh replaces the state with the new
+      // revision's snapshot when it arrives.
       // The shutter is a sequence setting a command can move, so the row that
       // states it is re-read whenever the project moves — otherwise an undo of a
       // shutter change would leave the inspector showing the value it undid.
@@ -1295,10 +1311,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _viewerTransformEditing.dispose();
     widget.assistant?.removeListener(_onAssistantChanged);
     _compositionWatch.stop();
     _mediaSearchController.dispose();
     _previewState.dispose();
+    _playheadNotifier.dispose();
     _motionLibrary.dispose();
     _mobileSheetRevision.dispose();
     super.dispose();
@@ -1805,6 +1823,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
 
   void _onPreviewStateChanged(ProjectPreviewState state) {
     final previous = _previewState.value;
+    // While playback is already running, the viewer's 60 Hz local clock owns
+    // the playhead ValueNotifier. Re-seeding it from a 4 Hz remote snapshot
+    // behind the interpolated clock made the timeline playhead step backwards.
+    if (!state.playing || previous?.playing != true) {
+      _playheadNotifier.value = state.position;
+    }
     _previewState.value = state;
     _syncAssistantContext();
     if (mounted &&
@@ -3377,9 +3401,14 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
                   previewSeekPosition: widget.previewSeekPosition,
                   onPreviewSeekConsumed: widget.onPreviewSeekConsumed,
                   onStateChanged: _onPreviewStateChanged,
+                  onPlayheadChanged: (position) {
+                    _playheadNotifier.value = position;
+                  },
                   onProjectChanged: widget.onProjectChanged,
                   selectedVisualSettings: _selectedVisualSettings,
                   onCommitTransform: _commitSelectedTransform,
+                  onTransformInteractionChanged: (editing) =>
+                      _viewerTransformEditing.value = editing,
                   selectedTextClip: _selectedTextClip,
                   onEditText: _editSelectedTextClip,
                   showGuides: _showGuides,
@@ -3501,6 +3530,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
             gateway: widget.projectGateway,
             session: widget.projectSession,
             previewState: _previewState,
+            playheadListenable: _playheadNotifier,
+            followPlayheadSuppressed: _viewerTransformEditing,
             onScrubTo: widget.projectSession == null ? null : scrubPreviewTo,
             isProjectWorkspace: widget.isProjectWorkspace,
             onCopyClip: widget.onCopyClip,
@@ -3762,6 +3793,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
                       previewSeekPosition: widget.previewSeekPosition,
                       onPreviewSeekConsumed: widget.onPreviewSeekConsumed,
                       onStateChanged: _onPreviewStateChanged,
+                      onPlayheadChanged: (position) {
+                        _playheadNotifier.value = position;
+                      },
                       onProjectChanged: widget.onProjectChanged,
                       selectedTextClip: _selectedTextClip,
                       onEditText: _editSelectedTextClip,
@@ -3774,6 +3808,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
                       // timeline to preview it" beside a timeline that already held clips.
                       selectedVisualSettings: _selectedVisualSettings,
                       onCommitTransform: _commitSelectedTransform,
+                      onTransformInteractionChanged: (editing) =>
+                          _viewerTransformEditing.value = editing,
                       hasTimelineContent: widget.timelineClipPages.values.any(
                         (page) => page.totalCount > 0,
                       ),
@@ -3821,6 +3857,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
                       gateway: widget.projectGateway,
                       session: widget.projectSession,
                       previewState: _previewState,
+                      playheadListenable: _playheadNotifier,
+                      followPlayheadSuppressed: _viewerTransformEditing,
                       onScrubTo: widget.projectSession == null
                           ? null
                           : scrubPreviewTo,

@@ -9,6 +9,7 @@ import '../library/catalogue_bytes.dart';
 import '../support/uuid_v4.dart';
 import '../support/web_low_data.dart';
 import '../support/web_preview_quality.dart';
+import '../support/web_preview_cache.dart';
 import '../support/web_media_cache.dart';
 import '../support/web_surface_origin.dart';
 import 'project_error_message.dart';
@@ -17,6 +18,7 @@ import 'ai_models.dart';
 import 'audio_bus_level.dart';
 import 'gif_conversion.dart';
 import 'project_diagnostics.dart';
+import 'export_profile.dart';
 import 'project_gateway.dart';
 import 'track_effect_fields.dart';
 import 'web_media_import.dart';
@@ -86,6 +88,17 @@ abstract interface class RemoteBinaryMetaTransport {
 /// a second frame fetch.
 abstract interface class RemoteBinaryPostMetaTransport {
   Future<RemoteBinaryReply> postBytesWithMeta(String path);
+}
+
+/// A binary POST transport that carries a JSON request body and returns headers.
+///
+/// The paused scrub path uses this for `/api/preview/seek-frame`: one POST both
+/// seeks the host runtime and returns the preset JPEG with the state in headers.
+abstract interface class RemoteBinaryPostJsonMetaTransport {
+  Future<RemoteBinaryReply> postBytesJsonWithMeta(
+    String path,
+    Map<String, Object?> body,
+  );
 }
 
 /// A transport that can carry a file TO the host, which only the browser's can.
@@ -297,7 +310,13 @@ class RemoteProjectGateway
         ProjectDiagnosticsGateway,
         ProjectAiModelGateway,
         GifConversionGateway,
-        TimelineBusLevelGateway {
+        TimelineBusLevelGateway,
+        ProjectPreviewSeekFrameGateway,
+        ProjectPreviewFrameGateway,
+        ProjectPreviewCacheGateway,
+        ProjectRemoteCacheGateway,
+        ProjectPreviewAudioGateway,
+        ProjectRefreshSnapshotGateway {
   RemoteProjectGateway({
     required this.transport,
     this.projectId = '',
@@ -305,9 +324,15 @@ class RemoteProjectGateway
     this.revision = 0,
     this.name = '',
     this.dirty = false,
-  });
+    WebPreviewCache? previewCache,
+  }) : previewFrameCache = previewCache ?? WebPreviewCache();
 
   final RemoteProjectTransport transport;
+
+  /// Three-tier browser frame cache (decoded images, raw JPEG RAM, IndexedDB).
+  final WebPreviewCache previewFrameCache;
+  String _previewCacheProject = '';
+  int _previewCacheRevision = -1;
 
   /// Which project on the host this browser is looking at. Empty until the
   /// handshake has run.
@@ -344,6 +369,13 @@ class RemoteProjectGateway
   String? _currentIdentityId;
 
   Future<void>? _attaching;
+
+  /// Identical reads already in flight share one HTTP round trip over a VPN.
+  final Map<String, Future<Map<String, Object?>>> _inflightQueries = {};
+  int? _mediaFactsCacheRevision;
+  Map<String, ({String name, bool hasAudio})>? _mediaFactsCache;
+  int? _sequenceNamesCacheRevision;
+  Map<String, String>? _sequenceNamesCache;
 
   /// Reads `/api/session` once, however many calls ask at the same time.
   ///
@@ -618,6 +650,11 @@ class RemoteProjectGateway
     dirty = false;
     _attaching = null;
     _currentIdentityId = null;
+    _inflightQueries.clear();
+    _mediaFactsCacheRevision = null;
+    _mediaFactsCache = null;
+    _sequenceNamesCacheRevision = null;
+    _sequenceNamesCache = null;
   }
 
   /// The timeline's tracks, as the window's own track list draws them.
@@ -631,6 +668,10 @@ class RemoteProjectGateway
   ) async {
     await ensureAttached();
     final result = await query('timeline.tracks', const {}, 2);
+    return _timelineTracksFrom(result);
+  }
+
+  ProjectTimelineTracks _timelineTracksFrom(Map<String, Object?> result) {
     final tracks = result['timeline_tracks_v2'];
     if (tracks is! List<Object?>) {
       throw const ProjectGatewayException(
@@ -779,6 +820,43 @@ class RemoteProjectGateway
       // would get a refusal instead of a page.
       'limit': limit.clamp(1, _hostPageLimit),
     }, 2);
+    final media = await _mediaFacts();
+    var hasCompounds = false;
+    final page = result['timeline_clip_page_v2'];
+    if (page is Map<String, Object?>) {
+      final items = page['items'];
+      if (items is List<Object?>) {
+        for (final row in items) {
+          if (row is Map<String, Object?> &&
+              row['content'] is Map<String, Object?> &&
+              (row['content']! as Map<String, Object?>)['sequence'] is String) {
+            hasCompounds = true;
+            break;
+          }
+        }
+      }
+    }
+    final sequenceNames = hasCompounds
+        ? await _sequenceNames()
+        : const <String, String>{};
+    return _clipPageFrom(
+      result,
+      trackId: trackId,
+      offset: offset,
+      limit: limit,
+      media: media,
+      sequenceNames: sequenceNames,
+    );
+  }
+
+  ProjectTimelineClipPage _clipPageFrom(
+    Map<String, Object?> result, {
+    required String trackId,
+    required int offset,
+    required int limit,
+    required Map<String, ({String name, bool hasAudio})> media,
+    required Map<String, String> sequenceNames,
+  }) {
     final page = result['timeline_clip_page_v2'];
     if (page is! Map<String, Object?>) {
       throw const ProjectGatewayException(
@@ -793,18 +871,6 @@ class RemoteProjectGateway
         for (final value in items)
           if (value is Map<String, Object?>) value,
     ];
-    final media = await _mediaFacts();
-    var hasCompounds = false;
-    for (final row in rows) {
-      final content = row['content'];
-      if (content is Map<String, Object?> && content['sequence'] is String) {
-        hasCompounds = true;
-        break;
-      }
-    }
-    final sequenceNames = hasCompounds
-        ? await _sequenceNames()
-        : const <String, String>{};
     return ProjectTimelineClipPage(
       projectId: _string(result, 'project_id', fallback: projectId),
       projectInstanceId: _string(
@@ -1344,6 +1410,14 @@ class RemoteProjectGateway
       'limit': limit.clamp(1, _hostPageLimit),
       if (query != null && query.isNotEmpty) 'query': query,
     });
+    return _mediaPageFrom(result, offset: offset, limit: limit);
+  }
+
+  ProjectMediaPage _mediaPageFrom(
+    Map<String, Object?> result, {
+    required int offset,
+    required int limit,
+  }) {
     final page = result['media_page'];
     if (page is! Map<String, Object?>) {
       throw const ProjectGatewayException(
@@ -1473,18 +1547,304 @@ class RemoteProjectGateway
   /// about where the playhead is.
   Future<ProjectPreviewState> _driveTransport(Map<String, Object?> body) async {
     await ensureAttached();
+    _syncPreviewCacheScope();
     // `_wire` for the same reason every command uses it: a `ProjectRationalTime` carries a
     // `BigInt`, and `dart:convert` refuses one. A seek is the verb that would have thrown.
     final state = _previewStateFrom(
       await transport.post('/api/preview/transport', _wire(body)),
     );
+    // Any tick-frame already in flight belongs to the pre-seek/play generation
+    // and must not overwrite this state or stream picture when it returns.
+    _tickRequestSeq++;
+    _previewEpoch++;
     _lastPreviewState = state;
-    _lastPreviewAt = now();
-    _lastPreviewTickRequestAt = null;
-    _streamFrame = null;
-    _streamFrameKey = null;
-    _streamPreset = null;
+    final at = now();
+    _lastPreviewAt = at;
+    _nextPreviewTickAt = null;
+    _replayOriginSeconds = state.playing
+        ? state.position.secondsForDisplay
+        : null;
+    _replayOriginAt = state.playing ? at : null;
+    _replayLastKeyIndex = -1;
+    _lastNetworkSequence = state.frameSequence;
+    _clearStreamFrame();
     return state;
+  }
+
+  void _syncPreviewCacheScope() {
+    final key = projectInstanceId.isEmpty ? projectId : projectInstanceId;
+    if (_previewCacheProject.isNotEmpty &&
+        (_previewCacheProject != key ||
+            (_previewCacheRevision != -1 &&
+                _previewCacheRevision != revision))) {
+      previewFrameCache.invalidateProject(_previewCacheProject);
+    }
+    _previewCacheProject = key;
+    _previewCacheRevision = revision;
+  }
+
+  @override
+  void clearPreviewDecodedCache() => previewFrameCache.clearImages();
+
+  @override
+  void invalidatePreviewCache() {
+    _tickRequestSeq++;
+    _previewEpoch++;
+    _clearStreamFrame();
+    _lastRequestedPreset = null;
+    if (_previewCacheProject.isNotEmpty) {
+      previewFrameCache.invalidateProject(_previewCacheProject);
+    } else {
+      previewFrameCache.clearImages();
+      previewFrameCache.clearBytes();
+      previewFrameCache.clearAudioBuffers();
+      previewFrameCache.clearAudioBytes();
+    }
+  }
+
+  @override
+  Future<PreviewCacheUsage> remoteCacheUsage() => previewFrameCache.usage();
+
+  @override
+  Future<void> clearRemoteCache() async {
+    _tickRequestSeq++;
+    _previewEpoch++;
+    _clearStreamFrame();
+    await previewFrameCache.clear();
+  }
+
+  @override
+  Future<PreviewAudioPayload> previewAudioWindow(
+    PreviewAudioWindowRequest request,
+  ) async {
+    await ensureAttached();
+    _syncPreviewCacheScope();
+    final projectKey = _previewCacheProject.isNotEmpty
+        ? _previewCacheProject
+        : request.projectKey;
+    final revision = _previewCacheRevision >= 0
+        ? _previewCacheRevision
+        : request.revision;
+    final key = previewAudioCacheKey(
+      projectKey: projectKey,
+      revision: revision,
+      audioQuality: request.quality,
+      format: request.format,
+      startMs: request.startMs,
+      durationMs: request.durationMs,
+    );
+    final cached = await previewFrameCache.getAudio(key);
+    if (cached != null) return cached;
+    final binary = transport;
+    if (binary is! RemoteBinaryTransport) {
+      throw const ProjectGatewayException(
+        'WEB_AUDIO_UNREADABLE',
+        'this transport cannot carry preview audio',
+      );
+    }
+    final path =
+        '/api/preview/audio'
+        '?start_numerator=${request.startMs}&start_denominator=1000'
+        '&duration_numerator=${request.durationMs}&duration_denominator=1000'
+        '${request.format == 'opus' ? '&format=opus&audio_quality=${Uri.encodeQueryComponent(request.quality)}' : ''}';
+    final RemoteBinaryReply reply;
+    if (binary is RemoteBinaryMetaTransport) {
+      reply = await (binary as RemoteBinaryMetaTransport).getBytesWithMeta(
+        path,
+      );
+    } else {
+      reply = RemoteBinaryReply(
+        bytes: await (binary as RemoteBinaryTransport).getBytes(path),
+        headers: const {},
+      );
+    }
+    final contentType = reply.headers['content-type'] ?? 'audio/webm';
+    final actualFormat =
+        reply.headers['x-or-audio-format'] == 'opus' ||
+            contentType.contains('webm')
+        ? 'opus'
+        : 'wav';
+    final actualKey = actualFormat == request.format
+        ? key
+        : previewAudioCacheKey(
+            projectKey: projectKey,
+            revision: revision,
+            audioQuality: request.quality,
+            format: actualFormat,
+            startMs: request.startMs,
+            durationMs: request.durationMs,
+          );
+    final mimeType = actualFormat == 'opus' ? 'audio/webm' : 'audio/wav';
+    unawaited(
+      previewFrameCache.storeAudio(
+        actualKey,
+        reply.bytes,
+        format: actualFormat,
+        mimeType: mimeType,
+      ),
+    );
+    return PreviewAudioPayload(
+      key: actualKey,
+      bytes: reply.bytes,
+      format: actualFormat,
+      mimeType: mimeType,
+      buffer: null,
+      source: PreviewAudioCacheSource.network,
+    );
+  }
+
+  @override
+  void storePreviewAudioDecodedBuffer(String key, Object? buffer) {
+    previewFrameCache.putAudioBuffer(key, buffer);
+  }
+
+  int _effectivePreviewFps() {
+    final rate = _lastPreviewState?.sequenceFrameRate;
+    if (rate != null && rate.numerator > 0 && rate.denominator > 0) {
+      final value = rate.numerator / rate.denominator;
+      if (value.isFinite && value > 0) return value.round().clamp(1, 120);
+    }
+    return _desiredPreviewFps();
+  }
+
+  String _previewFrameKey(
+    ProjectRationalTime position,
+    RemotePreviewPreset preset,
+  ) {
+    syncScopeNoAwait();
+    final key = _previewCacheProject;
+    final fps = _effectivePreviewFps();
+    final frameIndex = previewFrameIndexForSeconds(
+      position.secondsForDisplay,
+      fps,
+    );
+    return previewFrameCacheKey(
+      projectKey: key,
+      revision: revision,
+      preset: preset.wireName,
+      frameIndex: frameIndex,
+    );
+  }
+
+  void syncScopeNoAwait() {
+    final key = projectInstanceId.isEmpty ? projectId : projectInstanceId;
+    if (_previewCacheProject.isNotEmpty &&
+        (_previewCacheProject != key ||
+            (_previewCacheRevision != -1 &&
+                _previewCacheRevision != revision))) {
+      previewFrameCache.invalidateProject(_previewCacheProject);
+    }
+    _previewCacheProject = key;
+    _previewCacheRevision = revision;
+  }
+
+  ProjectPreviewState _cachedPreviewState({
+    required ProjectPreviewState? previous,
+    required ProjectRationalTime position,
+    required bool playing,
+    required int width,
+    required int height,
+    BigInt? frameSequence,
+  }) {
+    return ProjectPreviewState(
+      position: position,
+      playing: playing,
+      generation: previous?.generation ?? BigInt.zero,
+      frameSequence: frameSequence ?? previous?.frameSequence ?? BigInt.zero,
+      width: width > 0 ? width : (previous?.width ?? 0),
+      height: height > 0 ? height : (previous?.height ?? 0),
+      presentedTime: previous?.presentedTime,
+      sequenceFrameRate: previous?.sequenceFrameRate,
+      contentEnd: previous?.contentEnd,
+      carriesSound: previous?.carriesSound ?? true,
+      errorCode: previous?.errorCode,
+      errorMessage: previous?.errorMessage,
+      scopes: previous?.scopes,
+      trackLevels: previous?.trackLevels ?? const [],
+      busLevels: previous?.busLevels ?? const [],
+      masterLevels: previous?.masterLevels,
+      loudness: previous?.loudness,
+      spectrumDb: previous?.spectrumDb ?? const [],
+      spectrumEdgesHz: previous?.spectrumEdgesHz ?? const [],
+    );
+  }
+
+  void _recordServerMs(Map<String, String> headers) {
+    final ms = double.tryParse(headers['x-or-server-ms'] ?? '');
+    if (ms == null || !ms.isFinite || ms < 0) return;
+    final budgetMs =
+        _previewFrameInterval(_desiredPreviewFps()).inMicroseconds / 1000.0;
+    // Keep the host pipeline fed even when one 3D render exceeds the frame
+    // budget: the relay serialises renders and stale replies are rejected by
+    // sequence, so a single in-flight limit only halves the achieved fps.
+    _maxTickInFlight = ms < budgetMs * 1.5 ? 4 : 3;
+  }
+
+  void _recordCacheHit(
+    PreviewFramePayload hit,
+    RemotePreviewPreset preset,
+    ProjectRationalTime position, {
+    int width = 0,
+    int height = 0,
+  }) {
+    final previous = _previewStats;
+    final state = _lastPreviewState;
+    final resolvedWidth = hit.width > 0
+        ? hit.width
+        : (width > 0 ? width : (previous?.width ?? state?.width ?? 0));
+    final resolvedHeight = hit.height > 0
+        ? hit.height
+        : (height > 0 ? height : (previous?.height ?? state?.height ?? 0));
+    _previewStats = ProjectPreviewStats(
+      preset: preset.wireName,
+      width: resolvedWidth,
+      height: resolvedHeight,
+      fps: 0,
+      kbps: 0,
+      totalBytes: previous?.totalBytes ?? _previewTotalBytes,
+      frames: previous?.frames ?? _previewFrames,
+      displayedFps: _displayedFps,
+      cacheHits: previewFrameCache.cacheHits,
+      cacheMisses: previewFrameCache.cacheMisses,
+      cacheSavedBytes: previewFrameCache.savedBytes,
+    );
+  }
+
+  (int, int) _frameDimensionsFor(
+    RemotePreviewPreset preset,
+    ProjectPreviewState? previous,
+  ) {
+    final sourceWidth = previous?.width ?? 0;
+    final sourceHeight = previous?.height ?? 0;
+    if (sourceWidth <= 0 || sourceHeight <= 0) return (0, 0);
+    final shortSide = sourceWidth <= sourceHeight ? sourceWidth : sourceHeight;
+    final targetShort = preset.shortSide < shortSide
+        ? preset.shortSide
+        : shortSide;
+    if (targetShort >= shortSide) return (sourceWidth, sourceHeight);
+    final longSide = sourceWidth <= sourceHeight ? sourceHeight : sourceWidth;
+    final long = (longSide * targetShort * 2 + shortSide) ~/ (shortSide * 2);
+    final safeLong = long < 1 ? 1 : long;
+    return sourceWidth <= sourceHeight
+        ? (targetShort, safeLong)
+        : (safeLong, targetShort);
+  }
+
+  void _maybeSyncCachedPlaybackState() {
+    final at = now();
+    final last = _lastCacheSyncAt;
+    if (last != null && at.difference(last) < const Duration(seconds: 1)) {
+      return;
+    }
+    _lastCacheSyncAt = at;
+    unawaited(() async {
+      try {
+        await ensureAttached();
+        await transport.get('/api/preview/state');
+      } catch (_) {
+        // A sparse state sync is best-effort; the cached frames still play.
+      }
+    }());
   }
 
   @override
@@ -1494,8 +1854,10 @@ class RemoteProjectGateway
       _driveTransport(const {'action': 'play', 'host_audio': false});
 
   @override
-  Future<ProjectPreviewState> previewPause(ProjectSessionHandle session) =>
-      _driveTransport(const {'action': 'pause'});
+  Future<ProjectPreviewState> previewPause(ProjectSessionHandle session) async {
+    previewFrameCache.clearImages();
+    return _driveTransport(const {'action': 'pause'});
+  }
 
   @override
   Future<ProjectPreviewState> previewSeek(
@@ -1508,6 +1870,99 @@ class RemoteProjectGateway
       'denominator': position.denominator,
     },
   });
+
+  bool _seekFrameUnsupported = false;
+
+  @override
+  Future<ProjectPreviewSeekFrameReply?> previewSeekFrame(
+    ProjectSessionHandle session,
+    ProjectRationalTime position,
+  ) async {
+    final binary = transport;
+    if (binary is! RemoteBinaryPostJsonMetaTransport || _seekFrameUnsupported) {
+      return null;
+    }
+    await ensureAttached();
+    final preset = webPreviewQuality().preset;
+    final cacheKey = _previewFrameKey(position, preset);
+    final hit = await previewFrameCache.get(cacheKey);
+    if (hit != null) {
+      final at = now();
+      final (hitWidth, hitHeight) = hit.width > 0
+          ? (hit.width, hit.height)
+          : _frameDimensionsFor(preset, _lastPreviewState);
+      final state = _cachedPreviewState(
+        previous: _lastPreviewState,
+        position: position,
+        playing: false,
+        width: hitWidth,
+        height: hitHeight,
+      );
+      _recordCacheHit(
+        hit,
+        preset,
+        position,
+        width: hitWidth,
+        height: hitHeight,
+      );
+      _lastPreviewState = state;
+      _lastPreviewAt = at;
+      _nextPreviewTickAt = null;
+      _setStreamFrame(
+        RemoteBinaryReply(bytes: hit.bytes, headers: const {}),
+        '${state.generation}:${state.frameSequence}',
+        preset.wireName,
+      );
+      return ProjectPreviewSeekFrameReply(
+        state: state,
+        bytes: hit.bytes,
+        decodedImage: hit.image,
+      );
+    }
+    final RemoteBinaryReply reply;
+    try {
+      reply = await (binary as RemoteBinaryPostJsonMetaTransport)
+          .postBytesJsonWithMeta(
+            '/api/preview/seek-frame?preset=${preset.wireName}',
+            _wire({
+              'position': {
+                'numerator': position.numerator,
+                'denominator': position.denominator,
+              },
+            }),
+          );
+    } on ProjectGatewayException catch (error) {
+      if (error.code == 'WEB_HTTP_404' ||
+          error.code == 'WEB_HTTP_405' ||
+          error.code == 'WEB_NOT_FOUND') {
+        _seekFrameUnsupported = true;
+        return null;
+      }
+      rethrow;
+    }
+    final state = _tickFrameState(reply.headers);
+    final at = now();
+    final width = int.tryParse(reply.headers['x-or-preview-width'] ?? '') ?? 0;
+    final height =
+        int.tryParse(reply.headers['x-or-preview-height'] ?? '') ?? 0;
+    _recordPreviewTransfer(reply.bytes.length, width, height, preset, at);
+    _recordServerMs(reply.headers);
+    _lastPreviewState = state;
+    _lastPreviewAt = at;
+    _nextPreviewTickAt = null;
+    _clearStreamFrame();
+    unawaited(
+      previewFrameCache.store(
+        cacheKey,
+        reply.bytes,
+        mimeType: reply.headers['content-type'] ?? 'image/jpeg',
+        width: width,
+        height: height,
+        warmImage: false,
+      ),
+    );
+    return ProjectPreviewSeekFrameReply(state: state, bytes: reply.bytes);
+  }
 
   @override
   Future<ProjectPreviewState> previewStep(
@@ -2058,7 +2513,31 @@ class RemoteProjectGateway
     required BigInt frames,
     required BigInt frameRateNumerator,
     required BigInt frameRateDenominator,
+    ExportSettings? settings,
   }) async {
+    final extra = <String>[];
+    if (settings != null) {
+      extra.add('bit_depth=${settings.videoBitDepth}');
+      extra.add('audio_sample_rate=${settings.audioSampleRate}');
+      extra.add(
+        'audio_bit_depth=${Uri.encodeQueryComponent(settings.audioBitDepth)}',
+      );
+      extra.add('audio_channels=${settings.audioChannels}');
+      if (settings.videoBitrateBps != null) {
+        extra.add('video_bitrate_bps=${settings.videoBitrateBps}');
+      }
+      if (settings.videoCrf != null) {
+        extra.add('video_crf=${settings.videoCrf}');
+      }
+      if (settings.audioCodec != null) {
+        extra.add(
+          'audio_codec=${Uri.encodeQueryComponent(settings.audioCodec!)}',
+        );
+      }
+      if (settings.audioBitrateBps != null) {
+        extra.add('audio_bitrate_bps=${settings.audioBitrateBps}');
+      }
+    }
     final answer = await transport.get(
       '/api/export/size-bound'
       '?profile=${Uri.encodeQueryComponent(profile)}'
@@ -2067,7 +2546,8 @@ class RemoteProjectGateway
       '&quality=${Uri.encodeQueryComponent(quality)}'
       '&frames=$frames'
       '&frame_rate_numerator=$frameRateNumerator'
-      '&frame_rate_denominator=$frameRateDenominator',
+      '&frame_rate_denominator=$frameRateDenominator'
+      '${extra.isEmpty ? '' : '&${extra.join('&')}'}',
     );
     final refusal = answer['code'];
     if (refusal is String) {
@@ -2105,6 +2585,7 @@ class RemoteProjectGateway
     String? profile,
     bool? transparentBackground,
     String? reuseFrom,
+    ExportSettings? settings,
   }) async {
     await ensureAttached();
     final identity = _identityForSession(session);
@@ -2115,6 +2596,25 @@ class RemoteProjectGateway
     if (preferredH264Encoder != null) {
       performance['preferred_h264_encoder'] = preferredH264Encoder;
     }
+    final settingsJson = settings == null
+        ? null
+        : <String, Object?>{
+            'export_frame_rate_numerator': settings.exportFrameRateNumerator,
+            'export_frame_rate_denominator':
+                settings.exportFrameRateDenominator,
+            'custom_width': settings.customWidth,
+            'custom_height': settings.customHeight,
+            'video_bit_depth': settings.videoBitDepth,
+            'video_bitrate_bps': settings.videoBitrateBps,
+            'video_crf': settings.videoCrf,
+            'encode_preset': settings.encodePreset,
+            'prores_profile': settings.proresProfile,
+            'audio_codec': settings.audioCodec,
+            'audio_bitrate_bps': settings.audioBitrateBps,
+            'audio_sample_rate': settings.audioSampleRate,
+            'audio_bit_depth': settings.audioBitDepth,
+            'audio_channels': settings.audioChannels,
+          };
     final answer = await transport.post('/api/export/start', {
       'kind': 'export',
       'request': {
@@ -2131,6 +2631,7 @@ class RemoteProjectGateway
           'performance': ?(performance.isEmpty ? null : performance),
           'transparent_background': ?transparentBackground,
           'reuse_from': ?reuseFrom,
+          'settings': ?settingsJson,
         },
       },
     });
@@ -2166,6 +2667,146 @@ class RemoteProjectGateway
     ProjectReadModel current,
     String jobId,
   ) => _exportJob('/api/export/cancel', 'cancel', session, jobId);
+
+  @override
+  Future<ProjectExportQueueSnapshot> exportQueueSnapshot(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.get('/api/export/queue');
+    return _exportQueueSnapshotFrom(answer);
+  }
+
+  @override
+  Future<ProjectExportQueueResult> reorderExportQueue(
+    ProjectSessionHandle session,
+    String jobId,
+    int newWaitingIndex,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/export/queue/reorder', {
+      'job_id': jobId,
+      'new_waiting_index': newWaitingIndex,
+    });
+    return _exportQueueResultFrom(answer);
+  }
+
+  @override
+  Future<ProjectExportQueueResult> cancelExportQueue(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/export/queue/cancel', {
+      'job_id': jobId,
+    });
+    return _exportQueueResultFrom(answer);
+  }
+
+  @override
+  Future<ProjectExportQueueSnapshot> clearFinishedExportQueue(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post(
+      '/api/export/queue/clear-finished',
+      const {},
+    );
+    return _exportQueueSnapshotFrom(answer);
+  }
+
+  ProjectExportQueueSnapshot _exportQueueSnapshotFrom(
+    Map<String, Object?> answer,
+  ) {
+    final running = answer['running'];
+    final waiting = answer['waiting'];
+    final history = answer['history'];
+    return ProjectExportQueueSnapshot(
+      running: running is Map<String, Object?>
+          ? _exportQueueItemFrom(running)
+          : null,
+      waiting: waiting is List<Object?>
+          ? [
+              for (final item in waiting)
+                if (item is Map<String, Object?>) _exportQueueItemFrom(item),
+            ]
+          : const [],
+      history: history is List<Object?>
+          ? [
+              for (final item in history)
+                if (item is Map<String, Object?>) _exportQueueItemFrom(item),
+            ]
+          : const [],
+    );
+  }
+
+  ProjectExportQueueResult _exportQueueResultFrom(Map<String, Object?> answer) {
+    final snapshot = answer['snapshot'];
+    return ProjectExportQueueResult(
+      succeeded: answer['succeeded'] == true,
+      errorCode: _string(answer, 'error_code', fallback: ''),
+      message: _string(answer, 'message', fallback: ''),
+      snapshot: snapshot is Map<String, Object?>
+          ? _exportQueueSnapshotFrom(snapshot)
+          : const ProjectExportQueueSnapshot(),
+    );
+  }
+
+  ProjectExportQueueItem _exportQueueItemFrom(Map<String, Object?> value) {
+    BigInt big(String key) {
+      final raw = value[key];
+      if (raw is BigInt) return raw;
+      if (raw is int) return BigInt.from(raw);
+      if (raw is num) return BigInt.from(raw.toInt());
+      if (raw is String) return BigInt.tryParse(raw) ?? BigInt.zero;
+      return BigInt.zero;
+    }
+
+    int count(String key) {
+      final raw = value[key];
+      if (raw is int) return raw;
+      if (raw is num) return raw.toInt();
+      if (raw is String) return int.tryParse(raw) ?? 0;
+      return 0;
+    }
+
+    String? optional(String key) =>
+        value[key] is String ? value[key]! as String : null;
+
+    return ProjectExportQueueItem(
+      jobId: _string(value, 'job_id', fallback: ''),
+      projectId: _string(value, 'project_id', fallback: ''),
+      projectInstanceId: _string(value, 'project_instance_id', fallback: ''),
+      projectName: _string(value, 'project_name', fallback: ''),
+      sequenceName: _string(value, 'sequence_name', fallback: ''),
+      projectRevision: big('project_revision'),
+      profile: _string(value, 'profile', fallback: ''),
+      quality: _string(value, 'quality', fallback: ''),
+      resolution: _string(value, 'resolution', fallback: ''),
+      fps: _string(value, 'fps', fallback: ''),
+      outputPath: _string(value, 'output_path', fallback: ''),
+      status: _string(value, 'status', fallback: 'waiting'),
+      currentFrame: big('current_frame'),
+      totalFrames: big('total_frames'),
+      positionInQueue: count('position_in_queue'),
+      errorCode: optional('error_code'),
+      errorMessage: optional('error_message'),
+      detail: optional('detail'),
+      codec: _string(value, 'codec', fallback: ''),
+      videoQuality: _string(value, 'video_quality', fallback: ''),
+      width: count('width'),
+      height: count('height'),
+      fpsNumerator: count('fps_numerator'),
+      fpsDenominator: count('fps_denominator'),
+      bitDepth: count('bit_depth'),
+      audioCodec: _string(value, 'audio_codec', fallback: ''),
+      audioBitrateBps: count('audio_bitrate_bps'),
+      audioSampleRate: count('audio_sample_rate'),
+      audioBitDepth: _string(value, 'audio_bit_depth', fallback: ''),
+      audioChannels: count('audio_channels'),
+      proresProfile: _string(value, 'prores_profile', fallback: ''),
+    );
+  }
 
   Future<ProjectExportJob> _exportJob(
     String path,
@@ -4709,6 +5350,9 @@ class RemoteProjectGateway
   /// and the same one the bridge applies host-side. Sound is read off the streams' kinds,
   /// because the page cannot probe the file itself.
   Future<Map<String, ({String name, bool hasAudio})>> _mediaFacts() async {
+    if (_mediaFactsCacheRevision == revision && _mediaFactsCache != null) {
+      return _mediaFactsCache!;
+    }
     final facts = <String, ({String name, bool hasAudio})>{};
     var offset = 0;
     while (true) {
@@ -4718,54 +5362,26 @@ class RemoteProjectGateway
       });
       final page = result['media_page'];
       if (page is! Map<String, Object?>) return facts;
-      final items = page['items'];
-      if (items is List<Object?>) {
-        for (final item in items) {
-          if (item is! Map<String, Object?>) continue;
-          final source = item['source'];
-          final uri = source is Map<String, Object?> && source['uri'] is String
-              ? source['uri']! as String
-              : null;
-          final metadata = item['metadata'];
-          var hasAudio = false;
-          if (metadata is Map<String, Object?> &&
-              metadata['streams'] is List<Object?>) {
-            for (final stream in metadata['streams']! as List<Object?>) {
-              if (stream is Map<String, Object?> && stream['kind'] == 'audio') {
-                hasAudio = true;
-              }
-            }
-          }
-          facts[_string(item, 'id')] = (
-            name: uri == null
-                ? (source is Map<String, Object?> && source['kind'] == 'scene3d'
-                      ? '3D scene'
-                      : '')
-                : mediaDisplayName(uri),
-            hasAudio: hasAudio,
-          );
-        }
-      }
+      facts.addAll(_mediaFactsFromItems(page['items']));
       final next = page['next_offset'];
-      if (next is! int || next <= offset) return facts;
+      if (next is! int || next <= offset) break;
       offset = next;
     }
+    _mediaFactsCacheRevision = revision;
+    _mediaFactsCache = facts;
+    return facts;
   }
 
   /// The project's sequence names, keyed by id.
   Future<Map<String, String>> _sequenceNames() async {
-    final names = <String, String>{};
-    final result = await query('project.sequences');
-    final sequences = result['project_sequences'];
-    if (sequences is List<Object?>) {
-      for (final sequence in sequences) {
-        if (sequence is Map<String, Object?> &&
-            sequence['id'] is String &&
-            sequence['name'] is String) {
-          names[sequence['id']! as String] = sequence['name']! as String;
-        }
-      }
+    if (_sequenceNamesCacheRevision == revision &&
+        _sequenceNamesCache != null) {
+      return _sequenceNamesCache!;
     }
+    final result = await query('project.sequences');
+    final names = _sequenceNamesFromList(result['project_sequences']);
+    _sequenceNamesCacheRevision = revision;
+    _sequenceNamesCache = names;
     return names;
   }
 
@@ -5697,6 +6313,25 @@ class RemoteProjectGateway
       compared: _flag(value, 'compared'),
       differences: differences,
       sequenceDifferences: sequenceDifferences,
+      codec: _string(value, 'codec'),
+      width: _integer(value, 'width'),
+      height: _integer(value, 'height'),
+      frameRateNumerator: _integer(value, 'frame_rate_numerator'),
+      frameRateDenominator: _integer(value, 'frame_rate_denominator'),
+      encoder: _string(value, 'encoder'),
+      videoQuality: _string(value, 'video_quality'),
+      bitDepth: _integer(value, 'bit_depth'),
+      audioCodec: _string(value, 'audio_codec'),
+      audioBitrateBps: _integer(value, 'audio_bitrate_bps'),
+      audioSampleRate: _integer(value, 'audio_sample_rate'),
+      audioBitDepth: _string(value, 'audio_bit_depth'),
+      audioChannels: _integer(value, 'audio_channels'),
+      proresProfile: _string(value, 'prores_profile'),
+      videoBitrateBps: _integer(value, 'video_bitrate_bps'),
+      videoCrf: value['video_crf'] is int ? value['video_crf'] as int : null,
+      encodePreset: value['encode_preset'] is String
+          ? value['encode_preset'] as String
+          : null,
     );
   }
 
@@ -6201,20 +6836,149 @@ class RemoteProjectGateway
     final cached = _lastPreviewState;
     if (cached == null) return _readPreviewState(session);
     if (!cached.playing) return _readPreviewState(session);
-    final inFlight = _previewTickInFlight;
-    if (inFlight != null) return inFlight;
     final current = now();
-    final interval = _previewFrameInterval(_desiredPreviewFps());
-    final previous = _lastPreviewTickRequestAt;
-    if (previous != null && current.difference(previous) < interval) {
-      return cached;
+    await ensureAttached();
+    _syncPreviewCacheScope();
+    final preset = webPreviewQuality().preset;
+    if (_lastRequestedPreset != preset.wireName) {
+      _lastRequestedPreset = preset.wireName;
+      _tickRequestSeq++;
+      _previewEpoch++;
+      _lastNetworkSequence = BigInt.from(-1);
+      _clearStreamFrame();
     }
-    _lastPreviewTickRequestAt = current;
+    final epoch = _previewEpoch;
+    final seq = ++_tickRequestSeq;
+    // Cache is checked before the next HTTP tick: replaying a previously
+    // loaded range costs zero frame bytes and zero host renders.
+    //
+    // A played-through range stores frames at the host wall-clock positions on
+    // the project lattice (e.g. 30 fps). Because the browser ticks at the
+    // preset rate (24 fps), the stored keys skip some lattice slots. Advance
+    // the synthetic clock by one client frame interval and take the nearest
+    // stored key at/after that instant instead of demanding every integer
+    // index — demanding them missed ~21% (p360) to ~29% (p720 3D) of frames and
+    // triggered network re-renders during a supposedly cached replay.
+    final latticeFps = _effectivePreviewFps();
+    final desiredFps = _desiredPreviewFps().clamp(1, 120);
+    final prefix = previewFrameKeyPrefix(
+      projectKey: _previewCacheProject,
+      revision: revision,
+      preset: preset.wireName,
+    );
+    if (_cacheLookupInFlight) return cached;
+    _cacheLookupInFlight = true;
+    ProjectPreviewState? cacheResult;
+    try {
+      final originAt = _replayOriginAt;
+      final originSeconds = _replayOriginSeconds;
+      if (originAt == null ||
+          originSeconds == null ||
+          current.isBefore(originAt) ||
+          current.difference(originAt) > const Duration(minutes: 5)) {
+        _replayOriginAt = current;
+        _replayOriginSeconds = cached.position.secondsForDisplay;
+        _replayLastKeyIndex = -1;
+      }
+      final elapsed =
+          current.difference(_replayOriginAt!).inMicroseconds / 1000000.0;
+      final targetSeconds = _replayOriginSeconds! + elapsed;
+      final maxIndex = previewFrameIndexForSeconds(targetSeconds, latticeFps);
+      final lookbehind = ((latticeFps / desiredFps).ceil() + 8).clamp(2, 12);
+      final currentIndex = previewFrameIndexForSeconds(
+        cached.position.secondsForDisplay,
+        latticeFps,
+      );
+      final minIndex = _replayLastKeyIndex + 1 > currentIndex + 1
+          ? _replayLastKeyIndex + 1
+          : currentIndex + 1;
+      final lowerBound = minIndex < maxIndex - lookbehind
+          ? maxIndex - lookbehind
+          : minIndex;
+      final hit = await previewFrameCache.getEarliestInRange(
+        prefix,
+        lowerBound,
+        maxIndex,
+      );
+      if (epoch != _previewEpoch || !identical(cached, _lastPreviewState)) {
+        cacheResult = _lastPreviewState ?? cached;
+      } else if (hit != null) {
+        final hitIndex = previewFrameIndexFromKey(hit.key, prefix);
+        if (hitIndex != null &&
+            hitIndex / latticeFps > cached.position.secondsForDisplay + 1e-9) {
+          _replayLastKeyIndex = hitIndex;
+          final at = now();
+          final (hitWidth, hitHeight) = hit.width > 0
+              ? (hit.width, hit.height)
+              : _frameDimensionsFor(preset, cached);
+          final state = _cachedPreviewState(
+            previous: cached,
+            // The playhead names the cached frame that is actually shown.
+            position: ProjectRationalTime(BigInt.from(hitIndex), latticeFps),
+            playing: true,
+            width: hitWidth,
+            height: hitHeight,
+            frameSequence: cached.frameSequence + BigInt.one,
+          );
+          _recordCacheHit(
+            hit,
+            preset,
+            state.position,
+            width: hitWidth,
+            height: hitHeight,
+          );
+          _lastPreviewState = state;
+          _lastPreviewAt = at;
+          _nextPreviewTickAt = at.add(_previewFrameInterval(desiredFps));
+          _setStreamFrame(
+            RemoteBinaryReply(bytes: hit.bytes, headers: const {}),
+            '${state.generation}:${state.frameSequence}',
+            preset.wireName,
+            image: hit.image,
+          );
+          _maybeSyncCachedPlaybackState();
+          cacheResult = state;
+        }
+      }
+      if (cacheResult == null) {
+        // If the next stored frame is only a few lattice slots ahead, hold the
+        // current picture until its wall-clock slot arrives. No HTTP frame is
+        // fetched for a gap inside a cached range.
+        final nextAhead = await previewFrameCache.getNext(
+          prefix,
+          maxIndex + 1,
+          maxAdvance: lookbehind,
+        );
+        if (epoch != _previewEpoch || !identical(cached, _lastPreviewState)) {
+          cacheResult = _lastPreviewState ?? cached;
+        } else if (nextAhead != null) {
+          cacheResult = cached;
+        }
+      }
+    } finally {
+      _cacheLookupInFlight = false;
+    }
+    if (cacheResult != null) return cacheResult;
+    final interval = _previewFrameInterval(_desiredPreviewFps());
+    final due = _nextPreviewTickAt;
+    if (due != null && current.isBefore(due)) return cached;
+    if (_tickFlights.isNotEmpty && _tickFlights.length >= _maxTickInFlight) {
+      return _tickFlights.values.first;
+    }
+    // Keep a nominal deadline instead of resetting to the actual wake time:
+    // a 40 fps vsync then alternates 1/2 ticks and still averages the selected
+    // 24 fps instead of being quantised down to 20 fps or up to 40.
+    final nextDue = (due == null || current.difference(due) > interval * 2)
+        ? current.add(interval)
+        : due.add(interval);
+    _nextPreviewTickAt = nextDue.isBefore(current)
+        ? current.add(interval)
+        : nextDue;
+    final requestGeneration = cached.generation;
     late final Future<ProjectPreviewState> tick;
     final binary = transport;
     if (binary is RemoteBinaryPostMetaTransport && !_tickFrameUnsupported) {
       tick = () async {
-        await ensureAttached();
         final preset = webPreviewQuality().preset;
         try {
           final reply = await (binary as RemoteBinaryPostMetaTransport)
@@ -6227,6 +6991,19 @@ class RemoteProjectGateway
               int.tryParse(reply.headers['x-or-preview-width'] ?? '') ?? 0;
           final height =
               int.tryParse(reply.headers['x-or-preview-height'] ?? '') ?? 0;
+          _recordServerMs(reply.headers);
+          final latest = _lastPreviewState;
+          if (epoch != _previewEpoch || state.generation != requestGeneration) {
+            // A stale tick (older request, newer seek/play, or changed
+            // transport generation) must never move state or picture backwards.
+            return latest ?? state;
+          }
+          if (state.frameSequence <= _lastNetworkSequence) {
+            // Concurrent HTTP responses can arrive out of order; the host's
+            // rendered frame sequence is the only ordering that matters.
+            return latest ?? state;
+          }
+          _lastNetworkSequence = state.frameSequence;
           _recordPreviewTransfer(
             reply.bytes.length,
             width,
@@ -6236,11 +7013,34 @@ class RemoteProjectGateway
             sequence: state.frameSequence,
             dedupeSequence: true,
           );
-          _streamFrame = reply;
-          _streamFrameKey = '${state.generation}:${state.frameSequence}';
-          _streamPreset = preset.wireName;
+          _setStreamFrame(
+            reply,
+            '${state.generation}:${state.frameSequence}',
+            preset.wireName,
+          );
           _lastPreviewState = state;
           _lastPreviewAt = at;
+          _replayOriginSeconds = state.position.secondsForDisplay;
+          _replayOriginAt = at;
+          _replayLastKeyIndex = -1;
+          unawaited(
+            previewFrameCache.store(
+              previewFrameCacheKey(
+                projectKey: _previewCacheProject,
+                revision: revision,
+                preset: preset.wireName,
+                frameIndex: previewFrameIndexForSeconds(
+                  state.position.secondsForDisplay,
+                  _effectivePreviewFps(),
+                ),
+              ),
+              reply.bytes,
+              mimeType: reply.headers['content-type'] ?? 'image/jpeg',
+              width: width,
+              height: height,
+              warmImage: false,
+            ),
+          );
           return state;
         } on ProjectGatewayException catch (error) {
           if (error.code == 'WEB_HTTP_404' ||
@@ -6254,11 +7054,11 @@ class RemoteProjectGateway
     } else {
       tick = _tickJson(session);
     }
-    _previewTickInFlight = tick;
+    _tickFlights[seq] = tick;
     try {
       return await tick;
     } finally {
-      if (identical(_previewTickInFlight, tick)) _previewTickInFlight = null;
+      _tickFlights.remove(seq);
     }
   }
 
@@ -6346,7 +7146,7 @@ class RemoteProjectGateway
     return quality.effectiveFps(quality.preset.maxFps);
   }
 
-  /// One target frame interval with a small margin for the viewer's 16 ms timer.
+  /// One target frame interval with a small margin for the viewer timer.
   Duration _previewFrameInterval(int fps) =>
       Duration(microseconds: (1000000 / fps.clamp(1, 120) * 0.92).round());
 
@@ -6379,6 +7179,15 @@ class RemoteProjectGateway
       }
       _lastPreviewState = state;
       _lastPreviewAt = at;
+      _lastNetworkSequence = state.frameSequence;
+      if (state.playing &&
+          (previous?.playing != true ||
+              previous?.generation != state.generation ||
+              _replayOriginAt == null)) {
+        _replayOriginSeconds = state.position.secondsForDisplay;
+        _replayOriginAt = at;
+        _replayLastKeyIndex = -1;
+      }
       return state;
     });
     _previewInFlight = read;
@@ -6390,10 +7199,20 @@ class RemoteProjectGateway
   }
 
   Future<ProjectPreviewState>? _previewInFlight;
-  Future<ProjectPreviewState>? _previewTickInFlight;
+  final Map<int, Future<ProjectPreviewState>> _tickFlights = {};
+  int _tickRequestSeq = 0;
+  int _previewEpoch = 0;
+  double? _replayOriginSeconds;
+  DateTime? _replayOriginAt;
+  int _replayLastKeyIndex = -1;
+  BigInt _lastNetworkSequence = BigInt.from(-1);
+  bool _cacheLookupInFlight = false;
+  String? _lastRequestedPreset;
+  int _maxTickInFlight = 1;
+  DateTime? _lastCacheSyncAt;
   ProjectPreviewState? _lastPreviewState;
   DateTime? _lastPreviewAt;
-  DateTime? _lastPreviewTickRequestAt;
+  DateTime? _nextPreviewTickAt;
 
   ProjectPreviewStats? _previewStats;
   final List<({DateTime at, int bytes})> _frameTransferSamples = [];
@@ -6402,6 +7221,30 @@ class RemoteProjectGateway
   RemoteBinaryReply? _streamFrame;
   String? _streamFrameKey;
   String? _streamPreset;
+  PreviewImageHandle? _streamImage;
+
+  void _setStreamFrame(
+    RemoteBinaryReply reply,
+    String key,
+    String preset, {
+    PreviewImageHandle? image,
+  }) {
+    image?.retain();
+    _streamImage?.release();
+    _streamImage = image;
+    _streamFrame = reply;
+    _streamFrameKey = key;
+    _streamPreset = preset;
+  }
+
+  void _clearStreamFrame() {
+    _streamImage?.release();
+    _streamImage = null;
+    _streamFrame = null;
+    _streamFrameKey = null;
+    _streamPreset = null;
+  }
+
   bool _tickFrameUnsupported = false;
   BigInt? _lastRecordedSequence;
   final List<DateTime> _frameDisplaySamples = [];
@@ -6416,12 +7259,11 @@ class RemoteProjectGateway
     _frameTransferSamples.clear();
     _previewTotalBytes = 0;
     _previewFrames = 0;
-    _lastPreviewTickRequestAt = null;
-    _streamFrame = null;
-    _streamFrameKey = null;
-    _streamPreset = null;
+    _nextPreviewTickAt = null;
+    _clearStreamFrame();
     _lastRecordedSequence = null;
     _tickFrameUnsupported = false;
+    _seekFrameUnsupported = false;
     _frameDisplaySamples.clear();
     _lastDisplayedKey = null;
     _displayedFps = null;
@@ -6451,6 +7293,9 @@ class RemoteProjectGateway
         totalBytes: _previewTotalBytes,
         frames: previous.frames,
         displayedFps: _displayedFps,
+        cacheHits: previewFrameCache.cacheHits,
+        cacheMisses: previewFrameCache.cacheMisses,
+        cacheSavedBytes: previewFrameCache.savedBytes,
       );
       return;
     }
@@ -6489,6 +7334,9 @@ class RemoteProjectGateway
       totalBytes: _previewTotalBytes,
       frames: _previewFrames,
       displayedFps: _displayedFps,
+      cacheHits: previewFrameCache.cacheHits,
+      cacheMisses: previewFrameCache.cacheMisses,
+      cacheSavedBytes: previewFrameCache.savedBytes,
     );
   }
 
@@ -6526,6 +7374,9 @@ class RemoteProjectGateway
         totalBytes: previous.totalBytes,
         frames: previous.frames,
         displayedFps: _displayedFps,
+        cacheHits: previewFrameCache.cacheHits,
+        cacheMisses: previewFrameCache.cacheMisses,
+        cacheSavedBytes: previewFrameCache.savedBytes,
       );
     }
   }
@@ -6541,6 +7392,50 @@ class RemoteProjectGateway
   /// a read — it does not move the project revision — so asking for a frame twice at
   /// one position is wasted work rather than a second edit.
   @override
+  Future<ProjectPreviewFramePayload> previewFrameWithState(
+    ProjectSessionHandle session,
+    ProjectRationalTime position, {
+    int maxWidth = 1280,
+    bool cache = true,
+  }) async {
+    await ensureAttached();
+    _syncPreviewCacheScope();
+    final preset = webPreviewQuality().preset;
+    final streamFrame = _streamFrame;
+    final streamState = _lastPreviewState;
+    if (streamFrame != null &&
+        streamState != null &&
+        streamState.playing &&
+        _streamPreset == preset.wireName &&
+        _streamFrameKey ==
+            '${streamState.generation}:${streamState.frameSequence}') {
+      final image = _streamImage;
+      image?.retain();
+      return ProjectPreviewFramePayload(
+        bytes: streamFrame.bytes,
+        state: streamState,
+        image: image,
+      );
+    }
+    final bytes = await previewFramePng(
+      session,
+      position,
+      maxWidth: maxWidth,
+      cache: cache,
+    );
+    final state =
+        _lastPreviewState ??
+        _cachedPreviewState(
+          previous: null,
+          position: position,
+          playing: false,
+          width: 0,
+          height: 0,
+        );
+    return ProjectPreviewFramePayload(bytes: bytes, state: state);
+  }
+
+  @override
   Future<Uint8List> previewFramePng(
     ProjectSessionHandle session,
     ProjectRationalTime position, {
@@ -6548,6 +7443,7 @@ class RemoteProjectGateway
     bool cache = true,
   }) async {
     await ensureAttached();
+    _syncPreviewCacheScope();
     final binary = transport;
     if (binary is! RemoteBinaryTransport) {
       throw const ProjectGatewayException(
@@ -6567,14 +7463,22 @@ class RemoteProjectGateway
             '${streamState.generation}:${streamState.frameSequence}') {
       return streamFrame.bytes;
     }
-    final frameCache = webMediaCache();
-    final cacheKey =
-        'frame:${projectInstanceId.isEmpty ? projectId : projectInstanceId}'
-        ':$revision:${position.numerator}/${position.denominator}'
-        ':${preset.wireName}';
+    final cacheKey = _previewFrameKey(position, preset);
     if (cache) {
-      final cached = await frameCache.get(cacheKey);
-      if (cached != null) return cached;
+      final cached = await previewFrameCache.get(cacheKey);
+      if (cached != null) {
+        final (hitWidth, hitHeight) = cached.width > 0
+            ? (cached.width, cached.height)
+            : _frameDimensionsFor(preset, _lastPreviewState);
+        _recordCacheHit(
+          cached,
+          preset,
+          position,
+          width: hitWidth,
+          height: hitHeight,
+        );
+        return cached.bytes;
+      }
     }
     final path =
         '/api/preview/frame?numerator=${position.numerator}'
@@ -6598,10 +7502,12 @@ class RemoteProjectGateway
     _recordPreviewTransfer(bytes.length, width, height, preset, at);
     if (cache) {
       unawaited(
-        frameCache.put(
+        previewFrameCache.store(
           cacheKey,
           bytes,
           mimeType: reply.headers['content-type'] ?? 'image/jpeg',
+          width: width,
+          height: height,
         ),
       );
     }
@@ -6712,6 +7618,14 @@ class RemoteProjectGateway
       // would get a refusal instead of a page.
       'limit': limit.clamp(1, _hostPageLimit),
     });
+    return _markerPageFrom(result, offset: offset, limit: limit);
+  }
+
+  ProjectTimelineMarkerPage _markerPageFrom(
+    Map<String, Object?> result, {
+    required int offset,
+    required int limit,
+  }) {
     final page = result['timeline_marker_page'];
     if (page is! Map<String, Object?>) {
       throw const ProjectGatewayException(
@@ -6746,6 +7660,138 @@ class RemoteProjectGateway
           ? page['next_offset']! as int
           : null,
     );
+  }
+
+  /// One remote refresh snapshot: media page, tracks, clip pages and markers.
+  @override
+  Future<ProjectRefreshSnapshot> refreshSnapshot(
+    ProjectSessionHandle session, {
+    required int mediaLimit,
+    String? mediaQuery,
+    required int clipLimit,
+    required int markerLimit,
+  }) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/project/snapshot', {
+      'project_id': projectId,
+      'project_instance_id': projectInstanceId,
+      'media_offset': 0,
+      'media_limit': mediaLimit.clamp(1, _hostPageLimit),
+      if (mediaQuery != null && mediaQuery.isNotEmpty)
+        'media_query': mediaQuery,
+      'clip_limit': clipLimit.clamp(1, _hostPageLimit),
+      'marker_limit': markerLimit.clamp(1, _hostPageLimit),
+    });
+    final tracksJson = answer['timeline_tracks'];
+    final markersJson = answer['timeline_markers'];
+    final mediaJson = answer['media_page'];
+    if (tracksJson is! Map<String, Object?> ||
+        markersJson is! Map<String, Object?> ||
+        mediaJson is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_SNAPSHOT_UNREADABLE',
+        'the host did not answer the project snapshot',
+      );
+    }
+    final tracks = _timelineTracksFrom(tracksJson);
+    final mediaPage = _mediaPageFrom(
+      mediaJson,
+      offset: 0,
+      limit: mediaLimit.clamp(1, _hostPageLimit),
+    );
+    final mediaFacts = _mediaFactsFromItems(answer['media_items']);
+    _mediaFactsCacheRevision = revision;
+    _mediaFactsCache = mediaFacts;
+    final sequenceNames = _sequenceNamesFromList(answer['project_sequences']);
+    _sequenceNamesCacheRevision = revision;
+    _sequenceNamesCache = sequenceNames;
+    final clipsJson = answer['clips'];
+    final pages = <String, ProjectTimelineClipPage>{};
+    for (final track in tracks.items) {
+      if (clipsJson is Map<String, Object?> &&
+          clipsJson[track.trackId] is Map<String, Object?>) {
+        pages[track.trackId] = _clipPageFrom(
+          clipsJson[track.trackId]! as Map<String, Object?>,
+          trackId: track.trackId,
+          offset: 0,
+          limit: clipLimit.clamp(1, _hostPageLimit),
+          media: mediaFacts,
+          sequenceNames: sequenceNames,
+        );
+      } else {
+        pages[track.trackId] = ProjectTimelineClipPage(
+          projectId: tracks.projectId,
+          projectInstanceId: tracks.projectInstanceId,
+          projectRevision: tracks.projectRevision,
+          trackId: track.trackId,
+          items: const [],
+          totalCount: track.clipCount,
+          offset: 0,
+          limit: clipLimit.clamp(1, _hostPageLimit),
+          nextOffset: track.clipCount == 0
+              ? null
+              : clipLimit.clamp(1, _hostPageLimit),
+        );
+      }
+    }
+    final markers = _markerPageFrom(
+      markersJson,
+      offset: 0,
+      limit: markerLimit.clamp(1, _hostPageLimit),
+    );
+    return ProjectRefreshSnapshot(
+      tracks: tracks,
+      clipPages: pages,
+      markers: markers,
+      mediaPage: mediaPage,
+    );
+  }
+
+  Map<String, ({String name, bool hasAudio})> _mediaFactsFromItems(
+    Object? items,
+  ) {
+    final facts = <String, ({String name, bool hasAudio})>{};
+    if (items is! List<Object?>) return facts;
+    for (final item in items) {
+      if (item is! Map<String, Object?>) continue;
+      final source = item['source'];
+      final uri = source is Map<String, Object?> && source['uri'] is String
+          ? source['uri']! as String
+          : null;
+      final metadata = item['metadata'];
+      var hasAudio = false;
+      if (metadata is Map<String, Object?> &&
+          metadata['streams'] is List<Object?>) {
+        for (final stream in metadata['streams']! as List<Object?>) {
+          if (stream is Map<String, Object?> && stream['kind'] == 'audio') {
+            hasAudio = true;
+          }
+        }
+      }
+      facts[_string(item, 'id')] = (
+        name: uri == null
+            ? (source is Map<String, Object?> && source['kind'] == 'scene3d'
+                  ? '3D scene'
+                  : '')
+            : mediaDisplayName(uri),
+        hasAudio: hasAudio,
+      );
+    }
+    return facts;
+  }
+
+  Map<String, String> _sequenceNamesFromList(Object? sequences) {
+    final names = <String, String>{};
+    if (sequences is List<Object?>) {
+      for (final sequence in sequences) {
+        if (sequence is Map<String, Object?> &&
+            sequence['id'] is String &&
+            sequence['name'] is String) {
+          names[sequence['id']! as String] = sequence['name']! as String;
+        }
+      }
+    }
+    return names;
   }
 
   /// Media artifacts are announced on the window's own channel, and the surface does
@@ -7602,17 +8648,32 @@ class RemoteProjectGateway
     int schemaVersion = 1,
   ]) async {
     await ensureAttached();
-    final answer = await transport.post('/api/query', {
-      'kind': 'query',
-      'request': {
-        'query_id': queryId,
-        'schema_version': schemaVersion,
-        'project_id': projectId,
-        'project_instance_id': projectInstanceId,
-        'arguments': _wire(arguments),
-      },
-    });
-    return _resultOf(answer, queryId) ?? (throw _missingAnswer(queryId));
+    final wireArguments = _wire(arguments);
+    final key =
+        '$projectId/$projectInstanceId/$schemaVersion/$queryId/${jsonEncode(wireArguments)}';
+    final existing = _inflightQueries[key];
+    if (existing != null) return existing;
+    final future = () async {
+      final answer = await transport.post('/api/query', {
+        'kind': 'query',
+        'request': {
+          'query_id': queryId,
+          'schema_version': schemaVersion,
+          'project_id': projectId,
+          'project_instance_id': projectInstanceId,
+          'arguments': wireArguments,
+        },
+      });
+      return _resultOf(answer, queryId) ?? (throw _missingAnswer(queryId));
+    }();
+    _inflightQueries[key] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inflightQueries[key], future)) {
+        _inflightQueries.remove(key);
+      }
+    }
   }
 
   /// Runs one command against the revision the host last reported.

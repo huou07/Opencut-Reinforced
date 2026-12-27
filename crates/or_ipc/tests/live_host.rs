@@ -75,7 +75,7 @@ fn summary(client: &LocalIpcClient) -> QueryResult {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation() {
     #[derive(Default)]
@@ -141,6 +141,7 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
         // A first export renders every frame; a re-render may name a
         // previous delivery here and copy what the project has not changed.
         reuse_from: None,
+        settings: or_core::ExportSettings::default(),
     };
 
     let ApplicationResponse::Export(started) = host
@@ -183,7 +184,7 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
     host.shutdown(false).unwrap();
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn sequence_settings_use_generic_application_requests_over_ipc_v1() {
     let directory = TestDirectory::new();
@@ -254,7 +255,7 @@ fn sequence_settings_use_generic_application_requests_over_ipc_v1() {
     );
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn typed_timeline_requests_use_generic_application_route_over_ipc_v1() {
     let directory = TestDirectory::new();
@@ -365,7 +366,7 @@ fn typed_timeline_requests_use_generic_application_route_over_ipc_v1() {
     );
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn direct_access_and_attached_ipc_share_one_session_history_save_and_events() {
     let directory = TestDirectory::new();
@@ -474,7 +475,7 @@ fn direct_access_and_attached_ipc_share_one_session_history_save_and_events() {
     ));
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn in_process_host_keeps_the_shared_command_path_without_an_ipc_descriptor() {
     struct UnusedExportHandler;
@@ -511,7 +512,7 @@ fn in_process_host_keeps_the_shared_command_path_without_an_ipc_descriptor() {
     host.shutdown(false).unwrap();
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn dirty_host_refuses_implicit_shutdown_and_teardown_preserves_recovery_checkpoint() {
     let directory = TestDirectory::new();
@@ -543,7 +544,7 @@ fn dirty_host_refuses_implicit_shutdown_and_teardown_preserves_recovery_checkpoi
     ));
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn explicit_session_discard_removes_its_checkpoint_before_shutdown() {
     let directory = TestDirectory::new();
@@ -569,7 +570,7 @@ fn explicit_session_discard_removes_its_checkpoint_before_shutdown() {
     assert_eq!(fs::read(&project_path).unwrap(), original);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn revision_conflicts_reach_the_direct_host_without_automatic_retry() {
     let directory = TestDirectory::new();
@@ -594,7 +595,7 @@ fn revision_conflicts_reach_the_direct_host_without_automatic_retry() {
     host.shutdown(true).unwrap();
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn motion_materialisation_is_a_runtime_request_that_never_moves_the_revision() {
     struct FixedMotionHandler(Mutex<Vec<MotionMaterializeRequest>>);
@@ -668,7 +669,7 @@ fn motion_materialisation_is_a_runtime_request_that_never_moves_the_revision() {
     host.shutdown(false).unwrap();
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn a_motion_render_does_not_block_queries() {
     struct BlockingMotionHandler {
@@ -765,7 +766,7 @@ fn a_motion_render_does_not_block_queries() {
 /// could edit a project and could not deliver it, because the server constructor
 /// attached no handlers at all. The code is the contract — a caller has to be able
 /// to tell "this host cannot export" from "this export failed".
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(unix, windows))]
 #[test]
 fn a_host_without_handlers_names_the_missing_runtime_instead_of_failing_silently() {
     let directory = TestDirectory::new();
@@ -787,6 +788,7 @@ fn a_host_without_handlers_names_the_missing_runtime_instead_of_failing_silently
         performance: or_core::ExportPerformance::default(),
         transparent_background: None,
         reuse_from: None,
+        settings: or_core::ExportSettings::default(),
     };
     let ApplicationResponse::Export(answer) = host
         .handle_application_request(ApplicationRequest::Export(request))

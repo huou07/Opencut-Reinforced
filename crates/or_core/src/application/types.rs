@@ -3893,6 +3893,7 @@ pub enum MotionMaterializeRequest {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[allow(clippy::large_enum_variant)]
 pub enum ExportRequest {
     Start {
         project_id: ProjectId,
@@ -3933,6 +3934,12 @@ pub enum ExportRequest {
         /// wrong answer here costs a re-render, never a wrong file.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reuse_from: Option<String>,
+        /// Per-job encoding settings added for the extended export surface.
+        /// Every field defaults, so an older client or receipt keeps its old
+        /// meaning: project frame rate, project canvas, 8-bit video, profile
+        /// default audio.
+        #[serde(default)]
+        settings: ExportSettings,
     },
     Status {
         project_id: ProjectId,
@@ -3982,6 +3989,79 @@ pub struct ExportPerformance {
     pub preferred_h264_encoder: Option<String>,
 }
 
+/// Per-job export choices beyond the profile and quality ladder.
+///
+/// Kept as one defaulted value on `ExportRequest::Start` so an old caller that
+/// names none of these fields still requests exactly the export it requested
+/// before: the project frame rate, the project canvas, 8-bit video and each
+/// profile's historical audio track.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ExportSettings {
+    /// Explicit Export FPS. `None`/incomplete means "Match project".
+    pub export_frame_rate_numerator: Option<u32>,
+    pub export_frame_rate_denominator: Option<u32>,
+    /// Explicit output pixels for a Custom resolution. Both must be present.
+    pub custom_width: Option<u32>,
+    pub custom_height: Option<u32>,
+    /// 8 or 10. Ten-bit is requested only where the chosen encoder supports it.
+    pub video_bit_depth: u8,
+    /// A target video bitrate in bits per second, overriding the quality ladder.
+    pub video_bitrate_bps: Option<u64>,
+    /// A CRF/CQ/quantizer value, overriding the quality ladder.
+    pub video_crf: Option<u32>,
+    /// Optional encoder speed preset name.
+    pub encode_preset: Option<String>,
+    /// ProRes profile: proxy, lt, 422, hq or 4444.
+    pub prores_profile: Option<String>,
+    /// Audio codec/mode: aac, opus, flac, alac, pcm or none. `None` keeps the
+    /// historical default for the chosen profile.
+    pub audio_codec: Option<String>,
+    pub audio_bitrate_bps: Option<u32>,
+    pub audio_sample_rate: u32,
+    /// 16, 24 or 32f (32-bit float) for PCM/lossless encoders.
+    pub audio_bit_depth: String,
+    pub audio_channels: u32,
+}
+
+impl Default for ExportSettings {
+    fn default() -> Self {
+        Self {
+            export_frame_rate_numerator: None,
+            export_frame_rate_denominator: None,
+            custom_width: None,
+            custom_height: None,
+            video_bit_depth: 8,
+            video_bitrate_bps: None,
+            video_crf: None,
+            encode_preset: None,
+            prores_profile: None,
+            audio_codec: None,
+            audio_bitrate_bps: None,
+            audio_sample_rate: 48_000,
+            audio_bit_depth: "16".to_owned(),
+            audio_channels: 2,
+        }
+    }
+}
+
+impl ExportSettings {
+    /// The explicit export rate when both halves are present and valid.
+    #[allow(dead_code)]
+    pub(crate) fn export_frame_rate(&self) -> Option<crate::RationalRate> {
+        let numerator = self.export_frame_rate_numerator?;
+        let denominator = self.export_frame_rate_denominator?;
+        crate::RationalRate::new(numerator, denominator).ok()
+    }
+
+    pub fn audio_channels_checked(&self) -> u32 {
+        match self.audio_channels {
+            1 => 1,
+            _ => 2,
+        }
+    }
+}
+
 /// Container and codec combination used for a rendered video export.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -4015,6 +4095,12 @@ pub enum ExportProfile {
     /// compositor, a grade or a matte pass takes as input: lossless, and with
     /// alpha intact.
     PngSequence,
+    /// MP4 with HEVC/H.265 video and (normally) AAC audio. Preferred for 5K/6K/8K.
+    Mp4H265Aac,
+    /// WebM with AV1 video and Opus audio.
+    WebmAv1Opus,
+    /// MP4 with AV1 video and AAC audio.
+    Mp4Av1Aac,
 }
 
 impl ExportProfile {
@@ -4034,10 +4120,17 @@ impl ExportProfile {
         match name.trim() {
             "mp4" | "mp4_h264_aac" => Some(Self::Mp4H264Aac),
             "webm" | "webm_vp9_opus" => Some(Self::WebmVp9Opus),
-            "ffv1" | "mkv" | "matroska_ffv1_pcm_s16le" => Some(Self::MatroskaFfv1PcmS16le),
+            "ffv1" | "mkv" | "matroska" | "matroska_ffv1_pcm_s16le" => {
+                Some(Self::MatroskaFfv1PcmS16le)
+            }
             "prores" | "mov" | "prores_mov_pcm_s16le" => Some(Self::ProresMovPcmS16le),
             "wav" | "wav_pcm_s16le" | "audio" => Some(Self::WavPcmS16le),
             "png" | "png_sequence" | "sequence" => Some(Self::PngSequence),
+            "mp4_h265_aac" | "mp4_hevc" | "mp4_hevc_aac" | "hevc" | "h265" | "mp4_h265" => {
+                Some(Self::Mp4H265Aac)
+            }
+            "webm_av1_opus" | "av1_webm" | "webm_av1" => Some(Self::WebmAv1Opus),
+            "mp4_av1_aac" | "av1_mp4" | "mp4_av1" => Some(Self::Mp4Av1Aac),
             _ => None,
         }
     }
@@ -4098,6 +4191,21 @@ impl ExportProfile {
             Self::ProresMovPcmS16le => "mov",
             Self::WavPcmS16le => "wav",
             Self::PngSequence => "png",
+            Self::Mp4H265Aac => "mp4",
+            Self::WebmAv1Opus => "webm",
+            Self::Mp4Av1Aac => "mp4",
+        }
+    }
+
+    /// The container this profile writes, independent of the file extension.
+    pub const fn container(self) -> &'static str {
+        match self {
+            Self::MatroskaFfv1PcmS16le => "matroska",
+            Self::WebmVp9Opus | Self::WebmAv1Opus => "webm",
+            Self::Mp4H264Aac | Self::Mp4H265Aac | Self::Mp4Av1Aac => "mp4",
+            Self::ProresMovPcmS16le => "mov",
+            Self::WavPcmS16le => "wav",
+            Self::PngSequence => "directory",
         }
     }
 }
@@ -4117,6 +4225,12 @@ pub enum ExportQuality {
     Quality,
     /// Spend the least time: fastest encode, smaller file, visible artefacts.
     Speed,
+    /// A middle setting between Faster and Quality.
+    Balanced,
+    /// A cleaner, larger delivery than Quality.
+    High,
+    /// Near-lossless master setting.
+    Master,
 }
 
 impl ExportQuality {
@@ -4125,10 +4239,22 @@ impl ExportQuality {
     /// worse one the person did not ask for.
     pub fn parse(name: &str) -> Self {
         match name.trim() {
-            "speed" => Self::Speed,
+            "speed" | "faster" => Self::Speed,
+            "balanced" => Self::Balanced,
+            "high" => Self::High,
+            "master" | "master_near_lossless" => Self::Master,
             _ => Self::Quality,
         }
     }
+
+    /// The ladder from fastest/smallest to near-lossless.
+    pub const ALL: [Self; 5] = [
+        Self::Speed,
+        Self::Balanced,
+        Self::Quality,
+        Self::High,
+        Self::Master,
+    ];
 
     /// How this quality is spelled on the wire, derived from serde for the same reason
     /// [`ExportProfile::wire_name`] is.

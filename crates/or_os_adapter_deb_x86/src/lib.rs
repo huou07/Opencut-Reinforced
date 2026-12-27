@@ -1,0 +1,367 @@
+//! Static OS adapter for Debian x86_64 (`deb-x86`).
+//!
+//! `posix` holds the shared Linux/POSIX primitives; `paths`, `probe` and the
+//! identity/capability metadata in this file hold the Debian x86_64 bundle.
+//! A future Fedora/ARM64 adapter reuses `posix`/`paths`/`probe` and differs only
+//! in identity/packaging metadata.
+
+mod machine;
+mod paths;
+mod posix;
+mod probe;
+
+pub use machine::{parse_cpu, plan_machine_profile};
+
+use or_platform::{
+    AppPaths, Architecture, EncoderFamily, FontDiscoveryKind, HardwareHints, IpcTransportKind,
+    OsFamily, PixelOrder, PlatformAdapter, PlatformCapabilities, PrivateFileMode, RuntimeIdentity,
+    SecretStoreKind,
+};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DebX86Adapter;
+
+impl DebX86Adapter {
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+/// The one static adapter value installed at the composition root.
+pub static DEB_X86: DebX86Adapter = DebX86Adapter;
+
+/// Install the Debian adapter as the process-wide host adapter. Idempotent.
+pub fn install_host() -> bool {
+    or_platform::install_host(&DEB_X86)
+}
+
+const IDENTITY: RuntimeIdentity = RuntimeIdentity {
+    adapter_id: "deb-x86",
+    os: OsFamily::Linux,
+    arch: Architecture::X86_64,
+    packaging: "deb",
+};
+
+const CAPABILITIES: PlatformCapabilities = PlatformCapabilities {
+    identity: IDENTITY,
+    path_separator: '/',
+    case_sensitive_fs: true,
+    unix_mode_bits: true,
+    ipc_transport: IpcTransportKind::UnixSocket,
+    secret_store: SecretStoreKind::PrivateFiles0600,
+    font_discovery: FontDiscoveryKind::SystemDirectories,
+    viewer_pixel_order: PixelOrder::Rgba,
+    encoder_backends: &["vaapi", "nvenc"],
+    helper_suffix: "",
+    ffmpeg_library_rpath_token: "$ORIGIN",
+    runtime_dir_env: Some("XDG_RUNTIME_DIR"),
+};
+
+impl PlatformAdapter for DebX86Adapter {
+    fn identity(&self) -> RuntimeIdentity {
+        IDENTITY
+    }
+
+    fn capabilities(&self) -> PlatformCapabilities {
+        CAPABILITIES
+    }
+
+    fn paths(&self) -> AppPaths {
+        paths::resolve(|key| std::env::var_os(key))
+    }
+
+    fn create_private_dir(&self, path: &Path) -> std::io::Result<()> {
+        posix::create_private_dir(path)
+    }
+
+    fn open_private_file(&self, path: &Path, mode: PrivateFileMode) -> std::io::Result<File> {
+        posix::open_private_file(path, mode)
+    }
+
+    fn restrict_private_file(&self, path: &Path) -> std::io::Result<()> {
+        posix::restrict_private_file(path)
+    }
+
+    fn replace_file(&self, source: &Path, destination: &Path) -> std::io::Result<()> {
+        posix::replace_file(source, destination)
+    }
+
+    fn sync_parent(&self, parent: &Path) -> std::io::Result<()> {
+        posix::sync_parent(parent)
+    }
+
+    fn set_executable(&self, path: &Path) -> std::io::Result<()> {
+        posix::set_executable(path)
+    }
+
+    fn process_is_alive(&self, pid: u32) -> bool {
+        posix::process_is_alive(pid)
+    }
+
+    fn terminate_process(&self, pid: u32) {
+        posix::terminate_process(pid);
+    }
+
+    fn terminate_child_processes(&self, pid: u32) -> Result<(), String> {
+        posix::terminate_child_processes(pid)
+    }
+
+    fn kill_process_tree(&self, pid: u32) -> Result<(), String> {
+        posix::kill_process_tree(pid)
+    }
+
+    fn encoder_candidates(&self, family: EncoderFamily) -> &'static [&'static str] {
+        match family {
+            EncoderFamily::H264 => probe::H264_ENCODER_CANDIDATES,
+            EncoderFamily::Hevc => probe::HEVC_ENCODER_CANDIDATES,
+            EncoderFamily::Av1 => probe::AV1_ENCODER_CANDIDATES,
+        }
+    }
+
+    fn helper_binary_name(&self, base: &str) -> String {
+        base.to_owned()
+    }
+
+    fn dynamic_library_search_paths(&self) -> Vec<PathBuf> {
+        probe::dynamic_library_search_paths(|key| std::env::var_os(key))
+    }
+
+    fn packaged_library_dir(&self, executable: &Path) -> Option<PathBuf> {
+        probe::packaged_library_dir(executable)
+    }
+
+    fn loaded_library_path(&self, needle: &str) -> Option<String> {
+        probe::loaded_library_path(needle)
+    }
+
+    fn hardware_hints(&self) -> HardwareHints {
+        probe::hardware_hints()
+    }
+
+    fn machine_profile(
+        &self,
+        encoders: &or_platform::EncoderProbeTable,
+        wgpu: &or_platform::WgpuAdapterSnapshot,
+    ) -> or_platform::MachineProfile {
+        let (sysfs, env) = probe::machine_snapshots();
+        machine::plan_machine_profile(IDENTITY.adapter_id, &sysfs, &env, encoders, wgpu)
+    }
+
+    fn system_font_directories(&self) -> Vec<PathBuf> {
+        probe::system_font_directories(self.paths().home.as_deref())
+    }
+
+    fn vpn_ipv4_addresses(&self) -> Vec<std::net::IpAddr> {
+        probe::vpn_ipv4_addresses()
+    }
+
+    fn program_search_directories(&self) -> Vec<PathBuf> {
+        probe::program_search_directories()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use or_platform::portable_file_name_is_safe;
+    use std::collections::HashMap;
+    use std::ffi::OsString;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn fake_env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let map: HashMap<String, OsString> = pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), OsString::from(value)))
+            .collect();
+        move |key| map.get(key).cloned()
+    }
+
+    #[test]
+    fn identity_and_static_capabilities_are_the_debian_bundle() {
+        let adapter = DebX86Adapter::new();
+        let identity = adapter.identity();
+        assert_eq!(identity.adapter_id, "deb-x86");
+        assert_eq!(identity.os, OsFamily::Linux);
+        assert_eq!(identity.arch, Architecture::X86_64);
+        let caps = adapter.capabilities();
+        assert_eq!(caps.viewer_pixel_order, PixelOrder::Rgba);
+        assert_eq!(caps.secret_store, SecretStoreKind::PrivateFiles0600);
+        assert_eq!(caps.ffmpeg_library_rpath_token, "$ORIGIN");
+        assert_eq!(adapter.helper_binary_name("ffmpeg"), "ffmpeg");
+        assert_eq!(adapter.helper_binary_name("ffprobe"), "ffprobe");
+    }
+
+    #[test]
+    fn paths_follow_xdg_and_fallback_to_home_then_tmp() {
+        let resolved = paths::resolve(fake_env(&[
+            ("HOME", "/home/tester"),
+            ("XDG_CACHE_HOME", "/tmp/cache"),
+            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+        ]));
+        assert_eq!(resolved.home, Some(PathBuf::from("/home/tester")));
+        assert_eq!(resolved.cache_home, Some(PathBuf::from("/tmp/cache")));
+        assert_eq!(
+            resolved.config_home,
+            Some(PathBuf::from("/home/tester/.config"))
+        );
+        assert_eq!(
+            resolved.data_home,
+            Some(PathBuf::from("/home/tester/.local/share"))
+        );
+        assert_eq!(resolved.runtime_dir, Some(PathBuf::from("/run/user/1000")));
+
+        let fallback = paths::resolve(fake_env(&[
+            ("HOME", "/home/tester"),
+            ("XDG_CACHE_HOME", ""),
+            ("XDG_RUNTIME_DIR", "relative/ignored"),
+        ]));
+        assert_eq!(
+            fallback.cache_home,
+            Some(PathBuf::from("/home/tester/.cache"))
+        );
+        assert_eq!(fallback.runtime_dir, Some(PathBuf::from("/tmp")));
+        assert_eq!(paths::resolve(fake_env(&[])).home, None);
+    }
+
+    #[test]
+    fn private_dir_is_0700_and_private_files_are_0600_with_new_and_truncate_modes() {
+        let scratch = or_scratch::Scratch::new("or-deb-adapter-fs");
+        let adapter = DebX86Adapter::new();
+        let dir = scratch.path().join("private");
+        adapter.create_private_dir(&dir).unwrap();
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+
+        let file = dir.join("secret");
+        let mut created = adapter
+            .open_private_file(&file, PrivateFileMode::CreateNew)
+            .unwrap();
+        use std::io::Write;
+        created.write_all(b"one").unwrap();
+        drop(created);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(
+            adapter
+                .open_private_file(&file, PrivateFileMode::CreateNew)
+                .is_err(),
+            "CreateNew must refuse an existing file"
+        );
+        adapter.write_private_file(&file, b"two").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+
+        let executable = dir.join("launch.sh");
+        std::fs::write(&executable, b"#!/bin/sh\n").unwrap();
+        adapter.set_executable(&executable).unwrap();
+        assert_eq!(
+            std::fs::metadata(&executable).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+
+    #[test]
+    fn replace_file_and_parent_sync_publish_atomically() {
+        let scratch = or_scratch::Scratch::new("or-deb-adapter-publish");
+        let adapter = DebX86Adapter::new();
+        let staging = scratch.path().join("staging");
+        adapter.create_private_dir(&staging).unwrap();
+        let temp = staging.join(".out.tmp");
+        let destination = staging.join("out.mp4");
+        adapter.write_private_file(&temp, b"new").unwrap();
+        adapter.replace_file(&temp, &destination).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new");
+        assert!(!temp.exists());
+        adapter.sync_parent(&staging).unwrap();
+    }
+
+    #[test]
+    fn encoder_candidates_match_the_packaged_linux_lists() {
+        let adapter = DebX86Adapter::new();
+        assert_eq!(
+            adapter.encoder_candidates(EncoderFamily::H264),
+            &["h264_vaapi", "h264_nvenc", "h264_open", "libx264"]
+        );
+        assert_eq!(
+            adapter.encoder_candidates(EncoderFamily::Hevc),
+            &["hevc_vaapi", "hevc_nvenc", "libx265"]
+        );
+        assert_eq!(
+            adapter.encoder_candidates(EncoderFamily::Av1),
+            &["av1_vaapi", "av1_nvenc", "libsvtav1", "libaom-av1"]
+        );
+    }
+
+    #[test]
+    fn loader_and_probe_helpers_follow_existing_linux_conventions() {
+        let adapter = DebX86Adapter::new();
+        let paths = probe::dynamic_library_search_paths(fake_env(&[(
+            "LD_LIBRARY_PATH",
+            "/opt/ffmpeg/lib:/tmp/other",
+        )]));
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("/opt/ffmpeg/lib"),
+                PathBuf::from("/tmp/other")
+            ]
+        );
+        assert!(
+            probe::dynamic_library_search_paths(fake_env(&[("LD_LIBRARY_PATH", "")])).is_empty()
+        );
+        assert_eq!(
+            adapter.packaged_library_dir(Path::new("/opt/or/or_app")),
+            Some(PathBuf::from("/opt/or/lib"))
+        );
+        assert!(
+            adapter
+                .loaded_library_path("libc.so")
+                .is_some_and(|path| path.starts_with('/')),
+            "the process maps list libc on Linux"
+        );
+        assert!(
+            adapter
+                .loaded_library_path("no-such-library-for-or")
+                .is_none()
+        );
+
+        let scratch = or_scratch::Scratch::new("or-deb-adapter-dri");
+        std::fs::write(scratch.path().join("renderD128"), b"").unwrap();
+        std::fs::write(scratch.path().join("renderD129"), b"").unwrap();
+        std::fs::write(scratch.path().join("card0"), b"").unwrap();
+        let nodes = probe::drm_render_nodes_in(scratch.path());
+        assert_eq!(
+            nodes,
+            vec![
+                scratch.path().join("renderD128"),
+                scratch.path().join("renderD129")
+            ]
+        );
+        let fonts = adapter.system_font_directories();
+        assert!(fonts.contains(&PathBuf::from("/usr/share/fonts")));
+        assert!(portable_file_name_is_safe("project.orproj"));
+    }
+
+    #[test]
+    fn process_liveness_and_termination_use_the_posix_commands() {
+        let adapter = DebX86Adapter::new();
+        assert!(adapter.process_is_alive(std::process::id()));
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .expect("spawn short child");
+        let pid = child.id();
+        let _ = child.wait();
+        assert!(
+            !adapter.process_is_alive(pid),
+            "a reaped child is not alive"
+        );
+        adapter.terminate_process(pid);
+        assert!(adapter.kill_process_tree(pid).is_ok());
+    }
+}

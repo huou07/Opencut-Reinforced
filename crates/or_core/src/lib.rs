@@ -12,6 +12,7 @@ mod digest;
 mod effect_catalog;
 mod effect_preset;
 mod effect_usage;
+mod export_queue;
 mod external_tools;
 mod hardware;
 mod jobs;
@@ -49,7 +50,7 @@ pub use application::{
     ApplicationRequest, ApplicationResponse, AssistantSessionSummaryView, AssistantSessionsView,
     CURRENT_TRANSACTION_SCHEMA_VERSION, ChangeSet, CommandCall, CommandDescriptor, CommandEnvelope,
     CommandResult, ExportPerformance, ExportProfile, ExportQuality, ExportRequest, ExportResponse,
-    LegacyTimelineClipState, MAX_MEDIA_PAGE_SIZE, MAX_TIMELINE_CLIP_PAGE_SIZE,
+    ExportSettings, LegacyTimelineClipState, MAX_MEDIA_PAGE_SIZE, MAX_TIMELINE_CLIP_PAGE_SIZE,
     MAX_TIMELINE_MARKER_PAGE_SIZE, MediaListPage, MotionMaterializeRequest,
     MotionMaterializeResponse, OperationError, OperationErrorCode, PortableQueryResult,
     ProjectChange, ProjectSession, ProjectSummary, QueryDescriptor, QueryEnvelope, QueryResult,
@@ -102,6 +103,11 @@ pub use effect_usage::{
     EffectUsage, MAX_FAVOURITES, MAX_RECENTS, USAGE_ROOT_ENV, USAGE_SCHEMA, UsageError, UsageStore,
     usage_root,
 };
+pub use export_queue::{
+    EXPORT_QUEUE_HISTORY_CAPACITY, EXPORT_QUEUE_MAX_CONCURRENT, EXPORT_QUEUE_WAITING_CAPACITY,
+    ExportQueueCoordinator, ExportQueueError, ExportQueueFailure, ExportQueueItem,
+    ExportQueueRequest, ExportQueueSnapshot, ExportQueueStatus, export_queue,
+};
 pub use external_tools::{
     CommandOutput, CommandRunner, CommandSpec, GLTF_RENDER_SCRIPT, InstallCommand, JobInput,
     JobOutput, LOTTIE_RENDER_SCRIPT, OutputKind, Platform, TOOLS, ToolCategory, ToolDescriptor,
@@ -110,7 +116,8 @@ pub use external_tools::{
 };
 pub use hardware::{
     DecoderCandidate, EncoderCandidate, ExportEncodingPlan, PerformanceProfile, apply_canvas_floor,
-    audio_bitrate, export_size_bound, plan_h264_encoding, video_bitrate,
+    audio_bitrate, audio_bitrate_with_settings, export_size_bound, export_size_bound_with_settings,
+    plan_h264_encoding, video_bitrate,
 };
 pub use jobs::{
     EXPORT_SLOTS, ExportGate, ExportSlot, JobCancelError, JobCancelOutcome, JobContext, JobFailure,
@@ -217,9 +224,9 @@ pub use render_plan::{
 };
 
 pub use render_snapshot::{
-    ClipSnapshot, DeliveryRecord, DeliveryReuse, DeliveryTarget, RENDER_SNAPSHOT_SCHEMA_VERSION,
-    RenderSnapshot, SnapshotDifference, SnapshotSequence, delivery_sidecar_path, file_digest,
-    snapshot_sidecar_path,
+    ClipSnapshot, DeliveryEncoding, DeliveryRecord, DeliveryReuse, DeliveryTarget,
+    RENDER_SNAPSHOT_SCHEMA_VERSION, RenderSnapshot, SnapshotDifference, SnapshotSequence,
+    delivery_sidecar_path, file_digest, snapshot_sidecar_path,
 };
 pub use scene3d::{
     CameraKeyframe, CameraPose, EnvironmentKeyframe, LoftSection, MAX_SCENE3D_BYTES,

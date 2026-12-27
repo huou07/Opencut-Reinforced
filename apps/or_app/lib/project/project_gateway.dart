@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'export_profile.dart';
 import 'project_error_message.dart';
 import 'track_effect_fields.dart';
 import '../support/file_name.dart';
+import '../support/web_preview_cache.dart';
 
 abstract interface class ProjectSessionHandle {}
 
@@ -86,6 +88,23 @@ class DeliveryReceipt {
     required this.compared,
     required this.differences,
     this.sequenceDifferences = const [],
+    this.codec = '',
+    this.width = 0,
+    this.height = 0,
+    this.frameRateNumerator = 0,
+    this.frameRateDenominator = 0,
+    this.encoder = '',
+    this.videoQuality = '',
+    this.bitDepth = 0,
+    this.audioCodec = '',
+    this.audioBitrateBps = 0,
+    this.audioSampleRate = 0,
+    this.audioBitDepth = '',
+    this.audioChannels = 0,
+    this.proresProfile = '',
+    this.videoBitrateBps = 0,
+    this.videoCrf,
+    this.encodePreset,
   });
 
   /// The delivered file or sequence folder the receipt sits beside.
@@ -112,6 +131,23 @@ class DeliveryReceipt {
   /// Empty on a receipt written before the engine recorded them, which is why it
   /// defaults rather than being required.
   final List<String> sequenceDifferences;
+  final String codec;
+  final int width;
+  final int height;
+  final int frameRateNumerator;
+  final int frameRateDenominator;
+  final String encoder;
+  final String videoQuality;
+  final int bitDepth;
+  final String audioCodec;
+  final int audioBitrateBps;
+  final int audioSampleRate;
+  final String audioBitDepth;
+  final int audioChannels;
+  final String proresProfile;
+  final int videoBitrateBps;
+  final int? videoCrf;
+  final String? encodePreset;
 
   /// Whether the project would render the same settings the receipt recorded.
   ///
@@ -704,6 +740,83 @@ class ProjectRationalRate {
   String get canonical => '$numerator/$denominator';
 }
 
+class ProjectRefreshSnapshot {
+  const ProjectRefreshSnapshot({
+    required this.tracks,
+    required this.clipPages,
+    required this.markers,
+    required this.mediaPage,
+  });
+
+  final ProjectTimelineTracks tracks;
+  final Map<String, ProjectTimelineClipPage> clipPages;
+  final ProjectTimelineMarkerPage markers;
+  final ProjectMediaPage mediaPage;
+}
+
+/// Optional capability for a remote gateway that can answer the whole refresh
+/// snapshot (media page, tracks, first clip pages and markers) in one request.
+abstract interface class ProjectRefreshSnapshotGateway {
+  Future<ProjectRefreshSnapshot> refreshSnapshot(
+    ProjectSessionHandle session, {
+    required int mediaLimit,
+    String? mediaQuery,
+    required int clipLimit,
+    required int markerLimit,
+  });
+}
+
+class ProjectPreviewSeekFrameReply {
+  const ProjectPreviewSeekFrameReply({
+    required this.state,
+    required this.bytes,
+    this.decodedImage,
+  });
+
+  final ProjectPreviewState state;
+  final Uint8List bytes;
+
+  /// Tier-1 decoded image when the cached frame was warm; the browser viewer can
+  /// present it without decoding the JPEG again.
+  final PreviewImageHandle? decodedImage;
+}
+
+/// Optional capability for a remote gateway that can seek and return the
+/// encoded still in one HTTP round trip.
+abstract interface class ProjectPreviewSeekFrameGateway {
+  Future<ProjectPreviewSeekFrameReply?> previewSeekFrame(
+    ProjectSessionHandle session,
+    ProjectRationalTime position,
+  );
+}
+
+/// One playback frame and the state snapshot that produced it.
+class ProjectPreviewFramePayload {
+  const ProjectPreviewFramePayload({
+    required this.bytes,
+    required this.state,
+    this.image,
+  });
+
+  final Uint8List bytes;
+  final ProjectPreviewState state;
+
+  /// Already-decoded frame when the three-tier cache had it warm. The receiver
+  /// owns one reference and must release it if it does not display it.
+  final PreviewImageHandle? image;
+}
+
+/// Optional capability exposing a playback frame and its state atomically, so
+/// the viewer never labels a newer stream picture with an older frame key.
+abstract interface class ProjectPreviewFrameGateway {
+  Future<ProjectPreviewFramePayload> previewFrameWithState(
+    ProjectSessionHandle session,
+    ProjectRationalTime position, {
+    int maxWidth = 1280,
+    bool cache = true,
+  });
+}
+
 class ProjectPreviewState {
   const ProjectPreviewState({
     required this.position,
@@ -936,6 +1049,9 @@ class ProjectPreviewStats {
     required this.totalBytes,
     required this.frames,
     this.displayedFps,
+    this.cacheHits = 0,
+    this.cacheMisses = 0,
+    this.cacheSavedBytes = 0,
   });
 
   final String preset;
@@ -949,6 +1065,13 @@ class ProjectPreviewStats {
   /// Frames this browser actually loaded and presented, when it can observe
   /// presentation. A fetch is not a displayed frame.
   final double? displayedFps;
+
+  /// Client cache hits (RAM image + RAM bytes + IndexedDB) and misses.
+  final int cacheHits;
+  final int cacheMisses;
+
+  /// Network bytes the client cache avoided by serving a frame locally.
+  final int cacheSavedBytes;
 }
 
 /// Optional preview diagnostics a browser gateway can expose.
@@ -960,6 +1083,33 @@ abstract interface class ProjectPreviewStatsGateway {
 abstract interface class ProjectPreviewDisplayGateway {
   /// One preview frame finished loading and reached a presentation frame.
   void recordPreviewFrameDisplayed(String frameKey);
+}
+
+/// Optional cache control exposed by a browser gateway so the viewer can drop
+/// decoded images on pause/tab hide without throwing away compressed frames.
+abstract interface class ProjectPreviewCacheGateway {
+  void clearPreviewDecodedCache();
+
+  void invalidatePreviewCache();
+}
+
+/// Optional cache management exposed by a remote browser gateway so Settings
+/// can show remote cache usage and clear every RAM/persistent entry.
+abstract interface class ProjectRemoteCacheGateway {
+  Future<PreviewCacheUsage> remoteCacheUsage();
+
+  Future<void> clearRemoteCache();
+}
+
+/// Optional audio-window source exposed by a remote browser gateway. The web
+/// sink asks for one aligned window at a time; the gateway checks the RAM ->
+/// IndexedDB cache before issuing `/api/preview/audio`.
+abstract interface class ProjectPreviewAudioGateway {
+  Future<PreviewAudioPayload> previewAudioWindow(
+    PreviewAudioWindowRequest request,
+  );
+
+  void storePreviewAudioDecodedBuffer(String key, Object? buffer);
 }
 
 /// One frame's histogram, waveform and vectorscope, as the panel draws them.
@@ -1568,6 +1718,165 @@ class ProjectExportJob {
   final String? failureMessage;
 
   bool get isActive => state == 'queued' || state == 'running';
+}
+
+/// One export in the host-owned global queue.
+class ProjectExportQueueItem {
+  const ProjectExportQueueItem({
+    required this.jobId,
+    required this.projectId,
+    required this.projectInstanceId,
+    required this.projectName,
+    required this.sequenceName,
+    required this.projectRevision,
+    required this.profile,
+    required this.quality,
+    required this.resolution,
+    required this.fps,
+    required this.outputPath,
+    required this.status,
+    required this.currentFrame,
+    required this.totalFrames,
+    required this.positionInQueue,
+    this.errorCode,
+    this.errorMessage,
+    this.detail,
+    this.codec = '',
+    this.videoQuality = '',
+    this.width = 0,
+    this.height = 0,
+    this.fpsNumerator = 0,
+    this.fpsDenominator = 0,
+    this.bitDepth = 0,
+    this.audioCodec = '',
+    this.audioBitrateBps = 0,
+    this.audioSampleRate = 0,
+    this.audioBitDepth = '',
+    this.audioChannels = 0,
+    this.proresProfile = '',
+  });
+
+  final String jobId;
+  final String projectId;
+  final String projectInstanceId;
+  final String projectName;
+  final String sequenceName;
+  final BigInt projectRevision;
+  final String profile;
+  final String quality;
+  final String resolution;
+  final String fps;
+  final String outputPath;
+  final String status;
+  final BigInt currentFrame;
+  final BigInt totalFrames;
+  final int positionInQueue;
+  final String? errorCode;
+  final String? errorMessage;
+  final String? detail;
+  final String codec;
+  final String videoQuality;
+  final int width;
+  final int height;
+  final int fpsNumerator;
+  final int fpsDenominator;
+  final int bitDepth;
+  final String audioCodec;
+  final int audioBitrateBps;
+  final int audioSampleRate;
+  final String audioBitDepth;
+  final int audioChannels;
+  final String proresProfile;
+
+  /// One short line describing the job's snapshot (FPS, resolution, quality, audio).
+  String get settingsSummary {
+    final parts = <String>[];
+    if (fpsNumerator > 0 && fpsDenominator > 0) {
+      final rate = fpsNumerator / fpsDenominator;
+      final label = (rate - rate.round()).abs() < 0.001
+          ? '${rate.round()}'
+          : rate.toStringAsFixed(2);
+      parts.add('$label fps');
+    } else if (fps.isNotEmpty) {
+      parts.add('$fps fps');
+    }
+    if (width > 0 && height > 0) {
+      parts.add('$width×$height');
+    } else if (resolution.isNotEmpty) {
+      parts.add(resolution);
+    }
+    if (codec.isNotEmpty) parts.add(codec);
+    if (bitDepth > 0) parts.add('$bitDepth-bit');
+    if (videoQuality.isNotEmpty) parts.add(videoQuality);
+    if (audioCodec.isNotEmpty) {
+      parts.add(switch (audioCodec) {
+        'none' => 'no audio',
+        'aac' || 'opus' when audioBitrateBps > 0 =>
+          '$audioCodec ${(audioBitrateBps / 1000).round()} kbps',
+        'pcm' =>
+          audioBitDepth == '32f'
+              ? 'PCM 32-bit float'
+              : 'PCM $audioBitDepth-bit',
+        _ => audioCodec,
+      });
+    }
+    return parts.join(' · ');
+  }
+
+  bool get isRunning => status == 'running';
+  bool get isWaiting => status == 'waiting';
+  bool get isFinished =>
+      status == 'succeeded' || status == 'failed' || status == 'cancelled';
+  bool get isActive => isRunning || isWaiting;
+
+  double? get fraction {
+    if (totalFrames <= BigInt.zero) return null;
+    return (currentFrame.toDouble() / totalFrames.toDouble()).clamp(0.0, 1.0);
+  }
+
+  String get progressLabel {
+    if (totalFrames <= BigInt.zero) return '$currentFrame/...';
+    return '$currentFrame/$totalFrames';
+  }
+
+  String get outputName {
+    final parts = outputPath.split(RegExp(r'[/\\]'));
+    return parts.isEmpty || parts.last.isEmpty ? outputPath : parts.last;
+  }
+}
+
+/// The host's global export queue at one instant.
+class ProjectExportQueueSnapshot {
+  const ProjectExportQueueSnapshot({
+    this.running,
+    this.waiting = const [],
+    this.history = const [],
+  });
+
+  static const empty = ProjectExportQueueSnapshot();
+
+  final ProjectExportQueueItem? running;
+  final List<ProjectExportQueueItem> waiting;
+  final List<ProjectExportQueueItem> history;
+
+  int get activeCount => (running == null ? 0 : 1) + waiting.length;
+  int get waitingCount => waiting.length;
+  bool get hasActive => activeCount > 0;
+}
+
+/// The answer to one queue mutation, always carrying the latest snapshot.
+class ProjectExportQueueResult {
+  const ProjectExportQueueResult({
+    required this.succeeded,
+    required this.errorCode,
+    required this.message,
+    required this.snapshot,
+  });
+
+  final bool succeeded;
+  final String errorCode;
+  final String message;
+  final ProjectExportQueueSnapshot snapshot;
 }
 
 class ProjectTranscriptionModel {
@@ -5748,6 +6057,7 @@ abstract interface class ProjectGateway {
     required BigInt frames,
     required BigInt frameRateNumerator,
     required BigInt frameRateDenominator,
+    ExportSettings? settings,
   });
 
   Future<ProjectExportJob> startExport(
@@ -5768,6 +6078,9 @@ abstract interface class ProjectGateway {
     /// A previous delivery of this project, whose frames the engine may copy
     /// where the project has not changed them. `null` renders every frame.
     String? reuseFrom,
+
+    /// Per-job extended export choices (FPS, resolution, bit depth, audio).
+    ExportSettings? settings,
   });
   Future<ProjectExportJob> exportStatus(
     ProjectSessionHandle session,
@@ -5778,6 +6091,21 @@ abstract interface class ProjectGateway {
     ProjectSessionHandle session,
     ProjectReadModel current,
     String jobId,
+  );
+  Future<ProjectExportQueueSnapshot> exportQueueSnapshot(
+    ProjectSessionHandle session,
+  );
+  Future<ProjectExportQueueResult> reorderExportQueue(
+    ProjectSessionHandle session,
+    String jobId,
+    int newWaitingIndex,
+  );
+  Future<ProjectExportQueueResult> cancelExportQueue(
+    ProjectSessionHandle session,
+    String jobId,
+  );
+  Future<ProjectExportQueueSnapshot> clearFinishedExportQueue(
+    ProjectSessionHandle session,
   );
   Future<void> close(
     ProjectSessionHandle session, {
@@ -5820,9 +6148,8 @@ class MotionMaterializationOutcome {
 /// What the embedded web surface is doing, as the Settings row draws it.
 ///
 /// The address is the one a person can open, which is not the bind address when
-/// the surface listens on every interface: `0.0.0.0` pasted into a browser means
-/// "this machine", so the host reports the address it would actually be reached
-/// on instead.
+/// the surface listens on the safe auto set (loopback + active VPN interfaces):
+/// the host reports the VPN address it would actually be reached on instead.
 class ProjectWebSurfaceState {
   const ProjectWebSurfaceState({
     required this.running,
@@ -5837,7 +6164,7 @@ class ProjectWebSurfaceState {
   const ProjectWebSurfaceState.stopped()
     : running = false,
       address = null,
-      host = '0.0.0.0',
+      host = 'auto',
       port = 8737,
       connections = 0;
 

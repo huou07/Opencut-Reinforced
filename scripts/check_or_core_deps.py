@@ -49,9 +49,9 @@ FORBIDDEN = (
     "onnxruntime", "whisper", "ort",
 )
 
-# `or_core` is allowed exactly one category outside itself: the shared time and
-# document model. Anything else is a boundary decision, not a convenience.
-ALLOWED_INTERNAL = ("or_time",)
+# `or_core` is allowed the shared time/document model and the OS-free
+# `or_platform` contract (ADR 0029). Anything else is a boundary decision.
+ALLOWED_INTERNAL = ("or_time", "or-platform")
 
 
 def normalise(name: str) -> str:

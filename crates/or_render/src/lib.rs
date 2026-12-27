@@ -22,6 +22,7 @@ use std::{
 use wgpu::util::DeviceExt;
 
 mod fast_jpeg;
+mod readback;
 mod scene3d;
 mod scene3d_csg;
 mod scene3d_geometry;
@@ -29,13 +30,17 @@ mod scene3d_import;
 mod scene3d_review;
 mod scene3d_types;
 mod scene3d_usd;
+mod shaders;
 
+use readback::{Nv12ReadbackLayout, Nv12ScratchLease, Nv12ScratchPool, RgbaReadbackPool};
+pub use readback::{PendingNv12Planes, PendingRgbaPixels};
 pub use scene3d::{
-    Scene3dFrameStats, Scene3dOptions, inspect_scene3d_model, render_scene_json_with_options,
-    scene3d_bounds, scene3d_last_frame_stats, scene3d_object_facts, scene3d_stats,
-    validate_scene3d_manifest,
+    Scene3dFrameStats, Scene3dOptions, Scene3dTexture, inspect_scene3d_model,
+    render_scene_json_with_options, render_scene_texture, scene3d_bounds, scene3d_last_frame_stats,
+    scene3d_last_frame_timing_ms, scene3d_object_facts, scene3d_stats, validate_scene3d_manifest,
 };
 pub use scene3d_review::{FrameStats, compose_contact_sheet_png, frame_png_stats};
+use shaders::*;
 
 /// The exact upstream wgpu version used by this render foundation.
 pub const WGPU_VERSION: &str = "25.0.2";
@@ -345,6 +350,8 @@ pub struct RenderDevice {
     nv12_chroma_pipeline: wgpu::RenderPipeline,
     nv12_compute_bind_group_layout: wgpu::BindGroupLayout,
     nv12_compute_pipeline: wgpu::ComputePipeline,
+    yuv10_compute_bind_group_layout: wgpu::BindGroupLayout,
+    yuv10_compute_pipeline: wgpu::ComputePipeline,
     nv12_layer_bind_group_layout: wgpu::BindGroupLayout,
     nv12_layer_pipeline: wgpu::RenderPipeline,
     /// The blend-mode pipeline: same geometry as the blit, but it samples the
@@ -357,6 +364,18 @@ pub struct RenderDevice {
     /// makes its output byte-identical to the CPU stack rather than merely close.
     grade_bind_group_layout: wgpu::BindGroupLayout,
     grade_pipeline: wgpu::RenderPipeline,
+    /// Per-layer colour pass: pointwise effects, vignette, wheels, curves and LUT
+    /// fused into one fragment pass with 1D/3D lookup textures.
+    layer_grade_bind_group_layout: wgpu::BindGroupLayout,
+    layer_grade_pipeline: wgpu::RenderPipeline,
+    /// Full-frame transition pass used to keep a layer texture on the GPU.
+    transition_bind_group_layout: wgpu::BindGroupLayout,
+    transition_pipeline: wgpu::RenderPipeline,
+    dummy_curve_view: wgpu::TextureView,
+    dummy_lut_cube_view: wgpu::TextureView,
+    dummy_lut_ramp_view: wgpu::TextureView,
+    transition_dummy_buffer: wgpu::Buffer,
+    grade_texture_cache: Mutex<GradeTextureCache>,
     /// The two-leg box blur, drawn on the device for an adjustment boundary.
     blur_bind_group_layout: wgpu::BindGroupLayout,
     blur_pipeline: wgpu::RenderPipeline,
@@ -387,6 +406,7 @@ pub struct RenderDevice {
     /// submit per frame — and, because each pipelined frame holds its own
     /// entry, lets a frame be converted while the next one is being composited.
     nv12_scratches: std::sync::Arc<Nv12ScratchPool>,
+    yuv10_scratches: std::sync::Arc<Yuv10ScratchPool>,
     /// Reusable packed readback buffers, keyed by size.
     rgba_readbacks: std::sync::Arc<RgbaReadbackPool>,
     /// Which conversion this device measured as faster: 0 unknown, 1 compute
@@ -399,7 +419,7 @@ pub struct RenderDevice {
     /// of an export to uploads, one submit and one readback. Entries are
     /// checked out of the pool, so concurrent preview and export renders never
     /// share a texture.
-    compositor_pool: Mutex<CompositorPool>,
+    compositor_pool: std::sync::Arc<Mutex<CompositorPool>>,
     /// Pipelines for the shaders a project holds, keyed by source.
     ///
     /// Building one compiles WGSL, which is milliseconds; a preview draws thirty
@@ -410,1400 +430,6 @@ pub struct RenderDevice {
     adapter_info: RenderAdapterInfo,
     limits: wgpu::Limits,
 }
-
-/// The shader that turns a composited RGBA target into NV12.
-///
-/// BT.709 primaries, limited (MPEG) range, which is what the hardware encoder
-/// and the previous swscale path both expect. Luma is written per pixel; chroma
-/// is written once per 2x2 block by averaging the four source texels, because
-/// NV12 interleaves one chroma pair per block.
-const NV12_SHADER: &str = r#"
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-}
-
-@group(0) @binding(0) var source: texture_2d<f32>;
-@group(0) @binding(1) var source_sampler: sampler;
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
-    let positions = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>(3.0, -1.0),
-        vec2<f32>(-1.0, 3.0),
-    );
-    let point = positions[index];
-    var output: VertexOutput;
-    output.position = vec4<f32>(point, 0.0, 1.0);
-    output.uv = vec2<f32>((point.x + 1.0) * 0.5, (1.0 - point.y) * 0.5);
-    return output;
-}
-
-fn bt709_luma(rgb: vec3<f32>) -> f32 {
-    return dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-}
-
-@fragment
-fn fs_luma(input: VertexOutput) -> @location(0) vec4<f32> {
-    let rgb = textureSample(source, source_sampler, input.uv).rgb;
-    let luma = (16.0 + 219.0 * bt709_luma(rgb)) / 255.0;
-    return vec4<f32>(luma, 0.0, 0.0, 1.0);
-}
-
-@fragment
-fn fs_chroma(input: VertexOutput) -> @location(0) vec4<f32> {
-    let dimensions = vec2<f32>(textureDimensions(source, 0));
-    let texel = vec2<f32>(1.0) / dimensions;
-    let corner = input.uv - texel * 0.5;
-    let rgb = (
-        textureSample(source, source_sampler, corner).rgb
-        + textureSample(source, source_sampler, corner + vec2<f32>(texel.x, 0.0)).rgb
-        + textureSample(source, source_sampler, corner + vec2<f32>(0.0, texel.y)).rgb
-        + textureSample(source, source_sampler, corner + texel).rgb
-    ) * 0.25;
-    let luma = bt709_luma(rgb);
-    let u = (128.0 + 224.0 * (rgb.b - luma) / 1.8556) / 255.0;
-    let v = (128.0 + 224.0 * (rgb.r - luma) / 1.5748) / 255.0;
-    return vec4<f32>(u, v, 0.0, 1.0);
-}
-"#;
-
-/// Converts one composited RGBA frame into tight NV12 planes on the GPU.
-///
-/// One dispatch writes both planes into a single buffer: the luma plane at
-/// `y * w + x` and the interleaved chroma plane at `w * h + (y / 2) * w + x`,
-/// with no row padding, so the host copy is one contiguous range instead of
-/// two padded ones. Each invocation covers a 4x2 pixel block, which keeps every
-/// write a 4-byte-aligned `u32`; a width that is not a multiple of four uses
-/// the older two-pass texture copy instead.
-const NV12_COMPUTE_SHADER: &str = r#"
-@group(0) @binding(0) var source: texture_2d<f32>;
-@group(0) @binding(1) var<storage, read_write> planes: array<u32>;
-
-fn luma_byte(rgb: vec3<f32>) -> u32 {
-    let value = 16.0 + 219.0 * dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    return u32(clamp(round(value), 0.0, 255.0));
-}
-
-fn chroma_pair(rgb: vec3<f32>) -> vec2<u32> {
-    let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let u = 128.0 + 224.0 * (rgb.b - luma) / 1.8556;
-    let v = 128.0 + 224.0 * (rgb.r - luma) / 1.5748;
-    return vec2<u32>(
-        u32(clamp(round(u), 0.0, 255.0)),
-        u32(clamp(round(v), 0.0, 255.0)),
-    );
-}
-
-fn load_rgb(x: i32, y: i32) -> vec3<f32> {
-    return textureLoad(source, vec2<i32>(x, y), 0).rgb;
-}
-
-@compute @workgroup_size(8, 8)
-fn convert(@builtin(global_invocation_id) id: vec3<u32>) {
-    let dims = textureDimensions(source, 0);
-    let w = dims.x;
-    let h = dims.y;
-    let x = id.x * 4u;
-    let y = id.y * 2u;
-    if (x >= w || y >= h) {
-        return;
-    }
-    let a = load_rgb(i32(x), i32(y));
-    let b = load_rgb(i32(x + 1u), i32(y));
-    let c = load_rgb(i32(x + 2u), i32(y));
-    let d = load_rgb(i32(x + 3u), i32(y));
-    let e = load_rgb(i32(x), i32(y + 1u));
-    let f = load_rgb(i32(x + 1u), i32(y + 1u));
-    let g = load_rgb(i32(x + 2u), i32(y + 1u));
-    let k = load_rgb(i32(x + 3u), i32(y + 1u));
-    planes[(y * w + x) / 4u] =
-        luma_byte(a) | (luma_byte(b) << 8u) | (luma_byte(c) << 16u) | (luma_byte(d) << 24u);
-    planes[((y + 1u) * w + x) / 4u] =
-        luma_byte(e) | (luma_byte(f) << 8u) | (luma_byte(g) << 16u) | (luma_byte(k) << 24u);
-    let uv0 = chroma_pair((a + b + e + f) * 0.25);
-    let uv1 = chroma_pair((c + d + g + k) * 0.25);
-    planes[(w * h + (y / 2u) * w + x) / 4u] =
-        uv0.x | (uv0.y << 8u) | (uv1.x << 16u) | (uv1.y << 24u);
-}
-"#;
-
-/// Converts an NV12 source layer to RGB while it is composited.
-///
-/// Decoding straight to NV12 and converting in the layer shader keeps the
-/// software decode out of RGBA: a covering 1080p clip uploads 3.1 MB of planes
-/// instead of 8.3 MB of pixels, and the encoder receives the composition in the
-/// same BT.709 limited-range form it already expects.
-/// Composites one NV12 layer the same way the RGBA layer shader composites
-/// pixels, so a decoded video plane stack can join the text composition without
-/// an RGBA decode on the CPU.
-///
-/// The decode side uses the BT.601 limited-range matrix. Frames carry no colour
-/// metadata (`FrameColorInfo::default()` is unknown), and the software decoder
-/// converts with libswscale's default matrix, which is BT.601. Matching it keeps
-/// an export's picture identical to the pre-NV12 path instead of shifting every
-/// saturated colour; the encode side converts back with BT.709 and tags it, as it
-/// already did. A source that spells out BT.709 in its container needs the
-/// metadata plumbed through before this inverse can follow it.
-/// A layer composited over the picture already in the target, with a blend mode.
-///
-/// The fast path draws `Normal` layers straight into the target with hardware
-/// alpha blending and never reads the backdrop. A layer that names another mode
-/// needs the pixel underneath it, so the compositor copies the accumulated
-/// picture into a scratch target, binds it as `backdrop`, and runs this shader
-/// with blending switched off: the shader does the mode arithmetic and the
-/// source-over in one step, so the result is identical whether one layer or
-/// fifty of them used a mode.
-const BLEND_LAYER_SHADER: &str = r#"
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-}
-
-struct LayerSettings {
-    translation_scale: vec4<f32>,
-    rotation_anchor_aspect: vec4<f32>,
-    crop: vec4<f32>,
-    /// `x` is opacity; `y` is the blend mode code.
-    opacity: vec4<f32>,
-    /// Mask centre and size in basis points over 10 000.
-    mask_rect: vec4<f32>,
-    /// Mask shape code, rotation in radians, feather, inverted flag.
-    mask_params: vec4<f32>,
-    /// Key chroma in CbCr, then `.z` similarity, `.w` smoothness.
-    key_chroma: vec4<f32>,
-    /// Spill amount in `.x`; the rest is reserved.
-    key_params: vec4<f32>,
-    /// The pin's homography on one axis, `[a, b, c, g]`, where the mapped
-    /// coordinate is `(a·u + b·v + c) / (g·u + h·v + 1)`.
-    pin_x: vec4<f32>,
-    /// The same on the other axis, `[d, e, f, h]`.
-    pin_y: vec4<f32>,
-}
-
-
-/// Chroma-key coverage for a fragment, in 0..1.
-///
-/// Evaluated on the chroma plane rather than in RGB: a green screen is not evenly
-/// lit, and two pixels that differ only in brightness must share a matte. `CbCr`
-/// is the key colour's chroma, `params.x` is the inner edge of the matte,
-/// `params.y` its width, and `params.z` pulls the keyed hue out of what is left
-/// so a green rim does not survive on a person's shoulder.
-fn chroma_coverage(rgb: vec3<f32>, key_chroma: vec2<f32>, params: vec2<f32>) -> f32 {
-    let chroma = vec2<f32>(
-        -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b,
-        0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b,
-    );
-    let distance = distance(chroma, key_chroma);
-    if (params.y <= 0.0) {
-        return select(1.0, 0.0, distance <= params.x);
-    }
-    return smoothstep(params.x, params.x + params.y, distance);
-}
-
-/// Pulls the keyed hue out of a pixel that kept some of it.
-///
-/// A green screen leaves green on edges and reflections. Desaturating towards the
-/// pixel's own luma by the spill amount removes the cast without changing what
-/// the pixel is a picture of, which is why spill suppression is separate from the
-/// matte: one decides where a pixel exists, the other what colour it is.
-fn suppress_spill(rgb: vec3<f32>, key_chroma: vec2<f32>, amount: f32) -> vec3<f32> {
-    if (amount <= 0.0) {
-        return rgb;
-    }
-    let chroma = vec2<f32>(
-        -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b,
-        0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b,
-    );
-    let towards_key = dot(chroma, key_chroma) > 0.0;
-    if (!towards_key) {
-        return rgb;
-    }
-    let luma = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
-    return mix(rgb, vec3<f32>(luma), amount);
-}
-
-/// Mask coverage for a fragment, in the layer's own untransformed space.
-///
-/// The mask is a property of the layer, not of the canvas: `uv` runs 0..1 across
-/// the source picture, so moving, scaling or rotating the clip carries the mask
-/// with it. `inside` is the normalised distance from the shape's centre along
-/// its own axes — 1.0 exactly at the edge for both shapes — which is what lets
-/// one feather ramp serve a rectangle and an ellipse alike.
-fn mask_coverage(uv: vec2<f32>, rect: vec4<f32>, params: vec4<f32>) -> f32 {
-    let shape = u32(params.x + 0.5);
-    if (shape == 0u) {
-        return 1.0;
-    }
-    var delta = uv - rect.xy;
-    let angle = params.y;
-    let cosine = cos(angle);
-    let sine = sin(angle);
-    delta = vec2<f32>(
-        cosine * delta.x + sine * delta.y,
-        -sine * delta.x + cosine * delta.y,
-    );
-    let half_size = max(rect.zw * 0.5, vec2<f32>(0.000001));
-    var inside = 0.0;
-    if (shape == 2u) {
-        inside = length(delta / half_size);
-    } else {
-        let normalised = abs(delta) / half_size;
-        inside = max(normalised.x, normalised.y);
-    }
-    let feather = clamp(params.z, 0.0, 0.999);
-    var coverage = 1.0 - smoothstep(1.0 - feather, 1.0, inside);
-    if (params.w > 0.5) {
-        coverage = 1.0 - coverage;
-    }
-    return coverage;
-}
-
-
-@group(0) @binding(0) var source: texture_2d<f32>;
-@group(0) @binding(1) var source_sampler: sampler;
-@group(0) @binding(2) var<uniform> settings: LayerSettings;
-@group(0) @binding(3) var backdrop: texture_2d<f32>;
-@group(0) @binding(4) var backdrop_sampler: sampler;
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
-    // A QUAD, not the fullscreen triangle. The triangle's hypotenuse lies
-    // outside the viewport only at full size: scale it to 50 % and the diagonal
-    // runs from (1.5, -0.5) to (-0.5, 1.5), cutting a wedge out of the layer's
-    // bottom-right corner. Every scaled or corner-placed layer was therefore a
-    // triangle with one diagonal edge — the arithmetic below is unchanged, only
-    // the geometry it is applied to.
-    let corners = array<vec2<f32>, 6>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>(1.0, -1.0),
-        vec2<f32>(1.0, 1.0),
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>(1.0, 1.0),
-        vec2<f32>(-1.0, 1.0),
-    );
-    let corner = corners[index];
-    let uv = vec2<f32>((corner.x + 1.0) * 0.5, (1.0 - corner.y) * 0.5);
-    // The pin moves the layer's own four corners, so it is applied here at the
-    // start of the chain: position, scale, rotation and anchor then act on the
-    // warped quad rather than on the rectangle it began as. The identity
-    // homography divides by one and lands exactly back on `corner`.
-    let pin_denominator = settings.pin_x.w * uv.x + settings.pin_y.w * uv.y + 1.0;
-    let pinned_uv = vec2<f32>(
-        (settings.pin_x.x * uv.x + settings.pin_x.y * uv.y + settings.pin_x.z) / pin_denominator,
-        (settings.pin_y.x * uv.x + settings.pin_y.y * uv.y + settings.pin_y.z) / pin_denominator,
-    );
-    let point = vec2<f32>(pinned_uv.x * 2.0 - 1.0, 1.0 - pinned_uv.y * 2.0);
-    let anchor = vec2<f32>(
-        settings.rotation_anchor_aspect.y * 2.0 - 1.0,
-        1.0 - settings.rotation_anchor_aspect.z * 2.0,
-    );
-    let aspect = settings.rotation_anchor_aspect.w;
-    let aspect_scale = vec2<f32>(aspect, 1.0);
-    let delta = (point - anchor) * aspect_scale;
-    let scaled = delta * settings.translation_scale.zw;
-    let angle = settings.rotation_anchor_aspect.x;
-    let cosine = cos(angle);
-    let sine = sin(angle);
-    let rotated = vec2<f32>(
-        cosine * scaled.x + sine * scaled.y,
-        -sine * scaled.x + cosine * scaled.y,
-    );
-    var output: VertexOutput;
-    // The clip-space `w` carries the pin's own denominator, which is exactly the
-    // weight projective texture mapping needs: the rasteriser interpolates an
-    // attribute as `sum(t_i * a_i / w_i) / sum(t_i / w_i)`, and that quotient
-    // reproduces `a = (a·u + b·v + c) / (g·u + h·v + 1)` only when `w_i` is the
-    // denominator at that vertex. With `w = 1` the picture would be stretched
-    // linearly across two triangles and a steep pin would show a seam down the
-    // diagonal. The identity homography leaves the denominator at 1, so an
-    // unpinned layer takes exactly the arithmetic it took before. A denominator
-    // at or below zero has no finite preimage, so it is floored: the vertex then
-    // lands far outside the viewport and is clipped, which is what a pin folded
-    // inside out should do.
-    let weight = max(pin_denominator, 0.000001);
-    output.position = vec4<f32>(
-        (anchor + rotated / aspect_scale + settings.translation_scale.xy) * weight,
-        0.0,
-        weight,
-    );
-    output.uv = uv;
-    return output;
-}
-
-/// The separable blend formulas, on straight (un-premultiplied) colour.
-///
-/// `Overlay` uses the backdrop to choose between Multiply and Screen, which is
-/// what makes it different from Hard Light; `Add` clamps, because a summed
-/// channel above 1.0 has nowhere to go in an 8-bit target.
-fn blend_channel(mode: u32, base: f32, blend: f32) -> f32 {
-    if (mode == 1u) {
-        return base * blend;
-    }
-    if (mode == 2u) {
-        return base + blend - base * blend;
-    }
-    if (mode == 3u) {
-        if (base <= 0.5) {
-            return 2.0 * base * blend;
-        }
-        return 1.0 - 2.0 * (1.0 - base) * (1.0 - blend);
-    }
-    if (mode == 4u) {
-        return min(base + blend, 1.0);
-    }
-    if (mode == 5u) {
-        return min(base, blend);
-    }
-    if (mode == 6u) {
-        return max(base, blend);
-    }
-    if (mode == 7u) {
-        return abs(base - blend);
-    }
-    // Hard Light is Overlay with the roles swapped: the layer above decides
-    // which half of the formula applies.
-    if (mode == 8u) {
-        if (blend <= 0.5) {
-            return 2.0 * base * blend;
-        }
-        return base + (2.0 * blend - 1.0) - base * (2.0 * blend - 1.0);
-    }
-    // Soft Light is the W3C formula: a gentle, continuous version of Overlay
-    // with no hard switch at the midpoint.
-    if (mode == 9u) {
-        if (blend <= 0.5) {
-            return base - (1.0 - 2.0 * blend) * base * (1.0 - base);
-        }
-        let d = select(
-            ((16.0 * base - 12.0) * base + 4.0) * base,
-            sqrt(base),
-            base > 0.25,
-        );
-        return base + (2.0 * blend - 1.0) * (d - base);
-    }
-    return blend;
-}
-
-@fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let crop_size = vec2<f32>(1.0) - settings.crop.xy - settings.crop.zw;
-    let source_uv = settings.crop.xy + input.uv * crop_size;
-    var layer = textureSample(source, source_sampler, source_uv);
-    layer.a *= settings.opacity.x;
-    layer.a *= mask_coverage(input.uv, settings.mask_rect, settings.mask_params);
-    if (settings.key_chroma.z > 0.0 || settings.key_chroma.w > 0.0) {
-        let key_chroma = settings.key_chroma.xy;
-        layer.a *= chroma_coverage(layer.rgb, key_chroma, settings.key_chroma.zw);
-        layer = vec4<f32>(suppress_spill(layer.rgb, key_chroma, settings.key_params.x), layer.a);
-    }
-    // `textureLoad` on the pixel the fragment covers, not a filtered sample at
-    // the pixel corner: a linear tap there averages the 2x2 neighbourhood, so a
-    // Multiply read a blurred backdrop (a self-multiply measured 121 where the
-    // arithmetic says 79.7). The backdrop is the same size as the target, so
-    // the fragment's own coordinate is the exact texel.
-    let base = textureLoad(backdrop, vec2<i32>(i32(input.position.x), i32(input.position.y)), 0);
-    let mode = u32(settings.opacity.y + 0.5);
-    if (mode == 0u) {
-        return layer + base * (1.0 - layer.a);
-    }
-    let blend_rgb = vec3<f32>(
-        blend_channel(mode, base.r, layer.r),
-        blend_channel(mode, base.g, layer.g),
-        blend_channel(mode, base.b, layer.b),
-    );
-    let blended = mix(layer.rgb, blend_rgb, base.a);
-    return vec4<f32>(blended, 1.0) * layer.a + base * (1.0 - layer.a);
-}
-"#;
-
-/// The pointwise grade, on the GPU, over a picture that is already a texture.
-///
-/// Every scalar it needs is derived in Rust by `pointwise_rows` — the same
-/// expression `pointwise_pass` uses — so the shader only adds, multiplies, rounds
-/// and clamps. That is what makes the result BYTE-IDENTICAL to the CPU pass
-/// instead of merely close: measured over the whole 256-value domain, all nine
-/// kinds answered zero differing bytes, while a shader that computed its own
-/// `powf` for exposure answered 44 differing bytes from a 1 ULP difference.
-///
-/// `round` is written as `floor(x + 0.5)` because WGSL's builtin rounds half to
-/// even and Rust's `f32::round` rounds half away from zero, so the two disagree
-/// exactly at .5 — which a half-strength contrast hits constantly.
-/// One separable box-blur pass over a texture, with the rounding the CPU uses.
-///
-/// The blur is the largest cost in a realistic effect stack and it is the one
-/// neighbourhood effect whose arithmetic is entirely INTEGER: a running sum of
-/// premultiplied bytes, divided by the clamped window width with
-/// half-away-from-zero rounding. Integer addition is associative, so gathering
-/// the window directly produces the SAME sum a running sum produces — which is
-/// what makes a device implementation byte-identical rather than merely close.
-///
-/// `pass` 0 is the horizontal leg and premultiplies as it reads, because the
-/// average has to be taken over premultiplied colour (a transparent neighbour
-/// must not drag an opaque one towards black). `pass` 1 is the vertical leg and
-/// divides the premultiplied average back out once, at the end, exactly where
-/// `un_premultiply_in_place` does.
-const BLUR_SHADER: &str = r#"
-struct FullOutput {
-    @builtin(position) position: vec4<f32>,
-}
-
-struct Blur {
-    /// `xy` is the surface size, `z` the radius in pixels, and `w` is a flag word:
-    /// bit 0 is the leg, bit 1 means "leave the average premultiplied" (clarity reads it
-    /// that way, because its band is where the division belongs), and bit 2 means "the
-    /// input is ALREADY premultiplied" — which sharpen and glow both need, since their
-    /// host counterparts prepare a premultiplied copy before blurring it.
-    header: vec4<f32>,
-}
-
-@group(0) @binding(0) var source: texture_2d<f32>;
-@group(0) @binding(1) var<uniform> blur: Blur;
-
-/// `(channel * alpha + 127) / 255`, the exact integer premultiply the host uses.
-fn premultiply_one(channel: u32, alpha: u32) -> u32 {
-    return (channel * alpha + 127u) / 255u;
-}
-
-fn round_average(sum: u32, count: u32) -> u32 {
-    // `write_average` adds half the divisor then divides, and integer division
-    // truncates — which for a non-negative sum IS round-half-up.
-    return (sum + count / 2u) / count;
-}
-
-/// `(channel * 255 + alpha / 2) / alpha`, clamped to 255, the host's inverse.
-fn un_premultiply_one(channel: u32, alpha: u32) -> u32 {
-    if (alpha == 0u) {
-        return 0u;
-    }
-    if (alpha == 255u) {
-        return channel;
-    }
-    return min((channel * 255u + alpha / 2u) / alpha, 255u);
-}
-
-fn texel(x: i32, y: i32) -> vec4<u32> {
-    let value = textureLoad(source, vec2<i32>(x, y), 0);
-    return vec4<u32>(
-        u32(floor(value.r * 255.0 + 0.5)),
-        u32(floor(value.g * 255.0 + 0.5)),
-        u32(floor(value.b * 255.0 + 0.5)),
-        u32(floor(value.a * 255.0 + 0.5)),
-    );
-}
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
-    var corners = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -3.0),
-        vec2<f32>(-1.0, 1.0),
-        vec2<f32>(3.0, 1.0),
-    );
-    var out: FullOutput;
-    out.position = vec4<f32>(corners[index], 0.0, 1.0);
-    return out;
-}
-
-@fragment
-fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let width = i32(blur.header.x + 0.5);
-    let height = i32(blur.header.y + 0.5);
-    let radius = i32(blur.header.z + 0.5);
-    let flags = u32(blur.header.w + 0.5);
-    let leg = flags & 1u;
-    let keep = (flags & 2u) != 0u;
-    let already = (flags & 4u) != 0u;
-    let x = i32(position.x);
-    let y = i32(position.y);
-    if (x >= width || y >= height) {
-        return vec4<f32>(0.0);
-    }
-    let horizontal = leg == 0u;
-    let limit = select(height, width, horizontal);
-    let along = select(y, x, horizontal);
-    let low = max(0, along - radius);
-    let high = min(limit - 1, along + radius);
-    let count = u32(high - low + 1);
-    var sum = vec4<u32>(0u);
-    for (var step = low; step <= high; step = step + 1) {
-        // A ternary reads the same on both legs without a second loop.
-        let value = select(texel(x, step), texel(step, y), horizontal);
-        if (horizontal && !already) {
-            // Premultiply as the window is gathered, so the sum is over exactly
-            // the values the host premultiplied before its running sum.
-            let alpha = value.a;
-            sum = sum + vec4<u32>(
-                premultiply_one(value.r, alpha),
-                premultiply_one(value.g, alpha),
-                premultiply_one(value.b, alpha),
-                alpha,
-            );
-        } else {
-            sum = sum + value;
-        }
-    }
-    var average = vec4<u32>(
-        round_average(sum.r, count),
-        round_average(sum.g, count),
-        round_average(sum.b, count),
-        round_average(sum.a, count),
-    );
-    if (!horizontal && !keep) {
-        // The vertical leg is the last one, so the divided-out colour is written
-        // here rather than in a third pass over the frame — unless the caller's next
-        // pass is the local-contrast band, which divides per pixel itself.
-        average = vec4<u32>(
-            un_premultiply_one(average.r, average.a),
-            un_premultiply_one(average.g, average.a),
-            un_premultiply_one(average.b, average.a),
-            average.a,
-        );
-    }
-    return vec4<f32>(average) / 255.0;
-}
-"#;
-
-/// The local-contrast half of clarity, drawn over two textures.
-///
-/// Clarity is a blur of the picture and then a per-pixel difference against it: the
-/// difference is a LUMINANCE difference, so an edge keeps its hue, and it is added
-/// back at the effect's strength. The blur half is `BLUR_SHADER`; this is the half
-/// that reads both pictures.
-///
-/// Two things make it reproducible rather than merely close. The average arrives
-/// still PREMULTIPLIED — the blur's vertical leg was told to keep it that way — and
-/// the division back out happens here with the same integer expression the host uses,
-/// because it is the same division. And every value the fragment rounds is then
-/// clamped to `0..=255`, where Rust's `round` (half away from zero) and this file's
-/// `floor(x + 0.5)` (half up) agree: they only disagree in `(-0.5, 0)`, which clamps to
-/// zero either way.
-///
-/// The one remaining assumption is that the luminance sum is not contracted into
-/// fused multiply-adds by a backend that chooses to. Measured byte-identical over
-/// every code value on this host; the lanes run on all three hosts for that reason.
-const CLARITY_SHADER: &str = r#"
-struct FullOutput {
-    @builtin(position) position: vec4<f32>,
-}
-
-struct Contrast {
-    /// `x` is the strength as a multiplier, `yzw` unused.
-    header: vec4<f32>,
-}
-
-@group(0) @binding(0) var picture: texture_2d<f32>;
-@group(0) @binding(1) var average: texture_2d<f32>;
-@group(0) @binding(2) var<uniform> contrast: Contrast;
-
-fn decode(value: vec4<f32>) -> vec4<u32> {
-    return vec4<u32>(
-        u32(floor(value.r * 255.0 + 0.5)),
-        u32(floor(value.g * 255.0 + 0.5)),
-        u32(floor(value.b * 255.0 + 0.5)),
-        u32(floor(value.a * 255.0 + 0.5)),
-    );
-}
-
-/// `(channel * 255 + alpha / 2) / alpha`, clamped, the host's inverse of premultiply.
-fn un_premultiply_one(channel: u32, alpha: u32) -> u32 {
-    if (alpha == 0u) {
-        return 0u;
-    }
-    if (alpha == 255u) {
-        return channel;
-    }
-    return min((channel * 255u + alpha / 2u) / alpha, 255u);
-}
-
-/// The host's luminance, in the host's order of operations.
-fn luma(r: f32, g: f32, b: f32) -> f32 {
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
-    var corners = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -3.0),
-        vec2<f32>(-1.0, 1.0),
-        vec2<f32>(3.0, 1.0),
-    );
-    var out: FullOutput;
-    out.position = vec4<f32>(corners[index], 0.0, 1.0);
-    return out;
-}
-
-@fragment
-fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let at = vec2<i32>(i32(position.x), i32(position.y));
-    let pixel = decode(textureLoad(picture, at, 0));
-    let blurred = decode(textureLoad(average, at, 0));
-    // Divide the average back out here, per pixel, exactly where the host's
-    // local-contrast band does it.
-    let average_colour = vec3<f32>(
-        f32(un_premultiply_one(blurred.r, blurred.a)),
-        f32(un_premultiply_one(blurred.g, blurred.a)),
-        f32(un_premultiply_one(blurred.b, blurred.a)),
-    );
-    let pixel_colour = vec3<f32>(f32(pixel.r), f32(pixel.g), f32(pixel.b));
-    let difference = luma(pixel_colour.r, pixel_colour.g, pixel_colour.b)
-        - luma(average_colour.r, average_colour.g, average_colour.b);
-    if (abs(difference) < 1.1920929e-7) {
-        return vec4<f32>(pixel_colour, f32(pixel.a)) / 255.0;
-    }
-    let shift = contrast.header.x * difference;
-    let shifted = pixel_colour + vec3<f32>(shift);
-    let rounded = clamp(floor(shifted + vec3<f32>(0.5)), vec3<f32>(0.0), vec3<f32>(255.0));
-    return vec4<f32>(rounded, f32(pixel.a)) / 255.0;
-}
-"#;
-
-/// The two per-pixel halves of glow: isolate the bright part, add it back.
-///
-/// Glow is a threshold of the picture's own bright part, a blur of that, and an
-/// addition — so its device form is three passes, and the blur in the middle is
-/// `BLUR_SHADER`. This shader is the two ends.
-///
-/// Both halves are `f32` and both round, and neither is trivially reproducible: the
-/// threshold divides by `1.0 - threshold` and the luma sum is a multiply-add chain.
-/// Three things make it agree. The division is IEEE-754 division, which is exactly
-/// rounded in WGSL as in Rust; every rounded value is clamped to `0..=255`, where
-/// `floor(x + 0.5)` and Rust's `round` coincide; and `threshold` arrives already
-/// computed, so the two sides never derive a constant differently.
-///
-/// The one assumption is the same as clarity's: that the multiply-add chain is not
-/// contracted into fused multiply-adds by a backend that chooses to. Measured
-/// byte-identical over the whole code-value domain on this host, and the lanes run on
-/// all three hosts for that reason.
-const GLOW_SHADER: &str = r#"
-struct FullOutput {
-    @builtin(position) position: vec4<f32>,
-}
-
-struct Glow {
-    /// `x` is the threshold for the isolate pass, the amount for the combine pass.
-    header: vec4<f32>,
-}
-
-@group(0) @binding(0) var picture: texture_2d<f32>;
-// The combine pass reads the spread picture too; the isolate pass binds the same
-// texture to both slots, which costs nothing and keeps one layout.
-@group(0) @binding(1) var spread: texture_2d<f32>;
-@group(0) @binding(2) var<uniform> glow: Glow;
-
-fn decode(value: vec4<f32>) -> vec4<u32> {
-    return vec4<u32>(
-        u32(floor(value.r * 255.0 + 0.5)),
-        u32(floor(value.g * 255.0 + 0.5)),
-        u32(floor(value.b * 255.0 + 0.5)),
-        u32(floor(value.a * 255.0 + 0.5)),
-    );
-}
-
-/// `clamp(round(value), 0, 255)` with the host's rounding.
-fn clamp_round(value: f32) -> u32 {
-    return u32(clamp(floor(value + 0.5), 0.0, 255.0));
-}
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
-    var corners = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -3.0),
-        vec2<f32>(-1.0, 1.0),
-        vec2<f32>(3.0, 1.0),
-    );
-    var out: FullOutput;
-    out.position = vec4<f32>(corners[index], 0.0, 1.0);
-    return out;
-}
-
-/// `glow_threshold_band`: the bright part as a fraction of the way to white.
-@fragment
-fn fs_isolate(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let at = vec2<i32>(i32(position.x), i32(position.y));
-    let pixel = decode(textureLoad(picture, at, 0));
-    let alpha = f32(pixel.a) / 255.0;
-    let red = f32(pixel.r) * alpha;
-    let green = f32(pixel.g) * alpha;
-    let blue = f32(pixel.b) * alpha;
-    let luma = (red * 0.2126 + green * 0.7152 + blue * 0.0722) / 255.0;
-    let threshold = glow.header.x;
-    let weight = clamp((luma - threshold) / (1.0 - threshold), 0.0, 1.0);
-    return vec4<f32>(
-        f32(clamp_round(red * weight)),
-        f32(clamp_round(green * weight)),
-        f32(clamp_round(blue * weight)),
-        255.0,
-    ) / 255.0;
-}
-
-/// `glow_combine_band`: add the spread picture back at the effect's strength.
-@fragment
-fn fs_combine(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let at = vec2<i32>(i32(position.x), i32(position.y));
-    let pixel = decode(textureLoad(picture, at, 0));
-    let extra = decode(textureLoad(spread, at, 0));
-    let amount = glow.header.x;
-    return vec4<f32>(
-        f32(clamp_round(f32(pixel.r) + f32(extra.r) * amount)),
-        f32(clamp_round(f32(pixel.g) + f32(extra.g) * amount)),
-        f32(clamp_round(f32(pixel.b) + f32(extra.b) * amount)),
-        f32(pixel.a),
-    ) / 255.0;
-}
-"#;
-
-/// A deterministic film grain: one value per cell, shared by the cell's pixels.
-///
-/// The whole effect is INTEGER hashing followed by one fused multiply-add, which is why
-/// it is the easiest of the neighbourhood effects to reproduce: `cell_grain` is a pure
-/// function of `(row, column)` written with wrapping multiplications and XOR shifts, and
-/// every one of those is exact on a device. The only `f32` step is
-/// `channel + grain * strength`, and it is written as `fma` here and `mul_add` on the
-/// host so both sides perform the same rounded operation.
-///
-/// `x` is the cell's size in pixels, `y` the strength in code values, and the fragment
-/// divides the pixel coordinate by the cell to find which grain it belongs to — so a
-/// coarse grain looks like film rather than like per-pixel noise, and the pattern does
-/// not move between frames because nothing in it depends on time.
-const GRAIN_SHADER: &str = r#"
-struct FullOutput {
-    @builtin(position) position: vec4<f32>,
-}
-
-struct Grain {
-    /// `x` is the cell size in pixels, `y` the strength in code values.
-    header: vec4<f32>,
-}
-
-@group(0) @binding(0) var picture: texture_2d<f32>;
-@group(0) @binding(1) var<uniform> grain: Grain;
-
-fn decode(value: vec4<f32>) -> vec4<u32> {
-    return vec4<u32>(
-        u32(floor(value.r * 255.0 + 0.5)),
-        u32(floor(value.g * 255.0 + 0.5)),
-        u32(floor(value.b * 255.0 + 0.5)),
-        u32(floor(value.a * 255.0 + 0.5)),
-    );
-}
-
-/// The host's `cell_grain`, operation for operation.
-fn cell_grain(row: u32, column: u32) -> f32 {
-    var value = row * 0x9E3779B9u ^ column * 0x85EBCA6Bu;
-    value = value ^ (value >> 13u);
-    value = value * 0xC2B2AE35u;
-    value = value ^ (value >> 16u);
-    return (f32(value) / 4294967295.0) * 2.0 - 1.0;
-}
-
-fn clamp_round(value: f32) -> u32 {
-    return u32(clamp(floor(value + 0.5), 0.0, 255.0));
-}
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
-    var corners = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -3.0),
-        vec2<f32>(-1.0, 1.0),
-        vec2<f32>(3.0, 1.0),
-    );
-    var out: FullOutput;
-    out.position = vec4<f32>(corners[index], 0.0, 1.0);
-    return out;
-}
-
-@fragment
-fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let at = vec2<i32>(i32(position.x), i32(position.y));
-    let pixel = decode(textureLoad(picture, at, 0));
-    let step = u32(grain.header.x + 0.5);
-    let strength = grain.header.y;
-    let sample = cell_grain(u32(at.y) / step, u32(at.x) / step);
-    return vec4<f32>(
-        f32(clamp_round(fma(sample, strength, f32(pixel.r)))),
-        f32(clamp_round(fma(sample, strength, f32(pixel.g)))),
-        f32(clamp_round(fma(sample, strength, f32(pixel.b)))),
-        f32(pixel.a),
-    ) / 255.0;
-}
-"#;
-
-/// The unsharp mask: the picture plus a gain times its difference from a blur.
-///
-/// Sharpen is the last of the blur-class effects that reads its neighbours, and it is
-/// the one with the most per-pixel work on the ends: the original is PREMULTIPLIED
-/// before either pass (the mask has to compare premultiplied values or a transparent
-/// neighbour drags it), the blur is taken of the premultiplied copy, and the result is
-/// clamped so colour never exceeds alpha.
-///
-/// `x` is the gain. The difference and the addition are BOTH fused, and that is not
-/// decoration: `a + g * (a - b)` is a multiply-add a driver may contract, and the host
-/// computes it as two roundings unless it says otherwise. Both sides name `fma` /
-/// `mul_add` so they perform the same exact operation.
-const SHARPEN_SHADER: &str = r#"
-struct FullOutput {
-    @builtin(position) position: vec4<f32>,
-}
-
-struct Sharpen {
-    /// `x` is the gain, and nothing else is used.
-    header: vec4<f32>,
-}
-
-@group(0) @binding(0) var picture: texture_2d<f32>;
-@group(0) @binding(1) var blurred: texture_2d<f32>;
-@group(0) @binding(2) var<uniform> sharpen: Sharpen;
-
-fn decode(value: vec4<f32>) -> vec4<u32> {
-    return vec4<u32>(
-        u32(floor(value.r * 255.0 + 0.5)),
-        u32(floor(value.g * 255.0 + 0.5)),
-        u32(floor(value.b * 255.0 + 0.5)),
-        u32(floor(value.a * 255.0 + 0.5)),
-    );
-}
-
-fn clamp_round(value: f32) -> u32 {
-    return u32(clamp(floor(value + 0.5), 0.0, 255.0));
-}
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
-    var corners = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -3.0),
-        vec2<f32>(-1.0, 1.0),
-        vec2<f32>(3.0, 1.0),
-    );
-    var out: FullOutput;
-    out.position = vec4<f32>(corners[index], 0.0, 1.0);
-    return out;
-}
-
-@fragment
-fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let at = vec2<i32>(i32(position.x), i32(position.y));
-    let sharp = decode(textureLoad(picture, at, 0));
-    let soft = decode(textureLoad(blurred, at, 0));
-    let gain = sharpen.header.x;
-    // `sharp + gain * (sharp - soft)`: an unsharp mask ADDS its difference back to the
-    // ORIGINAL, not to the blur — adding to the blur would be a sharpened blur, which is
-    // a different picture and was 17 544 differing bytes before this line was right.
-    var out = vec4<u32>(
-        clamp_round(fma(gain, f32(sharp.r) - f32(soft.r), f32(sharp.r))),
-        clamp_round(fma(gain, f32(sharp.g) - f32(soft.g), f32(sharp.g))),
-        clamp_round(fma(gain, f32(sharp.b) - f32(soft.b), f32(sharp.b))),
-        clamp_round(fma(gain, f32(sharp.a) - f32(soft.a), f32(sharp.a))),
-    );
-    // Premultiplied colour cannot represent a channel above its alpha.
-    out = vec4<u32>(min(out.r, out.a), min(out.g, out.a), min(out.b, out.a), out.a);
-    return vec4<f32>(out) / 255.0;
-}
-
-/// `(channel * alpha + 127) / 255`, the exact integer premultiply the host uses.
-fn premultiply_one(channel: u32, alpha: u32) -> u32 {
-    return (channel * alpha + 127u) / 255u;
-}
-
-/// The host's `premultiply_banded`, one pixel at a time — sharpen's first step.
-@fragment
-fn fs_premultiply(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let at = vec2<i32>(i32(position.x), i32(position.y));
-    let pixel = decode(textureLoad(picture, at, 0));
-    return vec4<f32>(
-        f32(premultiply_one(pixel.r, pixel.a)),
-        f32(premultiply_one(pixel.g, pixel.a)),
-        f32(premultiply_one(pixel.b, pixel.a)),
-        f32(pixel.a),
-    ) / 255.0;
-}
-
-/// `(channel * 255 + alpha / 2) / alpha`, clamped — the host's inverse of premultiply.
-fn un_premultiply_one(channel: u32, alpha: u32) -> u32 {
-    if (alpha == 0u) {
-        return 0u;
-    }
-    if (alpha == 255u) {
-        return channel;
-    }
-    return min((channel * 255u + alpha / 2u) / alpha, 255u);
-}
-
-/// The host's closing `un_premultiply_banded`, one pixel at a time.
-@fragment
-fn fs_unpremultiply(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let at = vec2<i32>(i32(position.x), i32(position.y));
-    let pixel = decode(textureLoad(picture, at, 0));
-    return vec4<f32>(
-        f32(un_premultiply_one(pixel.r, pixel.a)),
-        f32(un_premultiply_one(pixel.g, pixel.a)),
-        f32(un_premultiply_one(pixel.b, pixel.a)),
-        f32(pixel.a),
-    ) / 255.0;
-}
-"#;
-
-/// The VHS look: a horizontal chroma displacement, then per-row darkening.
-///
-/// Every address in this effect is an integer — `min(column + chroma, width - 1)` for the
-/// red channel and `column.saturating_sub(chroma)` for blue — so the device reads the same
-/// texels the host reads, with no sampling or filtering involved. Green and alpha are
-/// never displaced; only red and blue are.
-///
-/// The darkening alternates by ROW PARITY, so the coefficients are computed in Rust and
-/// passed in: `y` is the factor for a bright row and `z` for a dark one, both exactly the
-/// values the host multiplies by. The shader only chooses between them and rounds, which
-/// keeps the one rounding on both sides the same operation.
-///
-/// `x` is the displacement in pixels.
-const VHS_SHADER: &str = r#"
-struct FullOutput {
-    @builtin(position) position: vec4<f32>,
-}
-
-struct Vhs {
-    /// `x` is the chroma shift in pixels, `y` the bright-row factor, `z` the dark-row
-    /// factor.
-    header: vec4<f32>,
-}
-
-@group(0) @binding(0) var picture: texture_2d<f32>;
-@group(0) @binding(1) var<uniform> vhs: Vhs;
-
-fn decode(value: vec4<f32>) -> vec4<u32> {
-    return vec4<u32>(
-        u32(floor(value.r * 255.0 + 0.5)),
-        u32(floor(value.g * 255.0 + 0.5)),
-        u32(floor(value.b * 255.0 + 0.5)),
-        u32(floor(value.a * 255.0 + 0.5)),
-    );
-}
-
-fn clamp_round(value: f32) -> u32 {
-    return u32(clamp(floor(value + 0.5), 0.0, 255.0));
-}
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
-    var corners = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -3.0),
-        vec2<f32>(-1.0, 1.0),
-        vec2<f32>(3.0, 1.0),
-    );
-    var out: FullOutput;
-    out.position = vec4<f32>(corners[index], 0.0, 1.0);
-    return out;
-}
-
-@fragment
-fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let at = vec2<i32>(i32(position.x), i32(position.y));
-    let limit = i32(textureDimensions(picture).x) - 1;
-    let shift = i32(vhs.header.x + 0.5);
-    let red_at = vec2<i32>(min(at.x + shift, limit), at.y);
-    let blue_at = vec2<i32>(max(at.x - shift, 0), at.y);
-    let centre = decode(textureLoad(picture, at, 0));
-    // A field is two lines interleaved, so the darker line is every second one.
-    let dark = (u32(at.y) & 1u) != 0u;
-    let factor = select(vhs.header.y, vhs.header.z, dark);
-    return vec4<f32>(
-        f32(clamp_round(f32(decode(textureLoad(picture, red_at, 0)).r) * factor)),
-        f32(clamp_round(f32(centre.g) * factor)),
-        f32(clamp_round(f32(decode(textureLoad(picture, blue_at, 0)).b) * factor)),
-        f32(centre.a),
-    ) / 255.0;
-}
-"#;
-
-const GRADE_SHADER: &str = r#"
-struct FullOutput {
-    @builtin(position) position: vec4<f32>,
-}
-
-struct Effects {
-    /// `x` is how many entries follow.
-    header: vec4<f32>,
-    /// Three rows per effect, stride 3: the scalars Rust already derived.
-    rows: array<vec4<f32>, 48>,
-}
-
-/// The BT.709 luma of a colour, as a NAMED dot product.
-///
-/// `a * 0.2126 + b * 0.7152 + c * 0.0722` written inline is an expression a driver may
-/// reassociate or contract; `dot` against a literal vector is what the language defines,
-/// and the host multiplies and adds in the same order. Both sides of the identity lanes
-/// then perform the same operations rather than two that happen to agree.
-/// BT.709 luma with sixteen fractional bits, as an INTEGER.
-///
-/// The host's `bt709_luma_65536` is the same function. A float luma cannot be compared
-/// byte for byte against a shader: a multiply and an add may be fused, in more than one
-/// order, and that freedom reached the output as one wrong code value at a texel of
-/// (195, 76, 58) for a gain of 0.9.
-fn bt709_luma_65536_here(rgb: vec3<f32>) -> i32 {
-    let r = i32(round_half_away(clamp255(rgb.r)));
-    let g = i32(round_half_away(clamp255(rgb.g)));
-    let b = i32(round_half_away(clamp255(rgb.b)));
-    return 13933 * r + 46886 * g + 4717 * b;
-}
-
-/// A weighted sum of three code values, in 2^16 units, rounded once.
-///
-/// The host's `shade_by` is the same function.
-fn shade_by(r: i32, g: i32, b: i32, wr: i32, wg: i32, wb: i32) -> i32 {
-    let total = r * wr + g * wg + b * wb + 32768;
-    return clamp(total >> 16, 0, 255);
-}
-
-/// The host's `gain_stage`, in integers.
-///
-/// Ten fractional bits on the luma keeps the `i32` intermediate in range (a raw 16-bit
-/// luma times 1000 overflows) and still resolves every difference a 0..=255 result holds.
-fn gain_stage_here(luma_65536: i32, value: i32, gain_milli: i32) -> f32 {
-    let luma_1024 = luma_65536 / 64;
-    let numerator = luma_1024 * 1000 + (value * 1024 - luma_1024) * gain_milli;
-    let denominator = 1024000;
-    let rounded = select((numerator - denominator / 2) / denominator,
-                         (numerator + denominator / 2) / denominator,
-                         numerator >= 0);
-    return f32(clamp(rounded, 0, 255));
-}
-
-@group(0) @binding(0) var source: texture_2d<f32>;
-@group(0) @binding(1) var<uniform> fx: Effects;
-
-fn round_half_away(x: f32) -> f32 {
-    return floor(x + 0.5);
-}
-
-fn clamp255(x: f32) -> f32 {
-    return clamp(x, 0.0, 255.0);
-}
-
-fn graded(rgb_in: vec3<f32>) -> vec3<f32> {
-    var c = rgb_in;
-    let count = u32(fx.header.x + 0.5);
-    for (var i = 0u; i < count; i = i + 1u) {
-        let base = i * 3u;
-        let row = fx.rows[base];
-        let kind = u32(row.w + 0.5);
-        if (kind == 0u) {
-            // brightness: row.x is the offset already in code values.
-            c = vec3<f32>(
-                round_half_away(clamp255(c.r + row.x)),
-                round_half_away(clamp255(c.g + row.x)),
-                round_half_away(clamp255(c.b + row.x)));
-        } else if (kind == 1u) {
-            // contrast: row.x is the gain. `fma`, never `(c.r - 128.0) * row.x + 128.0`:
-            // a driver may contract that expression into a fused multiply-add, and the
-            // fused value differs from the two-rounding value exactly where the result
-            // lands on .5 — measured as `v=13, gain=1.1` computing 1.4999972 fused
-            // against 1.5 unfused, one code value apart after rounding. Asking for the
-            // fused operation explicitly makes both sides perform the SAME exact
-            // operation instead of hoping they agree.
-            c = vec3<f32>(
-                round_half_away(clamp255(fma(c.r - 128.0, row.x, 128.0))),
-                round_half_away(clamp255(fma(c.g - 128.0, row.x, 128.0))),
-                round_half_away(clamp255(fma(c.b - 128.0, row.x, 128.0))));
-        } else if (kind == 2u) {
-            // saturation: row.x is the gain.
-            //
-            // `luma + (value - luma) * gain` is a two-rounding expression on the host and
-            // a driver may CONTRACT the multiply-and-add into one, exactly the defect
-            // `kind == 1` (contrast) carried until it was found: `Saturation { 900 }`
-            // differed in 3 bytes by 1 code value on a Mesa/LLVM driver and matched on the
-            // Intel driver the effects were written against. Both sides now NAME `fma`, so
-            // IEEE-754 correct rounding makes them equal by construction instead of by
-            // luck. `bt709_luma` is the same named form for the dot product, because
-            // `a*b + c*d + e*f` has the same freedom.
-            let gain = i32(round_half_away(row.x));
-            let luma = bt709_luma_65536_here(c);
-            c = vec3<f32>(
-                gain_stage_here(luma, i32(round_half_away(clamp255(c.r))), gain),
-                gain_stage_here(luma, i32(round_half_away(clamp255(c.g))), gain),
-                gain_stage_here(luma, i32(round_half_away(clamp255(c.b))), gain));
-        } else if (kind == 3u) {
-            // exposure: row.x is `2^stops` derived in Rust, never `pow` here.
-            c = vec3<f32>(
-                round_half_away(clamp255(c.r * row.x)),
-                round_half_away(clamp255(c.g * row.x)),
-                round_half_away(clamp255(c.b * row.x)));
-        } else if (kind == 4u) {
-            // temperature: row.x red gain, row.y blue gain, green untouched.
-            c = vec3<f32>(
-                round_half_away(clamp255(c.r * row.x)),
-                round_half_away(clamp255(c.g)),
-                round_half_away(clamp255(c.b * row.y)));
-        } else if (kind == 5u) {
-            // tint: row.x green gain, row.y magenta gain on red and blue.
-            c = vec3<f32>(
-                round_half_away(clamp255(c.r * row.y)),
-                round_half_away(clamp255(c.g * row.x)),
-                round_half_away(clamp255(c.b * row.y)));
-        } else if (kind == 6u) {
-            // vibrance: row.x is the amount; the gain depends on the pixel.
-            let maximum = max(max(c.r, c.g), c.b);
-            let minimum = min(min(c.r, c.g), c.b);
-            var current = 0.0;
-            if (maximum > 0.0) {
-                current = (maximum - minimum) / maximum;
-            }
-            let peak = i32(round_half_away(clamp255(maximum)));
-            let floor = i32(round_half_away(clamp255(minimum)));
-            let current_milli = select(0, ((peak - floor) * 1000) / peak, peak > 0);
-            let factor_milli = 1000 + (i32(round_half_away(row.x)) * (1000 - current_milli)) / 1000;
-            let luma = bt709_luma_65536_here(c);
-            c = vec3<f32>(
-                gain_stage_here(luma, i32(round_half_away(clamp255(c.r))), factor_milli),
-                gain_stage_here(luma, i32(round_half_away(clamp255(c.g))), factor_milli),
-                gain_stage_here(luma, i32(round_half_away(clamp255(c.b))), factor_milli));
-        } else if (kind == 7u) {
-            // posterize: row.x is the step.
-            c = vec3<f32>(
-                round_half_away(clamp255(round_half_away(c.r / row.x) * row.x)),
-                round_half_away(clamp255(round_half_away(c.g / row.x) * row.x)),
-                round_half_away(clamp255(round_half_away(c.b / row.x) * row.x)));
-        } else if (kind == 8u) {
-            // hue rotate: the nine weights were built in Rust.
-            let g1 = fx.rows[base + 1u];
-            let b1 = fx.rows[base + 2u];
-            // INTEGER, in 2^16 units: a float sum of products may be fused in more than
-            // one order, and that freedom is what made this differ by one code value.
-            let ri = i32(round_half_away(clamp255(c.r)));
-            let gi = i32(round_half_away(clamp255(c.g)));
-            let bi = i32(round_half_away(clamp255(c.b)));
-            c = vec3<f32>(
-                f32(shade_by(ri, gi, bi, i32(round_half_away(row.x)), i32(round_half_away(row.y)), i32(round_half_away(row.z)))),
-                f32(shade_by(ri, gi, bi, i32(round_half_away(g1.x)), i32(round_half_away(g1.y)), i32(round_half_away(g1.z)))),
-                f32(shade_by(ri, gi, bi, i32(round_half_away(b1.x)), i32(round_half_away(b1.y)), i32(round_half_away(b1.z)))));
-        }
-    }
-    return c;
-}
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
-    let corners = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>(3.0, -1.0),
-        vec2<f32>(-1.0, 3.0),
-    );
-    var output: FullOutput;
-    output.position = vec4<f32>(corners[index], 0.0, 1.0);
-    return output;
-}
-
-@fragment
-fn fs_main(input: FullOutput) -> @location(0) vec4<f32> {
-    // `textureLoad` on the pixel the fragment covers, so no filtering can make
-    // this pass disagree with one that walked the same bytes.
-    let at = vec2<i32>(i32(input.position.x), i32(input.position.y));
-    let texel = textureLoad(source, at, 0);
-    let rgb = graded(texel.rgb * 255.0) / 255.0;
-    return vec4<f32>(rgb, texel.a);
-}
-"#;
-
-const NV12_LAYER_SHADER: &str = r#"
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-}
-
-struct LayerSettings {
-    translation_scale: vec4<f32>,
-    rotation_anchor_aspect: vec4<f32>,
-    crop: vec4<f32>,
-    /// `x` is opacity; `y` is the blend mode code.
-    opacity: vec4<f32>,
-    /// Mask centre and size in basis points over 10 000.
-    mask_rect: vec4<f32>,
-    /// Mask shape code, rotation in radians, feather, inverted flag.
-    mask_params: vec4<f32>,
-    /// Key chroma in CbCr, then `.z` similarity, `.w` smoothness.
-    key_chroma: vec4<f32>,
-    /// Spill amount in `.x`; the rest is reserved.
-    key_params: vec4<f32>,
-    /// The pin's homography on one axis, `[a, b, c, g]`, where the mapped
-    /// coordinate is `(a·u + b·v + c) / (g·u + h·v + 1)`.
-    pin_x: vec4<f32>,
-    /// The same on the other axis, `[d, e, f, h]`.
-    pin_y: vec4<f32>,
-}
-
-
-/// Chroma-key coverage for a fragment, in 0..1.
-///
-/// Evaluated on the chroma plane rather than in RGB: a green screen is not evenly
-/// lit, and two pixels that differ only in brightness must share a matte. `CbCr`
-/// is the key colour's chroma, `params.x` is the inner edge of the matte,
-/// `params.y` its width, and `params.z` pulls the keyed hue out of what is left
-/// so a green rim does not survive on a person's shoulder.
-fn chroma_coverage(rgb: vec3<f32>, key_chroma: vec2<f32>, params: vec2<f32>) -> f32 {
-    let chroma = vec2<f32>(
-        -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b,
-        0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b,
-    );
-    let distance = distance(chroma, key_chroma);
-    if (params.y <= 0.0) {
-        return select(1.0, 0.0, distance <= params.x);
-    }
-    return smoothstep(params.x, params.x + params.y, distance);
-}
-
-/// Pulls the keyed hue out of a pixel that kept some of it.
-///
-/// A green screen leaves green on edges and reflections. Desaturating towards the
-/// pixel's own luma by the spill amount removes the cast without changing what
-/// the pixel is a picture of, which is why spill suppression is separate from the
-/// matte: one decides where a pixel exists, the other what colour it is.
-fn suppress_spill(rgb: vec3<f32>, key_chroma: vec2<f32>, amount: f32) -> vec3<f32> {
-    if (amount <= 0.0) {
-        return rgb;
-    }
-    let chroma = vec2<f32>(
-        -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b,
-        0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b,
-    );
-    let towards_key = dot(chroma, key_chroma) > 0.0;
-    if (!towards_key) {
-        return rgb;
-    }
-    let luma = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
-    return mix(rgb, vec3<f32>(luma), amount);
-}
-
-/// Mask coverage for a fragment, in the layer's own untransformed space.
-///
-/// The mask is a property of the layer, not of the canvas: `uv` runs 0..1 across
-/// the source picture, so moving, scaling or rotating the clip carries the mask
-/// with it. `inside` is the normalised distance from the shape's centre along
-/// its own axes — 1.0 exactly at the edge for both shapes — which is what lets
-/// one feather ramp serve a rectangle and an ellipse alike.
-fn mask_coverage(uv: vec2<f32>, rect: vec4<f32>, params: vec4<f32>) -> f32 {
-    let shape = u32(params.x + 0.5);
-    if (shape == 0u) {
-        return 1.0;
-    }
-    var delta = uv - rect.xy;
-    let angle = params.y;
-    let cosine = cos(angle);
-    let sine = sin(angle);
-    delta = vec2<f32>(
-        cosine * delta.x + sine * delta.y,
-        -sine * delta.x + cosine * delta.y,
-    );
-    let half_size = max(rect.zw * 0.5, vec2<f32>(0.000001));
-    var inside = 0.0;
-    if (shape == 2u) {
-        inside = length(delta / half_size);
-    } else {
-        let normalised = abs(delta) / half_size;
-        inside = max(normalised.x, normalised.y);
-    }
-    let feather = clamp(params.z, 0.0, 0.999);
-    var coverage = 1.0 - smoothstep(1.0 - feather, 1.0, inside);
-    if (params.w > 0.5) {
-        coverage = 1.0 - coverage;
-    }
-    return coverage;
-}
-
-
-@group(0) @binding(0) var luma: texture_2d<f32>;
-@group(0) @binding(1) var chroma: texture_2d<f32>;
-@group(0) @binding(2) var source_sampler: sampler;
-@group(0) @binding(3) var<uniform> settings: LayerSettings;
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
-    // A QUAD, not the fullscreen triangle. The triangle's hypotenuse lies
-    // outside the viewport only at full size: scale it to 50 % and the diagonal
-    // runs from (1.5, -0.5) to (-0.5, 1.5), cutting a wedge out of the layer's
-    // bottom-right corner. Every scaled or corner-placed layer was therefore a
-    // triangle with one diagonal edge — the arithmetic below is unchanged, only
-    // the geometry it is applied to.
-    let corners = array<vec2<f32>, 6>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>(1.0, -1.0),
-        vec2<f32>(1.0, 1.0),
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>(1.0, 1.0),
-        vec2<f32>(-1.0, 1.0),
-    );
-    let corner = corners[index];
-    let uv = vec2<f32>((corner.x + 1.0) * 0.5, (1.0 - corner.y) * 0.5);
-    // The pin moves the layer's own four corners, so it is applied here at the
-    // start of the chain: position, scale, rotation and anchor then act on the
-    // warped quad rather than on the rectangle it began as. The identity
-    // homography divides by one and lands exactly back on `corner`.
-    let pin_denominator = settings.pin_x.w * uv.x + settings.pin_y.w * uv.y + 1.0;
-    let pinned_uv = vec2<f32>(
-        (settings.pin_x.x * uv.x + settings.pin_x.y * uv.y + settings.pin_x.z) / pin_denominator,
-        (settings.pin_y.x * uv.x + settings.pin_y.y * uv.y + settings.pin_y.z) / pin_denominator,
-    );
-    let point = vec2<f32>(pinned_uv.x * 2.0 - 1.0, 1.0 - pinned_uv.y * 2.0);
-    let anchor = vec2<f32>(
-        settings.rotation_anchor_aspect.y * 2.0 - 1.0,
-        1.0 - settings.rotation_anchor_aspect.z * 2.0,
-    );
-    let aspect = settings.rotation_anchor_aspect.w;
-    let aspect_scale = vec2<f32>(aspect, 1.0);
-    let delta = (point - anchor) * aspect_scale;
-    let scaled = delta * settings.translation_scale.zw;
-    let angle = settings.rotation_anchor_aspect.x;
-    let cosine = cos(angle);
-    let sine = sin(angle);
-    let rotated = vec2<f32>(
-        cosine * scaled.x + sine * scaled.y,
-        -sine * scaled.x + cosine * scaled.y,
-    );
-    var output: VertexOutput;
-    // The clip-space `w` carries the pin's own denominator, which is exactly the
-    // weight projective texture mapping needs: the rasteriser interpolates an
-    // attribute as `sum(t_i * a_i / w_i) / sum(t_i / w_i)`, and that quotient
-    // reproduces `a = (a·u + b·v + c) / (g·u + h·v + 1)` only when `w_i` is the
-    // denominator at that vertex. With `w = 1` the picture would be stretched
-    // linearly across two triangles and a steep pin would show a seam down the
-    // diagonal. The identity homography leaves the denominator at 1, so an
-    // unpinned layer takes exactly the arithmetic it took before. A denominator
-    // at or below zero has no finite preimage, so it is floored: the vertex then
-    // lands far outside the viewport and is clipped, which is what a pin folded
-    // inside out should do.
-    let weight = max(pin_denominator, 0.000001);
-    output.position = vec4<f32>(
-        (anchor + rotated / aspect_scale + settings.translation_scale.xy) * weight,
-        0.0,
-        weight,
-    );
-    output.uv = uv;
-    return output;
-}
-
-@fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let crop_size = vec2<f32>(1.0) - settings.crop.xy - settings.crop.zw;
-    let source_uv = settings.crop.xy + input.uv * crop_size;
-    let luma_sample = textureSample(luma, source_sampler, source_uv).r;
-    let chroma_sample = textureSample(chroma, source_sampler, source_uv).rg;
-    let y = (luma_sample * 255.0 - 16.0) / 219.0;
-    let u = (chroma_sample.x * 255.0 - 128.0) / 224.0;
-    let v = (chroma_sample.y * 255.0 - 128.0) / 224.0;
-    let rgb = vec3<f32>(
-        y + 1.4020 * v,
-        y - 0.3441 * u - 0.7141 * v,
-        y + 1.7720 * u,
-    );
-    let coverage = mask_coverage(input.uv, settings.mask_rect, settings.mask_params);
-    var tinted = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    var alpha = settings.opacity.x * coverage;
-    if (settings.key_chroma.z > 0.0 || settings.key_chroma.w > 0.0) {
-        let key_chroma = settings.key_chroma.xy;
-        alpha *= chroma_coverage(tinted, key_chroma, settings.key_chroma.zw);
-        tinted = suppress_spill(tinted, key_chroma, settings.key_params.x);
-    }
-    return vec4<f32>(tinted, alpha);
-}
-"#;
 
 /// How the device draws one adjustment boundary: pointwise runs around a blur.
 ///
@@ -1901,6 +527,76 @@ impl BoundaryPlan {
     }
 }
 
+/// The picture a GPU layer pass starts from: decoded RGBA pixels or a texture
+/// that is already on the device (the 3D scene target).
+#[derive(Clone, Copy)]
+pub enum LayerImage<'a> {
+    Pixels {
+        width: u32,
+        height: u32,
+        pixels: &'a [u8],
+    },
+    Texture {
+        texture: &'a wgpu::Texture,
+        width: u32,
+        height: u32,
+    },
+}
+
+/// Everything a per-clip visual pass may apply, in the same order the CPU
+/// pipeline uses: clip effects, wheels/curves/LUT, transitions, then track
+/// effects.
+pub struct LayerRequest<'a> {
+    pub effects: &'a [EffectReference],
+    pub bypassed: u32,
+    pub transitions: &'a [VisualTransition],
+    pub scale: RenderScale,
+    pub grade: GradeControls<'a>,
+    pub track_effects: &'a [EffectReference],
+    pub track_bypassed: u32,
+}
+
+/// One pass of a GPU layer plan.
+enum LayerPlanStep<'a> {
+    Pointwise {
+        effects: Vec<EffectReference>,
+        grade: Option<GradeControls<'a>>,
+    },
+    Stage(NeighbourhoodStage),
+    Transition(VisualTransition),
+}
+
+/// Whether a clip's stack can run entirely on the GPU. Exposed so the 3D route
+/// can decide before rendering whether to keep its texture or take the readback
+/// fallback.
+#[allow(clippy::too_many_arguments)]
+pub fn layer_gpu_supported(
+    width: u32,
+    height: u32,
+    effects: &[EffectReference],
+    bypassed: u32,
+    transitions: &[VisualTransition],
+    scale: RenderScale,
+    grade: GradeControls<'_>,
+    track_effects: &[EffectReference],
+    track_bypassed: u32,
+) -> bool {
+    matches!(
+        build_layer_plan(
+            width,
+            height,
+            effects,
+            bypassed,
+            transitions,
+            scale,
+            grade,
+            track_effects,
+            track_bypassed,
+        ),
+        Ok(Some(plan)) if !plan.is_empty()
+    )
+}
+
 impl RenderDevice {
     /// Returns the backends compiled into this crate for the current target.
     pub const fn compiled_backends() -> wgpu::Backends {
@@ -1938,6 +634,49 @@ impl RenderDevice {
         }
     }
 
+    /// Enumerates the wgpu adapters once for the machine profile. This does
+    /// not open a device; the preview device still opens through `shared`.
+    pub fn probe_adapter_snapshot() -> or_platform::WgpuAdapterSnapshot {
+        let backends = Self::compiled_backends();
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends,
+            ..Default::default()
+        });
+        let adapters = instance
+            .enumerate_adapters(backends)
+            .into_iter()
+            .enumerate()
+            .map(|(index, adapter)| {
+                let info = adapter.get_info();
+                or_platform::WgpuAdapterInfo {
+                    index,
+                    name: info.name,
+                    backend: match info.backend {
+                        wgpu::Backend::Metal => "metal",
+                        wgpu::Backend::Vulkan => "vulkan",
+                        wgpu::Backend::Dx12 => "dx12",
+                        wgpu::Backend::Gl => "gles",
+                        _ => "other",
+                    }
+                    .to_owned(),
+                    device_type: match info.device_type {
+                        wgpu::DeviceType::IntegratedGpu => "integrated",
+                        wgpu::DeviceType::DiscreteGpu => "discrete",
+                        wgpu::DeviceType::VirtualGpu => "virtual",
+                        wgpu::DeviceType::Cpu => "cpu",
+                        _ => "other",
+                    }
+                    .to_owned(),
+                    driver: info.driver,
+                    driver_info: info.driver_info,
+                    vendor_id: Some(info.vendor),
+                    device_id: Some(info.device),
+                }
+            })
+            .collect();
+        or_platform::WgpuAdapterSnapshot { adapters }
+    }
+
     /// Creates a device using the compiled native backends.
     pub async fn new() -> Result<Self, RenderError> {
         Self::new_with_backends(Self::compiled_backends()).await
@@ -1958,16 +697,42 @@ impl RenderDevice {
         });
         crate::trace::record_at("rd_instance", trace_init.take());
         trace_init = crate::trace::start();
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: false,
-                compatible_surface: None,
-            })
-            .await
-            .map_err(|error| RenderError::AdapterUnavailable {
-                message: error.to_string(),
-            })?;
+        // A person who pinned a GPU in the environment (`OR_RENDER_GPU=0` or a
+        // name substring) selects that adapter when it is present; otherwise
+        // the normal high-performance request chooses the discrete adapter.
+        let pinned = std::env::var("OR_RENDER_GPU")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .and_then(|requested| {
+                let requested_lower = requested.to_ascii_lowercase();
+                instance
+                    .enumerate_adapters(backends)
+                    .into_iter()
+                    .enumerate()
+                    .find(|(index, adapter)| {
+                        index.to_string() == requested
+                            || adapter
+                                .get_info()
+                                .name
+                                .to_ascii_lowercase()
+                                .contains(&requested_lower)
+                    })
+                    .map(|(_, adapter)| adapter)
+            });
+        let adapter = match pinned {
+            Some(adapter) => adapter,
+            None => instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    force_fallback_adapter: false,
+                    compatible_surface: None,
+                })
+                .await
+                .map_err(|error| RenderError::AdapterUnavailable {
+                    message: error.to_string(),
+                })?,
+        };
         crate::trace::record_at("rd_adapter", trace_init.take());
         trace_init = crate::trace::start();
         let adapter_info = adapter.get_info();
@@ -2377,6 +1142,62 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 cache: None,
             });
 
+        let yuv10_compute_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("or_render.yuv10_compute_layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let yuv10_compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("or_render.yuv10_compute_shader"),
+            source: wgpu::ShaderSource::Wgsl(YUV10_COMPUTE_SHADER.into()),
+        });
+        let yuv10_compute_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("or_render.yuv10_compute_pipeline_layout"),
+                bind_group_layouts: &[&yuv10_compute_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let yuv10_compute_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("or_render.yuv10_compute_pipeline"),
+                layout: Some(&yuv10_compute_pipeline_layout),
+                module: &yuv10_compute_shader,
+                entry_point: Some("convert"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+
         let nv12_layer_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("or_render.nv12_layer_layout"),
@@ -2609,6 +1430,223 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             multiview: None,
             cache: None,
         });
+
+        let layer_grade_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("or_render.layer_grade_bind_group_layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D1,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D1,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let layer_grade_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("or_render.layer_grade"),
+            source: wgpu::ShaderSource::Wgsl(LAYER_GRADE_SHADER.into()),
+        });
+        let layer_grade_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("or_render.layer_grade_pipeline_layout"),
+                bind_group_layouts: &[&layer_grade_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let layer_grade_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("or_render.layer_grade_pipeline"),
+            layout: Some(&layer_grade_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &layer_grade_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &layer_grade_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let transition_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("or_render.transition_bind_group_layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let transition_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("or_render.transition"),
+            source: wgpu::ShaderSource::Wgsl(TRANSITION_SHADER.into()),
+        });
+        let transition_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("or_render.transition_pipeline_layout"),
+                bind_group_layouts: &[&transition_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let transition_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("or_render.transition_pipeline"),
+            layout: Some(&transition_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &transition_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &transition_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let make_dummy_texture = |label: &str,
+                                  dimension: wgpu::TextureDimension,
+                                  size: wgpu::Extent3d,
+                                  format: wgpu::TextureFormat| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            texture.create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let dummy_curve_view = make_dummy_texture(
+            "or_render.dummy_curves",
+            wgpu::TextureDimension::D1,
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
+        let dummy_lut_cube_view = make_dummy_texture(
+            "or_render.dummy_lut_cube",
+            wgpu::TextureDimension::D3,
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            wgpu::TextureFormat::Rgba32Float,
+        );
+        let dummy_lut_ramp_view = make_dummy_texture(
+            "or_render.dummy_lut_ramp",
+            wgpu::TextureDimension::D1,
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            wgpu::TextureFormat::Rgba32Float,
+        );
+        let transition_dummy_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.transition_dummy_shifts"),
+                contents: &0_i32.to_le_bytes(),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
 
         // The blur pipeline shares the grade pipeline's shape — one texture in,
         // one uniform, one full-frame triangle out — because a boundary that can
@@ -2979,6 +2017,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         });
 
         crate::trace::record_at("rd_nv12_layer", trace_init.take());
+        let adapter_info = RenderAdapterInfo {
+            name: adapter_info.name,
+            driver: adapter_info.driver,
+            driver_info: adapter_info.driver_info,
+            backend: adapter_info.backend,
+            device_type: adapter_info.device_type,
+        };
+        eprintln!(
+            "OR_RENDER_ADAPTER name={} type={} backend={} driver={}",
+            adapter_info.name(),
+            adapter_info.device_type_name(),
+            adapter_info.backend_name(),
+            adapter_info.driver()
+        );
         Ok(Self {
             _instance: instance,
             _adapter: adapter,
@@ -2992,12 +2044,23 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             nv12_chroma_pipeline,
             nv12_compute_bind_group_layout,
             nv12_compute_pipeline,
+            yuv10_compute_bind_group_layout,
+            yuv10_compute_pipeline,
             nv12_layer_bind_group_layout,
             nv12_layer_pipeline,
             blend_bind_group_layout,
             blend_pipeline,
             grade_bind_group_layout,
             grade_pipeline,
+            layer_grade_bind_group_layout,
+            layer_grade_pipeline,
+            transition_bind_group_layout,
+            transition_pipeline,
+            dummy_curve_view,
+            dummy_lut_cube_view,
+            dummy_lut_ramp_view,
+            transition_dummy_buffer,
+            grade_texture_cache: Mutex::new(GradeTextureCache::default()),
             blur_bind_group_layout,
             blur_pipeline,
             clarity_bind_group_layout,
@@ -3012,17 +2075,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             unpremultiply_pipeline,
             premultiply_pipeline,
             nv12_scratches: std::sync::Arc::new(Nv12ScratchPool::default()),
+            yuv10_scratches: std::sync::Arc::new(Yuv10ScratchPool::default()),
             rgba_readbacks: std::sync::Arc::new(RgbaReadbackPool::default()),
             nv12_mode: std::sync::atomic::AtomicU8::new(0),
-            compositor_pool: Mutex::new(CompositorPool::default()),
+            compositor_pool: std::sync::Arc::new(Mutex::new(CompositorPool::default())),
             user_shader_pipelines: Mutex::new(UserShaderPipelineCache::default()),
-            adapter_info: RenderAdapterInfo {
-                name: adapter_info.name,
-                driver: adapter_info.driver,
-                driver_info: adapter_info.driver_info,
-                backend: adapter_info.backend,
-                device_type: adapter_info.device_type,
-            },
+            adapter_info,
             limits,
         })
     }
@@ -3315,15 +2373,14 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             .map_async(wgpu::MapMode::Read, move |result| {
                 let _ = sender.send(result.map_err(|error| error.to_string()));
             });
-        Ok(PendingNv12Planes {
+        Ok(PendingNv12Planes::new(
             size,
-            lease: Some(lease),
+            lease,
             layout,
             submission,
-            mapping: Some(mapping),
-            device: self.device.clone(),
-            resolved: false,
-        })
+            mapping,
+            self.device.clone(),
+        ))
     }
 
     /// Converts one offscreen RGBA texture into NV12 and reads back both planes.
@@ -3493,14 +2550,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             .map_async(wgpu::MapMode::Read, move |result| {
                 let _ = sender.send(result.map_err(|error| error.to_string()));
             });
-        Ok(PendingRgbaPixels {
+        Ok(PendingRgbaPixels::new(
             size,
-            lease: Some(lease),
+            lease,
             submission,
-            mapping: Some(mapping),
-            device: self.device.clone(),
-            resolved: false,
-        })
+            mapping,
+            self.device.clone(),
+        ))
     }
 
     /// Composites a mixed RGBA/NV12 layer stack and reads the result back as
@@ -4137,6 +3193,192 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         pending
     }
 
+    /// Queues the GPU conversion of one RGBA texture into 10-bit YUV planes.
+    fn begin_texture_yuv10(
+        &self,
+        texture: &wgpu::Texture,
+        size: RenderSize,
+        layout: Yuv10Layout,
+    ) -> Result<PendingYuv10Planes, RenderError> {
+        let width = size.width();
+        let height = size.height();
+        if !width.is_multiple_of(4) || !height.is_multiple_of(2) {
+            return Err(RenderError::OddSizeForNv12 { size });
+        }
+        let source_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let lease = self.yuv10_scratches.lease(&self.device, size)?;
+        let (shift, layout_code) = match layout {
+            Yuv10Layout::P010Le => (6.0_f32, 0.0_f32),
+            Yuv10Layout::Yuv420P10Le => (0.0_f32, 1.0_f32),
+        };
+        let mut params = Vec::with_capacity(16);
+        for value in [width as f32, height as f32, shift, layout_code] {
+            params.extend_from_slice(&value.to_le_bytes());
+        }
+        let uniform = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.yuv10_params"),
+                contents: &params,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("or_render.yuv10_compute_bind_group"),
+            layout: &self.yuv10_compute_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&source_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: lease.tight_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("or_render.yuv10_compute_encoder"),
+            });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("or_render.yuv10_compute_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.yuv10_compute_pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(
+                width.div_ceil(4).div_ceil(8),
+                height.div_ceil(2).div_ceil(8),
+                1,
+            );
+        }
+        encoder.copy_buffer_to_buffer(&lease.tight_buffer, 0, &lease.buffer, 0, lease.tight_size);
+        let submission = self.queue.submit(Some(encoder.finish()));
+        let (sender, mapping) = std::sync::mpsc::channel();
+        lease
+            .buffer
+            .slice(..lease.tight_size)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result.map_err(|error| error.to_string()));
+            });
+        Ok(PendingYuv10Planes {
+            size,
+            layout,
+            lease: Some(lease),
+            submission,
+            mapping: Some(mapping),
+            device: self.device.clone(),
+            resolved: false,
+        })
+    }
+
+    /// Converts one RGBA texture into 10-bit YUV planes and waits for the copy.
+    pub fn readback_texture_yuv10(
+        &self,
+        texture: &wgpu::Texture,
+        size: RenderSize,
+        layout: Yuv10Layout,
+    ) -> Result<Yuv10Planes, RenderError> {
+        self.begin_texture_yuv10(texture, size, layout)?.resolve()
+    }
+
+    /// Converts packed RGBA pixels into 10-bit YUV planes on the GPU.
+    pub fn yuv10_from_pixels(
+        &self,
+        size: RenderSize,
+        pixels: &[u8],
+        layout: Yuv10Layout,
+    ) -> Result<Yuv10Planes, RenderError> {
+        let expected = (size.width() as usize)
+            .checked_mul(size.height() as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or(RenderError::InvalidSourceFrame)?;
+        if pixels.len() != expected {
+            return Err(RenderError::InvalidSourceFrame);
+        }
+        let mut source = self.checkout_source(
+            size.width(),
+            size.height(),
+            wgpu::TextureFormat::Rgba8Unorm,
+            None,
+        );
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.width() * 4),
+                rows_per_image: Some(size.height()),
+            },
+            wgpu::Extent3d {
+                width: size.width(),
+                height: size.height(),
+                depth_or_array_layers: 1,
+            },
+        );
+        let planes = self.readback_texture_yuv10(&source.texture, size, layout);
+        source.cache_key = None;
+        self.return_source(source);
+        planes
+    }
+
+    /// Composites the same stack and queues 10-bit YUV conversion without waiting.
+    pub fn composite_layers_yuv10_pending(
+        &self,
+        size: RenderSize,
+        layers: &[CompositorLayer<'_>],
+        layout: Yuv10Layout,
+    ) -> Result<PendingYuv10Planes, RenderError> {
+        if Self::has_adjustment(layers) {
+            if let Some(graded) =
+                self.composite_segmented_graded(size, layers, SyntheticColor::BLACK)?
+            {
+                let pending = self.begin_texture_yuv10(&graded.texture, size, layout);
+                self.return_target(graded);
+                return pending;
+            }
+            return Err(RenderError::AdjustmentLayerNv12Unsupported);
+        }
+        let target = self.checkout_target(size)?;
+        let pending = self
+            .compose_into(size, layers, &target.view)
+            .and_then(|()| self.begin_texture_yuv10(&target.texture, size, layout));
+        self.return_target(target);
+        pending
+    }
+
+    /// Composites the stack and reads back 10-bit YUV planes eagerly.
+    pub fn composite_layers_yuv10(
+        &self,
+        size: RenderSize,
+        layers: &[CompositorLayer<'_>],
+        layout: Yuv10Layout,
+    ) -> Result<Yuv10Planes, RenderError> {
+        if Self::has_adjustment(layers) {
+            if let Some(graded) =
+                self.composite_segmented_graded(size, layers, SyntheticColor::BLACK)?
+            {
+                let planes = self.readback_texture_yuv10(&graded.texture, size, layout);
+                self.return_target(graded);
+                return planes;
+            }
+            let pixels = self.composite_segmented(size, layers)?;
+            return self.yuv10_from_pixels(size, &pixels, layout);
+        }
+        let target = self.checkout_target(size)?;
+        let planes = self
+            .compose_into(size, layers, &target.view)
+            .and_then(|()| self.readback_texture_yuv10(&target.texture, size, layout));
+        self.return_target(target);
+        planes
+    }
+
     /// Renders `layers` into a freshly allocated target owned by the frame.
     fn compose_layers_into_frame(
         &self,
@@ -4295,6 +3537,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         sources.push(source);
                         (false, source_index)
                     }
+                    CompositorLayer::Texture(texture) => {
+                        // Already on the device in Rgba8Unorm: bind it as it is.
+                        let source_index = sources.len();
+                        sources.push(SourceTexture::from_texture(texture.texture.clone()));
+                        (false, source_index)
+                    }
                     CompositorLayer::Nv12(nv12) => {
                         let (chroma_width, chroma_height) = (nv12.width / 2, nv12.height / 2);
                         let mut luma = self.checkout_source(
@@ -4349,10 +3597,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 uniforms.push(uniform);
                 let scissor = match *layer {
                     CompositorLayer::Rgba(rgba) => rgba.scissor,
+                    CompositorLayer::Texture(texture) => texture.scissor,
                     CompositorLayer::Nv12(_) | CompositorLayer::Adjustment(_) => None,
                 };
                 let blend = match *layer {
                     CompositorLayer::Rgba(rgba) => rgba.blend,
+                    CompositorLayer::Texture(texture) => texture.blend,
                     // An NV12 layer has no mode of its own: the YUV shader has
                     // no backdrop binding, so there is nothing to name. A caller
                     // that wants a mode hands the layer over as RGBA, which
@@ -4515,7 +3765,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             Ok(())
         })();
         for source in sources.drain(..) {
-            self.return_source(source);
+            if !source.external {
+                self.return_source(source);
+            }
         }
         outcome
     }
@@ -5793,6 +5045,652 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
+    fn checkout_layer_target(&self, size: RenderSize) -> Result<TargetTexture, RenderError> {
+        {
+            let mut pool = self
+                .compositor_pool
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(index) = pool
+                .layer_targets
+                .iter()
+                .position(|target| target.width == size.width() && target.height == size.height())
+            {
+                return Ok(pool.layer_targets.remove(index));
+            }
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("or_render.prepared_layer_target"),
+            size: wgpu::Extent3d {
+                width: size.width(),
+                height: size.height(),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Ok(TargetTexture {
+            width: size.width(),
+            height: size.height(),
+            texture,
+            view,
+        })
+    }
+
+    fn return_layer_target(&self, target: TargetTexture) {
+        let mut pool = self
+            .compositor_pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if pool
+            .layer_targets
+            .first()
+            .is_some_and(|held| held.width != target.width || held.height != target.height)
+        {
+            pool.layer_targets.clear();
+        }
+        if pool.layer_targets.len() < CompositorPool::MAX_LAYER_TARGETS {
+            pool.layer_targets.push(target);
+        }
+    }
+
+    /// Builds the bind group for the unified layer grade pass, creating and
+    /// caching the 1D curve and 1D/3D LUT textures when their tables change.
+    #[allow(clippy::too_many_arguments)]
+    fn create_layer_grade_bind_group(
+        &self,
+        source: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        effects: &[EffectReference],
+        grade: Option<GradeControls<'_>>,
+    ) -> wgpu::BindGroup {
+        let mut rows = [[0.0_f32; 4]; MAX_GRADE_EFFECTS * 3];
+        let mut count = 0_usize;
+        for effect in effects {
+            if !effect.changes_the_picture() {
+                continue;
+            }
+            if let Some(effect_rows) = layer_pointwise_rows(effect, width, height)
+                && count < MAX_GRADE_EFFECTS
+            {
+                rows[count * 3..count * 3 + 3].copy_from_slice(&effect_rows);
+                count += 1;
+            }
+        }
+        let mut flags = 0_u32;
+        let mut wheel_rows = [[0.0_f32; 4]; 3];
+        if let Some(wheels) = grade.and_then(|grade| grade.wheels)
+            && !wheels.is_neutral()
+        {
+            flags |= 1;
+            for (slot, offsets) in wheel_rows.iter_mut().zip(wheels.zone_offsets()) {
+                *slot = [offsets[0], offsets[1], offsets[2], 0.0];
+            }
+        }
+        let mut need_curves = false;
+        if let Some(curves) = grade.and_then(|grade| grade.curves)
+            && !curves.is_identity()
+        {
+            flags |= 2;
+            need_curves = true;
+        }
+        let mut lut_parts: Option<(u32, bool)> = None;
+        let mut lut_amount = 0_u32;
+        if let Some((lut, amount)) = grade.and_then(|grade| grade.lut)
+            && amount > 0
+        {
+            flags |= 4;
+            lut_amount = u32::from(amount);
+            lut_parts = Some((lut.size() as u32, lut.is_3d()));
+        }
+        let lut_kind = match lut_parts {
+            Some((_, true)) => 2.0_f32,
+            Some((_, false)) => 1.0_f32,
+            None => 0.0,
+        };
+        let lut_size = lut_parts.map_or(0.0, |(size, _)| size as f32);
+        let mut bytes = Vec::with_capacity(16 + rows.len() * 16 + 3 * 16 + 16);
+        for value in [count as f32, flags as f32, lut_kind, lut_amount as f32]
+            .iter()
+            .chain(rows.iter().flatten())
+            .chain(wheel_rows.iter().flatten())
+            .chain([lut_size, 0.0, 0.0, 0.0].iter())
+        {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.layer_grade_uniform"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let mut cache = self
+            .grade_texture_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let curve_index = if need_curves {
+            let curves = grade
+                .and_then(|grade| grade.curves)
+                .expect("curves flag set only when curves are present");
+            let master = curves.master.lookup_table();
+            let per_channel = [
+                curves.red.lookup_table(),
+                curves.green.lookup_table(),
+                curves.blue.lookup_table(),
+            ];
+            let mut table = vec![0_u8; 256 * 4];
+            for value in 0..256_usize {
+                table[value * 4] = per_channel[0][master[value] as usize];
+                table[value * 4 + 1] = per_channel[1][master[value] as usize];
+                table[value * 4 + 2] = per_channel[2][master[value] as usize];
+                table[value * 4 + 3] = 255;
+            }
+            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+            for byte in &table {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            let existing = cache
+                .curves
+                .iter()
+                .position(|(cached_hash, cached_table, _)| {
+                    *cached_hash == hash && *cached_table == table
+                });
+            let index = match existing {
+                Some(index) => index,
+                None => {
+                    let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("or_render.curves_1d"),
+                        size: wgpu::Extent3d {
+                            width: 256,
+                            height: 1,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D1,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    });
+                    self.queue.write_texture(
+                        texture.as_image_copy(),
+                        &table,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(256 * 4),
+                            rows_per_image: Some(1),
+                        },
+                        wgpu::Extent3d {
+                            width: 256,
+                            height: 1,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                    cache.curves.push((hash, table, view));
+                    if cache.curves.len() > 8 {
+                        cache.curves.remove(0);
+                    }
+                    cache.curves.len() - 1
+                }
+            };
+            Some(index)
+        } else {
+            None
+        };
+        let lut_index = if let Some((lut, _amount)) = grade.and_then(|grade| grade.lut)
+            && lut_amount > 0
+        {
+            let values = match lut {
+                Lut::Ramp1d { values, .. } | Lut::Cube3d { values, .. } => values,
+            };
+            let size = lut.size();
+            let is_3d = lut.is_3d();
+            let step = (values.len() / 512).max(1);
+            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+            let mut index = 0_usize;
+            while index < values.len() {
+                hash ^= u64::from(values[index].to_bits());
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                index += step;
+            }
+            if let Some(last) = values.last() {
+                hash ^= u64::from(last.to_bits());
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            let pointer = lut as *const Lut as usize;
+            let existing = cache.luts.iter().position(
+                |(cached_ptr, cached_hash, cached_size, cached_3d, _)| {
+                    *cached_ptr == pointer
+                        && *cached_hash == hash
+                        && *cached_size == size
+                        && *cached_3d == is_3d
+                },
+            );
+            let entry_index = match existing {
+                Some(index) => index,
+                None => {
+                    let (width, height, depth) = if is_3d {
+                        (size as u32, size as u32, size as u32)
+                    } else {
+                        (size as u32, 1, 1)
+                    };
+                    let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("or_render.lut_texture"),
+                        size: wgpu::Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: depth,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: if is_3d {
+                            wgpu::TextureDimension::D3
+                        } else {
+                            wgpu::TextureDimension::D1
+                        },
+                        format: wgpu::TextureFormat::Rgba32Float,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    });
+                    let row_bytes = width as usize * 16;
+                    let padded_row = row_bytes.div_ceil(256) * 256;
+                    let rows = usize::try_from(u64::from(height) * u64::from(depth)).unwrap_or(0);
+                    let mut upload = vec![0_u8; padded_row * rows];
+                    let texels = size * size * if is_3d { size } else { 1 };
+                    if is_3d {
+                        for b in 0..size {
+                            for g in 0..size {
+                                let row = b * size + g;
+                                for r in 0..size {
+                                    let source = ((b * size + g) * size + r) * 3;
+                                    let at = row * padded_row + r * 16;
+                                    upload[at..at + 4]
+                                        .copy_from_slice(&values[source].to_le_bytes());
+                                    upload[at + 4..at + 8]
+                                        .copy_from_slice(&values[source + 1].to_le_bytes());
+                                    upload[at + 8..at + 12]
+                                        .copy_from_slice(&values[source + 2].to_le_bytes());
+                                    upload[at + 12..at + 16]
+                                        .copy_from_slice(&1.0_f32.to_le_bytes());
+                                }
+                            }
+                        }
+                    } else {
+                        for r in 0..size {
+                            let source = r * 3;
+                            let at = r * 16;
+                            upload[at..at + 4].copy_from_slice(&values[source].to_le_bytes());
+                            upload[at + 4..at + 8]
+                                .copy_from_slice(&values[source + 1].to_le_bytes());
+                            upload[at + 8..at + 12]
+                                .copy_from_slice(&values[source + 2].to_le_bytes());
+                            upload[at + 12..at + 16].copy_from_slice(&1.0_f32.to_le_bytes());
+                        }
+                    }
+                    let _ = texels;
+                    self.queue.write_texture(
+                        texture.as_image_copy(),
+                        &upload,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(padded_row as u32),
+                            rows_per_image: Some(height),
+                        },
+                        wgpu::Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: depth,
+                        },
+                    );
+                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                    cache.luts.push((pointer, hash, size, is_3d, view));
+                    if cache.luts.len() > 4 {
+                        cache.luts.remove(0);
+                    }
+                    cache.luts.len() - 1
+                }
+            };
+            Some(entry_index)
+        } else {
+            None
+        };
+        let curve_view = match curve_index {
+            Some(index) => &cache.curves[index].2,
+            None => &self.dummy_curve_view,
+        };
+        let (cube_view, ramp_view) = match lut_index {
+            Some(index) => {
+                let entry = &cache.luts[index];
+                if entry.3 {
+                    (&entry.4, &self.dummy_lut_ramp_view)
+                } else {
+                    (&self.dummy_lut_cube_view, &entry.4)
+                }
+            }
+            None => (&self.dummy_lut_cube_view, &self.dummy_lut_ramp_view),
+        };
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("or_render.layer_grade"),
+            layout: &self.layer_grade_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(source),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(curve_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(cube_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(ramp_view),
+                },
+            ],
+        })
+    }
+
+    fn draw_layer_grade(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        size: RenderSize,
+        destination: &wgpu::TextureView,
+        bind_group: &wgpu::BindGroup,
+    ) {
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
+            view: destination,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("or_render.layer_grade_pass"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.layer_grade_pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.set_viewport(
+            0.0,
+            0.0,
+            size.width() as f32,
+            size.height() as f32,
+            0.0,
+            1.0,
+        );
+        pass.draw(0..3, 0..1);
+    }
+
+    /// Runs a per-layer visual stack on the GPU. Returns `Ok(None)` when the
+    /// stack contains something the device cannot draw exactly, so the caller
+    /// keeps the CPU path rather than receiving a half-applied grade.
+    pub fn prepare_layer(
+        &self,
+        image: LayerImage<'_>,
+        request: &LayerRequest<'_>,
+    ) -> Result<Option<PreparedLayer>, RenderError> {
+        let (width, height) = match image {
+            LayerImage::Pixels {
+                width,
+                height,
+                pixels,
+            } => {
+                let expected = (width as usize)
+                    .checked_mul(height as usize)
+                    .and_then(|pixels| pixels.checked_mul(4))
+                    .ok_or(RenderError::InvalidSourceFrame)?;
+                if width == 0 || height == 0 || pixels.len() != expected {
+                    return Err(RenderError::InvalidSourceFrame);
+                }
+                (width, height)
+            }
+            LayerImage::Texture {
+                texture,
+                width,
+                height,
+            } => {
+                if width == 0
+                    || height == 0
+                    || texture.width() != width
+                    || texture.height() != height
+                    || texture.format() != wgpu::TextureFormat::Rgba8Unorm
+                {
+                    return Err(RenderError::InvalidSourceFrame);
+                }
+                (width, height)
+            }
+        };
+        let size = RenderSize::new(width, height).map_err(|_| RenderError::InvalidSourceFrame)?;
+        if width > self.limits.max_texture_dimension_2d
+            || height > self.limits.max_texture_dimension_2d
+        {
+            return Err(RenderError::SizeExceedsDeviceLimit {
+                size,
+                limit: self.limits.max_texture_dimension_2d,
+            });
+        }
+        if let Some((lut, amount)) = request.grade.lut
+            && amount > 0
+        {
+            let lut_size = lut.size() as u32;
+            let fits = if lut.is_3d() {
+                lut_size <= self.limits.max_texture_dimension_3d
+            } else {
+                lut_size <= self.limits.max_texture_dimension_1d
+            };
+            if !fits {
+                return Ok(None);
+            }
+        }
+        let plan = match build_layer_plan(
+            width,
+            height,
+            request.effects,
+            request.bypassed,
+            request.transitions,
+            request.scale,
+            request.grade,
+            request.track_effects,
+            request.track_bypassed,
+        )? {
+            Some(plan) => plan,
+            None => return Ok(None),
+        };
+        if plan.is_empty() {
+            return Ok(None);
+        }
+        let external_view = match image {
+            LayerImage::Texture { texture, .. } => {
+                Some(texture.create_view(&wgpu::TextureViewDescriptor::default()))
+            }
+            LayerImage::Pixels { .. } => None,
+        };
+        let mut current: Option<TargetTexture> = None;
+        if let LayerImage::Pixels {
+            width: source_width,
+            height: source_height,
+            pixels,
+        } = image
+        {
+            let target = self.checkout_layer_target(size)?;
+            self.queue.write_texture(
+                target.texture.as_image_copy(),
+                pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(source_width * 4),
+                    rows_per_image: Some(source_height),
+                },
+                wgpu::Extent3d {
+                    width: source_width,
+                    height: source_height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            current = Some(target);
+        }
+        for step in &plan {
+            let destination = match self.checkout_layer_target(size) {
+                Ok(target) => target,
+                Err(error) => {
+                    if let Some(old) = current.take() {
+                        self.return_layer_target(old);
+                    }
+                    return Err(error);
+                }
+            };
+            #[allow(clippy::redundant_closure_call)]
+            let outcome: Result<(), RenderError> = (|| {
+                let source_view = match &current {
+                    Some(target) => &target.view,
+                    None => external_view
+                        .as_ref()
+                        .expect("a layer with no uploaded pixels has an external texture"),
+                };
+                match step {
+                    LayerPlanStep::Pointwise { effects, grade } => {
+                        let bind_group = self.create_layer_grade_bind_group(
+                            source_view,
+                            width,
+                            height,
+                            effects,
+                            *grade,
+                        );
+                        let mut encoder =
+                            self.device
+                                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: Some("or_render.layer_grade_encoder"),
+                                });
+                        self.draw_layer_grade(&mut encoder, size, &destination.view, &bind_group);
+                        self.queue.submit(Some(encoder.finish()));
+                        Ok(())
+                    }
+                    LayerPlanStep::Stage(stage) => {
+                        self.draw_boundary_stage(size, stage, source_view, &destination.view)
+                    }
+                    LayerPlanStep::Transition(transition) => {
+                        let uniform = transition_uniform(transition, width, height);
+                        let buffer =
+                            self.device
+                                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                                    label: Some("or_render.transition_uniform"),
+                                    contents: &uniform,
+                                    usage: wgpu::BufferUsages::UNIFORM,
+                                });
+                        let shift_buffer = glitch_shifts(transition, width, height).map(|shifts| {
+                            let mut bytes = Vec::with_capacity(shifts.len() * 4);
+                            for shift in shifts {
+                                bytes.extend_from_slice(&shift.to_le_bytes());
+                            }
+                            self.device
+                                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                                    label: Some("or_render.glitch_shifts"),
+                                    contents: &bytes,
+                                    usage: wgpu::BufferUsages::STORAGE,
+                                })
+                        });
+                        let shifts = shift_buffer
+                            .as_ref()
+                            .unwrap_or(&self.transition_dummy_buffer);
+                        let bind_group =
+                            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                                label: Some("or_render.transition"),
+                                layout: &self.transition_bind_group_layout,
+                                entries: &[
+                                    wgpu::BindGroupEntry {
+                                        binding: 0,
+                                        resource: wgpu::BindingResource::TextureView(source_view),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 1,
+                                        resource: buffer.as_entire_binding(),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 2,
+                                        resource: shifts.as_entire_binding(),
+                                    },
+                                ],
+                            });
+                        let mut encoder =
+                            self.device
+                                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: Some("or_render.transition_encoder"),
+                                });
+                        {
+                            let attachments = [Some(wgpu::RenderPassColorAttachment {
+                                view: &destination.view,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })];
+                            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                label: Some("or_render.transition_pass"),
+                                color_attachments: &attachments,
+                                depth_stencil_attachment: None,
+                                timestamp_writes: None,
+                                occlusion_query_set: None,
+                            });
+                            pass.set_pipeline(&self.transition_pipeline);
+                            pass.set_bind_group(0, &bind_group, &[]);
+                            pass.set_viewport(
+                                0.0,
+                                0.0,
+                                size.width() as f32,
+                                size.height() as f32,
+                                0.0,
+                                1.0,
+                            );
+                            pass.draw(0..3, 0..1);
+                        }
+                        self.queue.submit(Some(encoder.finish()));
+                        Ok(())
+                    }
+                }
+            })();
+            if let Err(error) = outcome {
+                if let Some(old) = current.take() {
+                    self.return_layer_target(old);
+                }
+                self.return_layer_target(destination);
+                return Err(error);
+            }
+            if let Some(old) = current.take() {
+                self.return_layer_target(old);
+            }
+            current = Some(destination);
+        }
+        let target = current.expect("a non-empty plan draws at least one pass");
+        Ok(Some(PreparedLayer {
+            target: Some(target),
+            pool: std::sync::Arc::clone(&self.compositor_pool),
+        }))
+    }
+
     /// The compiled pipeline for a shader, building it only the first time.
     ///
     /// A source that the contract or the device refuses is returned as the refusal; it
@@ -6512,138 +6410,6 @@ fn bytemuck_slice(values: &[f32]) -> Vec<u8> {
     bytes
 }
 
-/// The packed readback buffers this renderer reuses, keyed by size.
-///
-/// Each entry is one buffer plus its mapping state, so a queued copy holds its
-/// own buffer the way a queued NV12 conversion holds its own scratch. Without a
-/// pool a 1080p packed export allocated 8.3 MB per frame and dropped it, which is
-/// the cost this pool exists to remove.
-#[derive(Default)]
-struct RgbaReadbackPool {
-    entries: Mutex<Vec<RgbaReadbackBuffer>>,
-}
-
-/// One reusable packed staging buffer and the row layout it was made for.
-struct RgbaReadbackBuffer {
-    size: RenderSize,
-    buffer: wgpu::Buffer,
-    /// The picture's own row length, which is what the caller receives.
-    unpadded_bytes_per_row: u32,
-    /// The row length the copy uses, padded to the backend's alignment.
-    padded_bytes_per_row: u32,
-}
-
-impl RgbaReadbackPool {
-    fn lease(
-        self: &std::sync::Arc<Self>,
-        device: &wgpu::Device,
-        size: RenderSize,
-    ) -> Result<RgbaReadbackLease, RenderError> {
-        {
-            let mut entries = self
-                .entries
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(index) = entries.iter().position(|entry| entry.size == size) {
-                return Ok(RgbaReadbackLease {
-                    pool: std::sync::Arc::clone(self),
-                    entry: Some(entries.swap_remove(index)),
-                });
-            }
-        }
-        Ok(RgbaReadbackLease {
-            pool: std::sync::Arc::clone(self),
-            entry: Some(RgbaReadbackBuffer::new(device, size)?),
-        })
-    }
-
-    fn give_back(&self, entry: RgbaReadbackBuffer) {
-        let mut entries = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(held) = entries.first()
-            && held.size != entry.size
-        {
-            // A new picture size: the buffers that served the last one cannot
-            // serve this one, and keeping them would only hold GPU memory.
-            entries.clear();
-        }
-        if entries.len() < CompositorPool::MAX_TARGETS {
-            entries.push(entry);
-        }
-    }
-}
-
-impl RgbaReadbackBuffer {
-    fn new(device: &wgpu::Device, size: RenderSize) -> Result<Self, RenderError> {
-        let unpadded_bytes_per_row = size
-            .width()
-            .checked_mul(4)
-            .ok_or(RenderError::ReadbackSizeOverflow)?;
-        let padded_bytes_per_row = align_to_copy_row(unpadded_bytes_per_row)?;
-        let buffer_size = u64::from(padded_bytes_per_row)
-            .checked_mul(u64::from(size.height()))
-            .ok_or(RenderError::ReadbackSizeOverflow)?;
-        Ok(Self {
-            size,
-            buffer: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("or_render.readback_buffer"),
-                size: buffer_size,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            }),
-            unpadded_bytes_per_row,
-            padded_bytes_per_row,
-        })
-    }
-}
-
-/// One checked-out entry of the packed readback pool, returned when it is
-/// dropped so an error path cannot leak a buffer.
-struct RgbaReadbackLease {
-    pool: std::sync::Arc<RgbaReadbackPool>,
-    entry: Option<RgbaReadbackBuffer>,
-}
-
-impl std::ops::Deref for RgbaReadbackLease {
-    type Target = RgbaReadbackBuffer;
-
-    fn deref(&self) -> &Self::Target {
-        self.entry
-            .as_ref()
-            .expect("a lease holds its entry until it is dropped")
-    }
-}
-
-impl RgbaReadbackLease {
-    /// Drops the entry instead of returning it to the pool.
-    ///
-    /// Used when the device could not settle the buffer's mapping: a
-    /// half-mapped entry handed back would fail every later frame.
-    fn discard(mut self) {
-        self.entry = None;
-    }
-}
-
-impl Drop for RgbaReadbackLease {
-    fn drop(&mut self) {
-        if let Some(entry) = self.entry.take() {
-            self.pool.give_back(entry);
-        }
-    }
-}
-
-/// The set of NV12 conversion targets this renderer reuses, keyed by size.
-///
-/// An entry is checked out for as long as one conversion is in flight, so a
-/// pipelined export holds one per frame it has queued and never converts two
-/// frames into the same staging buffer.
-#[derive(Default)]
-struct Nv12ScratchPool {
-    entries: Mutex<Vec<Nv12Scratch>>,
-}
-
 /// Whether a scratch pool should keep the entry it is being handed back.
 ///
 /// A free function because proving it needs no GPU: the pool's contents are textures, so a lane
@@ -6654,363 +6420,6 @@ struct Nv12ScratchPool {
 /// kind of thing a future caller trusts and should not.
 const fn holds_another(held: usize) -> bool {
     held < CompositorPool::MAX_TARGETS
-}
-
-impl Nv12ScratchPool {
-    fn lease(
-        self: &std::sync::Arc<Self>,
-        device: &wgpu::Device,
-        size: RenderSize,
-    ) -> Result<Nv12ScratchLease, RenderError> {
-        let mut entry = None;
-        {
-            let mut entries = self
-                .entries
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            while let Some(candidate) = entries.pop() {
-                if candidate.size == size {
-                    entry = Some(candidate);
-                    break;
-                }
-            }
-        }
-        let entry = match entry {
-            Some(entry) => entry,
-            None => Nv12Scratch::new(device, size)?,
-        };
-        Ok(Nv12ScratchLease {
-            pool: std::sync::Arc::clone(self),
-            entry: Some(entry),
-        })
-    }
-
-    fn give_back(&self, entry: Nv12Scratch) {
-        let mut entries = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if entries.first().is_some_and(|held| held.size != entry.size) {
-            // A new picture size: the targets that served the last one cannot
-            // serve this one, and keeping them would only hold GPU memory.
-            entries.clear();
-        }
-        if holds_another(entries.len()) {
-            entries.push(entry);
-        }
-    }
-}
-
-/// One checked-out entry of the NV12 target pool, returned when it is dropped
-/// so an error path cannot leak a staging buffer.
-struct Nv12ScratchLease {
-    pool: std::sync::Arc<Nv12ScratchPool>,
-    entry: Option<Nv12Scratch>,
-}
-
-impl std::ops::Deref for Nv12ScratchLease {
-    type Target = Nv12Scratch;
-
-    fn deref(&self) -> &Self::Target {
-        self.entry
-            .as_ref()
-            .expect("a lease holds its entry until it is dropped")
-    }
-}
-
-impl Nv12ScratchLease {
-    /// Drops the entry instead of returning it to the pool.
-    ///
-    /// Used when the device could not settle the buffer's mapping: a
-    /// half-mapped entry handed back would fail every later frame.
-    fn discard(mut self) {
-        self.entry = None;
-    }
-}
-
-impl Drop for Nv12ScratchLease {
-    fn drop(&mut self) {
-        if let Some(entry) = self.entry.take() {
-            self.pool.give_back(entry);
-        }
-    }
-}
-
-/// Packed RGBA the GPU has copied but the host has not waited for.
-///
-/// The packed sibling of [`PendingNv12Planes`], and for the same reason: a
-/// delivery that encodes RGBA spends 7.9 ms of a 15.3 ms frame inside the GPU
-/// wait at 1920x1080 on the measured host, and none of the next frame's decode or
-/// compositing can overlap it while the render thread is blocked in `poll`.
-pub struct PendingRgbaPixels {
-    size: RenderSize,
-    /// Taken by `resolve`; a pending readback is never resolved twice.
-    lease: Option<RgbaReadbackLease>,
-    submission: wgpu::SubmissionIndex,
-    mapping: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
-    device: wgpu::Device,
-    resolved: bool,
-}
-
-impl Drop for PendingRgbaPixels {
-    fn drop(&mut self) {
-        if self.resolved {
-            return;
-        }
-        // An abandoned frame still holds a mapping in flight — a cancelled
-        // export drops the frame the writer had already queued. Waiting for
-        // exactly this frame's submission keeps the buffer honest.
-        let waited = self
-            .device
-            .poll(wgpu::PollType::WaitForSubmissionIndex(
-                self.submission.clone(),
-            ))
-            .is_ok();
-        if waited && let Some(mapping) = self.mapping.take() {
-            let _ = mapping.recv();
-        }
-        match (waited, self.lease.take()) {
-            (true, Some(lease)) => lease.buffer.unmap(),
-            // A lost device can never settle the mapping. Returning a
-            // half-mapped buffer to the pool would poison the next frame, so the
-            // entry is dropped with it.
-            (false, Some(lease)) => lease.discard(),
-            (_, None) => {}
-        }
-    }
-}
-
-impl PendingRgbaPixels {
-    /// The picture size these pixels will have.
-    pub const fn size(&self) -> RenderSize {
-        self.size
-    }
-
-    /// Waits for this frame's copy and repacks it into a tight RGBA buffer.
-    pub fn resolve(mut self) -> Result<Vec<u8>, RenderError> {
-        let mapping = self
-            .mapping
-            .take()
-            .expect("a pending readback holds its mapping until it resolves");
-        let trace_wait = crate::trace::start();
-        if let Err(error) = self.device.poll(wgpu::PollType::WaitForSubmissionIndex(
-            self.submission.clone(),
-        )) {
-            // Put the receiver back: `Drop` still owns this frame's buffer and
-            // needs the mapping to drain before it can unmap.
-            self.mapping = Some(mapping);
-            return Err(RenderError::DevicePoll {
-                message: error.to_string(),
-            });
-        }
-        mapping
-            .recv()
-            .map_err(|error| RenderError::ReadbackMap {
-                message: error.to_string(),
-            })?
-            .map_err(|message| RenderError::ReadbackMap { message })?;
-        crate::trace::record_at("rb_gpu_wait", trace_wait);
-
-        let trace_repack = crate::trace::start();
-        let height = self.size.height();
-        let lease = self
-            .lease
-            .as_ref()
-            .expect("a pending readback holds its lease until it resolves");
-        let row_bytes = usize::try_from(lease.unpadded_bytes_per_row)
-            .map_err(|_| RenderError::ReadbackSizeOverflow)?;
-        let padded_row_bytes = usize::try_from(lease.padded_bytes_per_row)
-            .map_err(|_| RenderError::ReadbackSizeOverflow)?;
-        let mut pixels = Vec::new();
-        pixels
-            .try_reserve_exact(
-                row_bytes
-                    .checked_mul(usize::try_from(height).unwrap_or(usize::MAX))
-                    .ok_or(RenderError::ReadbackSizeOverflow)?,
-            )
-            .map_err(|_| RenderError::AllocationFailed)?;
-        {
-            // One row at a time, always. A single `extend_from_slice` over the whole mapped
-            // range when the row is already tight was tried and MEASURED on 2026-11-30: the
-            // repack is not where the round trip goes. Splitting the floor
-            // (`OR_FLOOR whole=13.4ms before_wait=2.0ms wait_and_repack=11.3ms`) showed the
-            // 11 ms is the submission being waited for, not this loop — so the branch bought
-            // nothing and was removed rather than kept for its shape.
-            let mapped = lease.buffer.slice(..).get_mapped_range();
-            for row in mapped.chunks_exact(padded_row_bytes) {
-                pixels.extend_from_slice(&row[..row_bytes]);
-            }
-        }
-        // Unmapping is a property of the buffer, not of this frame's slice, and
-        // the next checkout maps the same range again. Only now, with the picture
-        // copied out and the buffer unmapped, is this frame resolved.
-        if let Some(lease) = self.lease.take() {
-            lease.buffer.unmap();
-        }
-        self.resolved = true;
-        crate::trace::record_at("rb_repack", trace_repack);
-        Ok(pixels)
-    }
-}
-
-/// How the two planes sit in the staging buffer this conversion wrote.
-#[derive(Clone, Copy)]
-enum Nv12ReadbackLayout {
-    /// Luma then chroma, no padding: the compute path.
-    Tight { bytes: u64 },
-    /// Each plane row-padded to the copy alignment: the render-pass path.
-    Padded {
-        luma_row_bytes: u32,
-        chroma_row_bytes: u32,
-        chroma_offset: u64,
-    },
-}
-
-/// NV12 planes the GPU is still producing.
-///
-/// Resolving waits for exactly the submission that converted this frame, not
-/// for every submission queued behind it, so a renderer can queue the next
-/// frame before this one has been read back.
-pub struct PendingNv12Planes {
-    size: RenderSize,
-    /// Taken by `resolve`; a pending readback is never resolved twice.
-    lease: Option<Nv12ScratchLease>,
-    layout: Nv12ReadbackLayout,
-    submission: wgpu::SubmissionIndex,
-    mapping: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
-    device: wgpu::Device,
-    resolved: bool,
-}
-
-impl Drop for PendingNv12Planes {
-    fn drop(&mut self) {
-        if self.resolved {
-            return;
-        }
-        // An abandoned frame still owns a checked-out buffer with a mapping in
-        // flight — a cancelled export drops the frame the writer had already
-        // queued. Waiting for exactly this frame's submission keeps the pool
-        // honest: the next frame that checks this entry out must be able to map
-        // it again.
-        let waited = self
-            .device
-            .poll(wgpu::PollType::WaitForSubmissionIndex(
-                self.submission.clone(),
-            ))
-            .is_ok();
-        if waited && let Some(mapping) = self.mapping.take() {
-            // The poll above waited for the submission that started this map,
-            // so the callback has run or is about to. A frame nobody is
-            // waiting for has no deadline to miss.
-            let _ = mapping.recv();
-        }
-        match (waited, self.lease.take()) {
-            (true, Some(lease)) => lease.buffer.unmap(),
-            // A lost device can never settle the mapping. Returning a
-            // half-mapped buffer to the pool would poison the next frame, so
-            // the entry is dropped with it.
-            (false, Some(lease)) => lease.discard(),
-            (_, None) => {}
-        }
-    }
-}
-
-impl PendingNv12Planes {
-    /// The picture size these planes will have.
-    pub fn size(&self) -> RenderSize {
-        self.size
-    }
-
-    /// Waits for this frame's conversion and reads the two planes back.
-    pub fn resolve(mut self) -> Result<Nv12Planes, RenderError> {
-        let size = self.size;
-        let layout = self.layout;
-        let mapping = self
-            .mapping
-            .take()
-            .expect("a pending readback holds its mapping until it resolves");
-        let trace_wait = crate::trace::start();
-        if let Err(error) = self.device.poll(wgpu::PollType::WaitForSubmissionIndex(
-            self.submission.clone(),
-        )) {
-            // Put the receiver back: `Drop` still owns this frame's buffer and
-            // needs the mapping to drain before it can unmap.
-            self.mapping = Some(mapping);
-            return Err(RenderError::DevicePoll {
-                message: error.to_string(),
-            });
-        }
-        mapping
-            .recv()
-            .map_err(|error| RenderError::ReadbackMap {
-                message: error.to_string(),
-            })?
-            .map_err(|message| RenderError::ReadbackMap { message })?;
-        crate::trace::record_at("nv12_gpu_wait", trace_wait);
-
-        let trace_copy = crate::trace::start();
-        let width = size.width();
-        let height = size.height();
-        let pixels = usize::try_from(width)
-            .ok()
-            .and_then(|width| width.checked_mul(usize::try_from(height).ok()?))
-            .ok_or(RenderError::ReadbackSizeOverflow)?;
-        let slice = self
-            .lease
-            .as_ref()
-            .expect("a pending readback holds its lease until it resolves")
-            .buffer
-            .slice(..);
-        let (luma, chroma) = {
-            let mapped = slice.get_mapped_range();
-            match layout {
-                Nv12ReadbackLayout::Tight { bytes } => {
-                    let total =
-                        usize::try_from(bytes).map_err(|_| RenderError::ReadbackSizeOverflow)?;
-                    if mapped.len() < total || total < pixels + pixels / 2 {
-                        return Err(RenderError::ReadbackSizeOverflow);
-                    }
-                    (
-                        mapped[..pixels].to_vec(),
-                        mapped[pixels..pixels + pixels / 2].to_vec(),
-                    )
-                }
-                Nv12ReadbackLayout::Padded {
-                    luma_row_bytes,
-                    chroma_row_bytes,
-                    chroma_offset,
-                } => {
-                    let chroma_offset = usize::try_from(chroma_offset)
-                        .map_err(|_| RenderError::ReadbackSizeOverflow)?;
-                    let luma =
-                        repack_plane(&mapped, luma_row_bytes, width as usize, height as usize)?;
-                    let chroma = repack_plane(
-                        &mapped[chroma_offset..],
-                        chroma_row_bytes,
-                        (width / 2) as usize * 2,
-                        (height / 2) as usize,
-                    )?;
-                    (luma, chroma)
-                }
-            }
-        };
-        // Unmapping is a property of the buffer, not of this frame's slice, and
-        // the next checkout maps the same range again. Only now, with the
-        // picture copied out and the buffer unmapped, is this frame resolved:
-        // every failure above returns with the lease still held, so `Drop`
-        // drains the mapping and unmaps instead of leaving the pool poisoned.
-        if let Some(lease) = self.lease.take() {
-            lease.buffer.unmap();
-        }
-        self.resolved = true;
-        crate::trace::record_at("nv12_repack", trace_copy);
-        Ok(Nv12Planes {
-            width,
-            height,
-            luma: PlaneBytes::Owned(luma),
-            chroma: PlaneBytes::Owned(chroma),
-        })
-    }
 }
 
 /// The reusable NV12 render targets and readback buffer for one picture size.
@@ -7256,6 +6665,277 @@ fn nv12_luma_length(width: u32, height: u32) -> Option<usize> {
     (width as usize).checked_mul(height as usize)
 }
 
+/// Which 10-bit 4:2:0 layout a frame was converted into.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Yuv10Layout {
+    /// Semi-planar P010LE: 16-bit samples left-aligned in the high 10 bits,
+    /// luma plane then interleaved chroma pairs.
+    P010Le,
+    /// Planar YUV420P10LE: luma, U and V planes, samples in the low 10 bits.
+    Yuv420P10Le,
+}
+
+/// One 10-bit YUV picture: a single tight buffer in the requested layout.
+///
+/// Total size is `width * height * 3` bytes in both layouts (2 bytes per luma
+/// sample plus one byte of chroma per luma sample).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Yuv10Planes {
+    width: u32,
+    height: u32,
+    layout: Yuv10Layout,
+    data: Vec<u8>,
+}
+
+impl Yuv10Planes {
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub const fn layout(&self) -> Yuv10Layout {
+        self.layout
+    }
+
+    /// The whole tight picture buffer, in the layout this frame carries.
+    pub fn bytes(&self) -> &[u8] {
+        &self.data
+    }
+
+    pub const fn plane_count(&self) -> usize {
+        match self.layout {
+            Yuv10Layout::P010Le => 2,
+            Yuv10Layout::Yuv420P10Le => 3,
+        }
+    }
+
+    /// One plane's bytes. Plane 0 is luma; for P010 plane 1 is interleaved UV,
+    /// for planar planes 1 and 2 are U and V.
+    pub fn plane(&self, index: usize) -> Option<&[u8]> {
+        let luma = (self.width as usize)
+            .checked_mul(self.height as usize)?
+            .checked_mul(2)?;
+        match (self.layout, index) {
+            (_, 0) => self.data.get(..luma),
+            (Yuv10Layout::P010Le, 1) => self.data.get(luma..),
+            (Yuv10Layout::Yuv420P10Le, 1) => {
+                let half = luma / 2;
+                self.data.get(luma..luma + half / 2)
+            }
+            (Yuv10Layout::Yuv420P10Le, 2) => {
+                let half = luma / 2;
+                self.data.get(luma + half / 2..luma + half)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Reusable tight 10-bit conversion buffer and readback staging buffer.
+struct Yuv10Scratch {
+    size: RenderSize,
+    tight_buffer: wgpu::Buffer,
+    buffer: wgpu::Buffer,
+    tight_size: u64,
+}
+
+impl Yuv10Scratch {
+    fn new(device: &wgpu::Device, size: RenderSize) -> Result<Self, RenderError> {
+        let width = size.width();
+        let height = size.height();
+        if !width.is_multiple_of(4) || !height.is_multiple_of(2) {
+            return Err(RenderError::OddSizeForNv12 { size });
+        }
+        let tight = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(3))
+            .ok_or(RenderError::ReadbackSizeOverflow)?;
+        let tight_size = tight.div_ceil(4) * 4;
+        let tight_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("or_render.yuv10_tight"),
+            size: tight_size,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("or_render.yuv10_readback"),
+            size: tight_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Ok(Self {
+            size,
+            tight_buffer,
+            buffer,
+            tight_size,
+        })
+    }
+}
+
+#[derive(Default)]
+struct Yuv10ScratchPool {
+    entries: Mutex<Vec<Yuv10Scratch>>,
+}
+
+impl Yuv10ScratchPool {
+    fn lease(
+        self: &std::sync::Arc<Self>,
+        device: &wgpu::Device,
+        size: RenderSize,
+    ) -> Result<Yuv10ScratchLease, RenderError> {
+        {
+            let mut entries = self
+                .entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(index) = entries.iter().position(|entry| entry.size == size) {
+                return Ok(Yuv10ScratchLease {
+                    pool: std::sync::Arc::clone(self),
+                    entry: Some(entries.swap_remove(index)),
+                });
+            }
+        }
+        Ok(Yuv10ScratchLease {
+            pool: std::sync::Arc::clone(self),
+            entry: Some(Yuv10Scratch::new(device, size)?),
+        })
+    }
+
+    fn give_back(&self, entry: Yuv10Scratch) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if entries.first().is_some_and(|held| held.size != entry.size) {
+            entries.clear();
+        }
+        if holds_another(entries.len()) {
+            entries.push(entry);
+        }
+    }
+}
+
+struct Yuv10ScratchLease {
+    pool: std::sync::Arc<Yuv10ScratchPool>,
+    entry: Option<Yuv10Scratch>,
+}
+
+impl std::ops::Deref for Yuv10ScratchLease {
+    type Target = Yuv10Scratch;
+
+    fn deref(&self) -> &Self::Target {
+        self.entry
+            .as_ref()
+            .expect("a lease holds its entry until it is dropped")
+    }
+}
+
+impl Yuv10ScratchLease {
+    fn discard(mut self) {
+        self.entry = None;
+    }
+}
+
+impl Drop for Yuv10ScratchLease {
+    fn drop(&mut self) {
+        if let Some(entry) = self.entry.take() {
+            self.pool.give_back(entry);
+        }
+    }
+}
+
+/// 10-bit YUV planes the GPU is still producing.
+pub struct PendingYuv10Planes {
+    size: RenderSize,
+    layout: Yuv10Layout,
+    lease: Option<Yuv10ScratchLease>,
+    submission: wgpu::SubmissionIndex,
+    mapping: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    device: wgpu::Device,
+    resolved: bool,
+}
+
+impl Drop for PendingYuv10Planes {
+    fn drop(&mut self) {
+        if self.resolved {
+            return;
+        }
+        let waited = self
+            .device
+            .poll(wgpu::PollType::WaitForSubmissionIndex(
+                self.submission.clone(),
+            ))
+            .is_ok();
+        if waited && let Some(mapping) = self.mapping.take() {
+            let _ = mapping.recv();
+        }
+        match (waited, self.lease.take()) {
+            (true, Some(lease)) => lease.buffer.unmap(),
+            (false, Some(lease)) => lease.discard(),
+            (_, None) => {}
+        }
+    }
+}
+
+impl PendingYuv10Planes {
+    pub const fn size(&self) -> RenderSize {
+        self.size
+    }
+
+    pub fn resolve(mut self) -> Result<Yuv10Planes, RenderError> {
+        let mapping = self
+            .mapping
+            .take()
+            .expect("a pending readback holds its mapping until it resolves");
+        let trace_wait = crate::trace::start();
+        if let Err(error) = self.device.poll(wgpu::PollType::WaitForSubmissionIndex(
+            self.submission.clone(),
+        )) {
+            self.mapping = Some(mapping);
+            return Err(RenderError::DevicePoll {
+                message: error.to_string(),
+            });
+        }
+        mapping
+            .recv()
+            .map_err(|error| RenderError::ReadbackMap {
+                message: error.to_string(),
+            })?
+            .map_err(|message| RenderError::ReadbackMap { message })?;
+        crate::trace::record_at("rb_gpu_wait", trace_wait);
+        let lease = self
+            .lease
+            .as_ref()
+            .expect("a pending readback holds its lease until it resolves");
+        let usable = (self.size.width() as usize)
+            .checked_mul(self.size.height() as usize)
+            .and_then(|pixels| pixels.checked_mul(3))
+            .ok_or(RenderError::ReadbackSizeOverflow)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(usable)
+            .map_err(|_| RenderError::AllocationFailed)?;
+        {
+            let mapped = lease.buffer.slice(..).get_mapped_range();
+            data.extend_from_slice(&mapped[..usable]);
+        }
+        if let Some(lease) = self.lease.take() {
+            lease.buffer.unmap();
+        }
+        self.resolved = true;
+        Ok(Yuv10Planes {
+            width: self.size.width(),
+            height: self.size.height(),
+            layout: self.layout,
+            data,
+        })
+    }
+}
+
 impl fmt::Debug for RenderDevice {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -7491,6 +7171,15 @@ impl<'a> Nv12VideoLayer<'a> {
 pub enum CompositorLayer<'a> {
     Rgba(RgbaVideoLayer<'a>),
     Nv12(Nv12VideoLayer<'a>),
+    /// A layer whose picture already lives in a GPU texture (a 3D scene
+    /// rendered on the same device this frame).
+    ///
+    /// Same geometry and grade as an RGBA layer, but no `queue.write_texture`:
+    /// the texture a `RenderDevice::render_scene3d_frame` returned is bound
+    /// where it is. A 3D frame therefore stays on the GPU from scene draw to
+    /// the composite target, instead of going GPU → CPU (8.3 MB readback, a
+    /// `poll(Wait)` per frame) → GPU (8.3 MB upload) again.
+    Texture(TextureVideoLayer<'a>),
     /// A layer with no picture that grades what is under it.
     ///
     /// Unlike the two above it draws nothing: it marks a boundary in the stack.
@@ -7527,6 +7216,7 @@ impl CompositorLayer<'_> {
         match self {
             Self::Rgba(layer) => layer.validate(),
             Self::Nv12(layer) => layer.validate(),
+            Self::Texture(layer) => layer.validate(),
             // An adjustment layer has no source to validate: its own parameters
             // were checked by the project's rule before the frame was built.
             Self::Adjustment(_) => Ok(()),
@@ -7558,6 +7248,16 @@ impl CompositorLayer<'_> {
                 layer.corner_pin,
                 size,
             ),
+            Self::Texture(layer) => layer_settings_uniform(
+                layer.transform,
+                layer.crop,
+                layer.opacity,
+                layer.blend,
+                layer.mask,
+                layer.chroma_key,
+                layer.corner_pin,
+                size,
+            ),
             // NV12 layers never blend: they are video sources composited with
             // source-over, and the plane path has no backdrop to read. A mask is
             // still a mask, though, so the plane shader applies it too.
@@ -7578,6 +7278,7 @@ impl CompositorLayer<'_> {
         match self {
             Self::Rgba(layer) => (layer.width, layer.height),
             Self::Nv12(layer) => (layer.width, layer.height),
+            Self::Texture(layer) => (layer.width, layer.height),
             // An adjustment layer uploads nothing, so it has no source size. The
             // draw path refuses it before this is asked; the zero is what makes
             // that refusal the only way to reach the draw path, rather than a
@@ -7640,6 +7341,9 @@ struct SourceTexture {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     cache_key: Option<u64>,
+    /// Borrowed from a `CompositorLayer::Texture`: a reference to a texture
+    /// this device already holds, never returned to the upload pool.
+    external: bool,
 }
 
 impl SourceTexture {
@@ -7666,6 +7370,24 @@ impl SourceTexture {
             texture,
             view,
             cache_key: None,
+            external: false,
+        }
+    }
+
+    /// Wraps a texture that is already on the device (no allocation, no upload).
+    fn from_texture(texture: wgpu::Texture) -> Self {
+        let width = texture.width();
+        let height = texture.height();
+        let format = texture.format();
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            width,
+            height,
+            format,
+            texture,
+            view,
+            cache_key: None,
+            external: true,
         }
     }
 }
@@ -7678,6 +7400,75 @@ impl SourceTexture {
 struct CompositorPool {
     targets: Vec<TargetTexture>,
     sources: Vec<SourceTexture>,
+    /// Final textures of GPU-prepared layers, held until the frame has been
+    /// composited. Kept separate from `targets` so the compositor's own two-slot
+    /// budget (and its lane) stays unchanged while a frame with several processed
+    /// layers reuses their pictures instead of allocating 8.3 MB per layer.
+    layer_targets: Vec<TargetTexture>,
+}
+
+/// One reusable texture for a GPU-processed layer, returned when dropped.
+///
+/// The pool is bounded: a frame holds at most a handful of processed layers, and
+/// dropping the excess keeps RSS bounded at 4K/8K. The texture is already
+/// Rgba8Unorm with the usages every pass and the compositor need.
+pub struct PreparedLayer {
+    target: Option<TargetTexture>,
+    pool: std::sync::Arc<Mutex<CompositorPool>>,
+}
+
+impl PreparedLayer {
+    pub fn texture(&self) -> &wgpu::Texture {
+        &self
+            .target
+            .as_ref()
+            .expect("a prepared layer holds its texture until it is dropped")
+            .texture
+    }
+
+    pub const fn width(&self) -> u32 {
+        match &self.target {
+            Some(target) => target.width,
+            None => 0,
+        }
+    }
+
+    pub const fn height(&self) -> u32 {
+        match &self.target {
+            Some(target) => target.height,
+            None => 0,
+        }
+    }
+}
+
+impl Drop for PreparedLayer {
+    fn drop(&mut self) {
+        let Some(target) = self.target.take() else {
+            return;
+        };
+        let mut pool = self
+            .pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if pool
+            .layer_targets
+            .first()
+            .is_some_and(|held| held.width != target.width || held.height != target.height)
+        {
+            pool.layer_targets.clear();
+        }
+        if pool.layer_targets.len() < CompositorPool::MAX_LAYER_TARGETS {
+            pool.layer_targets.push(target);
+        }
+    }
+}
+
+/// Curves and LUT textures compiled once per table, bounded so a session that
+/// edits many tables keeps only the most recent ones.
+#[derive(Default)]
+struct GradeTextureCache {
+    curves: Vec<(u64, Vec<u8>, wgpu::TextureView)>,
+    luts: Vec<(usize, u64, usize, bool, wgpu::TextureView)>,
 }
 
 /// Compiled user shaders, keyed by the source they were built from.
@@ -7713,8 +7504,11 @@ fn user_shader_cache_key(source: &str) -> u64 {
 
 impl CompositorPool {
     /// Bounds the memory a stalled or many-layer export can pin.
-    const MAX_TARGETS: usize = 2;
+    pub(crate) const MAX_TARGETS: usize = 2;
     const MAX_SOURCES: usize = 8;
+    /// Processed-layer pictures held until compositing: enough for a base, two
+    /// overlays and a caption, without letting a long project grow the pool.
+    const MAX_LAYER_TARGETS: usize = 4;
 }
 
 /// A scissor rectangle in canvas pixels, `(x, y, width, height)`.
@@ -7754,6 +7548,122 @@ pub struct RgbaVideoLayer<'a> {
     scissor: Option<LayerScissor>,
 }
 
+/// A compositor layer backed by a `wgpu::Texture` (Rgba8Unorm) instead of CPU pixels.
+///
+/// Everything an `RgbaVideoLayer` carries for placement and grading, minus a
+/// pixel slice: the texture is already on the device, in
+/// `wgpu::TextureFormat::Rgba8Unorm`, sized `width` × `height`.
+#[derive(Clone, Copy)]
+pub struct TextureVideoLayer<'a> {
+    texture: &'a wgpu::Texture,
+    width: u32,
+    height: u32,
+    transform: Transform,
+    crop: Crop,
+    opacity: Opacity,
+    blend: BlendMode,
+    mask: Option<Mask>,
+    chroma_key: Option<ChromaKey>,
+    corner_pin: Option<CornerPin>,
+    scissor: Option<LayerScissor>,
+}
+
+impl std::fmt::Debug for TextureVideoLayer<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TextureVideoLayer")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish()
+    }
+}
+
+impl<'a> TextureVideoLayer<'a> {
+    pub fn new(texture: &'a wgpu::Texture, width: u32, height: u32) -> Result<Self, RenderError> {
+        let layer = Self {
+            texture,
+            width,
+            height,
+            transform: Transform::IDENTITY,
+            crop: Crop::NONE,
+            opacity: Opacity::OPAQUE,
+            blend: BlendMode::Normal,
+            mask: None,
+            chroma_key: None,
+            corner_pin: None,
+            scissor: None,
+        };
+        layer.validate()?;
+        Ok(layer)
+    }
+
+    #[must_use]
+    pub const fn with_scissor(mut self, x: u32, y: u32, width: u32, height: u32) -> Self {
+        self.scissor = Some((x, y, width, height));
+        self
+    }
+
+    #[must_use]
+    pub const fn with_mask(mut self, mask: Option<Mask>) -> Self {
+        self.mask = mask;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_chroma_key(mut self, key: Option<ChromaKey>) -> Self {
+        self.chroma_key = key;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_corner_pin(mut self, pin: Option<CornerPin>) -> Self {
+        self.corner_pin = pin;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_blend(mut self, blend: BlendMode) -> Self {
+        self.blend = blend;
+        self
+    }
+
+    pub const fn width(self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(self) -> u32 {
+        self.height
+    }
+
+    pub fn with_visual_settings(
+        mut self,
+        transform: Transform,
+        crop: Crop,
+        opacity: Opacity,
+    ) -> Result<Self, RenderError> {
+        if !transform.is_valid() || !crop.is_valid() || !opacity.is_valid() {
+            return Err(RenderError::InvalidVideoSettings);
+        }
+        self.transform = transform;
+        self.crop = crop;
+        self.opacity = opacity;
+        Ok(self)
+    }
+
+    fn validate(&self) -> Result<(), RenderError> {
+        if self.width == 0 || self.height == 0 {
+            return Err(RenderError::InvalidSourceFrame);
+        }
+        if self.texture.width() != self.width
+            || self.texture.height() != self.height
+            || self.texture.format() != wgpu::TextureFormat::Rgba8Unorm
+        {
+            return Err(RenderError::InvalidSourceFrame);
+        }
+        Ok(())
+    }
+}
+
 /// A typed transition stage applied to one RGBA layer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VisualTransition {
@@ -7773,22 +7683,16 @@ pub struct VisualTransition {
 /// grade, and a grade that changed opacity would be a second, hidden opacity
 /// control.
 fn apply_tone_curves(pixels: &mut [u8], curves: &ToneCurves) {
-    let mut master = [0u8; 256];
-    for (level, entry) in master.iter_mut().enumerate() {
-        *entry = curves.master.sample(level as u8);
-    }
-    let mut per_channel = [[0u8; 256]; 3];
-    for (channel, curve) in [&curves.red, &curves.green, &curves.blue]
-        .into_iter()
-        .enumerate()
-    {
-        for (level, entry) in per_channel[channel].iter_mut().enumerate() {
-            *entry = curve.sample(level as u8);
-        }
-    }
-    let master_is_identity = curves.master.is_identity();
-    let channels_are_identity =
-        curves.red.is_identity() && curves.green.is_identity() && curves.blue.is_identity();
+    let master = curves.master.lookup_table();
+    let per_channel = [
+        curves.red.lookup_table(),
+        curves.green.lookup_table(),
+        curves.blue.lookup_table(),
+    ];
+    let master_is_identity = master.iter().enumerate().all(|(i, v)| *v as usize == i);
+    let channels_are_identity = per_channel
+        .iter()
+        .all(|table| table.iter().enumerate().all(|(i, v)| *v as usize == i));
     for pixel in pixels.as_chunks_mut::<4>().0.iter_mut() {
         for channel in 0..3 {
             let mut value = pixel[channel];
@@ -8119,6 +8023,138 @@ fn pointwise_rows(effect: &EffectReference) -> Option<[[f32; 4]; 3]> {
         _ => return None,
     }
     Some(rows)
+}
+
+/// The GPU row form for a per-layer pointwise effect. The nine colour controls
+/// share `pointwise_rows`; vignette is position-dependent and therefore needs
+/// the frame size and pixel coordinate, so its rows are built here.
+fn layer_pointwise_rows(
+    effect: &EffectReference,
+    width: u32,
+    height: u32,
+) -> Option<[[f32; 4]; 3]> {
+    if let EffectReference::Vignette { amount_milli } = *effect {
+        let amount = f32::from(amount_milli) / 4_000.0;
+        let centre_x = (width as f32 - 1.0) / 2.0;
+        let centre_y = (height as f32 - 1.0) / 2.0;
+        let half_diagonal = (centre_x * centre_x + centre_y * centre_y).sqrt();
+        return Some([
+            [amount, centre_x, centre_y, 9.0],
+            [half_diagonal, 0.0, 0.0, 0.0],
+            [0.0; 4],
+        ]);
+    }
+    pointwise_rows(effect)
+}
+
+/// Appends a run of a clip's or track's effects to a plan. Returns `Ok(false)`
+/// when a live effect has no GPU form (the caller must take the CPU path) and
+/// `Err` when a live effect's parameters are invalid, matching the CPU pipe.
+#[allow(clippy::too_many_arguments)]
+fn append_layer_effects<'a>(
+    steps: &mut Vec<LayerPlanStep<'a>>,
+    effects: &[EffectReference],
+    bypassed: u32,
+    scale: RenderScale,
+    width: u32,
+    height: u32,
+) -> Result<bool, RenderError> {
+    let radius_of = |radius_milli: u32| -> Option<u32> {
+        Some(scale.scale_milli(radius_milli).div_ceil(1_000))
+    };
+    let mut run: Vec<EffectReference> = Vec::new();
+    for (index, effect) in effects.iter().enumerate() {
+        if index < u32::BITS as usize && bypassed & (1 << index) != 0 {
+            continue;
+        }
+        if !effect.is_valid() {
+            return Err(RenderError::InvalidVideoSettings);
+        }
+        if !effect.changes_the_picture() {
+            continue;
+        }
+        if let Some(stage) = RenderDevice::neighbourhood_stage(effect, &radius_of) {
+            if !run.is_empty() {
+                if run.len() > MAX_GRADE_EFFECTS {
+                    return Ok(false);
+                }
+                steps.push(LayerPlanStep::Pointwise {
+                    effects: std::mem::take(&mut run),
+                    grade: None,
+                });
+            }
+            if !matches!(stage, NeighbourhoodStage::Nothing) {
+                steps.push(LayerPlanStep::Stage(stage));
+            }
+            continue;
+        }
+        if layer_pointwise_rows(effect, width, height).is_none() {
+            return Ok(false);
+        }
+        run.push(*effect);
+    }
+    if !run.is_empty() {
+        if run.len() > MAX_GRADE_EFFECTS {
+            return Ok(false);
+        }
+        steps.push(LayerPlanStep::Pointwise {
+            effects: run,
+            grade: None,
+        });
+    }
+    Ok(true)
+}
+
+fn attach_layer_grade<'a>(steps: &mut Vec<LayerPlanStep<'a>>, grade: GradeControls<'a>) {
+    if let Some(LayerPlanStep::Pointwise { grade: slot, .. }) = steps.last_mut() {
+        *slot = Some(grade);
+        return;
+    }
+    steps.push(LayerPlanStep::Pointwise {
+        effects: Vec::new(),
+        grade: Some(grade),
+    });
+}
+
+/// Builds the ordered GPU passes for one layer, or `None` when the stack holds
+/// an effect with no GPU form. The order is the CPU contract: clip effects,
+/// then wheels/curves/LUT, then transitions, then track effects.
+#[allow(clippy::too_many_arguments)]
+fn build_layer_plan<'a>(
+    width: u32,
+    height: u32,
+    effects: &[EffectReference],
+    bypassed: u32,
+    transitions: &[VisualTransition],
+    scale: RenderScale,
+    grade: GradeControls<'a>,
+    track_effects: &[EffectReference],
+    track_bypassed: u32,
+) -> Result<Option<Vec<LayerPlanStep<'a>>>, RenderError> {
+    let mut steps: Vec<LayerPlanStep<'a>> = Vec::new();
+    if !append_layer_effects(&mut steps, effects, bypassed, scale, width, height)? {
+        return Ok(None);
+    }
+    if grade.changes_the_picture() {
+        attach_layer_grade(&mut steps, grade);
+    }
+    for transition in transitions {
+        if transition.visibility_basis_points > 10_000 {
+            return Err(RenderError::InvalidVideoSettings);
+        }
+        steps.push(LayerPlanStep::Transition(*transition));
+    }
+    if !append_layer_effects(
+        &mut steps,
+        track_effects,
+        track_bypassed,
+        RenderScale::UNITY,
+        width,
+        height,
+    )? {
+        return Ok(None);
+    }
+    Ok(Some(steps))
 }
 
 /// How many adjacent adjustment boundaries one device grade can draw, and the
@@ -8531,6 +8567,91 @@ const WHIP_SAMPLES: usize = 8;
 /// finite positive number — instead of a copy of the numbers.
 fn whip_weight(sample: usize) -> f32 {
     (-(sample as f32) / 2.0).exp()
+}
+
+/// The code the transition shader switches on, in the enum's own order.
+const fn transition_kind_code(kind: TransitionKind) -> u32 {
+    match kind {
+        TransitionKind::CrossDissolve => 0,
+        TransitionKind::FadeThroughBlack => 1,
+        TransitionKind::Wipe => 2,
+        TransitionKind::FadeThroughWhite => 3,
+        TransitionKind::WipeDiagonal => 4,
+        TransitionKind::IrisCircle => 5,
+        TransitionKind::BarnDoor => 6,
+        TransitionKind::WipeRadial => 7,
+        TransitionKind::PushLeft => 8,
+        TransitionKind::Glitch => 9,
+        TransitionKind::WhipPan => 10,
+        TransitionKind::LightLeak => 11,
+        TransitionKind::FilmBurn => 12,
+        TransitionKind::Morph => 13,
+    }
+}
+
+/// Packs one transition's uniform. The whip-pan offsets and weights are derived
+/// here with the same expressions the CPU uses, so the shader never has to ask
+/// its own `exp` implementation for them.
+/// Per-row pixel displacement for the glitch transition, computed on the host
+/// with the CPU's own `f32` arithmetic so the shader's `sin` cannot make a row
+/// land on a different column.
+fn glitch_shifts(transition: &VisualTransition, width: u32, height: u32) -> Option<Vec<i32>> {
+    if !matches!(transition.kind, TransitionKind::Glitch) {
+        return None;
+    }
+    let progress = f32::from(transition.visibility_basis_points) / 10_000.0;
+    let mut shifts = Vec::with_capacity(height as usize);
+    for row in 0..height {
+        let wobble = ((row as f32 * 12.9898 + progress * 78.233).sin() * 4_371.0).fract();
+        let shift = (wobble * 6.0 * (1.0 - progress) * width as f32) as isize;
+        shifts.push(shift as i32);
+    }
+    Some(shifts)
+}
+
+fn transition_uniform(transition: &VisualTransition, width: u32, height: u32) -> Vec<u8> {
+    let progress = f32::from(transition.visibility_basis_points) / 10_000.0;
+    let mut whip = [0.0_f32; 16];
+    if matches!(transition.kind, TransitionKind::WhipPan) {
+        let travel = (1.0 - progress) * width as f32;
+        let trail = (1.0 - progress) * (width as f32 * 0.18);
+        let _ = travel;
+        for sample in 0..WHIP_SAMPLES {
+            whip[sample] = trail * (sample as f32 / (WHIP_SAMPLES - 1) as f32);
+            whip[8 + sample] = whip_weight(sample);
+        }
+    }
+    let values = [
+        width as f32,
+        height as f32,
+        progress,
+        if transition.entering { 1.0 } else { 0.0 },
+        transition_kind_code(transition.kind) as f32,
+        0.0,
+        0.0,
+        0.0,
+        whip[0],
+        whip[1],
+        whip[2],
+        whip[3],
+        whip[4],
+        whip[5],
+        whip[6],
+        whip[7],
+        whip[8],
+        whip[9],
+        whip[10],
+        whip[11],
+        whip[12],
+        whip[13],
+        whip[14],
+        whip[15],
+    ];
+    let mut bytes = Vec::with_capacity(values.len() * 4);
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -11642,7 +11763,7 @@ impl OffscreenReadback {
     }
 }
 
-fn align_to_copy_row(bytes_per_row: u32) -> Result<u32, RenderError> {
+pub(crate) fn align_to_copy_row(bytes_per_row: u32) -> Result<u32, RenderError> {
     const ALIGNMENT: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let aligned = bytes_per_row
         .checked_add(ALIGNMENT - 1)
@@ -11820,6 +11941,341 @@ mod tests {
         let guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         Some((device, guard))
     }
+    fn layer_test_picture(width: u32, height: u32) -> Vec<u8> {
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                let alpha = if (x + y) % 37 == 0 {
+                    ((x * 255) / width) as u8
+                } else {
+                    255
+                };
+                pixels.push(((x * 7 + y * 3) % 256) as u8);
+                pixels.push(((x * 5 + y * 11) % 256) as u8);
+                pixels.push(((x * 13 + y * 2) % 256) as u8);
+                pixels.push(alpha);
+            }
+        }
+        pixels
+    }
+
+    fn layer_grade_fixture() -> (
+        Vec<EffectReference>,
+        or_core::ColourWheels,
+        or_core::ToneCurves,
+        or_core::Lut,
+    ) {
+        use or_core::{ColourWheel, ColourWheels, CurvePoint, ToneCurve, ToneCurves};
+        let effects = vec![
+            EffectReference::Brightness { amount_milli: 100 },
+            EffectReference::Contrast {
+                amount_milli: 1_150,
+            },
+            EffectReference::Saturation {
+                amount_milli: 1_300,
+            },
+            EffectReference::Vignette {
+                amount_milli: 3_200,
+            },
+        ];
+        let wheels = ColourWheels {
+            shadows: ColourWheel {
+                blue_amber: -2_000,
+                green_magenta: 1_000,
+                luma_codes: -4,
+            },
+            midtones: ColourWheel::NEUTRAL,
+            highlights: ColourWheel {
+                blue_amber: 3_000,
+                green_magenta: -1_000,
+                luma_codes: 5,
+            },
+        };
+        let curve = ToneCurve::new(vec![
+            CurvePoint::new(0, 0),
+            CurvePoint::new(64, 52),
+            CurvePoint::new(128, 140),
+            CurvePoint::new(192, 210),
+            CurvePoint::new(255, 255),
+        ])
+        .expect("valid curve");
+        let curves = ToneCurves {
+            master: curve.clone(),
+            red: curve,
+            ..ToneCurves::default()
+        };
+        let lut = or_core::Lut::parse_cube(
+            "TITLE \"swap\"\nLUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n",
+        )
+        .expect("valid cube");
+        (effects, wheels, curves, lut)
+    }
+
+    #[test]
+    fn gpu_layer_grade_matches_cpu_stack_when_adapter_is_available() {
+        let Some((device, _guard)) = shared_device() else {
+            return;
+        };
+        let (width, height) = (96_u32, 64_u32);
+        let pixels = layer_test_picture(width, height);
+        let (effects, wheels, curves, lut) = layer_grade_fixture();
+        let grade = GradeControls {
+            wheels: Some(&wheels),
+            curves: Some(&curves),
+            lut: Some((&lut, 7_500)),
+        };
+        let transitions = [VisualTransition {
+            kind: TransitionKind::CrossDissolve,
+            visibility_basis_points: 6_000,
+            entering: true,
+        }];
+        let cpu = process_visual_rgba_fully_graded(
+            width,
+            height,
+            &pixels,
+            &effects,
+            0,
+            &transitions,
+            RenderScale::UNITY,
+            grade,
+        )
+        .expect("cpu stack draws");
+        let request = LayerRequest {
+            effects: &effects,
+            bypassed: 0,
+            transitions: &transitions,
+            scale: RenderScale::UNITY,
+            grade,
+            track_effects: &[],
+            track_bypassed: 0,
+        };
+        let prepared = device
+            .prepare_layer(
+                LayerImage::Pixels {
+                    width,
+                    height,
+                    pixels: &pixels,
+                },
+                &request,
+            )
+            .expect("gpu prepare succeeds")
+            .expect("the stack is drawable on the device");
+        let size = RenderSize::new(width, height).unwrap();
+        let gpu = device
+            .readback_texture(prepared.texture(), size)
+            .expect("readback");
+        let mut max_diff = 0_i32;
+        let mut differing = 0_usize;
+        let mut squared = 0.0_f64;
+        for (left, right) in cpu.iter().zip(&gpu) {
+            let diff = (i32::from(*left) - i32::from(*right)).abs();
+            if diff != 0 {
+                differing += 1;
+                max_diff = max_diff.max(diff);
+            }
+            squared += f64::from(diff).powi(2);
+        }
+        let mse = squared / (cpu.len() as f64 * 255.0 * 255.0);
+        let psnr = if mse == 0.0 {
+            f64::INFINITY
+        } else {
+            -10.0 * mse.log10()
+        };
+        assert!(
+            max_diff <= 2 && psnr >= 48.0,
+            "gpu layer grade differed: max_diff={max_diff} differing={differing} psnr={psnr:.2} dB"
+        );
+    }
+
+    #[test]
+    fn gpu_layer_blur_and_clarity_match_cpu_when_adapter_is_available() {
+        let Some((device, _guard)) = shared_device() else {
+            return;
+        };
+        let (width, height) = (160_u32, 96_u32);
+        let pixels = layer_test_picture(width, height);
+        let effects = vec![
+            EffectReference::GaussianBlur {
+                radius_milli: 3_000,
+            },
+            EffectReference::Saturation {
+                amount_milli: 1_300,
+            },
+            EffectReference::Clarity {
+                amount_basis_points: 3_500,
+                radius_milli: 8_000,
+            },
+            EffectReference::GaussianBlur {
+                radius_milli: 5_000,
+            },
+        ];
+        let grade = GradeControls::default();
+        let cpu = process_visual_rgba_fully_graded(
+            width,
+            height,
+            &pixels,
+            &effects,
+            0,
+            &[],
+            RenderScale::UNITY,
+            grade,
+        )
+        .expect("cpu stack draws");
+        let request = LayerRequest {
+            effects: &effects,
+            bypassed: 0,
+            transitions: &[],
+            scale: RenderScale::UNITY,
+            grade,
+            track_effects: &[],
+            track_bypassed: 0,
+        };
+        let prepared = device
+            .prepare_layer(
+                LayerImage::Pixels {
+                    width,
+                    height,
+                    pixels: &pixels,
+                },
+                &request,
+            )
+            .expect("gpu prepare succeeds")
+            .expect("the neighbourhood stack is drawable on the device");
+        let size = RenderSize::new(width, height).unwrap();
+        let gpu = device
+            .readback_texture(prepared.texture(), size)
+            .expect("readback");
+        let differing = cpu.iter().zip(&gpu).filter(|(a, b)| a != b).count();
+        let max_diff = cpu
+            .iter()
+            .zip(&gpu)
+            .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
+            .max()
+            .unwrap_or(0);
+        assert_eq!(
+            differing, 0,
+            "gpu blur/clarity differed: differing={differing} max_diff={max_diff}"
+        );
+    }
+
+    #[test]
+    fn gpu_layer_transitions_match_cpu_when_adapter_is_available() {
+        let Some((device, _guard)) = shared_device() else {
+            return;
+        };
+        let (width, height) = (96_u32, 64_u32);
+        let pixels = layer_test_picture(width, height);
+        let cases = [
+            (TransitionKind::CrossDissolve, 6_000, true),
+            (TransitionKind::CrossDissolve, 2_500, false),
+            (TransitionKind::FadeThroughBlack, 3_000, true),
+            (TransitionKind::FadeThroughWhite, 7_500, false),
+            (TransitionKind::Wipe, 4_000, true),
+            (TransitionKind::WipeDiagonal, 5_000, false),
+            (TransitionKind::IrisCircle, 4_500, true),
+            (TransitionKind::BarnDoor, 6_000, true),
+            (TransitionKind::WipeRadial, 4_000, false),
+            (TransitionKind::PushLeft, 3_000, true),
+            (TransitionKind::Glitch, 4_000, true),
+            (TransitionKind::WhipPan, 4_000, true),
+            (TransitionKind::LightLeak, 4_000, true),
+            (TransitionKind::FilmBurn, 4_000, true),
+            (TransitionKind::Morph, 5_000, true),
+        ];
+        for (kind, visibility_basis_points, entering) in cases {
+            let transitions = [VisualTransition {
+                kind,
+                visibility_basis_points,
+                entering,
+            }];
+            let grade = GradeControls::default();
+            let cpu = process_visual_rgba_fully_graded(
+                width,
+                height,
+                &pixels,
+                &[],
+                0,
+                &transitions,
+                RenderScale::UNITY,
+                grade,
+            )
+            .expect("cpu transition draws");
+            let request = LayerRequest {
+                effects: &[],
+                bypassed: 0,
+                transitions: &transitions,
+                scale: RenderScale::UNITY,
+                grade,
+                track_effects: &[],
+                track_bypassed: 0,
+            };
+            let prepared = device
+                .prepare_layer(
+                    LayerImage::Pixels {
+                        width,
+                        height,
+                        pixels: &pixels,
+                    },
+                    &request,
+                )
+                .expect("gpu prepare succeeds")
+                .expect("the transition is drawable on the device");
+            let size = RenderSize::new(width, height).unwrap();
+            let gpu = device
+                .readback_texture(prepared.texture(), size)
+                .expect("readback");
+            let mut max_diff = 0_i32;
+            let mut differing = 0_usize;
+            for (left, right) in cpu.iter().zip(&gpu) {
+                let diff = (i32::from(*left) - i32::from(*right)).abs();
+                if diff != 0 {
+                    differing += 1;
+                    max_diff = max_diff.max(diff);
+                }
+            }
+            assert!(
+                max_diff <= 2,
+                "{kind:?} differed: max_diff={max_diff} differing={differing}"
+            );
+        }
+    }
+
+    #[test]
+    fn gpu_yuv10_conversion_writes_both_layouts_when_adapter_is_available() {
+        let Some((device, _guard)) = shared_device() else {
+            return;
+        };
+        let (width, height) = (16_u32, 8_u32);
+        let pixels = layer_test_picture(width, height);
+        let size = RenderSize::new(width, height).unwrap();
+        let p010 = device
+            .yuv10_from_pixels(size, &pixels, Yuv10Layout::P010Le)
+            .expect("p010 conversion");
+        let planar = device
+            .yuv10_from_pixels(size, &pixels, Yuv10Layout::Yuv420P10Le)
+            .expect("planar conversion");
+        assert_eq!(p010.plane_count(), 2);
+        assert_eq!(planar.plane_count(), 3);
+        let luma_bytes = (width * height * 2) as usize;
+        assert_eq!(p010.plane(0).unwrap().len(), luma_bytes);
+        assert_eq!(p010.plane(1).unwrap().len(), luma_bytes / 2);
+        assert_eq!(planar.plane(0).unwrap().len(), luma_bytes);
+        assert_eq!(planar.plane(1).unwrap().len(), luma_bytes / 4);
+        assert_eq!(planar.plane(2).unwrap().len(), luma_bytes / 4);
+        let p010_luma = p010.plane(0).unwrap();
+        let planar_luma = planar.plane(0).unwrap();
+        for sample in 0..(width * height) as usize {
+            let p = u16::from_le_bytes([p010_luma[sample * 2], p010_luma[sample * 2 + 1]]);
+            let q = u16::from_le_bytes([planar_luma[sample * 2], planar_luma[sample * 2 + 1]]);
+            assert!(p <= 1023 << 6, "p010 sample out of range: {p}");
+            assert!(
+                (64..=940).contains(&q),
+                "planar luma outside BT.709 limited: {q}"
+            );
+            assert_eq!(p, q << 6, "p010 must be the same 10-bit value left-aligned");
+        }
+    }
+
     /// The plan's own arithmetic, in the two shapes the compositor lanes prove.
     ///
     /// The lanes read a pass COUNT off the device, which answers "did the device
@@ -13762,8 +14218,8 @@ mod text;
 pub mod trace;
 pub use motion::{
     DecodedPng, InkExtent, MAX_MOTION_CANVAS_PIXELS, MAX_MOTION_FRAMES, MotionRasterError,
-    MotionSequenceError, RasterizedMotionFrame, decode_png, encode_jpeg, encode_png,
-    for_each_motion_frame, for_each_motion_frame_cancellable,
+    MotionSequenceError, RasterizedMotionFrame, decode_png, encode_jpeg, encode_jpeg_rgba,
+    encode_png, for_each_motion_frame, for_each_motion_frame_cancellable,
     for_each_motion_frame_on_canvas_cancellable, for_each_motion_frame_with_images,
     motion_frame_count, rasterize_motion_frame, rasterize_motion_frame_with_images,
     rasterize_motion_frame_with_ink, rasterize_motion_frame_with_text,
@@ -14451,8 +14907,13 @@ mod effect_preview_tests {
         // checked in the SOURCE, which is a property of the file and cannot be faked by a device
         // that is not there. It reads the two pools' `give_back` bodies and requires an
         // entry-limit test in both.
-        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"))
-            .expect("the crate's own source");
+        let mut source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"))
+                .expect("the crate's own source");
+        source.push_str(
+            &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/readback.rs"))
+                .expect("the readback pool source"),
+        );
         for pool in ["RgbaReadbackPool", "Nv12ScratchPool"] {
             let start = source
                 .find(&format!("impl {pool} {{"))

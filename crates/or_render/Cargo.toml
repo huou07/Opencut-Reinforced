@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 or_core = { path = "../or_core" }
 or_runtime = { path = "../or_runtime" }
+or_platform = { path = "../or_platform" }
 or_motion = { path = "../or_motion" }
 # wgpu 25.0.2 is the pinned render backend; its upstream license is MIT OR Apache-2.0.
 wgpu = { version = "=25.0.2", default-features = false, features = [

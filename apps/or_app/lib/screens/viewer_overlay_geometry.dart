@@ -130,3 +130,26 @@ Rect boundingRectOf(List<Offset> points) {
   }
   return Rect.fromLTRB(left, top, right, bottom);
 }
+
+/// A visual settings value with only the transform fields replaced.
+///
+/// This is `copyWith`, not a fresh value: the viewer moves the picture, and a
+/// value rebuilt field by field silently drops whatever its author did not
+/// enumerate — a mask, a key colour, a grade, a curve — on a gesture that never
+/// mentioned them. The bridge would then write the dropped ones back as their
+/// defaults, so moving a clip also reset its grade.
+ProjectTimelineVisualSettings withTransform(
+  ProjectTimelineVisualSettings base, {
+  double? xMilliCanvas,
+  double? yMilliCanvas,
+  double? scaleXMilli,
+  double? scaleYMilli,
+  double? rotationMilliDegrees,
+}) => base.copyWith(
+  xMilliCanvas: (xMilliCanvas ?? base.xMilliCanvas).round(),
+  yMilliCanvas: (yMilliCanvas ?? base.yMilliCanvas).round(),
+  scaleXMilli: (scaleXMilli ?? base.scaleXMilli).round(),
+  scaleYMilli: (scaleYMilli ?? base.scaleYMilli).round(),
+  rotationMilliDegrees: (rotationMilliDegrees ?? base.rotationMilliDegrees)
+      .round(),
+);

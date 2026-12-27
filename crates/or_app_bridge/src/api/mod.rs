@@ -17,7 +17,19 @@ pub struct Capability {
     pub version: u32,
 }
 
+/// Marks a workspace launcher executable through the host OS adapter.
+///
+/// The Dart workspace code used to spawn `chmod`; Windows has no such program
+/// and an adapter no-ops there. Also used by tests to prove private helpers.
+pub fn set_file_executable(path: String) -> Result<(), String> {
+    crate::platform::install_active_platform();
+    or_platform::host()
+        .set_executable(std::path::Path::new(&path))
+        .map_err(|error| error.to_string())
+}
+
 pub fn app_info() -> AppInfo {
+    crate::platform::install_active_platform();
     let info = or_core::app_info();
     AppInfo {
         name: info.name,
@@ -69,18 +81,13 @@ mod tests {
 
 pub mod ai_models;
 pub mod asset_library;
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android"
-))]
+#[cfg(any(unix, windows))]
 pub mod assistant_host;
 pub mod beats;
 pub mod effect_library;
 pub mod external_tools;
 mod gif;
-mod media_artifact_config;
+pub(crate) mod media_artifact_config;
 pub mod motion;
 pub mod motion_library;
 pub mod performance;

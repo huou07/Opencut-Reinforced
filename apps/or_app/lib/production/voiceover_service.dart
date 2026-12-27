@@ -79,7 +79,7 @@ class VoiceoverService {
   VoiceoverService({
     // An app launched from the Finder or a test runner has a minimal PATH, so
     // the system binaries are addressed absolutely instead of through `say`.
-    this.sayExecutable = '/usr/bin/say',
+    this.sayExecutable = '',
     this.processTimeout = const Duration(minutes: 2),
     HostPlatform? platform,
   }) : _host = platform ?? HostPlatform.current();
@@ -95,6 +95,15 @@ class VoiceoverService {
   /// a spinner that never stops.
   final Duration processTimeout;
 
+  String get _sayProgram {
+    if (sayExecutable.isNotEmpty) return sayExecutable;
+    return _host.findExecutable(
+          'say',
+          extraDirectories: _host.systemSearchDirectories,
+        ) ??
+        'say';
+  }
+
   /// Lists the installed voices. A missing `say` is reported as a setup error,
   /// never as an empty picker.
   Future<List<VoiceOption>> listVoices() async {
@@ -102,7 +111,7 @@ class VoiceoverService {
     if (!_host.isMacOS) return _listEspeakVoices();
     final ProcessResult result;
     try {
-      result = await Process.run(sayExecutable, [
+      result = await Process.run(_sayProgram, [
         '-v',
         '?',
       ]).timeout(processTimeout);
@@ -253,7 +262,7 @@ class VoiceoverService {
     final boundedRate = rate.clamp(90, 400);
     if (_host.isMacOS) {
       await _runVoice(
-        sayExecutable,
+        _sayProgram,
         [
           if (voice != 'default') ...['-v', voice],
           '-r',
@@ -315,8 +324,13 @@ class VoiceoverService {
   /// A missing player is not a synthesis failure: the caller keeps the sample.
   Future<void> _playAudio(File file) async {
     if (_host.isMacOS) {
+      final player = _host.findExecutable(
+        'afplay',
+        extraDirectories: _host.systemSearchDirectories,
+      );
+      if (player == null) return;
       try {
-        await Process.run('/usr/bin/afplay', [file.path]);
+        await Process.run(player, [file.path]);
       } on ProcessException {
         // The sample was written; the caller can still inspect or play it.
       }
@@ -388,7 +402,7 @@ class VoiceoverService {
     for (final name in const ['espeak-ng', 'espeak']) {
       final found = _host.findExecutable(
         name,
-        extraDirectories: const ['/usr/bin', '/usr/local/bin', '/bin'],
+        extraDirectories: _host.systemSearchDirectories,
       );
       if (found != null) return found;
     }

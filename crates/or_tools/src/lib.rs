@@ -9,6 +9,14 @@
 
 pub mod process;
 
+#[cfg(test)]
+pub(crate) fn install_test_host() {
+    #[cfg(unix)]
+    {
+        let _ = or_os_adapter_deb_x86::install_host();
+    }
+}
+
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;

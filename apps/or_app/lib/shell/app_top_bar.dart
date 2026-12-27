@@ -5,7 +5,9 @@ import '../design/or_colors.dart';
 import '../screens/editor_labels.dart';
 import '../design/or_typography.dart';
 import '../design/or_spacing.dart';
+import '../project/project_gateway.dart';
 import '../widgets/or_widgets.dart';
+import 'export_flow.dart';
 
 class AppTopBar extends StatelessWidget {
   const AppTopBar({
@@ -22,6 +24,10 @@ class AppTopBar extends StatelessWidget {
     this.onExport,
     this.onCancelExport,
     this.exportIsActive = false,
+    this.exportProgress,
+    this.exportQueue,
+    this.exportQueueActive = false,
+    this.onOpenExportQueue,
     this.onCancelImport,
     this.importIsActive = false,
     this.statusLabel,
@@ -52,6 +58,16 @@ class AppTopBar extends StatelessWidget {
   final VoidCallback? onExport;
   final VoidCallback? onCancelExport;
   final bool exportIsActive;
+
+  /// Frame-level export progress, isolated so the small badge repaints without
+  /// rebuilding the whole editor or timeline.
+  final ValueListenable<ExportProgress>? exportProgress;
+
+  /// Host-owned global export queue, observed locally so a frame tick repaints
+  /// only the compact status control beside Export.
+  final ValueListenable<ProjectExportQueueSnapshot>? exportQueue;
+  final bool exportQueueActive;
+  final VoidCallback? onOpenExportQueue;
 
   /// The import stop button. A folder of recordings could only be waited out
   /// before this existed.
@@ -92,9 +108,7 @@ class AppTopBar extends StatelessWidget {
     return Container(
       key: const ValueKey('app-top-bar'),
       height: OrSpacing.topBarHeight,
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? OrSpacing.x2 : OrSpacing.x5,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 6 : OrSpacing.x5),
       decoration: const BoxDecoration(
         color: OrColors.backgroundRaised,
         border: Border(bottom: BorderSide(color: OrColors.border)),
@@ -233,47 +247,60 @@ class AppTopBar extends StatelessWidget {
                           message: dirty
                               ? 'Unsaved changes · ${shortcutLabel('S')} saves'
                               : 'Every change is on disk',
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Semantics(
-                                label: showsSaveStateWord
-                                    ? null
-                                    : (dirty ? 'Unsaved' : 'Saved'),
-                                child: Container(
-                                  key: const ValueKey('project-save-dot'),
-                                  width: 7,
-                                  height: 7,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: dirty
-                                        ? OrColors.warning
-                                        : OrColors.textMuted,
-                                  ),
-                                ),
-                              ),
-                              // One save-state statement at a time: when the bar
-                              // already carries a transient status (export or a
-                              // recovery problem) the dot alone stands for the
-                              // dirty state.
-                              if (showsSaveStateWord) ...[
-                                const SizedBox(width: OrSpacing.x1),
-                                Flexible(
-                                  child: Text(
-                                    dirty ? 'Unsaved' : 'Saved',
-                                    key: const ValueKey('project-save-state'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: dirty
-                                          ? OrColors.warning
-                                          : OrColors.textMuted,
-                                      fontSize: OrType.tinySize,
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              // At 320 px the title's share can be narrower than
+                              // the 7 px save dot. Draw nothing there instead of
+                              // an overflowing row; the tooltip still names the
+                              // state for a screen reader.
+                              if (constraints.maxWidth < 7) {
+                                return const SizedBox.shrink();
+                              }
+                              return Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Semantics(
+                                    label: showsSaveStateWord
+                                        ? null
+                                        : (dirty ? 'Unsaved' : 'Saved'),
+                                    child: Container(
+                                      key: const ValueKey('project-save-dot'),
+                                      width: 7,
+                                      height: 7,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: dirty
+                                            ? OrColors.warning
+                                            : OrColors.textMuted,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ],
+                                  // One save-state statement at a time: when the bar
+                                  // already carries a transient status (export or a
+                                  // recovery problem) the dot alone stands for the
+                                  // dirty state.
+                                  if (showsSaveStateWord) ...[
+                                    const SizedBox(width: OrSpacing.x1),
+                                    Flexible(
+                                      child: Text(
+                                        dirty ? 'Unsaved' : 'Saved',
+                                        key: const ValueKey(
+                                          'project-save-state',
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: dirty
+                                              ? OrColors.warning
+                                              : OrColors.textMuted,
+                                          fontSize: OrType.tinySize,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              );
+                            },
                           ),
                         ),
                       ),
@@ -464,6 +491,25 @@ class AppTopBar extends StatelessWidget {
                 ] else
                   const SizedBox(width: OrSpacing.x1),
               ],
+              if (exportQueue != null && onOpenExportQueue != null)
+                ValueListenableBuilder<ProjectExportQueueSnapshot>(
+                  valueListenable: exportQueue!,
+                  builder: (context, snapshot, _) => _ExportQueueButton(
+                    snapshot: snapshot,
+                    compact: compact,
+                    onPressed: onOpenExportQueue!,
+                  ),
+                ),
+              if (exportQueue == null && exportProgress != null)
+                ValueListenableBuilder<ExportProgress>(
+                  valueListenable: exportProgress!,
+                  builder: (context, progress, _) => progress.showsFrameBadge
+                      ? _ExportProgressBadge(
+                          progress: progress,
+                          compact: compact,
+                        )
+                      : const SizedBox.shrink(),
+                ),
               if (onExport != null) ...[
                 if (compact || !labelledExport)
                   Tooltip(
@@ -473,6 +519,11 @@ class AppTopBar extends StatelessWidget {
                       onPressed: onExport,
                       icon: const Icon(Icons.ios_share_outlined, size: 18),
                       color: OrColors.textSecondary,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 40,
+                        minHeight: 40,
+                      ),
                     ),
                   )
                 else
@@ -500,18 +551,6 @@ class AppTopBar extends StatelessWidget {
                     key: const ValueKey('cancel-import'),
                     onPressed: onCancelImport,
                     icon: const Icon(Icons.stop_circle_outlined, size: 17),
-                    color: OrColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(width: OrSpacing.x1),
-              ],
-              if (exportIsActive && onCancelExport != null) ...[
-                Tooltip(
-                  message: 'Cancel export',
-                  child: IconButton(
-                    key: const ValueKey('cancel-export'),
-                    onPressed: onCancelExport,
-                    icon: const Icon(Icons.close_outlined, size: 17),
                     color: OrColors.textSecondary,
                   ),
                 ),
@@ -572,6 +611,107 @@ class AppTopBar extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _ExportQueueButton extends StatelessWidget {
+  const _ExportQueueButton({
+    required this.snapshot,
+    required this.compact,
+    required this.onPressed,
+  });
+
+  final ProjectExportQueueSnapshot snapshot;
+  final bool compact;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = snapshot.hasActive;
+    if (!active) {
+      final size = compact ? 20.0 : 32.0;
+      return Tooltip(
+        message: 'Export status queue',
+        child: InkWell(
+          key: const ValueKey('export-queue-button'),
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(OrRadii.small),
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Icon(
+              Icons.queue_outlined,
+              size: compact ? 16 : 18,
+              color: OrColors.textSecondary,
+            ),
+          ),
+        ),
+      );
+    }
+    final running = snapshot.running;
+    final label = running == null ? '0/...' : running.progressLabel;
+    final waiting = snapshot.waiting.length;
+    final color = OrColors.exportProgress;
+    return Tooltip(
+      message:
+          'Export status queue · $label${waiting > 0 ? ' · +$waiting waiting' : ''}',
+      child: InkWell(
+        key: const ValueKey('export-queue-button'),
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(OrRadii.small),
+        child: Container(
+          margin: EdgeInsets.only(right: compact ? 1 : OrSpacing.x2),
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 3 : 8,
+            vertical: compact ? 2 : 3,
+          ),
+          decoration: BoxDecoration(
+            border: Border.all(color: color.withValues(alpha: 0.45)),
+            borderRadius: BorderRadius.circular(OrRadii.small),
+            color: color.withValues(alpha: 0.08),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!compact) ...[
+                Icon(Icons.queue_outlined, size: 14, color: color),
+                const SizedBox(width: 3),
+              ],
+              Text(
+                label,
+                key: const ValueKey('export-queue-progress-label'),
+                maxLines: 1,
+                style: TextStyle(
+                  color: color,
+                  fontSize: compact
+                      ? OrType.tinySize
+                      : OrType.metadataCompactSize,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  height: 1.1,
+                ),
+              ),
+              if (waiting > 0) ...[
+                const SizedBox(width: 3),
+                Text(
+                  '+$waiting',
+                  key: const ValueKey('export-queue-waiting-count'),
+                  style: TextStyle(
+                    color: color,
+                    fontSize: compact
+                        ? OrType.tinySize
+                        : OrType.metadataCompactSize,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    height: 1.1,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -673,6 +813,62 @@ class _PreviewBadge extends StatelessWidget {
         style: TextStyle(
           color: OrColors.textSecondary,
           fontSize: OrType.tinySize,
+        ),
+      ),
+    );
+  }
+}
+
+class _ExportProgressBadge extends StatelessWidget {
+  const _ExportProgressBadge({required this.progress, required this.compact});
+
+  final ExportProgress progress;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = compact ? progress.compactLabel : progress.fullLabel;
+    final fraction = progress.fraction ?? 0;
+    final color = OrColors.exportProgress;
+    return Semantics(
+      label: 'Export progress $label',
+      child: Tooltip(
+        message: progress.fullLabel,
+        child: Padding(
+          key: const ValueKey('export-progress'),
+          padding: EdgeInsets.only(right: compact ? 2 : OrSpacing.x2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                label,
+                key: const ValueKey('export-progress-label'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: color,
+                  fontSize: compact
+                      ? OrType.tinySize
+                      : OrType.metadataCompactSize,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  height: 1.1,
+                ),
+              ),
+              const SizedBox(height: 2),
+              SizedBox(
+                width: compact ? 48 : 148,
+                height: 2,
+                child: LinearProgressIndicator(
+                  value: fraction,
+                  minHeight: 2,
+                  backgroundColor: OrColors.border,
+                  valueColor: AlwaysStoppedAnimation<Color>(color),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

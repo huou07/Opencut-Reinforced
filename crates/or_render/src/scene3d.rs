@@ -69,6 +69,31 @@ pub fn scene3d_last_frame_stats() -> Option<Scene3dFrameStats> {
     last_frame_stats_slot().lock().ok().and_then(|guard| *guard)
 }
 
+/// How the most recent 3D frame divided its time: `(render_ms, readback_ms)`.
+///
+/// `render_ms` is parse through command submission (the GPU work is queued,
+/// not yet waited for); `readback_ms` is the GPU wait plus the mapped copy
+/// into the CPU frame the caller receives. Read by the export stage trace so a
+/// "3D" cost can be split into the render and the GPU→CPU round-trip.
+fn last_frame_timing_slot() -> &'static Mutex<Option<(f64, f64)>> {
+    static LAST: OnceLock<Mutex<Option<(f64, f64)>>> = OnceLock::new();
+    LAST.get_or_init(|| Mutex::new(None))
+}
+
+fn store_last_frame_timing(timing: (f64, f64)) {
+    if let Ok(mut guard) = last_frame_timing_slot().lock() {
+        *guard = Some(timing);
+    }
+}
+
+/// `(render_ms, readback_ms)` of the most recent 3D frame in this process.
+pub fn scene3d_last_frame_timing_ms() -> Option<(f64, f64)> {
+    last_frame_timing_slot()
+        .lock()
+        .ok()
+        .and_then(|guard| *guard)
+}
+
 fn mat4_rot_axis_deg(axis: [f32; 3], degrees: f32) -> Mat4 {
     let axis = Vec3(axis).normalized();
     let angle = degrees.to_radians();
@@ -1689,6 +1714,57 @@ fn scene_mesh_cache() -> &'static Mutex<SceneMeshCache> {
     CACHE.get_or_init(|| Mutex::new(SceneMeshCache::default()))
 }
 
+#[derive(Default)]
+struct SceneParseCache {
+    entries: std::collections::HashMap<u64, (usize, Arc<Scene3dDocument>, u64)>,
+    clock: u64,
+}
+
+const SCENE_PARSE_CACHE_MAX_ENTRIES: usize = 8;
+
+fn scene_parse_cache() -> &'static Mutex<SceneParseCache> {
+    static CACHE: OnceLock<Mutex<SceneParseCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(SceneParseCache::default()))
+}
+
+/// Parses a scene document once per content hash; repeated preview frames reuse
+/// the validated scene instead of re-running serde and validation.
+fn parse_scene_cached(scene_json: &str) -> Result<Arc<Scene3dDocument>, String> {
+    let hash = scene_hash(scene_json);
+    if let Ok(mut cache) = scene_parse_cache().lock() {
+        cache.clock = cache.clock.wrapping_add(1);
+        let clock = cache.clock;
+        if let Some((len, scene, last_used)) = cache.entries.get_mut(&hash)
+            && *len == scene_json.len()
+        {
+            *last_used = clock;
+            crate::trace::count("scene3d_parse_cache_hit", 1);
+            return Ok(Arc::clone(scene));
+        }
+    }
+    crate::trace::count("scene3d_parse_cache_miss", 1);
+    let parsed = Arc::new(Scene3dDocument::parse(scene_json).map_err(|e| format!("scene3d: {e}"))?);
+    if let Ok(mut cache) = scene_parse_cache().lock() {
+        cache.clock = cache.clock.wrapping_add(1);
+        let clock = cache.clock;
+        cache
+            .entries
+            .insert(hash, (scene_json.len(), Arc::clone(&parsed), clock));
+        while cache.entries.len() > SCENE_PARSE_CACHE_MAX_ENTRIES {
+            let Some(oldest) = cache
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, _, last_used))| *last_used)
+                .map(|(key, _)| *key)
+            else {
+                break;
+            };
+            cache.entries.remove(&oldest);
+        }
+    }
+    Ok(parsed)
+}
+
 fn scene_hash(scene_json: &str) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in scene_json.as_bytes() {
@@ -2558,6 +2634,7 @@ pub fn render_scene_json(
         height,
         base_dir,
         Scene3dOptions::default(),
+        4,
     )
 }
 
@@ -2580,7 +2657,110 @@ pub fn render_scene_json_with_options(
         height,
         base_dir,
         options,
+        4,
     )
+}
+
+/// Render with an explicit MSAA sample count, used by the Web preview relay so
+/// small preset frames do not pay 4x MSAA while export and Desktop keep 4x.
+#[allow(clippy::too_many_arguments)]
+pub fn render_scene_json_with_samples(
+    device: &RenderDevice,
+    scene_json: &str,
+    time_seconds: f64,
+    width: u32,
+    height: u32,
+    base_dir: Option<&std::path::Path>,
+    options: Scene3dOptions,
+    sample_count: u32,
+) -> Result<Vec<u8>, RenderError> {
+    render_scene_json_impl(
+        device,
+        scene_json,
+        time_seconds,
+        width,
+        height,
+        base_dir,
+        options,
+        sample_count.max(1),
+    )
+}
+
+/// A 3D scene frame held on the render device, ready to bind as a
+/// `CompositorLayer::Texture` without a readback or an upload.
+pub struct Scene3dTexture {
+    texture: wgpu::Texture,
+    width: u32,
+    height: u32,
+}
+
+impl Scene3dTexture {
+    pub fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn into_texture(self) -> wgpu::Texture {
+        self.texture
+    }
+}
+
+/// Renders one 3D scene frame into a `wgpu::Texture` on the same device,
+/// without the CPU round trip.
+///
+/// The resolved MSAA picture is copied (GPU → GPU) into an owned `Rgba8Unorm`
+/// texture the caller can bind straight into the compositor as a
+/// `TextureVideoLayer`. No `poll(Wait)`, no 8.3 MB map, no 8.3 MB re-upload.
+/// The pixel layout is identical to `render_scene3d_with_samples`: same
+/// Rgba8Unorm resolve target, same orientation, same MSAA samples.
+pub fn render_scene_texture(
+    device: &RenderDevice,
+    scene_json: &str,
+    time_seconds: f64,
+    width: u32,
+    height: u32,
+    base_dir: Option<&std::path::Path>,
+    sample_count: u32,
+) -> Result<Scene3dTexture, RenderError> {
+    match render_scene_json_impl_sink(
+        device,
+        scene_json,
+        time_seconds,
+        width,
+        height,
+        base_dir,
+        Scene3dOptions::default(),
+        sample_count.max(1),
+        Scene3dSink::Texture,
+    )? {
+        Scene3dRendered::Texture(texture) => Ok(Scene3dTexture {
+            texture,
+            width,
+            height,
+        }),
+        Scene3dRendered::Pixels(_) => unreachable!("a texture sink returns a texture"),
+    }
+}
+
+/// What a 3D render handed back: CPU pixels (the classic path) or the resolved
+/// picture left on the GPU (the zero-copy path).
+enum Scene3dRendered {
+    Pixels(Vec<u8>),
+    Texture(wgpu::Texture),
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Scene3dSink {
+    Pixels,
+    Texture,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2592,11 +2772,40 @@ fn render_scene_json_impl(
     height: u32,
     base_dir: Option<&std::path::Path>,
     options: Scene3dOptions,
+    sample_count: u32,
 ) -> Result<Vec<u8>, RenderError> {
+    match render_scene_json_impl_sink(
+        device,
+        scene_json,
+        time_seconds,
+        width,
+        height,
+        base_dir,
+        options,
+        sample_count,
+        Scene3dSink::Pixels,
+    )? {
+        Scene3dRendered::Pixels(pixels) => Ok(pixels),
+        Scene3dRendered::Texture(_) => unreachable!("a pixel sink returns pixels"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_scene_json_impl_sink(
+    device: &RenderDevice,
+    scene_json: &str,
+    time_seconds: f64,
+    width: u32,
+    height: u32,
+    base_dir: Option<&std::path::Path>,
+    options: Scene3dOptions,
+    sample_count: u32,
+    sink: Scene3dSink,
+) -> Result<Scene3dRendered, RenderError> {
+    let timing_started = std::time::Instant::now();
     let trace = crate::trace::start();
-    let scene = Scene3dDocument::parse(scene_json).map_err(|e| RenderError::FrameDescriptor {
-        message: format!("scene3d: {e}"),
-    })?;
+    let scene = parse_scene_cached(scene_json)
+        .map_err(|message| RenderError::FrameDescriptor { message })?;
     if width == 0 || height == 0 || width > 7680 || height > 4320 {
         return Err(RenderError::InvalidSourceFrame);
     }
@@ -2605,7 +2814,6 @@ fn render_scene_json_impl(
     let environment = scene.environment_at(time_ms);
     crate::trace::record_at("scene3d_parse", trace);
 
-    let sample_count = 4;
     let fully_static = scene_geometry_is_static(&scene, base_dir);
     let mesh_key = SceneMeshKey {
         device: &device.device as *const wgpu::Device as usize,
@@ -2621,8 +2829,10 @@ fn render_scene_json_impl(
     crate::trace::record_at("scene3d_setup", trace);
     let (static_holder, static_bounds) =
         if let Some((cached, bounds)) = cached_scene_meshes(&mesh_key) {
+            crate::trace::count("scene3d_mesh_cache_hit", 1);
             (cached, bounds)
         } else {
+            crate::trace::count("scene3d_mesh_cache_miss", 1);
             let trace = crate::trace::start();
             let meshes = if fully_static {
                 push_scene_meshes(&scene, time_ms, base_dir, &options)
@@ -2665,6 +2875,7 @@ fn render_scene_json_impl(
             crate::trace::record_at("scene3d_dynamic_meshes", trace);
             let trace = crate::trace::start();
             let (built, dynamic_bounds, _bytes) = upload_scene_meshes(device, &res, &meshes);
+            crate::trace::count("scene3d_dynamic_mesh_upload", 1);
             crate::trace::record_at("scene3d_dynamic_upload", trace);
             let union = (
                 [
@@ -2906,7 +3117,17 @@ fn render_scene_json_impl(
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("or_render.scene3d.main_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &targets.color_view,
+                // With MSAA the pass renders into the multisampled texture and
+                // resolves into `resolve_texture`; with 1x there is no resolve,
+                // so the pass must draw directly into the texture that is
+                // copied back. Drawing into `color_view` and copying the
+                // untouched resolve texture returned an all-black 3D frame for
+                // every Web-only (1x MSAA) preview.
+                view: if sample_count > 1 {
+                    &targets.color_view
+                } else {
+                    &targets.resolve_view
+                },
                 resolve_target: (sample_count > 1).then_some(&targets.resolve_view),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
@@ -2990,32 +3211,89 @@ fn render_scene_json_impl(
 
     let trace = crate::trace::start();
     let padded_bytes_per_row = align_row(width * 4);
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture: &targets.resolve_texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &targets.readback_buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(padded_bytes_per_row),
-                rows_per_image: Some(height),
+    // The zero-copy sink copies the resolved picture into an owned texture on
+    // the same device; the pixel sink copies it into the mapped readback buffer.
+    let texture_output = if sink == Scene3dSink::Texture {
+        Some(device.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("or_render.scene3d.output"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
             },
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        }))
+    } else {
+        None
+    };
+    if let Some(output) = texture_output.as_ref() {
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &targets.resolve_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: output,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    } else {
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &targets.resolve_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &targets.readback_buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
     let command_buffer = encoder.finish();
     crate::trace::record_at("scene3d_encode", trace);
     let trace = crate::trace::start();
     let submission = device.queue.submit(Some(command_buffer));
     crate::trace::record_at("scene3d_submit", trace);
+    // Everything up to queue submission is the render half; what follows waits
+    // for the GPU and copies the picture back to the CPU.
+    let render_ms = timing_started.elapsed().as_secs_f64() * 1000.0;
+    if let Some(output) = texture_output {
+        // Handed back as it is: the compositor binds this texture on the same
+        // queue, so the copy is ordered before any read of it. No poll(Wait),
+        // no map, no upload.
+        let readback_ms = 0.0;
+        store_last_frame_timing((render_ms, readback_ms));
+        return Ok(Scene3dRendered::Texture(output));
+    }
+    let readback_started = std::time::Instant::now();
 
     let trace = crate::trace::start();
     let slice = targets.readback_buffer.slice(..);
@@ -3059,7 +3337,8 @@ fn render_scene_json_impl(
     targets.readback_buffer.unmap();
     drop(targets);
     crate::trace::record_at("scene3d_readback_copy", trace);
-    Ok(pixels)
+    store_last_frame_timing((render_ms, readback_started.elapsed().as_secs_f64() * 1000.0));
+    Ok(Scene3dRendered::Pixels(pixels))
 }
 
 fn align_row(bytes: u32) -> u32 {
@@ -3131,6 +3410,50 @@ impl RenderDevice {
             height,
             base_dir,
             options,
+        )
+    }
+
+    /// Render one authored 3D scene frame into an owned `wgpu::Texture` on the
+    /// same device, without a CPU readback (see [`render_scene_texture`]).
+    pub fn render_scene3d_texture(
+        &self,
+        scene_json: &str,
+        time_seconds: f64,
+        width: u32,
+        height: u32,
+        base_dir: Option<&std::path::Path>,
+        sample_count: u32,
+    ) -> Result<Scene3dTexture, RenderError> {
+        render_scene_texture(
+            self,
+            scene_json,
+            time_seconds,
+            width,
+            height,
+            base_dir,
+            sample_count,
+        )
+    }
+
+    /// Render with an explicit MSAA sample count (Web preview quality switch).
+    pub fn render_scene3d_with_samples(
+        &self,
+        scene_json: &str,
+        time_seconds: f64,
+        width: u32,
+        height: u32,
+        base_dir: Option<&std::path::Path>,
+        sample_count: u32,
+    ) -> Result<Vec<u8>, RenderError> {
+        render_scene_json_with_samples(
+            self,
+            scene_json,
+            time_seconds,
+            width,
+            height,
+            base_dir,
+            Scene3dOptions::default(),
+            sample_count,
         )
     }
 }

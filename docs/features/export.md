@@ -361,6 +361,22 @@ prints that line, so a person can see which path wrote the file without reading
 the console, and a profile regression becomes visible in the app rather than
 only in a benchmark.
 
+### 10-bit is not always hardware
+
+`ExportCapability.h264_10bit` answers "can this host encode 10-bit H.264 at
+all", and it is true through a software fallback when the hardware encoder
+has no 10-bit profile. `h264_10bit_hardware` (and `h265_10bit_hardware`) is the
+stronger claim: the hardware encoder itself takes 10-bit. The Export dialog
+warns when 10-bit is chosen on a codec whose hardware encoder lacks it — on the
+Debian host's UHD 770, `h264_vaapi` has no `VAProfileH264High10`, so
+`h264_vaapi` is excluded for a 10-bit job and `libx264` encodes it on the CPU
+(about 1.5x slower than the hardware 8-bit path, and it also loses the GPU NV12
+conversion). The job detail names the fallback in full ("h264_vaapi: no 10-bit
+H.264 profile on this host — libx264 encodes 10-bit on the CPU …; use
+H.265/HEVC 10-bit for GPU encoding (hevc_vaapi)"), and the queue row shows it
+on two lines rather than the one-line `h264_vaapi: h26...` truncation. HEVC
+Main10 is present in the same driver and `hevc_vaapi` runs it in hardware.
+
 The quality preference reaches the hardware encoder too: a `Quality` export sets
 the NVENC preset to `p5` and a `Speed` export to `p2`, so the choice trades time
 for picture on the GPU instead of only changing the bitrate. Software encoding

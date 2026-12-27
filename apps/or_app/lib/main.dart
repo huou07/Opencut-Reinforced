@@ -29,6 +29,7 @@ import 'shell/app_shell.dart';
 import 'shell/session_restore.dart';
 import 'support/macos_rust_library.dart';
 import 'support/web_keyboard_inset.dart';
+import 'support/web_viewport_debug.dart';
 
 /// Appends a crash trace where a packaged launch can be diagnosed after the
 /// process is gone. Best-effort only: a read-only temp directory must never
@@ -235,6 +236,8 @@ class OrApp extends StatelessWidget {
       title: 'Opencut Reinforced',
       debugShowCheckedModeBanner: false,
       theme: OrTheme.dark,
+      builder: (context, child) =>
+          WebViewportDebugOverlay(child: child ?? const SizedBox.shrink()),
       home: AppShell(
         gateway: gateway,
         projectGateway: projectGateway ?? createProjectGateway(),

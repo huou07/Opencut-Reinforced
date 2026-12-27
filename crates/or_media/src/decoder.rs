@@ -207,10 +207,22 @@ fn open_video_decoder(
 /// a decode-only reader. Inside an export the encoder wants cores too, so the
 /// count is worth measuring there instead of assuming the default is best.
 fn decode_thread_count() -> usize {
-    std::env::var("OR_DECODE_THREADS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(0)
+    if let Ok(raw) = std::env::var("OR_DECODE_THREADS")
+        && let Ok(value) = raw.trim().parse::<usize>()
+    {
+        // `0` keeps FFmpeg's automatic count for measurement; a positive value
+        // wins over the frozen profile budget.
+        return value;
+    }
+    // Use the frozen profile when the process has one; a bare CLI decoder
+    // command (follow-motion/steady-shot) does not trigger the full hardware
+    // encoder probe just to pick a frame-thread count.
+    if let Some(profile) = or_platform::installed_machine_profile() {
+        return profile.threads.decode.max(1) as usize;
+    }
+    std::thread::available_parallelism()
+        .map(|count| count.get().clamp(1, 8))
+        .unwrap_or(2)
 }
 
 const MAX_AUDIO_INPUT_SAMPLES: usize = 1_048_576;
@@ -435,6 +447,117 @@ impl AudioChunk {
     }
 }
 
+/// A persistent audio decode session kept open across sequential preview blocks.
+pub struct AudioDecodeSession {
+    input: MediaInput,
+    stream_index: usize,
+    time_base: TimestampBase,
+    decoder: codec::decoder::Audio,
+    source_format: Sample,
+    source_layout: ChannelLayout<'static>,
+    source_rate: u32,
+    preroll: RationalTime,
+}
+
+// SAFETY: `AudioDecodeSession` exclusively owns its FFmpeg format/decoder
+// contexts. Those C contexts are safe to move to another thread; they are never
+// accessed concurrently because the preview pool wraps the session in a Mutex.
+unsafe impl Send for AudioDecodeSession {}
+
+impl AudioDecodeSession {
+    /// Decodes one requested range using the already-open demuxer and decoder.
+    pub fn decode_audio(
+        &mut self,
+        snapshot: RenderSnapshot,
+        queue: &SnapshotQueue<AudioChunk>,
+        cancellation: &or_runtime::CancellationToken,
+        budgets: &RuntimeBudgets,
+    ) -> Result<usize, DecodeError> {
+        check_request(snapshot, queue, cancellation)?;
+        let range = snapshot.requested_range();
+        validate_range(range)?;
+        let seek_start = range
+            .start()
+            .checked_sub(self.preroll)
+            .map_err(DecodeError::Time)?;
+        self.decoder.flush();
+        seek_to_time(
+            &mut self.input,
+            self.stream_index,
+            seek_start,
+            self.time_base,
+        )?;
+        let mut resampler = resampling::Context::get2(
+            self.source_format,
+            self.source_layout.clone(),
+            self.source_rate,
+            Sample::F32(Type::Packed),
+            ChannelLayout::STEREO,
+            OUTPUT_AUDIO_RATE,
+        )
+        .map_err(DecodeError::Ffmpeg)?;
+        let job = DecodeJob {
+            snapshot,
+            range,
+            queue,
+            cancellation,
+            budgets,
+        };
+        let mut emitted = 0;
+        let mut audio_cursor = None;
+        let stream_index = self.stream_index;
+        let time_base = self.time_base;
+        let decoder = &mut self.decoder;
+        let input = &mut self.input;
+        for packet in input.packets() {
+            check_request(snapshot, job.queue, job.cancellation)?;
+            let (_, packet) = packet.map_err(DecodeError::Ffmpeg)?;
+            if packet.stream() != stream_index {
+                continue;
+            }
+            decoder.send_packet(&packet).map_err(DecodeError::Ffmpeg)?;
+            if drain_audio(
+                decoder,
+                &mut resampler,
+                time_base,
+                &job,
+                &mut audio_cursor,
+                &mut emitted,
+            )? {
+                break;
+            }
+        }
+        if range.duration().is_zero() {
+            return Ok(emitted);
+        }
+        decoder.send_eof().map_err(DecodeError::Ffmpeg)?;
+        let _ = drain_audio(
+            decoder,
+            &mut resampler,
+            time_base,
+            &job,
+            &mut audio_cursor,
+            &mut emitted,
+        )?;
+        loop {
+            check_request(snapshot, queue, cancellation)?;
+            if pending_output_samples(&resampler)? == 0 {
+                break;
+            }
+            let mut output = resample_output(&resampler, 0)?;
+            resampler.flush(&mut output).map_err(DecodeError::Ffmpeg)?;
+            if output.samples() == 0 {
+                break;
+            }
+            let timestamp = audio_cursor.unwrap_or(range.start());
+            if emit_audio_frame(&output, timestamp, &job, &mut audio_cursor, &mut emitted)? {
+                break;
+            }
+        }
+        Ok(emitted)
+    }
+}
+
 /// FFmpeg-backed software demux and decode for local files or owned seekable I/O.
 #[derive(Clone)]
 pub struct SoftwareMediaDecoder {
@@ -469,7 +592,13 @@ fn is_still_image_format(name: &str) -> bool {
     name.split(',').map(str::trim).any(|format| {
         matches!(
             format,
-            "image2" | "image2pipe" | "jpeg_pipe" | "png_pipe" | "webp_pipe"
+            "image2"
+                | "image2pipe"
+                | "jpeg_pipe"
+                | "png_pipe"
+                | "webp_pipe"
+                | "tiff_pipe"
+                | "exr_pipe"
         )
     })
 }
@@ -787,6 +916,64 @@ impl SoftwareMediaDecoder {
             &mut candidate,
         )?;
         Ok(candidate)
+    }
+
+    /// Opens one persistent audio decoder session for sequential preview requests.
+    ///
+    /// The container, demuxer and FFmpeg audio decoder stay open across calls, so
+    /// a long timeline that outgrows the PCM RAM cache no longer reopens the file
+    /// for every 250 ms block. Each requested range still flushes/seeks with the
+    /// same preroll history so the produced PCM is bit-identical to the one-shot
+    /// decode path.
+    pub fn open_audio_session(
+        &self,
+        cancellation: &or_runtime::CancellationToken,
+    ) -> Result<AudioDecodeSession, DecodeError> {
+        let input = self.open_input(cancellation)?;
+        let (stream_index, time_base, context, preroll_samples) = {
+            let stream = input
+                .streams()
+                .best(ffmpeg::media::Type::Audio)
+                .ok_or(DecodeError::MissingAudioStream)?;
+            let parameters = stream.parameters();
+            let preroll = parameters.initial_padding().max(parameters.seek_preroll());
+            let context = codec::context::Context::from_parameters(parameters)
+                .map_err(DecodeError::Ffmpeg)?;
+            (
+                stream.index(),
+                TimestampBase::new(stream.time_base(), stream.start_time())?,
+                context,
+                preroll,
+            )
+        };
+        let decoder = context.decoder().audio().map_err(DecodeError::Ffmpeg)?;
+        if decoder.rate() == 0 {
+            return Err(DecodeError::InvalidAudioRate);
+        }
+        let history_samples = decoder.frame_size().max(1).saturating_mul(2);
+        let preroll_samples = preroll_samples.max(history_samples);
+        let mut source_layout = decoder.ch_layout().clone();
+        if source_layout.mask().is_none() {
+            source_layout = ChannelLayout::default_for_channels(source_layout.channels().max(1));
+        }
+        if source_layout.mask().is_none() {
+            return Err(DecodeError::InvalidAudioFrame);
+        }
+        let source_format = decoder.format();
+        let source_rate = decoder.rate();
+        let source_layout = ChannelLayout::from(source_layout.into_owned());
+        let preroll = RationalTime::new(i64::from(preroll_samples), source_rate)
+            .map_err(DecodeError::Time)?;
+        Ok(AudioDecodeSession {
+            input,
+            stream_index,
+            time_base,
+            decoder,
+            source_format,
+            source_layout,
+            source_rate,
+            preroll,
+        })
     }
 
     /// Seeks and decodes the first audio stream, converting it to bounded,
@@ -3349,7 +3536,11 @@ mod tests {
     #[test]
     fn ffmpeg_eagain_is_a_normal_decoder_drain_result() {
         // FFmpeg exposes POSIX errno: Darwin uses 35; Windows/Linux use 11.
-        let eagain_errno = if cfg!(target_os = "macos") { 35 } else { 11 };
+        let eagain_errno = if or_platform::host().identity().os == or_platform::OsFamily::MacOs {
+            35
+        } else {
+            11
+        };
         assert!(is_again(FfmpegError::Other {
             errno: eagain_errno,
         }));

@@ -87,13 +87,25 @@ class _FormatRow extends StatelessWidget {
     // extension was not named gave it the lossless label — a PNG sequence
     // described as "Lossless · FFV1 and PCM", which is three wrong words about
     // a folder of pictures.
+    final keyName = switch (profile) {
+      ExportProfile.mp4H264Aac ||
+      ExportProfile.webmVp9Opus ||
+      ExportProfile.matroskaFfv1PcmS16le ||
+      ExportProfile.proresMovPcmS16le ||
+      ExportProfile.wavPcmS16le ||
+      ExportProfile.pngSequence => profile.extension,
+      _ => profile.wireName,
+    };
     final label = switch (profile) {
       ExportProfile.mp4H264Aac => 'MP4 · H.264 and AAC',
       ExportProfile.webmVp9Opus => 'WebM · VP9 and Opus',
       ExportProfile.matroskaFfv1PcmS16le => 'Lossless · FFV1 and PCM',
       ExportProfile.proresMovPcmS16le => 'ProRes · intra-only, PCM audio',
-      ExportProfile.wavPcmS16le => 'WAV · 48 kHz stereo PCM',
+      ExportProfile.wavPcmS16le => 'WAV · PCM audio',
       ExportProfile.pngSequence => 'PNG sequence · one file per frame',
+      ExportProfile.mp4H265Aac => 'MP4 · HEVC/H.265 and AAC',
+      ExportProfile.webmAv1Opus => 'WebM · AV1 and Opus',
+      ExportProfile.mp4Av1Aac => 'MP4 · AV1 and AAC',
     };
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: OrSpacing.x1),
@@ -108,7 +120,7 @@ class _FormatRow extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              key: ValueKey('export-capability-${profile.extension}'),
+              key: ValueKey('export-capability-$keyName'),
               style: TextStyle(
                 color: ready ? OrColors.text : OrColors.textMuted,
                 fontSize: OrType.bodySize,

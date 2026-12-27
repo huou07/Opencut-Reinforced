@@ -1,5 +1,12 @@
 export 'src/rust/api.dart'
-    show AppInfo, Capability, HealthStatus, appInfo, capabilities, health;
+    show
+        AppInfo,
+        Capability,
+        HealthStatus,
+        appInfo,
+        capabilities,
+        health,
+        setFileExecutable;
 export 'src/rust/api/assistant_host.dart'
     show assistantHostPreferences, setAssistantHostHarness;
 export 'src/rust/api/ai_models.dart'
@@ -82,9 +89,14 @@ export 'src/rust/api/performance.dart'
         DecoderProbeView,
         EncoderProbeView,
         EncodingPlanView,
+        MachineEncoderView,
+        MachineGpuView,
+        MachineProfileView,
         PerformanceReportView,
         encodingPlan,
         exportSizeBound,
+        exportSizeBoundWithSettings,
+        machineProfile,
         performanceReport,
         setGraphicsPreference;
 export 'src/rust/api/project_animation.dart';

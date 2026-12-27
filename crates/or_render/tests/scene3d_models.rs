@@ -382,3 +382,56 @@ fn gltf_line_and_point_primitives_are_rendered() {
         .count();
     assert!(lit > 30, "expected visible line/point pixels, got {lit}");
 }
+
+#[test]
+fn web_low_msaa_renders_the_3d_scene_instead_of_a_black_resolve_texture() {
+    let (device, _paint) = support::device().expect("render device");
+    let scratch = or_scratch::Scratch::new("scene3d-low-msaa");
+    let dir = scratch.path();
+    quad_gltf(
+        dir,
+        json!({
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [0.0, 1.0, 0.0, 1.0],
+                "metallicFactor": 0.0,
+                "roughnessFactor": 1.0
+            },
+            "extensions": {"KHR_materials_unlit": {}}
+        }),
+        false,
+        false,
+    );
+    let scene = neutral_scene();
+    let low = device
+        .render_scene3d_with_samples(&scene, 0.0, 64, 64, Some(dir), 1)
+        .expect("1x render");
+    let high = device
+        .render_scene3d_with_samples(&scene, 0.0, 64, 64, Some(dir), 4)
+        .expect("4x render");
+    let low_center = pixel(&low, 64, 32, 32);
+    let high_center = pixel(&high, 64, 32, 32);
+    assert!(
+        low_center[1] > 150 && low_center[0] < 80 && low_center[2] < 80,
+        "Web 1x MSAA should still draw the green quad, got {low_center:?}"
+    );
+    assert!(
+        high_center[1] > 150,
+        "4x reference should draw the green quad, got {high_center:?}"
+    );
+    let low_luma: u32 = low
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]))
+        .sum();
+    let high_luma: u32 = high
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]))
+        .sum();
+    assert!(
+        low_luma > 64 * 64 * 3,
+        "1x frame was effectively black (total luma {low_luma}, 4x {high_luma})"
+    );
+}

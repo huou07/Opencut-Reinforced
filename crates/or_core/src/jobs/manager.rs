@@ -126,6 +126,43 @@ impl JobContext {
         self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// A fresh context for a job owned by the global export queue.
+    pub(crate) fn new_for_export_queue() -> Self {
+        Self {
+            cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            progress: Arc::new(Mutex::new(None)),
+            detail: Arc::new(Mutex::new(None)),
+            committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    /// Requests cooperative cancellation of this job.
+    pub(crate) fn request_cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The latest recorded progress, when one exists.
+    pub(crate) fn progress(&self) -> Option<JobProgress> {
+        *self
+            .progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The latest recorded detail line, when one exists.
+    pub(crate) fn detail_line(&self) -> Option<String> {
+        self.detail
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Whether the job body already committed its result.
+    pub(crate) fn is_committed(&self) -> bool {
+        self.committed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Records one human-readable fact about the running job, such as the
     /// encoder it opened. The first value wins, so the reason is not replaced by
     /// later progress notes, and a snapshot can read it while the job runs.

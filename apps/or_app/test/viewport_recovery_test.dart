@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/support/web_keyboard_inset.dart';
 
 void main() {
-  test('the web shell uses resizes-content and a visualViewport fallback', () {
+  test('the web shell uses exact visualViewport geometry without 80px filter', () {
     final html = File('web/index.html').readAsStringSync();
     expect(
       html,
@@ -24,20 +24,30 @@ void main() {
     expect(html, isNot(contains('--vv-height')));
     expect(html, isNot(contains('--keyboard-offset')));
     expect(html, isNot(contains('translateY(')));
+    // None of the old estimated thresholds or IME-breaking focus calls remain.
+    expect(html, isNot(contains('delta > 80')));
+    expect(html, isNot(contains('baselineHeight')));
+    expect(html, isNot(contains('keyboardMode')));
+    expect(html, isNot(contains('blurStaleEditingElement')));
+    expect(html, isNot(contains('active.blur()')));
+    expect(html, isNot(contains('or-keyboard-closed')));
     for (final signal in [
       "vv.addEventListener('resize'",
       "vv.addEventListener('scroll'",
       "window.addEventListener('resize'",
+      "window.addEventListener('scroll'",
       "window.addEventListener('focusout'",
       "new MutationObserver(ensureInteractiveWidget)",
-      'window.innerHeight - vv.height - vv.offsetTop',
-      'vv.scale > 1.05',
-      'delta > 80',
+      'document.documentElement',
+      'docElement.clientHeight',
+      'computeHiddenBottom',
+      'vvScale > 1.05',
+      'visibleBottom = vvTop + vvHeight',
+      'layoutHeight - visibleBottom',
+      'hiddenBottom < 4',
       'publishInset',
       "CustomEvent('or-keyboard-inset'",
       'window.scrollTo(0, 0)',
-      'closeTimer = setTimeout',
-      '}, 120);',
       'notifyViewportOnce',
       "window.addEventListener('pointerdown', onPointerInteraction",
       "window.addEventListener('touchstart', onPointerInteraction",
@@ -59,7 +69,92 @@ void main() {
     }
   });
 
-  test('keyboard inset is one max on web and viewInsets on native', () {
+  group('computeWebHiddenBottom', () {
+    test('filters only sub-4px noise, keeps 48px and 320px', () {
+      expect(
+        computeWebHiddenBottom(
+          layoutHeight: 800,
+          visualViewportOffsetTop: 0,
+          visualViewportHeight: 800,
+          visualViewportScale: 1,
+        ),
+        0,
+      );
+      expect(
+        computeWebHiddenBottom(
+          layoutHeight: 800,
+          visualViewportOffsetTop: 0,
+          visualViewportHeight: 798,
+          visualViewportScale: 1,
+        ),
+        0,
+        reason: '2px is the noise floor',
+      );
+      expect(
+        computeWebHiddenBottom(
+          layoutHeight: 800,
+          visualViewportOffsetTop: 0,
+          visualViewportHeight: 752,
+          visualViewportScale: 1,
+        ),
+        48,
+        reason: 'Gboard suggestion row height must not be discarded',
+      );
+      expect(
+        computeWebHiddenBottom(
+          layoutHeight: 800,
+          visualViewportOffsetTop: 0,
+          visualViewportHeight: 480,
+          visualViewportScale: 1,
+        ),
+        320,
+      );
+    });
+
+    test('uses visualViewport.offsetTop when the page is offset', () {
+      expect(
+        computeWebHiddenBottom(
+          layoutHeight: 800,
+          visualViewportOffsetTop: 20,
+          visualViewportHeight: 730,
+          visualViewportScale: 1,
+        ),
+        50,
+      );
+      expect(
+        computeWebHiddenBottom(
+          layoutHeight: 800,
+          visualViewportOffsetTop: 20,
+          visualViewportHeight: 780,
+          visualViewportScale: 1,
+        ),
+        0,
+      );
+    });
+
+    test('returns zero when the keyboard closes or pinch-zoom is active', () {
+      expect(
+        computeWebHiddenBottom(
+          layoutHeight: 800,
+          visualViewportOffsetTop: 0,
+          visualViewportHeight: 800,
+          visualViewportScale: 1,
+        ),
+        0,
+      );
+      expect(
+        computeWebHiddenBottom(
+          layoutHeight: 800,
+          visualViewportOffsetTop: 0,
+          visualViewportHeight: 480,
+          visualViewportScale: 1.2,
+        ),
+        0,
+      );
+    });
+  });
+
+  test('web takes the max of Flutter viewInsets and page geometry', () {
     expect(
       effectiveKeyboardBottomInset(
         viewInsetsBottom: 0,
@@ -67,6 +162,24 @@ void main() {
         isWeb: true,
       ),
       310,
+    );
+    expect(
+      effectiveKeyboardBottomInset(
+        viewInsetsBottom: 280,
+        webOverlayInset: 310,
+        isWeb: true,
+      ),
+      310,
+      reason: 'max, never sum or double-count',
+    );
+    expect(
+      effectiveKeyboardBottomInset(
+        viewInsetsBottom: 320,
+        webOverlayInset: 48,
+        isWeb: true,
+      ),
+      320,
+      reason: 'resizes-content can report the keyboard through viewInsets',
     );
     expect(
       effectiveKeyboardBottomInset(
@@ -80,17 +193,25 @@ void main() {
       effectiveKeyboardBottomInset(
         viewInsetsBottom: 280,
         webOverlayInset: 310,
-        isWeb: true,
-      ),
-      310,
-    );
-    expect(
-      effectiveKeyboardBottomInset(
-        viewInsetsBottom: 280,
-        webOverlayInset: 310,
         isWeb: false,
       ),
       280,
+    );
+    expect(
+      effectiveKeyboardBottomInset(
+        viewInsetsBottom: -5,
+        webOverlayInset: -10,
+        isWeb: false,
+      ),
+      0,
+    );
+    expect(
+      effectiveKeyboardBottomInset(
+        viewInsetsBottom: -5,
+        webOverlayInset: -10,
+        isWeb: true,
+      ),
+      0,
     );
   });
 

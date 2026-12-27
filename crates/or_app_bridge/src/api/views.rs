@@ -129,6 +129,118 @@ pub struct ProjectCaptionCueView {
 }
 
 #[derive(Clone, Debug)]
+pub struct ProjectExportQueueItemView {
+    pub job_id: String,
+    pub project_id: String,
+    pub project_instance_id: String,
+    pub project_name: String,
+    pub sequence_name: String,
+    pub project_revision: u64,
+    pub profile: String,
+    pub quality: String,
+    pub resolution: String,
+    pub fps: String,
+    pub output_path: String,
+    pub status: String,
+    pub current_frame: u64,
+    pub total_frames: u64,
+    pub position_in_queue: u32,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+    pub detail: Option<String>,
+    pub codec: String,
+    pub video_quality: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps_numerator: u32,
+    pub fps_denominator: u32,
+    pub bit_depth: u32,
+    pub audio_codec: String,
+    pub audio_bitrate_bps: u32,
+    pub audio_sample_rate: u32,
+    pub audio_bit_depth: String,
+    pub audio_channels: u32,
+    pub prores_profile: String,
+}
+
+/// Per-job extended export settings crossing the bridge.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExportSettingsView {
+    pub export_frame_rate_numerator: Option<u32>,
+    pub export_frame_rate_denominator: Option<u32>,
+    pub custom_width: Option<u32>,
+    pub custom_height: Option<u32>,
+    pub video_bit_depth: u32,
+    pub video_bitrate_bps: Option<u64>,
+    pub video_crf: Option<u32>,
+    pub encode_preset: Option<String>,
+    pub prores_profile: Option<String>,
+    pub audio_codec: Option<String>,
+    pub audio_bitrate_bps: Option<u32>,
+    pub audio_sample_rate: u32,
+    pub audio_bit_depth: String,
+    pub audio_channels: u32,
+}
+
+impl Default for ExportSettingsView {
+    fn default() -> Self {
+        let defaults = or_core::ExportSettings::default();
+        Self {
+            export_frame_rate_numerator: defaults.export_frame_rate_numerator,
+            export_frame_rate_denominator: defaults.export_frame_rate_denominator,
+            custom_width: defaults.custom_width,
+            custom_height: defaults.custom_height,
+            video_bit_depth: u32::from(defaults.video_bit_depth),
+            video_bitrate_bps: defaults.video_bitrate_bps,
+            video_crf: defaults.video_crf,
+            encode_preset: defaults.encode_preset,
+            prores_profile: defaults.prores_profile,
+            audio_codec: defaults.audio_codec,
+            audio_bitrate_bps: defaults.audio_bitrate_bps,
+            audio_sample_rate: defaults.audio_sample_rate,
+            audio_bit_depth: defaults.audio_bit_depth,
+            audio_channels: defaults.audio_channels,
+        }
+    }
+}
+
+impl From<ExportSettingsView> for or_core::ExportSettings {
+    fn from(view: ExportSettingsView) -> Self {
+        Self {
+            export_frame_rate_numerator: view.export_frame_rate_numerator,
+            export_frame_rate_denominator: view.export_frame_rate_denominator,
+            custom_width: view.custom_width,
+            custom_height: view.custom_height,
+            video_bit_depth: view.video_bit_depth as u8,
+            video_bitrate_bps: view.video_bitrate_bps,
+            video_crf: view.video_crf,
+            encode_preset: view.encode_preset,
+            prores_profile: view.prores_profile,
+            audio_codec: view.audio_codec,
+            audio_bitrate_bps: view.audio_bitrate_bps,
+            audio_sample_rate: view.audio_sample_rate,
+            audio_bit_depth: view.audio_bit_depth,
+            audio_channels: view.audio_channels,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectExportQueueSnapshotView {
+    pub running: Option<ProjectExportQueueItemView>,
+    pub waiting: Vec<ProjectExportQueueItemView>,
+    pub history: Vec<ProjectExportQueueItemView>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectExportQueueResultView {
+    pub succeeded: bool,
+    pub error_code: String,
+    pub message: String,
+    pub snapshot: ProjectExportQueueSnapshotView,
+}
+
+#[derive(Clone, Debug)]
 pub struct ProjectExportJobView {
     pub succeeded: bool,
     pub error_code: String,
@@ -836,7 +948,11 @@ pub struct ProjectTextFormattingView {
 ///
 /// Presence comes from the encoder lookup the writer itself uses, so the dialog
 /// cannot claim a profile the writer would refuse.
-#[derive(Clone, Debug, Eq, PartialEq)]
+///
+/// Serialized as the JSON body of `GET /api/export/capabilities` for the Web
+/// surface: the browser reads the same measured capability the desktop window
+/// reads through the Rust bridge, not a compiled-in assumption.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct ExportCapabilityView {
     /// The H.264 encoder this build picks first, by FFmpeg name.
     pub h264_encoder: Option<String>,
@@ -848,6 +964,32 @@ pub struct ExportCapabilityView {
     pub prores_available: bool,
     /// The profile a new export dialog should select, by wire name.
     pub preferred_profile: String,
+    pub h265_encoder: Option<String>,
+    pub h265_available: bool,
+    pub av1_encoder: Option<String>,
+    pub av1_available: bool,
+    pub webm_av1_available: bool,
+    pub mp4_av1_available: bool,
+    pub h264_max_dimension: u32,
+    pub h265_max_dimension: u32,
+    pub h264_10bit: bool,
+    pub h265_10bit: bool,
+    /// Whether the hardware encoder itself takes 10-bit (not only a software
+    /// fallback such as libx264). `h264_10bit` can be true while this is false.
+    pub h264_10bit_hardware: bool,
+    pub h265_10bit_hardware: bool,
+    pub vp9_10bit: bool,
+    pub av1_10bit: bool,
+    pub aac_available: bool,
+    pub opus_available: bool,
+    pub flac_available: bool,
+    pub alac_available: bool,
+    pub pcm24_available: bool,
+    pub pcm_f32_available: bool,
+    pub aac_max_bitrate_bps: u32,
+    pub opus_max_bitrate_bps: u32,
+    pub aac_max_sample_rate: u32,
+    pub opus_max_sample_rate: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -1489,6 +1631,25 @@ pub struct DeliveryReceiptView {
     /// facts still answer, and "no differences" would otherwise claim an agreement
     /// nobody checked.
     pub compared: bool,
+    /// Full delivery facts from the `.delivery.json` sidecar (empty/zero when an old
+    /// delivery never recorded them).
+    pub codec: String,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate_numerator: u32,
+    pub frame_rate_denominator: u32,
+    pub encoder: String,
+    pub video_quality: String,
+    pub bit_depth: u32,
+    pub audio_codec: String,
+    pub audio_bitrate_bps: u32,
+    pub audio_sample_rate: u32,
+    pub audio_bit_depth: String,
+    pub audio_channels: u32,
+    pub prores_profile: String,
+    pub video_bitrate_bps: u64,
+    pub video_crf: Option<u32>,
+    pub encode_preset: Option<String>,
 }
 
 pub struct MediaCleanupResultView {

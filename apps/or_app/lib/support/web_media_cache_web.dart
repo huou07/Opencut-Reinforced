@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
-import 'web_low_data.dart';
+import 'web_cache_limit.dart';
 import 'web_media_cache_base.dart';
 
 const String _databaseName = 'or-web-cache-v1';
@@ -14,6 +14,53 @@ const String _indexKey = 'or.web.cache.index.v1';
 
 class _BrowserWebMediaCache implements WebMediaCache {
   Future<web.IDBDatabase>? _opening;
+  Set<String>? _keySet;
+  Future<Set<String>>? _loadingKeys;
+
+  /// The full key set from IndexedDB itself.
+  ///
+  /// The localStorage index is a bounded eviction hint whose async disk flush
+  /// can lag or lose a burst of writes; lookup must never depend on it or a
+  /// cached range would silently issue network ticks again.
+  Future<Set<String>> _allKeys() async {
+    final known = _keySet;
+    if (known != null) return known;
+    final loading = _loadingKeys;
+    if (loading != null) return loading;
+    final future = () async {
+      try {
+        final database = await _open();
+        final transaction = database.transaction(_storeName.toJS, 'readonly');
+        final request = transaction.objectStore(_storeName).getAllKeys();
+        final completer = Completer<Set<String>>();
+        request.onsuccess = ((web.Event _) {
+          final raw = request.result?.dartify();
+          final keys = <String>{};
+          if (raw is List) {
+            for (final value in raw) {
+              if (value is String) keys.add(value);
+            }
+          }
+          _keySet = keys;
+          if (!completer.isCompleted) completer.complete(keys);
+        }).toJS;
+        request.onerror = ((web.Event _) {
+          _keySet = <String>{};
+          if (!completer.isCompleted) completer.complete(_keySet!);
+        }).toJS;
+        return await completer.future;
+      } catch (_) {
+        _keySet = <String>{};
+        return _keySet!;
+      }
+    }();
+    _loadingKeys = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_loadingKeys, future)) _loadingKeys = null;
+    }
+  }
 
   Future<web.IDBDatabase> _open() {
     return _opening ??= _openDatabase().catchError((Object error) {
@@ -77,21 +124,19 @@ class _BrowserWebMediaCache implements WebMediaCache {
   }
 
   Future<void> _trim(web.IDBDatabase database) async {
-    final lowData = webLowDataMode().enabled;
-    final maxEntries = lowData ? 64 : 256;
-    final maxBytes = lowData ? 8 * 1024 * 1024 : 24 * 1024 * 1024;
+    // The shared video + audio budget is one setting (default 128 MiB low-data,
+    // 256 MiB normal, overridable in Settings) and byte budgets are the real LRU
+    // bound rather than a tiny entry count.
+    final maxBytes = webCacheLimit().limitMb * 1024 * 1024;
     var entries = _index().toList();
-    if (entries.length <= maxEntries) {
-      final total = entries.fold<int>(0, (sum, entry) => sum + entry.size);
-      if (total <= maxBytes) return;
-    }
+    final total = entries.fold<int>(0, (sum, entry) => sum + entry.size);
+    if (total <= maxBytes) return;
     final kept = <({String key, int size})>[];
-    var total = 0;
+    var keptBytes = 0;
     for (final entry in entries.reversed) {
-      if (kept.length >= maxEntries) break;
-      if (total + entry.size > maxBytes && kept.isNotEmpty) break;
+      if (keptBytes + entry.size > maxBytes && kept.isNotEmpty) break;
       kept.add(entry);
-      total += entry.size;
+      keptBytes += entry.size;
     }
     final keptKeys = kept.map((entry) => entry.key).toSet();
     final removed = entries
@@ -119,6 +164,10 @@ class _BrowserWebMediaCache implements WebMediaCache {
         if (completer.isCompleted) return;
         final value = request.result?.dartify();
         if (value is Uint8List) {
+          // Reading refreshes LRU order so a replayed range stays warm.
+          final entries = _index().where((entry) => entry.key != key).toList();
+          entries.add((key: key, size: value.length));
+          _saveIndex(entries);
           completer.complete(value);
         } else {
           completer.complete(null);
@@ -146,6 +195,7 @@ class _BrowserWebMediaCache implements WebMediaCache {
       final request = store.put(bytes.toJS, key.toJS);
       final completer = Completer<void>();
       request.onsuccess = ((web.Event _) {
+        _keySet?.add(key);
         if (!completer.isCompleted) completer.complete();
       }).toJS;
       request.onerror = ((web.Event _) {
@@ -168,9 +218,46 @@ class _BrowserWebMediaCache implements WebMediaCache {
       final database = await _open();
       final transaction = database.transaction(_storeName.toJS, 'readwrite');
       transaction.objectStore(_storeName).delete(key.toJS);
+      _keySet?.remove(key);
       _saveIndex(_index().where((entry) => entry.key != key).toList());
     } catch (_) {}
   }
+
+  @override
+  Future<void> removePrefix(String prefix) async {
+    try {
+      final entries = _index().toList();
+      final removed = entries
+          .where((entry) => entry.key.startsWith(prefix))
+          .toList(growable: false);
+      if (removed.isEmpty) return;
+      final database = await _open();
+      final transaction = database.transaction(_storeName.toJS, 'readwrite');
+      final store = transaction.objectStore(_storeName);
+      for (final entry in removed) {
+        store.delete(entry.key.toJS);
+        _keySet?.remove(entry.key);
+      }
+      _saveIndex(
+        entries
+            .where((entry) => !entry.key.startsWith(prefix))
+            .toList(growable: false),
+      );
+    } catch (_) {}
+  }
+
+  @override
+  Future<List<String>> keysWithPrefix(String prefix) async {
+    final keys = await _allKeys();
+    return [
+      for (final key in keys)
+        if (key.startsWith(prefix)) key,
+    ];
+  }
+
+  @override
+  Future<int> totalBytes() async =>
+      _index().fold<int>(0, (sum, entry) => sum + entry.size);
 
   @override
   Future<void> clear() async {
@@ -178,6 +265,7 @@ class _BrowserWebMediaCache implements WebMediaCache {
       final database = await _open();
       final transaction = database.transaction(_storeName.toJS, 'readwrite');
       transaction.objectStore(_storeName).clear();
+      _keySet = <String>{};
       _saveIndex(const []);
     } catch (_) {}
   }

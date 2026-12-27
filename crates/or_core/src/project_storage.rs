@@ -411,11 +411,13 @@ fn write_temporary_file(file: File, contents: &[u8]) -> Result<(), ProjectStorag
         })
 }
 
-#[cfg(unix)]
+#[cfg(not(windows))]
 fn replace_file(temporary_path: &Path, destination: &Path) -> io::Result<()> {
-    fs::rename(temporary_path, destination)
+    or_platform::host().replace_file(temporary_path, destination)
 }
 
+/// Legacy Windows replacement kept isolated (unverified-on-host) until a
+/// Windows adapter owns `MoveFileExW`; Debian routes through the adapter above.
 #[cfg(windows)]
 fn replace_file(temporary_path: &Path, destination: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -534,31 +536,24 @@ pub(crate) fn is_transient_replace_failure(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(5) | Some(32))
 }
 
-/// The OS codes THIS platform uses to say a destination is held elsewhere.
-///
-/// `ERROR_ACCESS_DENIED` (5) is how `MoveFileExW` reports a destination open in
-/// another program and `ERROR_SHARING_VIOLATION` (32) is the same condition from
-/// a different layer.
-///
-/// There are none anywhere else, and that is the point of listing them: the same
-/// two numbers mean `EIO` and `EPIPE` on Linux, where a rename that fails this
-/// way is broken rather than blocked. Matching them unconditionally — which the
-/// first shape of this did — told a Linux owner that another program had their
-/// file, and made the publish sleep eight seconds first for a failure no wait
-/// can fix.
-#[cfg(windows)]
-const BUSY_REPLACE_CODES: &[i32] = &[5, 32];
-#[cfg(not(windows))]
-const BUSY_REPLACE_CODES: &[i32] = &[];
-
 /// Whether a failed replacement means the destination is held open elsewhere.
 ///
-/// Compiled everywhere because the error a caller builds has to name this case on
-/// every platform, but it can only answer true where such a code exists.
+/// Ask the active OS adapter first; the isolated legacy Windows branch keeps
+/// the two sharing-violation codes until a Windows adapter owns them.
 fn is_busy_replace_error(error: &io::Error) -> bool {
-    error
-        .raw_os_error()
-        .is_some_and(|code| BUSY_REPLACE_CODES.contains(&code))
+    if or_platform::host().replace_failure_is_destination_busy(error) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        error
+            .raw_os_error()
+            .is_some_and(|code| matches!(code, 5 | 32))
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 /// The budget the last rename loop was given, in milliseconds, for lanes only.
@@ -592,31 +587,15 @@ pub(crate) fn replace_backoff(attempt: u32) -> Duration {
     Duration::from_millis(millis).min(CAP)
 }
 
-#[cfg(not(any(unix, windows)))]
-fn replace_file(_temporary_path: &Path, _destination: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "atomic project replacement is unsupported on this platform",
-    ))
-}
-
-#[cfg(unix)]
+#[cfg(not(windows))]
 fn sync_parent(parent: &Path) -> io::Result<()> {
-    File::open(parent)?.sync_all()
+    or_platform::host().sync_parent(parent)
 }
 
 #[cfg(windows)]
 fn sync_parent(_parent: &Path) -> io::Result<()> {
     // MoveFileExW was called with MOVEFILE_WRITE_THROUGH during replacement.
     Ok(())
-}
-
-#[cfg(not(any(unix, windows)))]
-fn sync_parent(_parent: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "project directory durability sync is unsupported on this platform",
-    ))
 }
 
 #[cfg(test)]

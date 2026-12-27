@@ -1,6 +1,6 @@
 # Archive
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-26
 
 Everything here is history. It preserves dated decisions, delivery records and
 receipts so a later reader can check how a conclusion was reached. Nothing here
@@ -18,6 +18,7 @@ step bought with nothing.
 | `evidence/` | dated local acceptance receipts: Linux, Android, transcription, the 2026-11-05 guided-mode, typography and capability work, preview/export parity, and the 2026-11-06 export regression investigation | `evidence/local-transcription-poc.md` |
 | `execution/` | the paused execution lock: checkpoint graph, ledger, phase specs, evidence policy and JSON receipts, plus `execution/phases/` | `execution/AGENT_EXECUTION.md` |
 | `prompts/` | retired owner mission briefs | `prompts/FINISH-OR.md` |
+| root files | dated mission report and superseded roadmap delivery log | `mission-report-2026-11-08.md` |
 
 Two practical cautions:
 

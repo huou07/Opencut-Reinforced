@@ -1,0 +1,962 @@
+//! Portable OS adapter contract and path helpers.
+//!
+//! This crate carries no OS-specific code, no GPU/media dependencies and no
+//! dynamic dispatch on render/export frame paths. A concrete adapter
+//! (`or_os_adapter_deb_x86` first) implements [`PlatformAdapter`] and is chosen
+//! statically at the composition root.
+
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Hardware/OS facts measured once at startup and frozen for the process.
+///
+/// The adapter builds the profile from raw snapshots and runtime probe tables
+/// (encoder opens, wgpu adapters). Media/render/export code reads the frozen
+/// profile instead of re-probing the host on every job or frame.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum GpuVendor {
+    Intel,
+    Amd,
+    Nvidia,
+    #[default]
+    Other,
+}
+
+impl GpuVendor {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Intel => "intel",
+            Self::Amd => "amd",
+            Self::Nvidia => "nvidia",
+            Self::Other => "other",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CpuInfoSnapshot {
+    pub cpuinfo: String,
+    pub meminfo: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CpuTopologySnapshot {
+    pub physical_cores: Option<usize>,
+    pub logical_cores: Option<usize>,
+    pub performance_cores: Option<usize>,
+    pub efficiency_cores: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DriNodeSnapshot {
+    pub node: String,
+    pub vendor_id: Option<String>,
+    pub device_id: Option<String>,
+    pub subsystem_vendor_id: Option<String>,
+    pub subsystem_device_id: Option<String>,
+    pub driver: Option<String>,
+    pub pci_bdf: Option<String>,
+    pub uevent: String,
+    pub accessible_rw: bool,
+    /// Adapter hint for PCI cards that are clearly discrete (NVIDIA) or when
+    /// the OS exposes a discrete flag; `None` lets the planner infer it.
+    pub discrete_hint: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SysfsSnapshot {
+    pub cpu: CpuInfoSnapshot,
+    pub topology: CpuTopologySnapshot,
+    pub dri_nodes: Vec<DriNodeSnapshot>,
+    pub dri_directory_present: bool,
+    pub os_release: String,
+    pub kernel: String,
+    pub flatpak_info: Option<String>,
+    pub app_tree_read_only: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EnvSnapshot {
+    pub vars: std::collections::BTreeMap<String, String>,
+    pub portal_available: bool,
+    pub xdg_open_present: bool,
+    pub data_home_writable: bool,
+    pub cache_home_writable: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct WgpuAdapterInfo {
+    pub index: usize,
+    pub name: String,
+    pub backend: String,
+    pub device_type: String,
+    pub driver: String,
+    pub driver_info: String,
+    pub vendor_id: Option<u32>,
+    pub device_id: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct WgpuAdapterSnapshot {
+    pub adapters: Vec<WgpuAdapterInfo>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EncoderProbeEntry {
+    pub encoder: String,
+    pub codec: String,
+    pub vendor: Option<GpuVendor>,
+    pub device: Option<String>,
+    pub present: bool,
+    pub opens_8bit: bool,
+    pub opens_10bit: bool,
+    pub max_dimension: u32,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EncoderProbeTable {
+    pub entries: Vec<EncoderProbeEntry>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CpuProfile {
+    pub vendor_id: String,
+    pub model_name: String,
+    pub physical_cores: u32,
+    pub logical_cores: u32,
+    pub performance_cores: Option<u32>,
+    pub efficiency_cores: Option<u32>,
+    pub simd: Vec<String>,
+    pub memory_bytes: u64,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GpuProfile {
+    pub node: String,
+    pub vendor: GpuVendor,
+    pub vendor_id: String,
+    pub device_id: String,
+    pub name: String,
+    pub driver: String,
+    pub pci_bdf: Option<String>,
+    pub accessible_rw: bool,
+    pub discrete: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RenderSelection {
+    pub adapter_index: Option<u32>,
+    pub adapter_name: String,
+    pub backend: String,
+    pub device_type: String,
+    pub driver: String,
+    pub pci_bdf: Option<String>,
+    pub software_fallback: bool,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EncodeSelection {
+    pub codec: String,
+    pub bit_depth: u8,
+    pub encoder: Option<String>,
+    pub hardware: bool,
+    pub software: bool,
+    pub device: Option<String>,
+    pub software_fallback: String,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ThreadBudgets {
+    pub decode: u32,
+    pub preview_decode: u32,
+    pub swscale: u32,
+    pub png_workers: u32,
+    pub audio_predecode: u32,
+    pub libx264: u32,
+    pub libvpx: u32,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MachineEnvironment {
+    pub os_id: String,
+    pub os_pretty_name: String,
+    pub os_version_id: String,
+    pub kernel: String,
+    pub session_type: String,
+    pub display_server: String,
+    pub desktop_env: String,
+    pub toolkit_hint: String,
+    pub portal_available: bool,
+    pub xdg_open_present: bool,
+    pub flatpak: bool,
+    pub sandbox: bool,
+    pub flatpak_id: Option<String>,
+    pub dri_accessible: bool,
+    pub data_home_writable: bool,
+    pub cache_home_writable: bool,
+    pub app_tree_read_only: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MachineOverrides {
+    pub render_gpu: Option<String>,
+    pub encode_device: Option<String>,
+    pub disable_hw_encode: bool,
+    pub profile_debug: bool,
+    pub active: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MachineProfile {
+    pub adapter_id: String,
+    pub cpu: CpuProfile,
+    pub gpus: Vec<GpuProfile>,
+    pub render: RenderSelection,
+    pub encoders: Vec<EncodeSelection>,
+    pub threads: ThreadBudgets,
+    pub environment: MachineEnvironment,
+    pub overrides: MachineOverrides,
+    pub warnings: Vec<String>,
+    pub fingerprint: String,
+}
+
+impl MachineProfile {
+    /// The pre-chosen encoder lane for one codec and bit depth.
+    pub fn encode_selection(&self, codec: &str, bit_depth: u8) -> Option<&EncodeSelection> {
+        self.encoders
+            .iter()
+            .find(|entry| entry.codec == codec && entry.bit_depth == bit_depth)
+    }
+
+    /// The software lane that is always available when the hardware lane fails
+    /// at runtime, for example `libx264` for H.264.
+    pub fn software_encoder_for(&self, codec: &str, bit_depth: u8) -> Option<String> {
+        if let Some(selection) = self.encode_selection(codec, bit_depth) {
+            return Some(selection.software_fallback.clone());
+        }
+        self.encode_selection(codec, 8)
+            .map(|selection| selection.software_fallback.clone())
+    }
+}
+
+static MACHINE_PROFILE: OnceLock<MachineProfile> = OnceLock::new();
+
+/// Freezes the process machine profile once. Returns the cached value on every
+/// later call; the initializer — including every hardware probe — runs once.
+pub fn machine_profile_or_init(init: impl FnOnce() -> MachineProfile) -> &'static MachineProfile {
+    MACHINE_PROFILE.get_or_init(init)
+}
+
+/// The already-installed profile, if startup has frozen it.
+pub fn installed_machine_profile() -> Option<&'static MachineProfile> {
+    MACHINE_PROFILE.get()
+}
+
+/// Fallback profile for isolated crate tests before an adapter installs or a
+/// composition root probes. Keeps the contract usable without OS state.
+pub fn fallback_machine_profile(
+    encoders: &EncoderProbeTable,
+    wgpu: &WgpuAdapterSnapshot,
+) -> MachineProfile {
+    let logical = std::thread::available_parallelism()
+        .map_or(1, |count| u32::try_from(count.get()).unwrap_or(u32::MAX))
+        .max(1);
+    let threads = ThreadBudgets {
+        decode: logical.min(8),
+        preview_decode: logical.min(8),
+        swscale: logical.min(8),
+        png_workers: logical.min(8),
+        audio_predecode: logical.min(16),
+        libx264: logical,
+        libvpx: logical.min(16),
+    };
+    let mut warnings = Vec::new();
+    if encoders.entries.is_empty() {
+        warnings.push("no encoder probe table was supplied to the fallback profile".to_owned());
+    }
+    MachineProfile {
+        adapter_id: "portable-fallback".to_owned(),
+        cpu: CpuProfile {
+            logical_cores: logical,
+            physical_cores: logical,
+            ..CpuProfile::default()
+        },
+        render: RenderSelection {
+            backend: wgpu
+                .adapters
+                .first()
+                .map(|adapter| adapter.backend.clone())
+                .unwrap_or_else(|| "software".to_owned()),
+            adapter_name: wgpu
+                .adapters
+                .first()
+                .map(|adapter| adapter.name.clone())
+                .unwrap_or_else(|| "llvmpipe".to_owned()),
+            device_type: "cpu".to_owned(),
+            software_fallback: true,
+            reason: "portable fallback profile".to_owned(),
+            ..RenderSelection::default()
+        },
+        encoders: software_encode_lanes(),
+        threads,
+        warnings,
+        fingerprint: "fallback".to_owned(),
+        ..MachineProfile::default()
+    }
+}
+
+fn software_encode_lanes() -> Vec<EncodeSelection> {
+    let lanes = [
+        ("h264", 8, "libx264"),
+        ("h264", 10, "libx264"),
+        ("hevc", 8, "libx265"),
+        ("hevc", 10, "libx265"),
+        ("vp9", 8, "libvpx-vp9"),
+        ("vp9", 10, "libvpx-vp9"),
+        ("av1", 8, "libsvtav1"),
+        ("av1", 10, "libsvtav1"),
+    ];
+    lanes
+        .into_iter()
+        .map(|(codec, bit_depth, fallback)| EncodeSelection {
+            codec: codec.to_owned(),
+            bit_depth,
+            encoder: Some(fallback.to_owned()),
+            hardware: false,
+            software: true,
+            device: None,
+            software_fallback: fallback.to_owned(),
+            note: None,
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OsFamily {
+    Linux,
+    MacOs,
+    Windows,
+    Android,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Architecture {
+    X86_64,
+    Aarch64,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IpcTransportKind {
+    UnixSocket,
+    WindowsNamedPipe,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SecretStoreKind {
+    PrivateFiles0600,
+    PlatformKeychain,
+    PlatformCredentialStore,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FontDiscoveryKind {
+    BundledOnly,
+    SystemDirectories,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PixelOrder {
+    Rgba,
+    Bgra,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EncoderFamily {
+    H264,
+    Hevc,
+    Av1,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrivateFileMode {
+    CreateNew,
+    Truncate,
+}
+
+/// Static identity of one compiled adapter. Never a runtime probe.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RuntimeIdentity {
+    pub adapter_id: &'static str,
+    pub os: OsFamily,
+    pub arch: Architecture,
+    pub packaging: &'static str,
+}
+
+/// Static capability metadata owned by the adapter (compile-time facts).
+///
+/// Dynamic facts (GPU adapter, codec opens, 10-bit support, max canvas) belong
+/// to the runtime probes in `or_render`/`or_media`, never here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PlatformCapabilities {
+    pub identity: RuntimeIdentity,
+    pub path_separator: char,
+    pub case_sensitive_fs: bool,
+    pub unix_mode_bits: bool,
+    pub ipc_transport: IpcTransportKind,
+    pub secret_store: SecretStoreKind,
+    pub font_discovery: FontDiscoveryKind,
+    pub viewer_pixel_order: PixelOrder,
+    pub encoder_backends: &'static [&'static str],
+    pub helper_suffix: &'static str,
+    pub ffmpeg_library_rpath_token: &'static str,
+    pub runtime_dir_env: Option<&'static str>,
+}
+
+/// Base directories resolved at call time from the process environment.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AppPaths {
+    pub home: Option<PathBuf>,
+    pub cache_home: Option<PathBuf>,
+    pub config_home: Option<PathBuf>,
+    pub data_home: Option<PathBuf>,
+    pub runtime_dir: Option<PathBuf>,
+    /// Base for short-lived host IPC/scratch directories (Linux baseline `/tmp`).
+    pub runtime_temp_dir: Option<PathBuf>,
+}
+
+/// Filesystem hints for hardware probes (never a capability verdict).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct HardwareHints {
+    pub drm_render_nodes: Vec<PathBuf>,
+    pub vaapi_device_present: bool,
+}
+
+/// Dynamic loader facts the host adapter exposes as values instead of letting
+/// shared crates read process maps or loader search-path variables themselves.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LoaderHints {
+    pub search_paths: Vec<PathBuf>,
+    pub rpath_token: &'static str,
+    /// Path of a currently mapped library matching the requested needle.
+    pub loaded_library_path: Option<String>,
+}
+
+pub trait PlatformAdapter: Send + Sync + 'static {
+    fn identity(&self) -> RuntimeIdentity;
+    fn capabilities(&self) -> PlatformCapabilities;
+    fn paths(&self) -> AppPaths;
+
+    fn create_private_dir(&self, path: &Path) -> io::Result<()>;
+    fn open_private_file(&self, path: &Path, mode: PrivateFileMode) -> io::Result<File>;
+    fn restrict_private_file(&self, path: &Path) -> io::Result<()>;
+
+    fn write_private_file(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let mut file = self.open_private_file(path, PrivateFileMode::Truncate)?;
+        file.write_all(bytes)?;
+        file.flush()
+    }
+
+    fn replace_file(&self, source: &Path, destination: &Path) -> io::Result<()>;
+    fn sync_parent(&self, parent: &Path) -> io::Result<()>;
+    fn set_executable(&self, path: &Path) -> io::Result<()>;
+
+    fn process_is_alive(&self, pid: u32) -> bool;
+    fn terminate_process(&self, pid: u32);
+    fn terminate_child_processes(&self, pid: u32) -> Result<(), String>;
+    fn kill_process_tree(&self, pid: u32) -> Result<(), String>;
+
+    fn encoder_candidates(&self, family: EncoderFamily) -> &'static [&'static str];
+    fn helper_binary_name(&self, base: &str) -> String;
+    fn dynamic_library_search_paths(&self) -> Vec<PathBuf>;
+    fn packaged_library_dir(&self, executable: &Path) -> Option<PathBuf>;
+    fn loaded_library_path(&self, needle: &str) -> Option<String>;
+
+    fn loader_hints(&self, library_needle: Option<&str>) -> LoaderHints {
+        LoaderHints {
+            search_paths: self.dynamic_library_search_paths(),
+            rpath_token: self.capabilities().ffmpeg_library_rpath_token,
+            loaded_library_path: library_needle.and_then(|needle| self.loaded_library_path(needle)),
+        }
+    }
+
+    fn hardware_hints(&self) -> HardwareHints;
+    fn system_font_directories(&self) -> Vec<PathBuf>;
+
+    /// Builds the immutable process machine profile from raw OS snapshots and
+    /// the runtime encoder/wgpu probe tables. Adapters override this with their
+    /// pure parser/planner; the default keeps isolated tests working.
+    fn machine_profile(
+        &self,
+        encoders: &EncoderProbeTable,
+        wgpu: &WgpuAdapterSnapshot,
+    ) -> MachineProfile {
+        fallback_machine_profile(encoders, wgpu)
+    }
+
+    /// Active VPN interface IPv4 addresses the Web host may bind safely.
+    fn vpn_ipv4_addresses(&self) -> Vec<std::net::IpAddr> {
+        Vec::new()
+    }
+
+    /// Directories searched for a bare program name (before/in addition to PATH).
+    fn program_search_directories(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// Locate a bare executable in the adapter's standard directories or PATH.
+    fn find_program(&self, name: &str) -> Option<PathBuf> {
+        let mut directories = self.program_search_directories();
+        if let Some(path) = std::env::var_os("PATH") {
+            directories.extend(std::env::split_paths(&path));
+        }
+        directories
+            .into_iter()
+            .map(|directory| directory.join(name))
+            .find(|candidate| candidate.is_file())
+    }
+
+    /// Whether a failed atomic replace reports a destination held open by
+    /// another process (Windows sharing violation). POSIX has no such code.
+    fn replace_failure_is_destination_busy(&self, _error: &io::Error) -> bool {
+        false
+    }
+}
+
+/// Whether a single filename is safe on the strictest desktop target (Windows),
+/// so a project/export created anywhere does not create unopenable garbage.
+pub fn portable_file_name_is_safe(name: &str) -> bool {
+    if name.is_empty() || name == "." || name == ".." || name.ends_with(['.', ' ']) {
+        return false;
+    }
+    if name.chars().any(|character| {
+        character.is_control()
+            || matches!(
+                character,
+                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+            )
+    }) {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return false;
+    }
+    let reserved_port = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|suffix| suffix.len() == 1 && matches!(suffix.as_bytes()[0], b'1'..=b'9'));
+    !reserved_port
+}
+
+/// Normalize a relative path to forward-slash form for `.orproj` storage.
+///
+/// Rejects absolute paths, parent traversal and any component that would be
+/// illegal or ambiguous on another desktop target.
+pub fn portable_relative_path(path: &Path) -> Option<String> {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => {
+                let text = part.to_str()?;
+                if !portable_file_name_is_safe(text) {
+                    return None;
+                }
+                parts.push(text);
+            }
+            _ => return None,
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+/// Install the process-wide adapter selected at the composition root.
+///
+/// Returns `false` when an adapter was already installed. The install happens
+/// once from `or_app_bridge::platform` / the CLI startup; direct crate tests
+/// that do not install one get [`host`]'s portable fallback.
+pub fn install_host(adapter: &'static dyn PlatformAdapter) -> bool {
+    HOST.set(adapter).is_ok()
+}
+
+/// The process-wide static adapter, or the portable fallback before install.
+pub fn host() -> &'static dyn PlatformAdapter {
+    match HOST.get() {
+        Some(adapter) => *adapter,
+        None => &FALLBACK,
+    }
+}
+
+static HOST: OnceLock<&'static dyn PlatformAdapter> = OnceLock::new();
+static FALLBACK: PortableFallback = PortableFallback;
+
+/// Portable std-only fallback used by isolated crate tests before a concrete
+/// adapter is installed. Production hosts install the adapter at their
+/// composition root; this type is never the Debian host's identity.
+struct PortableFallback;
+
+impl PlatformAdapter for PortableFallback {
+    fn identity(&self) -> RuntimeIdentity {
+        let os = match std::env::consts::OS {
+            "linux" => OsFamily::Linux,
+            "macos" => OsFamily::MacOs,
+            "windows" => OsFamily::Windows,
+            "android" => OsFamily::Android,
+            _ => OsFamily::Other,
+        };
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => Architecture::X86_64,
+            "aarch64" => Architecture::Aarch64,
+            _ => Architecture::Other,
+        };
+        RuntimeIdentity {
+            adapter_id: "portable-fallback",
+            os,
+            arch,
+            packaging: "fallback",
+        }
+    }
+
+    fn capabilities(&self) -> PlatformCapabilities {
+        PlatformCapabilities {
+            identity: self.identity(),
+            path_separator: '/',
+            case_sensitive_fs: true,
+            unix_mode_bits: false,
+            ipc_transport: IpcTransportKind::Unsupported,
+            secret_store: SecretStoreKind::Unsupported,
+            font_discovery: FontDiscoveryKind::BundledOnly,
+            viewer_pixel_order: PixelOrder::Rgba,
+            encoder_backends: &[],
+            helper_suffix: "",
+            ffmpeg_library_rpath_token: "",
+            runtime_dir_env: None,
+        }
+    }
+
+    fn paths(&self) -> AppPaths {
+        let env_path = |name: &str| {
+            std::env::var_os(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        let home = env_path("HOME").or_else(|| env_path("USERPROFILE"));
+        AppPaths {
+            cache_home: env_path("XDG_CACHE_HOME")
+                .or_else(|| home.as_ref().map(|home| home.join(".cache"))),
+            config_home: env_path("XDG_CONFIG_HOME")
+                .or_else(|| home.as_ref().map(|home| home.join(".config"))),
+            data_home: env_path("XDG_DATA_HOME")
+                .or_else(|| home.as_ref().map(|home| home.join(".local/share"))),
+            runtime_dir: env_path("XDG_RUNTIME_DIR").or_else(|| Some(std::env::temp_dir())),
+            runtime_temp_dir: Some(std::env::temp_dir()),
+            home,
+        }
+    }
+
+    fn create_private_dir(&self, path: &Path) -> io::Result<()> {
+        std::fs::create_dir(path)
+    }
+
+    fn open_private_file(&self, path: &Path, mode: PrivateFileMode) -> io::Result<File> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true);
+        match mode {
+            PrivateFileMode::CreateNew => {
+                options.create_new(true);
+            }
+            PrivateFileMode::Truncate => {
+                options.create(true).truncate(true);
+            }
+        }
+        options.open(path)
+    }
+
+    fn restrict_private_file(&self, _path: &Path) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn replace_file(&self, source: &Path, destination: &Path) -> io::Result<()> {
+        std::fs::rename(source, destination)
+    }
+
+    fn sync_parent(&self, parent: &Path) -> io::Result<()> {
+        File::open(parent)?.sync_all()
+    }
+
+    fn set_executable(&self, _path: &Path) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn process_is_alive(&self, _pid: u32) -> bool {
+        false
+    }
+
+    fn terminate_process(&self, _pid: u32) {}
+
+    fn terminate_child_processes(&self, _pid: u32) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn kill_process_tree(&self, _pid: u32) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn encoder_candidates(&self, family: EncoderFamily) -> &'static [&'static str] {
+        match family {
+            EncoderFamily::H264 => &["libx264"],
+            EncoderFamily::Hevc => &["libx265"],
+            EncoderFamily::Av1 => &["libsvtav1", "libaom-av1"],
+        }
+    }
+
+    fn helper_binary_name(&self, base: &str) -> String {
+        base.to_owned()
+    }
+
+    fn dynamic_library_search_paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    fn packaged_library_dir(&self, _executable: &Path) -> Option<PathBuf> {
+        None
+    }
+
+    fn loaded_library_path(&self, _needle: &str) -> Option<String> {
+        None
+    }
+
+    fn hardware_hints(&self) -> HardwareHints {
+        HardwareHints::default()
+    }
+
+    fn system_font_directories(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+}
+
+/// Minimal test double: std filesystem operations with fixed identity/paths,
+/// so core/contract tests need no OS adapter.
+#[derive(Clone, Debug)]
+pub struct MockPlatformAdapter {
+    pub identity: RuntimeIdentity,
+    pub paths: AppPaths,
+    pub render_nodes: Vec<PathBuf>,
+}
+
+impl Default for MockPlatformAdapter {
+    fn default() -> Self {
+        Self {
+            identity: RuntimeIdentity {
+                adapter_id: "mock",
+                os: OsFamily::Other,
+                arch: Architecture::Other,
+                packaging: "test",
+            },
+            paths: AppPaths::default(),
+            render_nodes: Vec::new(),
+        }
+    }
+}
+
+impl PlatformAdapter for MockPlatformAdapter {
+    fn identity(&self) -> RuntimeIdentity {
+        self.identity
+    }
+
+    fn capabilities(&self) -> PlatformCapabilities {
+        PlatformCapabilities {
+            identity: self.identity,
+            path_separator: '/',
+            case_sensitive_fs: true,
+            unix_mode_bits: false,
+            ipc_transport: IpcTransportKind::Unsupported,
+            secret_store: SecretStoreKind::Unsupported,
+            font_discovery: FontDiscoveryKind::BundledOnly,
+            viewer_pixel_order: PixelOrder::Rgba,
+            encoder_backends: &["mock"],
+            helper_suffix: "",
+            ffmpeg_library_rpath_token: "",
+            runtime_dir_env: None,
+        }
+    }
+
+    fn paths(&self) -> AppPaths {
+        self.paths.clone()
+    }
+
+    fn create_private_dir(&self, path: &Path) -> io::Result<()> {
+        std::fs::create_dir(path)
+    }
+
+    fn open_private_file(&self, path: &Path, mode: PrivateFileMode) -> io::Result<File> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true);
+        match mode {
+            PrivateFileMode::CreateNew => {
+                options.create_new(true);
+            }
+            PrivateFileMode::Truncate => {
+                options.create(true).truncate(true);
+            }
+        }
+        options.open(path)
+    }
+
+    fn restrict_private_file(&self, _path: &Path) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn replace_file(&self, source: &Path, destination: &Path) -> io::Result<()> {
+        std::fs::rename(source, destination)
+    }
+
+    fn sync_parent(&self, parent: &Path) -> io::Result<()> {
+        File::open(parent)?.sync_all()
+    }
+
+    fn set_executable(&self, _path: &Path) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn process_is_alive(&self, _pid: u32) -> bool {
+        false
+    }
+
+    fn terminate_process(&self, _pid: u32) {}
+
+    fn terminate_child_processes(&self, _pid: u32) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn kill_process_tree(&self, _pid: u32) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn encoder_candidates(&self, _family: EncoderFamily) -> &'static [&'static str] {
+        &["mock"]
+    }
+
+    fn helper_binary_name(&self, base: &str) -> String {
+        base.to_owned()
+    }
+
+    fn dynamic_library_search_paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    fn packaged_library_dir(&self, _executable: &Path) -> Option<PathBuf> {
+        None
+    }
+
+    fn loaded_library_path(&self, _needle: &str) -> Option<String> {
+        None
+    }
+
+    fn hardware_hints(&self) -> HardwareHints {
+        HardwareHints {
+            vaapi_device_present: !self.render_nodes.is_empty(),
+            drm_render_nodes: self.render_nodes.clone(),
+        }
+    }
+
+    fn system_font_directories(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_file_names_reject_windows_illegal_and_reserved_names() {
+        for good in ["clip.mp4", "project.orproj", "a-b_c 1.mkv", "CONtract.mov"] {
+            assert!(
+                portable_file_name_is_safe(good),
+                "{good} should be portable"
+            );
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "trail.",
+            "trail ",
+            "a/b",
+            "a\\b",
+            "a:b",
+            "a*b",
+            "a|b",
+            "CON",
+            "con.mp4",
+            "PRN.txt",
+            "AUX",
+            "NUL.mov",
+            "COM1",
+            "com9.log",
+            "LPT3",
+            "bad\u{0007}name",
+        ] {
+            assert!(!portable_file_name_is_safe(bad), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn portable_relative_paths_use_forward_slashes_and_reject_escape() {
+        assert_eq!(
+            portable_relative_path(Path::new("media/clip 1.mp4")).as_deref(),
+            Some("media/clip 1.mp4")
+        );
+        for bad in [
+            Path::new("/abs/clip.mp4"),
+            Path::new("media/../clip.mp4"),
+            Path::new("./clip.mp4"),
+            Path::new("media/CON.mp4"),
+            Path::new(""),
+        ] {
+            assert_eq!(portable_relative_path(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn mock_adapter_exercises_paths_and_private_files_without_os_state() {
+        let scratch = or_scratch::Scratch::new("or-platform-mock");
+        let adapter = MockPlatformAdapter {
+            paths: AppPaths {
+                home: Some(PathBuf::from("/mock/home")),
+                cache_home: Some(PathBuf::from("/mock/cache")),
+                ..AppPaths::default()
+            },
+            ..MockPlatformAdapter::default()
+        };
+        assert_eq!(adapter.identity().adapter_id, "mock");
+        assert_eq!(
+            adapter.paths().cache_home,
+            Some(PathBuf::from("/mock/cache"))
+        );
+        assert_eq!(adapter.capabilities().viewer_pixel_order, PixelOrder::Rgba);
+        let dir = scratch.path().join("private");
+        adapter.create_private_dir(&dir).unwrap();
+        let file = dir.join("secret");
+        adapter.write_private_file(&file, b"one").unwrap();
+        adapter.write_private_file(&file, b"two").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        let published = dir.join("published");
+        adapter.replace_file(&file, &published).unwrap();
+        assert_eq!(std::fs::read(&published).unwrap(), b"two");
+        assert_eq!(adapter.helper_binary_name("ffmpeg"), "ffmpeg");
+        assert_eq!(adapter.encoder_candidates(EncoderFamily::H264), &["mock"]);
+    }
+}

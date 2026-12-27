@@ -11,8 +11,6 @@ use or_core::{
     ProjectFileSessionErrorCode, command_catalog, query_catalog,
 };
 use serde::Deserialize;
-#[cfg(not(windows))]
-use std::fs::OpenOptions;
 use std::{
     fs,
     io::{Read, Write},
@@ -45,7 +43,7 @@ pub(crate) const HANDSHAKE_READ_TIMEOUT: std::time::Duration = std::time::Durati
 /// and the sweep decides by DIRECTORY AGE, so nothing reads this. `#[cfg]` rather than an
 /// allow, because an unused constant on Windows is a claim about code that is not compiled
 /// there — and clippy treats it as an error in this repository.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 const SWEEP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long a runtime directory with no socket at all is left alone, because it is
@@ -64,7 +62,7 @@ const SWEEP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_mil
 /// can tell "no socket yet" from "socket that refuses", so on Windows nothing reads this
 /// and clippy reports it as dead code. The Windows sweeper states its own hour directly,
 /// because there a named pipe leaves no file whose absence could mean "about to bind".
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 const SWEEP_EMPTY_DIRECTORY_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How long a response write may take. A client that stops reading would
@@ -73,7 +71,7 @@ const SWEEP_EMPTY_DIRECTORY_GRACE: std::time::Duration = std::time::Duration::fr
 /// A socket write deadline; a Windows named pipe has no equivalent, because
 /// `WriteFile` on a blocking pipe is bounded by the pipe's own buffer and the
 /// client either reads or disconnects.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 const HANDSHAKE_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Most connections served at once.
@@ -203,9 +201,9 @@ impl LocalIpcServer {
             socket_path: None,
         };
 
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(unix)]
         let (endpoint, bound) = {
-            use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt, net::UnixListener};
+            use std::os::unix::{ffi::OsStrExt, net::UnixListener};
 
             let socket_path = runtime_dir.join("s");
             let listener = UnixListener::bind(&socket_path).map_err(|error| {
@@ -222,7 +220,8 @@ impl LocalIpcServer {
                 ))
             })?;
             resources.socket_path = Some(socket_path.clone());
-            fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))
+            or_platform::host()
+                .restrict_private_file(&socket_path)
                 .map_err(IpcProtocolError::Io)?;
             let endpoint = socket_path
                 .to_str()
@@ -241,7 +240,7 @@ impl LocalIpcServer {
             )
         };
 
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        #[cfg(not(any(unix, windows)))]
         let (endpoint, bound): (String, BoundEndpoint) = {
             let _ = (runtime_dir, auth_token);
             return Err(IpcProtocolError::UnsupportedPlatform);
@@ -335,7 +334,7 @@ impl Drop for EndpointResources {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 enum BoundEndpoint {
     Unix(std::os::unix::net::UnixListener),
 }
@@ -348,12 +347,12 @@ enum BoundEndpoint {
     },
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(unix, windows)))]
 enum BoundEndpoint {}
 
 impl BoundEndpoint {
     fn transport(&self) -> IpcTransport {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(unix)]
         {
             let _ = self;
             IpcTransport::UnixDomainSocket
@@ -363,7 +362,7 @@ impl BoundEndpoint {
             let _ = self;
             IpcTransport::WindowsNamedPipe
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        #[cfg(not(any(unix, windows)))]
         match *self {}
     }
 }
@@ -398,7 +397,7 @@ struct RequestEnvelope {
 ///
 /// Split out of the sweep so the property that matters can be proven without a live
 /// server: a socket nobody is accepting on must NOT block the caller forever.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 fn endpoint_still_answers(socket: &std::path::Path) -> bool {
     use std::os::unix::net::UnixStream;
     // `std::os::unix::net::UnixStream` has no `connect_timeout`, so the connect is
@@ -433,8 +432,15 @@ fn younger_than(path: &std::path::Path, grace: std::time::Duration) -> bool {
         .unwrap_or(true)
 }
 
+fn runtime_temp_dir() -> PathBuf {
+    or_platform::host()
+        .paths()
+        .runtime_temp_dir
+        .unwrap_or_else(std::env::temp_dir)
+}
+
 fn sweep_dead_runtime_directories() {
-    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+    let Ok(entries) = fs::read_dir(runtime_temp_dir()) else {
         return;
     };
     for entry in entries.flatten() {
@@ -451,12 +457,12 @@ fn sweep_dead_runtime_directories() {
         let socket = path.join("s");
         // On Windows the endpoint is a named pipe, not a file in this directory, so a
         // directory here is checked by its age rather than by connecting.
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(unix))]
         let alive = {
             let _ = &socket;
             younger_than(&path, std::time::Duration::from_secs(60 * 60))
         };
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(unix)]
         let alive = if socket.exists() {
             endpoint_still_answers(&socket)
         } else {
@@ -473,25 +479,19 @@ fn sweep_dead_runtime_directories() {
     }
 }
 
+#[cfg(unix)]
 fn create_runtime_directory() -> Result<PathBuf, IpcProtocolError> {
     let id = Uuid::new_v4();
-    #[cfg(target_os = "linux")]
-    let path = PathBuf::from("/tmp").join(format!("or-ipc-{id}"));
     #[cfg(target_os = "macos")]
     let path = {
         let temp_dir = std::env::var_os("TMPDIR").map(PathBuf::from);
         let fallback = std::env::temp_dir();
         macos_runtime_directory(temp_dir.as_deref(), &fallback, id)
     };
-    #[cfg(windows)]
-    let path = std::env::temp_dir().join(format!("or-ipc-{id}"));
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    let path = {
-        let _ = id;
-        return Err(IpcProtocolError::UnsupportedPlatform);
-    };
+    #[cfg(not(target_os = "macos"))]
+    let path = runtime_temp_dir().join(format!("or-ipc-{id}"));
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     {
         use std::os::unix::fs::DirBuilderExt;
         let mut builder = fs::DirBuilder::new();
@@ -500,9 +500,24 @@ fn create_runtime_directory() -> Result<PathBuf, IpcProtocolError> {
             .create(&path)
             .map_err(IpcProtocolError::Io)?;
     }
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
+    or_platform::host()
+        .create_private_dir(&path)
+        .map_err(IpcProtocolError::Io)?;
+    Ok(path)
+}
+
+#[cfg(windows)]
+fn create_runtime_directory() -> Result<PathBuf, IpcProtocolError> {
+    let id = Uuid::new_v4();
+    let path = runtime_temp_dir().join(format!("or-ipc-{id}"));
     crate::windows::create_private_directory(&path).map_err(IpcProtocolError::Io)?;
     Ok(path)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn create_runtime_directory() -> Result<PathBuf, IpcProtocolError> {
+    Err(IpcProtocolError::UnsupportedPlatform)
 }
 
 #[cfg(target_os = "macos")]
@@ -536,22 +551,15 @@ fn write_descriptor(
     #[cfg(windows)]
     let mut file = crate::windows::create_private_file(path).map_err(IpcProtocolError::Io)?;
     #[cfg(not(windows))]
-    let mut file = {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        options.open(path).map_err(IpcProtocolError::Io)?
-    };
+    let mut file = or_platform::host()
+        .open_private_file(path, or_platform::PrivateFileMode::CreateNew)
+        .map_err(IpcProtocolError::Io)?;
     *created = true;
     file.write_all(&encoded).map_err(IpcProtocolError::Io)?;
     file.sync_all().map_err(IpcProtocolError::Io)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 fn serve(
     bound: BoundEndpoint,
     shared: Arc<Mutex<LiveProjectHostState>>,
@@ -652,7 +660,7 @@ fn serve(
     })
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(unix, windows)))]
 fn serve(
     _bound: BoundEndpoint,
     _shared: Arc<Mutex<LiveProjectHostState>>,
@@ -1040,7 +1048,7 @@ fn token_matches(expected: &[u8], provided: &[u8]) -> bool {
 
 fn wake_server(descriptor: &EndpointDescriptor) {
     match descriptor.transport() {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(unix)]
         IpcTransport::UnixDomainSocket => {
             let _ = std::os::unix::net::UnixStream::connect(descriptor.endpoint());
         }
@@ -1073,7 +1081,7 @@ mod tests {
     /// `a_motion_render_does_not_block_queries` timeout. That lane failed once, passes
     /// five consecutive runs here, and the sweep is one of several things on the START
     /// path; the bounded probe removes a way for START to stall without showing it did.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(unix)]
     #[test]
     fn a_socket_nobody_accepts_on_does_not_block_the_sweep() {
         use std::os::unix::net::UnixListener;
@@ -1122,7 +1130,7 @@ mod tests {
     ///
     /// Unix only, with the helper it reads: on Windows neither the constant nor the probe
     /// exists, and a test-only function nothing calls is a warning this repository refuses.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(unix)]
     fn agreed_within(elapsed: std::time::Duration) -> bool {
         elapsed < super::SWEEP_CONNECT_TIMEOUT * 10
     }
@@ -1141,7 +1149,7 @@ mod tests {
     /// time without a platform call, and a directory it creates is always "young", so this
     /// lane would assert Unix behaviour on a platform that deliberately does not share it.
     /// The Windows rule is documented beside the sweep and is NOT covered by a lane.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(unix)]
     #[test]
     fn a_runtime_directory_whose_server_is_gone_is_collected_at_the_next_start() {
         // A directory shaped like a dead server's: the name the sweep looks for, a socket
@@ -1184,7 +1192,7 @@ mod tests {
         drop(server);
 
         // A LIVE directory is left alone. This one holds a real listening socket.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(unix)]
         {
             use std::os::unix::net::UnixListener;
             let id = Uuid::new_v4();
@@ -1218,7 +1226,7 @@ mod tests {
     /// failing with `binding local IPC socket (50 path bytes; TMPDIR 0; system temp 4):
     /// No such file or directory (os error 2)` — a lane unrelated to IPC, which is what
     /// makes the defect expensive to diagnose.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(unix)]
     #[test]
     fn an_empty_runtime_directory_that_may_be_starting_is_left_alone() {
         let id = Uuid::new_v4();
@@ -1250,7 +1258,7 @@ mod tests {
     }
 
     /// The grace is a real duration, not a zero that would make the case above a fluke.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(unix)]
     #[test]
     fn the_empty_directory_grace_is_long_enough_for_a_bind() {
         assert!(super::SWEEP_EMPTY_DIRECTORY_GRACE >= std::time::Duration::from_secs(1));

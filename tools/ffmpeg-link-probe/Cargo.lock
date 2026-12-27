@@ -997,8 +997,11 @@ dependencies = [
 
 [[package]]
 name = "or_core"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
+ "base64",
+ "flate2",
+ "or_platform",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1015,6 +1018,7 @@ version = "0.1.0"
 dependencies = [
  "ffmpeg-the-third",
  "or_core",
+ "or_platform",
  "or_runtime",
  "ort",
  "png 0.17.16",
@@ -1023,8 +1027,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "or_platform"
+version = "0.1.33"
+
+[[package]]
 name = "or_runtime"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "or_core",
 ]

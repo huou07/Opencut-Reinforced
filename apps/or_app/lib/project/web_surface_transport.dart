@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
+import '../support/web_build_tag.dart';
 import '../support/web_low_data.dart';
 import 'project_gateway.dart';
 import 'remote_project_gateway.dart';
@@ -20,9 +21,21 @@ class WebSurfaceTransport
         RemoteBinaryTransport,
         RemoteBinaryMetaTransport,
         RemoteBinaryPostMetaTransport,
+        RemoteBinaryPostJsonMetaTransport,
         RemoteUploadTransport,
         RemoteChunkUploadTransport {
-  WebSurfaceTransport({this.origin = ''});
+  WebSurfaceTransport({this.origin = ''}) {
+    if (!_loggedBuildTag) {
+      _loggedBuildTag = true;
+      try {
+        web.console.log('OR_WEB_BUILD $kOrBuildTag'.toJS);
+      } catch (_) {
+        // A host without console still serves the page.
+      }
+    }
+  }
+
+  static bool _loggedBuildTag = false;
 
   /// Empty means "whatever origin served this page".
   final String origin;
@@ -60,6 +73,25 @@ class WebSurfaceTransport
     return _binaryReply(response, path);
   }
 
+  @override
+  Future<RemoteBinaryReply> postBytesJsonWithMeta(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    final response = await web.window
+        .fetch(
+          '$origin$path'.toJS,
+          web.RequestInit(
+            method: 'POST',
+            headers:
+                {'content-type': 'application/json'}.jsify() as web.HeadersInit,
+            body: jsonEncode(body).toJS,
+          ),
+        )
+        .toDart;
+    return _binaryReply(response, path);
+  }
+
   Future<RemoteBinaryReply> _binaryReply(
     web.Response response,
     String path,
@@ -81,12 +113,19 @@ class WebSurfaceTransport
     final headers = <String, String>{};
     for (final name in const [
       'content-type',
+      'x-or-server-ms',
+      'server-timing',
       'x-or-preview-preset',
       'x-or-preview-width',
       'x-or-preview-height',
       'x-or-preview-sequence',
       'x-or-preview-max-fps',
       'x-or-preview-cached',
+      'x-or-audio-format',
+      'x-or-audio-quality',
+      'x-or-audio-bitrate',
+      'x-or-audio-channels',
+      'x-or-audio-sample-rate',
       'x-or-preview-state-playing',
       'x-or-preview-position-numerator',
       'x-or-preview-position-denominator',

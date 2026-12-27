@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:or_viewer_texture/or_viewer_texture.dart';
 
@@ -11,7 +12,12 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../support/byte_size.dart';
 import '../support/editable_focus.dart';
+import '../support/web_low_data.dart';
+import '../support/web_audio_quality.dart';
+import '../support/web_preview_cache.dart';
 import '../support/web_preview_quality.dart';
+import '../support/web_preview_ring_buffer.dart';
+import '../support/web_visibility.dart';
 import '../widgets/preview_still_image.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
@@ -19,6 +25,7 @@ import 'editor_frame_rate.dart';
 import 'editor_labels.dart';
 import 'editor_panel_header.dart';
 import 'editor_rational_time.dart';
+import 'preview_audio_guard.dart';
 import 'preview_audio_sink.dart';
 import 'viewer_caption_overlay.dart';
 import 'viewer_corner_pin_overlay.dart';
@@ -70,6 +77,7 @@ class EditorViewerPanel extends StatefulWidget {
     required this.previewSeekPosition,
     required this.onPreviewSeekConsumed,
     required this.onStateChanged,
+    this.onPlayheadChanged,
     this.hasTimelineContent = false,
     this.selectedVisualSettings,
     this.onCommitTransform,
@@ -82,6 +90,7 @@ class EditorViewerPanel extends StatefulWidget {
     this.onMaskEditingChanged,
     this.pinEditing = false,
     this.onPinEditingChanged,
+    this.onTransformInteractionChanged,
   });
 
   final bool compact;
@@ -112,6 +121,10 @@ class EditorViewerPanel extends StatefulWidget {
   final VoidCallback? onPreviewSeekConsumed;
   final ValueChanged<ProjectPreviewState> onStateChanged;
 
+  /// Fires on every playback state (including Web ticks that are throttled for
+  /// the full editor tree) so the timeline playhead can follow smoothly.
+  final ValueChanged<ProjectRationalTime?>? onPlayheadChanged;
+
   /// Title/action safe areas, thirds and the centre over the frame. A preview
   /// overlay only: the guides are drawn by Flutter and never reach the export.
   final bool showGuides;
@@ -134,6 +147,10 @@ class EditorViewerPanel extends StatefulWidget {
   /// — a tool that outlived its subject would swallow the next drag.
   final bool pinEditing;
   final ValueChanged<bool>? onPinEditingChanged;
+
+  /// Reports canvas transform/mask/pin drag activity so playback follow can
+  /// yield while the picture is being edited.
+  final ValueChanged<bool>? onTransformInteractionChanged;
 
   @override
   State<EditorViewerPanel> createState() => EditorViewerPanelState();
@@ -158,7 +175,10 @@ mixin _EditorViewerCommands {
 }
 
 class EditorViewerPanelState extends State<EditorViewerPanel>
-    with _EditorViewerCommands, WidgetsBindingObserver {
+    with
+        _EditorViewerCommands,
+        WidgetsBindingObserver,
+        TickerProviderStateMixin {
   static const _rateChoices = editorSequenceRateChoices;
 
   ProjectPreviewState? _preview;
@@ -183,6 +203,9 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     null,
   );
   final ValueNotifier<PreviewStillFrame?> _stillNotifier = ValueNotifier(null);
+  final ValueNotifier<ProjectRationalTime?> _playheadNotifier = ValueNotifier(
+    null,
+  );
   ProjectRationalTime? _scrubPosition;
 
   /// Newest scrub target that has not been sent to the preview yet.
@@ -216,11 +239,28 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
 
   int _epoch = 0;
   bool _busy = false;
-  bool _tickInFlight = false;
+  int _tickInFlight = 0;
   bool _revisionRefreshInFlight = false;
   bool _pendingRevisionRefresh = false;
   bool _applicationResumed = true;
   bool _lifecyclePauseAttempted = false;
+
+  // Web playback jitter ring and latest-wins scrub mailbox.
+  PreviewRingBuffer _playRing = PreviewRingBuffer(capacity: 5);
+  final PreviewMailbox _scrubMailbox = PreviewMailbox();
+  Timer? _paceTimer;
+  PreviewImageHandle? _displayedPlaybackImage;
+  final PreviewPlaybackClockGuard _playbackClockGuard =
+      PreviewPlaybackClockGuard();
+  final PreviewPlaybackBufferGuard _bufferGuard = PreviewPlaybackBufferGuard();
+  bool _videoBuffering = false;
+  double _lastDisplayedTimestamp = -double.infinity;
+  double? _lastPublishedPlayheadSeconds;
+  String? _lastRemotePreset;
+  double _playbackAnchorSeconds = 0;
+  DateTime _playbackAnchorAt = DateTime.now();
+  late final Ticker _playheadTicker;
+  late final void Function() _visibilityDisposer;
 
   bool get _connected => widget.gateway != null && widget.session != null;
 
@@ -228,20 +268,87 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _playRing = PreviewRingBuffer(capacity: webLowDataMode().enabled ? 4 : 5);
+    _playheadTicker = createTicker(_onPlayheadTick);
+    _lastRemotePreset = webPreviewQuality().preset.wireName;
+    _visibilityDisposer = addWebVisibilityListener((visible) {
+      if (!visible) _clearPlaybackPipeline();
+    });
+    if (kIsWeb) {
+      webPreviewQuality().addListener(_onRemotePreviewOptionChanged);
+      webAudioQuality().addListener(_onRemotePreviewOptionChanged);
+    }
+    _configurePreviewAudio();
     unawaited(_initialize());
+  }
+
+  void _onRemotePreviewOptionChanged() {
+    if (!mounted) return;
+    final preset = webPreviewQuality().preset.wireName;
+    final presetChanged = preset != _lastRemotePreset;
+    _lastRemotePreset = preset;
+    if (presetChanged || kIsWeb) {
+      _clearPlaybackPipeline();
+      if (presetChanged) {
+        final gateway = widget.gateway;
+        if (gateway is ProjectPreviewCacheGateway) {
+          (gateway as ProjectPreviewCacheGateway).invalidatePreviewCache();
+        }
+        if (kIsWeb && (_playbackState?.playing ?? false)) {
+          unawaited(_refreshStill(_epoch));
+        }
+      }
+    }
+  }
+
+  void _configurePreviewAudio() {
+    final gateway = widget.gateway;
+    final project = widget.project;
+    if (project == null ||
+        gateway == null ||
+        gateway is! ProjectPreviewAudioGateway) {
+      return;
+    }
+    final audioGateway = gateway as ProjectPreviewAudioGateway;
+    final projectKey = project.projectInstanceId.isNotEmpty
+        ? project.projectInstanceId
+        : project.projectId;
+    _previewAudio.configure(
+      PreviewAudioConfig(
+        projectKey: projectKey,
+        revision: project.revision.toInt(),
+        loadWindow: (request) => audioGateway.previewAudioWindow(request),
+        storeDecodedBuffer: audioGateway.storePreviewAudioDecodedBuffer,
+      ),
+    );
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      final wasAway = !_applicationResumed;
       _applicationResumed = true;
       _lifecyclePauseAttempted = false;
+      if (wasAway && mounted && _connected && _preview != null) {
+        // Returning to the desktop window must replace any Web-sized frame the
+        // shared mailbox may be holding with a fresh full-resolution picture.
+        if (_preview!.playing) {
+          _startTimer(_epoch);
+        } else {
+          unawaited(_refreshAfterRevision());
+        }
+      }
       return;
     }
     if (_applicationResumed) _lifecyclePauseAttempted = false;
     _applicationResumed = false;
     _timer?.cancel();
     _timer = null;
+    _clearPlaybackPipeline();
+    final gateway = widget.gateway;
+    if (gateway is ProjectPreviewCacheGateway) {
+      (gateway as ProjectPreviewCacheGateway).clearPreviewDecodedCache();
+    }
     unawaited(_pauseWhileInactive());
   }
 
@@ -259,6 +366,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
         oldProject?.projectId != project?.projectId ||
         oldProject?.projectInstanceId != project?.projectInstanceId;
     if (identityChanged || project == null) {
+      _configurePreviewAudio();
       unawaited(_initialize());
       return;
     }
@@ -272,6 +380,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       return;
     }
     if (oldProject?.revision != project.revision) {
+      _configurePreviewAudio();
       unawaited(_refreshAfterRevision());
     }
   }
@@ -290,6 +399,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     }
     _revisionRefreshInFlight = true;
     final epoch = _epoch;
+    _clearPlaybackPipeline();
     try {
       do {
         _pendingRevisionRefresh = false;
@@ -327,10 +437,25 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       return;
     }
     final epoch = _epoch;
+    _clearPlaybackPipeline();
+    final requestId = _scrubMailbox.begin();
     try {
-      final state = await gateway.previewSeek(session, target);
-      if (!_isCurrent(epoch)) return;
-      _acceptState(state, epoch, acceptRewind: true);
+      final combined =
+          _textureId == null && gateway is ProjectPreviewSeekFrameGateway
+          ? await (gateway as ProjectPreviewSeekFrameGateway).previewSeekFrame(
+              session,
+              target,
+            )
+          : null;
+      final state =
+          combined?.state ?? await gateway.previewSeek(session, target);
+      if (!_isCurrent(epoch) || !_scrubMailbox.isLatest(requestId)) return;
+      _acceptState(
+        state,
+        epoch,
+        acceptRewind: true,
+        suppliedStill: combined?.bytes,
+      );
       widget.onPreviewSeekConsumed?.call();
     } catch (error) {
       if (_isCurrent(epoch)) setState(() => _error = _errorMessage(error));
@@ -340,9 +465,19 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   @override
   void dispose() {
     _stillRun++;
+    if (kIsWeb) {
+      webPreviewQuality().removeListener(_onRemotePreviewOptionChanged);
+      webAudioQuality().removeListener(_onRemotePreviewOptionChanged);
+    }
+    _visibilityDisposer();
+    _playheadTicker.dispose();
+    _clearPlaybackPipeline(keepStill: false);
+    _paceTimer?.cancel();
+    _paceTimer = null;
     _stillRetry?.cancel();
     _previewAudio.dispose();
     _previewNotifier.dispose();
+    _playheadNotifier.dispose();
     _stillNotifier.dispose();
     _speedNotifier.dispose();
     _zoomNotifier.dispose();
@@ -360,7 +495,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     _stillRetry?.cancel();
     _stillRun++;
     _stillLoading = false;
-    _tickInFlight = false;
+    _tickInFlight = 0;
+    _clearPlaybackPipeline(keepStill: false);
     if (!mounted) return;
     setState(() {
       _preview = null;
@@ -391,8 +527,10 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       final settings = await gateway.timelineSequenceSettings(session);
       if (!_isCurrent(epoch)) return;
       setState(() => _canvas = settings.sequenceCanvas);
-      _acceptState(state, epoch);
       final requestedPosition = widget.previewSeekPosition;
+      // Seek before asking for a still: accepting the read-only state first
+      // started a frame request while the seek was still in flight, which the
+      // host could refuse with 409 WEB_PREVIEW_NOT_READY.
       final rendered = await gateway.previewSeek(
         session,
         requestedPosition ?? state.position,
@@ -430,23 +568,46 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     ProjectPreviewState state,
     int epoch, {
     bool acceptRewind = false,
+    Uint8List? suppliedStill,
   }) {
     if (!_isCurrent(epoch)) return;
     if (acceptRewind ? _isStaleGeneration(state) : _isOlder(state)) return;
     final previous = _preview;
     if (previous != null && _samePreviewState(previous, state)) return;
+    final wasPlaying = previous?.playing ?? false;
     _playbackState = state;
+    if (!state.playing) {
+      _videoBuffering = false;
+      _previewAudio.setBuffering(false);
+    } else if (!wasPlaying) {
+      _startPlaybackDisplayWindow();
+    }
+    _syncPlaybackAnchor(state, restart: state.playing && !wasPlaying);
     setState(() {
       _preview = state;
       _scrubPosition = null;
       _error = previewErrorMessage(state.errorCode, state.errorMessage);
     });
     _previewNotifier.value = state;
+    _publishPlayhead(state.position);
+    if (!state.playing) {
+      _clearPlaybackPipeline();
+    }
     _previewAudio.sync(
       playing: state.playing,
       positionSeconds: state.position.secondsForDisplay,
       contentEndSeconds: state.contentEnd?.secondsForDisplay ?? double.infinity,
     );
+    if (kIsWeb) {
+      if (state.playing) {
+        _startPlayheadTicker();
+      } else {
+        _stopPlayheadTicker();
+      }
+    }
+    if (kIsWeb && state.playing && _textureId == null && !_videoBuffering) {
+      _ensurePaceTimer();
+    }
     widget.onStateChanged(state);
     if (_textureId != null &&
         (previous == null ||
@@ -454,7 +615,21 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
             state.frameSequence > previous.frameSequence)) {
       unawaited(OrViewerTexture.frameAvailable());
     } else if (_textureId == null) {
-      unawaited(_refreshStill(epoch));
+      if (suppliedStill != null) {
+        final key = _stillKey(state);
+        _stillRetry?.cancel();
+        _still = suppliedStill;
+        _stillFor = key;
+        _stillNotifier.value = PreviewStillFrame(
+          bytes: suppliedStill,
+          key: key,
+        );
+      } else if (!(kIsWeb && state.playing)) {
+        // Web playback fetches its frame from the stream snapshot the tick
+        // loop already holds; asking for the bare frame route here raced the
+        // play verb and got 409 WEB_PREVIEW_NOT_READY.
+        unawaited(_refreshStill(epoch));
+      }
     }
     if (state.playing) {
       _startTimer(epoch);
@@ -476,32 +651,84 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     _stillLoading = true;
     var failed = false;
     try {
-      while (_isCurrent(epoch) && run == _stillRun && _textureId == null) {
+      var loops = 0;
+      while (_isCurrent(epoch) &&
+          run == _stillRun &&
+          _textureId == null &&
+          loops++ < 8) {
         final gateway = widget.gateway;
         final session = widget.session;
         final preview = _playbackState ?? _preview;
         if (gateway == null || session == null || preview == null) break;
-        final key = _stillKey(preview);
-        if (key == _stillFor) break;
+        final initialKey = _stillKey(preview);
+        if (initialKey == _stillFor) break;
         final Uint8List bytes;
+        ProjectPreviewState frameState = preview;
+        PreviewImageHandle? frameImage;
         try {
-          bytes = await gateway.previewFramePng(
-            session,
-            preview.position,
-            maxWidth: _stillMaxWidth(preview),
-            cache: !preview.playing,
-          );
+          if (gateway is ProjectPreviewFrameGateway) {
+            final payload = await (gateway as ProjectPreviewFrameGateway)
+                .previewFrameWithState(
+                  session,
+                  preview.position,
+                  maxWidth: _stillMaxWidth(preview),
+                  cache: !preview.playing,
+                );
+            bytes = payload.bytes;
+            frameState = payload.state;
+            frameImage = payload.image;
+          } else {
+            bytes = await gateway.previewFramePng(
+              session,
+              preview.position,
+              maxWidth: _stillMaxWidth(preview),
+              cache: !preview.playing,
+            );
+          }
         } catch (_) {
           failed = true;
-          if (_isCurrent(epoch) && _textureId == null && _stillFor != key) {
+          if (_isCurrent(epoch) &&
+              _textureId == null &&
+              _stillFor != initialKey) {
             _scheduleStillRetry(epoch);
           }
           break;
         }
         if (!_isCurrent(epoch) || run != _stillRun || _textureId != null) {
+          frameImage?.release();
           return;
         }
+        final latestAfter = _playbackState ?? _preview;
+        if (latestAfter == null ||
+            latestAfter.playing != frameState.playing ||
+            latestAfter.generation != frameState.generation ||
+            (!frameState.playing &&
+                _stillKey(latestAfter) != _stillKey(preview))) {
+          // The seek/pause/playback state moved on while this request was in
+          // flight; drawing it now would show a frame from another scene.
+          frameImage?.release();
+          continue;
+        }
+        final key = frameState.playing
+            ? _stillKey(frameState)
+            : _stillKey(preview);
         _stillRetry?.cancel();
+        if (kIsWeb && frameState.playing && _textureId == null) {
+          _still = bytes;
+          _stillFor = key;
+          unawaited(
+            _enqueuePlaybackFrame(
+              epoch,
+              frameState,
+              bytes,
+              key,
+              image: frameImage,
+            ),
+          );
+          frameImage = null;
+          break;
+        }
+        frameImage?.release();
         if (identical(bytes, _still)) {
           // A throttled request answered with the frame already on screen.
           // Record the key without scheduling another canvas repaint.
@@ -556,7 +783,10 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       : '${preview.position.numerator}/${preview.position.denominator}'
             '@${preview.frameSequence}';
 
-  String _transferStatsLabel(ProjectPreviewStats stats) {
+  String _transferStatsLabel(
+    ProjectPreviewStats stats, {
+    bool compact = false,
+  }) {
     final shown = stats.displayedFps ?? stats.fps;
     final fps = shown >= 10
         ? shown.toStringAsFixed(0)
@@ -564,8 +794,19 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     final rate = stats.kbps >= 1000
         ? '${(stats.kbps / 1000).toStringAsFixed(2)} Mbps'
         : '${stats.kbps.toStringAsFixed(0)} kbps';
+    final cacheHits = stats.cacheHits;
+    final cacheTotal = stats.cacheHits + stats.cacheMisses;
+    if (compact) {
+      final cache = cacheHits > 0 ? ' · cache $cacheHits/$cacheTotal' : '';
+      return '${stats.preset} · ${stats.width}×${stats.height} · $fps fps · '
+          '$rate$cache';
+    }
+    final cache = cacheHits > 0
+        ? ' · cache $cacheHits/$cacheTotal'
+              ' (-${byteSizeLabel(stats.cacheSavedBytes)})'
+        : '';
     return '${stats.preset} · ${stats.width}×${stats.height} · $fps fps · '
-        '$rate · ${byteSizeLabel(stats.totalBytes)}';
+        '$rate · ${byteSizeLabel(stats.totalBytes)}$cache';
   }
 
   bool _samePreviewState(ProjectPreviewState a, ProjectPreviewState b) =>
@@ -615,12 +856,17 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   }
 
   void _startTimer(int epoch) {
-    if (_timer != null || !_applicationResumed) return;
-    // 60 Hz is enough for the browser: the gateway already paces host ticks
-    // to the selected preview fps, and an 8 ms timer woke the UI thread twice
-    // per frame for no visible gain on a phone.
+    if (!_applicationResumed) return;
+    if (kIsWeb) {
+      // One browser vsync clock drives the gateway tick, frame presentation
+      // and the playhead. 8/16 ms Timers are quantised by expensive software
+      // frames and capped 24 fps playback at ~15 fps.
+      _startPlayheadTicker();
+      return;
+    }
+    if (_timer != null) return;
     _timer = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      if (!_isCurrent(epoch) || _tickInFlight || _busy) return;
+      if (!_isCurrent(epoch) || _tickInFlight >= 2 || _busy) return;
       unawaited(_tick(epoch));
     });
   }
@@ -628,8 +874,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   Future<void> _tick(int epoch) async {
     final gateway = widget.gateway;
     final session = widget.session;
-    if (gateway == null || session == null || _tickInFlight) return;
-    _tickInFlight = true;
+    if (gateway == null || session == null || _tickInFlight >= 4) return;
+    _tickInFlight += 1;
     try {
       final state = await gateway.previewTick(session);
       if (!_isCurrent(epoch)) return;
@@ -637,12 +883,24 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       if (_preview?.playing == false && state.playing) return;
       final previous = _playbackState;
       _playbackState = state;
+      final startedPlaying = previous?.playing != true && state.playing;
+      if (startedPlaying) _startPlaybackDisplayWindow();
+      _syncPlaybackAnchor(state, restart: startedPlaying);
+      if (kIsWeb) {
+        if (state.playing) {
+          _startPlayheadTicker();
+        } else {
+          _stopPlayheadTicker();
+        }
+        _publishPlayhead(state.position);
+      }
       if (kIsWeb && state.playing && _textureId == null) {
         final advanced =
             previous == null ||
             previous.generation != state.generation ||
             previous.frameSequence != state.frameSequence;
         if (advanced) unawaited(_refreshStill(epoch));
+        if (!_videoBuffering) _ensurePaceTimer();
         _previewAudio.sync(
           playing: state.playing,
           positionSeconds: state.position.secondsForDisplay,
@@ -669,7 +927,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     } catch (error) {
       if (_isCurrent(epoch)) setState(() => _error = _errorMessage(error));
     } finally {
-      _tickInFlight = false;
+      _tickInFlight -= 1;
+      if (_tickInFlight < 0) _tickInFlight = 0;
       if (!_applicationResumed) unawaited(_pauseWhileInactive());
     }
   }
@@ -689,6 +948,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     if (_preview!.playing) {
       unawaited(_run((gateway, session) => gateway.previewPause(session)));
     } else if (_preview!.contentEnd != null) {
+      _previewAudio.unlock();
       unawaited(_run((gateway, session) => gateway.previewPlay(session)));
     }
   }
@@ -746,6 +1006,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     _pendingScrubTarget = position.numerator < BigInt.zero
         ? ProjectRationalTime(BigInt.zero, 1)
         : position;
+    _scrubMailbox.reset();
+    _clearPlaybackPipeline();
     if (_scrubSeekInFlight) return;
     unawaited(_drainScrubSeeks());
   }
@@ -760,8 +1022,23 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       while (_pendingScrubTarget != null) {
         final target = _pendingScrubTarget!;
         _pendingScrubTarget = null;
+        final requestId = _scrubMailbox.begin();
+        final combined =
+            _textureId == null && gateway is ProjectPreviewSeekFrameGateway
+            ? await (gateway as ProjectPreviewSeekFrameGateway)
+                  .previewSeekFrame(session, target)
+            : null;
+        if (!_isCurrent(epoch) || !_scrubMailbox.isLatest(requestId)) {
+          continue;
+        }
+        if (combined != null) {
+          _acceptState(combined.state, epoch, suppliedStill: combined.bytes);
+          continue;
+        }
         final state = await gateway.previewSeek(session, target);
-        if (!_isCurrent(epoch)) return;
+        if (!_isCurrent(epoch) || !_scrubMailbox.isLatest(requestId)) {
+          continue;
+        }
         _acceptState(state, epoch);
       }
     } catch (error) {
@@ -771,13 +1048,300 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     }
   }
 
+  void _syncPlaybackAnchor(ProjectPreviewState state, {bool restart = false}) {
+    final seconds = state.position.secondsForDisplay;
+    if (!seconds.isFinite) return;
+    if (_videoBuffering && !restart) return;
+    if (restart || !state.playing) {
+      _playbackClockGuard.reset();
+      _playbackAnchorSeconds = seconds;
+      _playbackAnchorAt = DateTime.now();
+    } else if ((seconds - _playbackAnchorSeconds).abs() > 0.75) {
+      _playbackAnchorSeconds = seconds;
+      _playbackAnchorAt = DateTime.now();
+    }
+  }
+
+  double _localPlaybackSeconds() {
+    final elapsed =
+        DateTime.now().difference(_playbackAnchorAt).inMicroseconds / 1000000.0;
+    return _playbackAnchorSeconds + elapsed * _speed;
+  }
+
+  int _desiredPreviewFps() {
+    final quality = webPreviewQuality();
+    return quality.effectiveFps(quality.preset.maxFps);
+  }
+
+  void _ensurePaceTimer() {
+    if (kIsWeb) {
+      _startPlayheadTicker();
+      return;
+    }
+    if (_paceTimer != null) return;
+    final fps = _desiredPreviewFps().clamp(1, 120);
+    final interval = Duration(microseconds: (1000000 / fps).round());
+    _paceTimer = Timer.periodic(interval, (_) => _presentDuePlaybackFrame());
+  }
+
+  void _startPlaybackDisplayWindow() {
+    _videoBuffering = false;
+    _lastDisplayedTimestamp = -double.infinity;
+    _lastPublishedPlayheadSeconds = null;
+    _bufferGuard.reset(nowMs: DateTime.now().millisecondsSinceEpoch);
+    _previewAudio.setBuffering(false);
+  }
+
+  void _startPlayheadTicker() {
+    if (!_playheadTicker.isActive) _playheadTicker.start();
+  }
+
+  void _stopPlayheadTicker() {
+    if (_playheadTicker.isActive) _playheadTicker.stop();
+  }
+
+  void _onPlayheadTick(Duration _) {
+    if (!mounted) return;
+    final preview = _playbackState ?? _preview;
+    if (preview == null || !preview.playing) {
+      _stopPlayheadTicker();
+      return;
+    }
+    if (kIsWeb) {
+      if (!_busy && _tickInFlight < 4) unawaited(_tick(_epoch));
+      _presentDuePlaybackFrame();
+      if (preview != (_playbackState ?? _preview)) return;
+    }
+    if (_videoBuffering) return;
+    var seconds = _localPlaybackSeconds();
+    if (!seconds.isFinite || seconds < 0) return;
+    final end = preview.contentEnd?.secondsForDisplay;
+    if (end != null && end.isFinite && seconds > end) seconds = end;
+    _publishPlayhead(
+      ProjectRationalTime(BigInt.from((seconds * 1000).round()), 1000),
+    );
+  }
+
+  void _publishPlayhead(ProjectRationalTime? position, {bool force = false}) {
+    if (position == null) return;
+    final seconds = position.secondsForDisplay;
+    if (!force) {
+      if (_videoBuffering) return;
+      final last = _lastPublishedPlayheadSeconds;
+      if (kIsWeb &&
+          last != null &&
+          (_playbackState?.playing ?? false) &&
+          seconds < last - 1e-6) {
+        return;
+      }
+    }
+    _lastPublishedPlayheadSeconds = seconds;
+    _playheadNotifier.value = position;
+    widget.onPlayheadChanged?.call(position);
+  }
+
+  void _disposeDeferred(PreviewImageHandle handle) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        handle.release();
+      });
+    });
+  }
+
+  Future<void> _enqueuePlaybackFrame(
+    int epoch,
+    ProjectPreviewState state,
+    Uint8List bytes,
+    String key, {
+    PreviewImageHandle? image,
+  }) async {
+    // The Web still layer paints JPEG bytes through its native <img> element.
+    // Decoding every playback frame into a CanvasKit ui.Image on the main
+    // thread capped cached replay at ~8 fps; keep the bytes and let the
+    // browser's image decoder do the work off the Flutter paint path.
+    image?.release();
+    if (!_isCurrent(epoch)) return;
+    final current = _playbackState ?? _preview;
+    if (current == null ||
+        !current.playing ||
+        current.generation != state.generation) {
+      return;
+    }
+    final timestamp = state.position.secondsForDisplay;
+    if (timestamp < _lastDisplayedTimestamp - 1e-9) {
+      return;
+    }
+    final frame = PreviewPlaybackFrame(
+      key: key,
+      bytes: bytes,
+      timestampSeconds: timestamp,
+      frameIndex: previewFrameIndexForSeconds(timestamp, _desiredPreviewFps()),
+      image: null,
+    );
+    final dropped = _playRing.add(frame);
+    if (dropped != null) _disposeRingFrame(dropped);
+    if (!_videoBuffering) _ensurePaceTimer();
+  }
+
+  void _disposeRingFrame(PreviewPlaybackFrame frame) {
+    final handle = frame.image;
+    if (handle is PreviewImageHandle &&
+        !identical(handle, _displayedPlaybackImage)) {
+      handle.release();
+    }
+  }
+
+  void _presentDuePlaybackFrame() {
+    if (!mounted) return;
+    final preview = _playbackState ?? _preview;
+    if (preview == null || !preview.playing) {
+      _exitBuffering(restart: false);
+      _clearPlaybackPipeline();
+      return;
+    }
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (_videoBuffering) {
+      _tryResumeFromBuffering(preview, nowMs);
+      return;
+    }
+    final localClock = _localPlaybackSeconds();
+    final clock = _playbackClockGuard.select(
+      audioSeconds: _previewAudio.playbackSeconds,
+      localSeconds: localClock,
+      nowMs: nowMs,
+    );
+    final frame = _playRing.takeDue(clock, onDrop: _disposeRingFrame);
+    if (frame == null) {
+      if (_playRing.isEmpty) {
+        if (_bufferGuard.noteStarved(nowMs)) _enterBuffering();
+      } else {
+        _bufferGuard.noteFrame(nowMs);
+      }
+      return;
+    }
+    _bufferGuard.noteFrame(nowMs);
+    _displayPlaybackFrame(frame);
+  }
+
+  void _enterBuffering() {
+    if (_videoBuffering) return;
+    _videoBuffering = true;
+    _bufferGuard.hold();
+    _previewAudio.setBuffering(true);
+  }
+
+  void _exitBuffering({required bool restart}) {
+    final wasBuffering = _videoBuffering;
+    _videoBuffering = false;
+    _bufferGuard.reset(
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+      buffering: false,
+    );
+    if (wasBuffering || restart) _previewAudio.setBuffering(false);
+  }
+
+  void _tryResumeFromBuffering(ProjectPreviewState preview, int nowMs) {
+    final target = preview.position.secondsForDisplay;
+    PreviewPlaybackFrame? chosen;
+    var bestDelta = double.infinity;
+    for (final frame in _playRing.frames) {
+      final delta = (frame.timestampSeconds - target).abs();
+      if (delta <= 0.35 && delta < bestDelta) {
+        bestDelta = delta;
+        chosen = frame;
+      }
+    }
+    if (chosen == null) return;
+    final key = chosen.key;
+    final timestamp = chosen.timestampSeconds;
+    _playRing.dropBefore(timestamp - 1e-6, onDrop: _disposeRingFrame);
+    final taken = _playRing.takeByKey(key, onDrop: _disposeRingFrame);
+    if (taken == null) return;
+    _videoBuffering = false;
+    _bufferGuard.noteFrame(nowMs);
+    _previewAudio.setBuffering(false);
+    _playbackClockGuard.reset();
+    _playbackAnchorSeconds = timestamp;
+    _playbackAnchorAt = DateTime.now();
+    _previewAudio.sync(
+      playing: true,
+      positionSeconds: timestamp,
+      contentEndSeconds:
+          preview.contentEnd?.secondsForDisplay ?? double.infinity,
+    );
+    _displayPlaybackFrame(taken);
+  }
+
+  void _displayPlaybackFrame(PreviewPlaybackFrame frame) {
+    final seconds = frame.timestampSeconds;
+    if (seconds < _lastDisplayedTimestamp - 1e-9) {
+      _disposeRingFrame(frame);
+      return;
+    }
+    _lastDisplayedTimestamp = seconds;
+    final handle = frame.image is PreviewImageHandle
+        ? frame.image as PreviewImageHandle
+        : null;
+    final previous = _displayedPlaybackImage;
+    _displayedPlaybackImage = handle;
+    _still = frame.bytes;
+    _stillFor = frame.key;
+    _stillNotifier.value = PreviewStillFrame(
+      bytes: frame.bytes,
+      key: frame.key,
+      image: handle?.uiImage,
+    );
+    if (previous != null && !identical(previous, handle)) {
+      _disposeDeferred(previous);
+    }
+    final playhead = ProjectRationalTime(
+      BigInt.from((frame.timestampSeconds * 1000).round()),
+      1000,
+    );
+    _publishPlayhead(playhead);
+    final gateway = widget.gateway;
+    if (gateway is ProjectPreviewDisplayGateway &&
+        (handle != null || !kIsWeb)) {
+      (gateway as ProjectPreviewDisplayGateway).recordPreviewFrameDisplayed(
+        frame.key,
+      );
+    }
+  }
+
+  void _clearPlaybackPipeline({
+    bool keepStill = true,
+    bool disposeDisplayed = true,
+  }) {
+    _stopPlayheadTicker();
+    _stillRun++;
+    _stillLoading = false;
+    _paceTimer?.cancel();
+    _paceTimer = null;
+    _playbackClockGuard.reset();
+    _bufferGuard.reset(nowMs: DateTime.now().millisecondsSinceEpoch);
+    _videoBuffering = false;
+    _lastDisplayedTimestamp = -double.infinity;
+    _lastPublishedPlayheadSeconds = null;
+    _playRing.clear(onDrop: _disposeRingFrame);
+    _previewAudio.reset();
+    _previewAudio.setBuffering(false);
+    final displayed = _displayedPlaybackImage;
+    _displayedPlaybackImage = null;
+    if (keepStill && _still != null && _stillFor != null) {
+      _stillNotifier.value = PreviewStillFrame(bytes: _still!, key: _stillFor!);
+    }
+    if (displayed != null && disposeDisplayed) {
+      _disposeDeferred(displayed);
+    }
+  }
+
   Future<void> _pauseWhileInactive() async {
     if (_applicationResumed ||
         _lifecyclePauseAttempted ||
         _preview?.playing != true) {
       return;
     }
-    if (_busy || _tickInFlight) return;
+    if (_busy || _tickInFlight > 0) return;
     _lifecyclePauseAttempted = true;
     await _run((gateway, session) => gateway.previewPause(session));
   }
@@ -823,6 +1387,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   void _onScrubChanged(double seconds) {
     final position = rationalTimeFromSeconds(seconds);
     setState(() => _scrubPosition = position);
+    _publishPlayhead(position, force: true);
     final state = _preview;
     if (state != null) {
       widget.onStateChanged(
@@ -1329,33 +1894,41 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                       Positioned(
                         left: OrSpacing.x2,
                         top: OrSpacing.x2,
+                        right: OrSpacing.x2,
                         child: IgnorePointer(
-                          child: DecoratedBox(
-                            key: const ValueKey('preview-transfer-stats'),
-                            decoration: BoxDecoration(
-                              color: OrColors.background.withValues(
-                                alpha: 0.72,
-                              ),
-                              borderRadius: BorderRadius.circular(
-                                OrRadii.small,
-                              ),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: OrSpacing.x2,
-                                vertical: 2,
-                              ),
-                              child: Text(
-                                _transferStatsLabel(transferStats),
-                                key: const ValueKey(
-                                  'preview-transfer-stats-text',
+                          child: Align(
+                            alignment: Alignment.topLeft,
+                            child: DecoratedBox(
+                              key: const ValueKey('preview-transfer-stats'),
+                              decoration: BoxDecoration(
+                                color: OrColors.background.withValues(
+                                  alpha: 0.72,
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: OrColors.textSecondary,
-                                  fontSize: OrType.tinySize,
-                                  fontFamily: 'monospace',
+                                borderRadius: BorderRadius.circular(
+                                  OrRadii.small,
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: OrSpacing.x2,
+                                  vertical: 2,
+                                ),
+                                child: Text(
+                                  _transferStatsLabel(
+                                    transferStats,
+                                    compact: fittedWidth < 420,
+                                  ),
+                                  key: const ValueKey(
+                                    'preview-transfer-stats-text',
+                                  ),
+                                  maxLines: 2,
+                                  softWrap: true,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: OrColors.textSecondary,
+                                    fontSize: OrType.tinySize,
+                                    fontFamily: 'monospace',
+                                  ),
                                 ),
                               ),
                             ),
@@ -1385,6 +1958,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                         onCommit: widget.onCommitTransform!,
                         onEditText: widget.onEditText,
                         enabled: !_busy,
+                        onInteractionChanged:
+                            widget.onTransformInteractionChanged,
                       )
                     else if (widget.selectedVisualSettings != null &&
                         widget.onCommitTransform != null)
@@ -1404,6 +1979,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                           settings: widget.selectedVisualSettings!,
                           onCommit: widget.onCommitTransform!,
                           enabled: !_busy,
+                          onInteractionChanged:
+                              widget.onTransformInteractionChanged,
                         )
                       else if (widget.pinEditing &&
                           widget.selectedVisualSettings?.cornerPin != null)
@@ -1416,6 +1993,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                           settings: widget.selectedVisualSettings!,
                           onCommit: widget.onCommitTransform!,
                           enabled: !_busy,
+                          onInteractionChanged:
+                              widget.onTransformInteractionChanged,
                         )
                       else
                         ViewerTransformOverlay(
@@ -1427,6 +2006,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                           settings: widget.selectedVisualSettings!,
                           onCommit: widget.onCommitTransform!,
                           enabled: !_busy,
+                          onInteractionChanged:
+                              widget.onTransformInteractionChanged,
                         ),
                     if (_busy)
                       const Center(
@@ -1479,9 +2060,6 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
         _connected && frameRate != null && hasPlayableFrames && !_busy;
     final canSeek = _connected && hasRange && !_busy;
     final rulerMaximum = hasRange ? endSeconds : 1.0;
-    final sliderValue = (shownPosition?.secondsForDisplay ?? 0)
-        .clamp(0.0, rulerMaximum)
-        .toDouble();
 
     return ColoredBox(
       key: const ValueKey('editor-viewer-panel'),
@@ -1570,41 +2148,55 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                         if (!tinyPanel)
                           SizedBox(
                             height: 32,
-                            child: SliderTheme(
-                              data: SliderTheme.of(context).copyWith(
-                                trackHeight: 2,
-                                activeTrackColor: OrColors.selection,
-                                inactiveTrackColor: OrColors.borderStrong,
-                                thumbColor: OrColors.text,
-                                overlayShape: const RoundSliderOverlayShape(
-                                  overlayRadius: 10,
-                                ),
-                              ),
-                              child: Slider(
-                                key: const ValueKey('preview-scrub-ruler'),
-                                min: 0,
-                                max: rulerMaximum,
-                                value: sliderValue,
-                                onChanged: _busy || !_connected
-                                    ? null
-                                    : _onScrubChanged,
-                                onChangeEnd: _busy || !_connected
-                                    ? null
-                                    : (seconds) {
-                                        setState(() => _scrubPosition = null);
-                                        unawaited(
-                                          _run(
-                                            (gateway, session) =>
-                                                gateway.previewSeek(
-                                                  session,
-                                                  rationalTimeFromSeconds(
-                                                    seconds,
-                                                  ),
-                                                ),
-                                          ),
-                                        );
-                                      },
-                              ),
+                            child: ValueListenableBuilder<ProjectRationalTime?>(
+                              valueListenable: _playheadNotifier,
+                              builder: (context, livePosition, _) {
+                                final position =
+                                    _scrubPosition ??
+                                    livePosition ??
+                                    preview?.position;
+                                final value = (position?.secondsForDisplay ?? 0)
+                                    .clamp(0.0, rulerMaximum)
+                                    .toDouble();
+                                return SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                    trackHeight: 2,
+                                    activeTrackColor: OrColors.selection,
+                                    inactiveTrackColor: OrColors.borderStrong,
+                                    thumbColor: OrColors.text,
+                                    overlayShape: const RoundSliderOverlayShape(
+                                      overlayRadius: 10,
+                                    ),
+                                  ),
+                                  child: Slider(
+                                    key: const ValueKey('preview-scrub-ruler'),
+                                    min: 0,
+                                    max: rulerMaximum,
+                                    value: value,
+                                    onChanged: _busy || !_connected
+                                        ? null
+                                        : _onScrubChanged,
+                                    onChangeEnd: _busy || !_connected
+                                        ? null
+                                        : (seconds) {
+                                            setState(
+                                              () => _scrubPosition = null,
+                                            );
+                                            unawaited(
+                                              _run(
+                                                (gateway, session) =>
+                                                    gateway.previewSeek(
+                                                      session,
+                                                      rationalTimeFromSeconds(
+                                                        seconds,
+                                                      ),
+                                                    ),
+                                              ),
+                                            );
+                                          },
+                                  ),
+                                );
+                              },
                             ),
                           ),
                         if (!shortPanel)
@@ -1703,11 +2295,14 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                                         }),
                                       )
                                     : canPlay
-                                    ? () => unawaited(
-                                        _run((gateway, session) {
-                                          return gateway.previewPlay(session);
-                                        }),
-                                      )
+                                    ? () {
+                                        _previewAudio.unlock();
+                                        unawaited(
+                                          _run((gateway, session) {
+                                            return gateway.previewPlay(session);
+                                          }),
+                                        );
+                                      }
                                     : null,
                                 icon: Icon(
                                   preview?.playing == true
@@ -1757,32 +2352,44 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                                 ),
                               if (!tight)
                                 Expanded(
-                                  child: Tooltip(
-                                    message: shownPosition == null
-                                        ? 'Playhead position'
-                                        : 'Exact ${shownPosition.canonical}'
-                                              '${preview?.presentedTime == null ? '' : ' · presented ${preview!.presentedTime!.canonical}'}',
-                                    child: Text(
-                                      shownPosition == null
-                                          ? '00:00:00:00'
-                                          : _timeFeedback(
-                                              shownPosition,
-                                              preview?.presentedTime,
-                                              frameRate,
+                                  child:
+                                      ValueListenableBuilder<
+                                        ProjectRationalTime?
+                                      >(
+                                        valueListenable: _playheadNotifier,
+                                        builder: (context, livePosition, _) {
+                                          final position =
+                                              _scrubPosition ??
+                                              livePosition ??
+                                              shownPosition;
+                                          return Tooltip(
+                                            message: position == null
+                                                ? 'Playhead position'
+                                                : 'Exact ${position.canonical}'
+                                                      '${preview?.presentedTime == null ? '' : ' · presented ${preview!.presentedTime!.canonical}'}',
+                                            child: Text(
+                                              position == null
+                                                  ? '00:00:00:00'
+                                                  : _timeFeedback(
+                                                      position,
+                                                      preview?.presentedTime,
+                                                      frameRate,
+                                                    ),
+                                              key: const ValueKey(
+                                                'preview-time-readout',
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              textAlign: TextAlign.center,
+                                              style: const TextStyle(
+                                                color: OrColors.textSecondary,
+                                                fontFamily: 'monospace',
+                                                fontSize: OrType.tinySize,
+                                              ),
                                             ),
-                                      key: const ValueKey(
-                                        'preview-time-readout',
+                                          );
+                                        },
                                       ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        color: OrColors.textSecondary,
-                                        fontFamily: 'monospace',
-                                        fontSize: OrType.tinySize,
-                                      ),
-                                    ),
-                                  ),
                                 ),
                               // A 246 px viewer cannot hold three transport buttons
                               // plus a rate label. Flexible keeps the row on the

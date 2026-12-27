@@ -31,6 +31,7 @@ import '../support/editable_pointer.dart';
 import '../support/or_scroll_behavior.dart';
 import '../support/pan_inertia.dart';
 import '../support/timeline_labels.dart';
+import '../support/timeline_layers.dart';
 import '../support/timeline_snap.dart';
 import '../support/uuid_v4.dart';
 import 'editor_timeline_shared.dart';
@@ -47,6 +48,7 @@ class EditorTimelinePanel extends StatefulWidget {
     this.guidance,
     this.onMotionAssetDropped,
     required this.previewState,
+    this.playheadListenable,
     this.onScrubTo,
     required this.isProjectWorkspace,
     required this.project,
@@ -113,6 +115,7 @@ class EditorTimelinePanel extends StatefulWidget {
     required this.onAddMediaToTimeline,
     this.onClipSelectionChanged,
     this.onViewChanged,
+    this.followPlayheadSuppressed,
   });
 
   final bool compact;
@@ -127,6 +130,10 @@ class EditorTimelinePanel extends StatefulWidget {
   /// when a value MOVED, and a save that polled would have to ask every frame.
   final void Function(double zoom, double scrollPixels)? onViewChanged;
 
+  /// While true (for example during a canvas transform drag), playback follow
+  /// yields completely instead of moving the timeline.
+  final ValueListenable<bool>? followPlayheadSuppressed;
+
   /// The guided next step, rendered as the first toolbar item so it can
   /// never change a pane's height.
   final Widget? guidance;
@@ -137,6 +144,10 @@ class EditorTimelinePanel extends StatefulWidget {
   final Future<void> Function(MotionAssetDragData)? onMotionAssetDropped;
 
   final ValueListenable<ProjectPreviewState?> previewState;
+
+  /// Optional lightweight playhead clock for smooth Web playback updates
+  /// without rebuilding the whole editor shell at the frame rate.
+  final ValueListenable<ProjectRationalTime?>? playheadListenable;
 
   /// Moves the playhead from a ruler scrub gesture.
   ///
@@ -450,12 +461,30 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
   bool _scrubbing = false;
   final ValueNotifier<ProjectRationalTime?> _playhead = ValueNotifier(null);
 
+  /// Last non-null preview content end, retained across a transient null state
+  /// so a revision refresh cannot shrink the canvas for one frame and clamp the
+  /// horizontal scroll to another place. Reset only when the project identity
+  /// changes.
+  double? _lastPreviewContentEnd;
+
+  /// Width of the horizontal viewport excluding the track header column when it
+  /// is visible. This is the denominator for the playhead follow margins.
+  double _timelineViewportWidth = 0;
+
+  /// Edge-anchored continuous follow state. Engaged only while the preview is
+  /// actually playing; pause/manual pan/scrub/clip drag disengage it.
+  double? _lastFollowSeconds;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _playhead.value = widget.previewState.value?.position;
+    _playhead.value =
+        widget.playheadListenable?.value ?? widget.previewState.value?.position;
+    _lastPreviewContentEnd =
+        widget.previewState.value?.contentEnd?.secondsForDisplay;
     widget.previewState.addListener(_onPreviewStateChanged);
+    widget.playheadListenable?.addListener(_onPlayheadNotifierChanged);
     _horizontalController.addListener(_onHorizontalScroll);
   }
 
@@ -500,24 +529,100 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
   }
 
   void _onPreviewStateChanged() {
+    final state = widget.previewState.value;
+    if (state == null) {
+      // A transient null (identity change or a refresh passing through empty)
+      // must not blank the playhead or shrink the canvas for a frame.
+      return;
+    }
+    final end = state.contentEnd?.secondsForDisplay;
+    if (end != null && end.isFinite && end > 0) {
+      _lastPreviewContentEnd = end;
+    }
     final scrub = _scrubPosition;
     if (scrub == null || _scrubbing) {
       _syncPlayhead();
+      _followPlayheadIfPlaying();
       return;
     }
-    final state = widget.previewState.value;
-    final position = state?.position;
+    final position = state.position;
     // Playback moving on is a newer intent than the finished scrub, so the
     // preview wins just as soon as it is at the scrubbed time.
-    if (state?.playing == true ||
-        (position != null && compareProjectRational(position, scrub) == 0)) {
+    if (state.playing || compareProjectRational(position, scrub) == 0) {
       if (mounted) setState(() => _scrubPosition = null);
     }
     _syncPlayhead();
+    _followPlayheadIfPlaying();
+  }
+
+  /// Keeps the playhead inside the horizontal viewport while preview playback
+  /// is running. The timeline only moves once the playhead crosses the right
+  /// edge threshold (or is off-screen), then eases toward an edge anchor each
+  /// preview tick — no animation per tick, no rebuild, and nothing while
+  /// paused, scrubbing, panning or dragging a clip.
+  void _followPlayheadIfPlaying() {
+    final state = widget.previewState.value;
+    if (state?.playing != true) {
+      _lastFollowSeconds = null;
+      return;
+    }
+    if (widget.followPlayheadSuppressed?.value == true) {
+      _lastFollowSeconds = null;
+      return;
+    }
+    if (_scrubbing || _panning || _gesture != null) {
+      _lastFollowSeconds = null;
+      return;
+    }
+    final position = _playhead.value;
+    final seconds = position?.secondsForDisplay;
+    final pixelsPerSecond = _pixelsPerSecond;
+    final viewportWidth = _timelineViewportWidth;
+    if (seconds == null ||
+        !seconds.isFinite ||
+        seconds < 0 ||
+        pixelsPerSecond <= 0 ||
+        viewportWidth <= 0 ||
+        !_horizontalController.hasClients) {
+      return;
+    }
+    final scroll = _horizontalController.position;
+    final maxOffset = scroll.maxScrollExtent;
+    if (maxOffset <= 0) return;
+    final offset = scroll.pixels;
+    final playheadX = seconds * pixelsPerSecond;
+    final rightEdge = offset + viewportWidth;
+    final lastSeconds = _lastFollowSeconds;
+    if (lastSeconds == null || playheadX < offset || playheadX > rightEdge) {
+      // Entering playback (or the playhead left the viewport): anchor it near
+      // the left edge once, then scroll slightly slower than the playhead so
+      // its screen X keeps advancing monotonically instead of jumping back
+      // when an edge-follow re-anchors.
+      var target = playheadX - viewportWidth * 0.18;
+      target = target.clamp(0.0, maxOffset).toDouble();
+      if ((target - offset).abs() > 0.25) scroll.jumpTo(target);
+      _lastFollowSeconds = seconds;
+      return;
+    }
+    _lastFollowSeconds = seconds;
+    final deltaX = (seconds - lastSeconds) * pixelsPerSecond;
+    if (deltaX <= 0) return;
+    // Leave a small forward drift so the playhead never appears frozen, and
+    // jump only by the amount already advanced (never faster than the clock).
+    final next = (offset + deltaX * 0.72).clamp(0.0, maxOffset).toDouble();
+    if (next > offset + 0.001) scroll.jumpTo(next);
+  }
+
+  void _onPlayheadNotifierChanged() {
+    _syncPlayhead();
+    _followPlayheadIfPlaying();
   }
 
   void _syncPlayhead() {
-    final next = _scrubPosition ?? widget.previewState.value?.position;
+    final next =
+        _scrubPosition ??
+        widget.playheadListenable?.value ??
+        widget.previewState.value?.position;
     final current = _playhead.value;
     if (current == null && next == null) return;
     if (current != null &&
@@ -531,9 +636,16 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
   @override
   void didUpdateWidget(covariant EditorTimelinePanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.playheadListenable != widget.playheadListenable) {
+      oldWidget.playheadListenable?.removeListener(_onPlayheadNotifierChanged);
+      widget.playheadListenable?.addListener(_onPlayheadNotifierChanged);
+      _syncPlayhead();
+    }
     if (oldWidget.previewState != widget.previewState) {
       oldWidget.previewState.removeListener(_onPreviewStateChanged);
       widget.previewState.addListener(_onPreviewStateChanged);
+      _lastPreviewContentEnd =
+          widget.previewState.value?.contentEnd?.secondsForDisplay;
       _syncPlayhead();
     }
     if (oldWidget.onViewChanged != widget.onViewChanged) {
@@ -549,10 +661,11 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
       nextProject,
     );
     if (projectChanged) {
+      // A revision change can be a canvas transform commit. Cancel an in-flight
+      // timeline drag so it cannot commit against a stale snapshot, but never
+      // clear the scrub/playhead state or touch either scroll controller: the
+      // transform is not a timeline relocation.
       _cancelGesture();
-      _scrubPosition = null;
-      _scrubbing = false;
-      _syncPlayhead();
     }
     if (projectIdentityChanged) {
       // Clip ids are project-scoped, so a different project must not inherit
@@ -560,6 +673,10 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
       _selectedClipId = null;
       _selectedClipIds.clear();
       _activeTrackId = null;
+      _scrubPosition = null;
+      _scrubbing = false;
+      _lastPreviewContentEnd = null;
+      _syncPlayhead();
       _timelineZoom = 1;
       _fitTimelineToView = false;
       if (_horizontalController.hasClients) _horizontalController.jumpTo(0);
@@ -572,6 +689,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
     _viewReportTimer?.cancel();
     _viewReportTimer = null;
     widget.previewState.removeListener(_onPreviewStateChanged);
+    widget.playheadListenable?.removeListener(_onPlayheadNotifierChanged);
     _playhead.dispose();
     _gestureTick.dispose();
     _gestureToken++;
@@ -934,6 +1052,8 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
           final previewEnd = preview?.contentEnd?.secondsForDisplay;
           if (previewEnd != null && previewEnd.isFinite) {
             endSeconds = math.max(endSeconds, previewEnd);
+          } else if (_lastPreviewContentEnd != null) {
+            endSeconds = math.max(endSeconds, _lastPreviewContentEnd!);
           }
           for (final marker in widget.markerPage?.items ?? const []) {
             final seconds = marker.timelineTime.secondsForDisplay;
@@ -948,6 +1068,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
             1.0,
             constraints.maxWidth - trackHeaderWidth,
           );
+          _timelineViewportWidth = viewportWidth;
           final preferredScale = _fitTimelineToView
               ? viewportWidth / displayDuration
               : 64.0 * _timelineZoom;
@@ -989,6 +1110,20 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
             final countLabel = loadedCount < track.clipCount
                 ? '$loadedCount / ${track.clipCount}'
                 : '${track.clipCount}';
+            final layerNumber = timelineTrackLayerNumber(
+              snapshot.items,
+              track.trackId,
+            );
+            final layerUpIndex = timelineTrackLayerTargetIndex(
+              snapshot.items,
+              track.trackId,
+              1,
+            );
+            final layerDownIndex = timelineTrackLayerTargetIndex(
+              snapshot.items,
+              track.trackId,
+              -1,
+            );
             final anySolo = track.kind == ProjectTimelineTrackKind.audio
                 ? snapshot.items.any(
                     (item) =>
@@ -1014,6 +1149,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
                   child: _CompactTrackPill(
                     track: track,
                     label: labels[track.trackId]!,
+                    layerNumber: layerNumber,
                     selected: _activeTrackId == track.trackId,
                     active: active,
                     anySolo: anySolo,
@@ -1038,6 +1174,9 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
                   track: track,
                   label: labels[track.trackId]!,
                   countLabel: countLabel,
+                  layerNumber: layerNumber,
+                  layerUpIndex: layerUpIndex,
+                  layerDownIndex: layerDownIndex,
                   trackIndex: walk,
                   trackCount: snapshot.items.length,
                   selected: _activeTrackId == track.trackId,
@@ -1557,6 +1696,8 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
     var localState = track.state;
     var localLabel = label;
     var localAlias = _trackAliases[track.trackId];
+    var localTracks = List<ProjectTimelineTrack>.of(tracks);
+    var movingLayer = false;
     await showModalBottomSheet<void>(
       context: hostContext,
       useSafeArea: true,
@@ -1578,6 +1719,52 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
             setSheetState(() => localState = next);
             if (canWriteState) {
               unawaited(handler(project, track, next));
+            }
+          }
+
+          final layerNumber = timelineTrackLayerNumber(
+            localTracks,
+            track.trackId,
+          );
+          final layerUpIndex = timelineTrackLayerTargetIndex(
+            localTracks,
+            track.trackId,
+            1,
+          );
+          final layerDownIndex = timelineTrackLayerTargetIndex(
+            localTracks,
+            track.trackId,
+            -1,
+          );
+          Future<void> moveLayer(int delta) async {
+            if (movingLayer ||
+                widget.busy ||
+                project == null ||
+                widget.onMoveTrack == null) {
+              return;
+            }
+            final target = timelineTrackLayerTargetIndex(
+              localTracks,
+              track.trackId,
+              delta,
+            );
+            if (target == null) return;
+            setSheetState(() => movingLayer = true);
+            try {
+              await widget.onMoveTrack!(project, track, target);
+              if (!sheetContext.mounted) return;
+              setSheetState(() {
+                localTracks = timelineTracksMoved(
+                  localTracks,
+                  track.trackId,
+                  target,
+                );
+                movingLayer = false;
+              });
+            } catch (_) {
+              if (sheetContext.mounted) {
+                setSheetState(() => movingLayer = false);
+              }
             }
           }
 
@@ -1701,7 +1888,8 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
                               ),
                               Text(
                                 '$kind track · ${track.clipCount} clips'
-                                '${trackIndex + 1} of $trackCount',
+                                ' · ${trackIndex + 1} of $trackCount'
+                                '${layerNumber == null ? '' : ' · L$layerNumber'}',
                                 style: const TextStyle(
                                   color: OrColors.textMuted,
                                   fontSize: OrType.tinySize,
@@ -1831,6 +2019,79 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
                         });
                       },
                     ),
+                    if (visual) ...[
+                      const Divider(height: 1),
+                      Padding(
+                        key: ValueKey('track-pill-layer-${track.trackId}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: OrSpacing.x2,
+                          vertical: OrSpacing.x1,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.layers_outlined,
+                              size: 19,
+                              color: OrColors.textSecondary,
+                            ),
+                            const SizedBox(width: OrSpacing.x3),
+                            Expanded(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: const [
+                                  Text(
+                                    'Layer',
+                                    style: TextStyle(
+                                      color: OrColors.text,
+                                      fontSize: OrType.metadataSize,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Higher layer renders on top',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: OrColors.textMuted,
+                                      fontSize: OrType.tinySize,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            _TrackLayerStepper(
+                              layerNumber: layerNumber ?? 1,
+                              decreaseKey: ValueKey(
+                                'track-pill-layer-down-${track.trackId}',
+                              ),
+                              increaseKey: ValueKey(
+                                'track-pill-layer-up-${track.trackId}',
+                              ),
+                              labelKey: ValueKey(
+                                'track-pill-layer-value-${track.trackId}',
+                              ),
+                              onDecrease:
+                                  !movingLayer &&
+                                      layerDownIndex != null &&
+                                      !widget.busy &&
+                                      project != null &&
+                                      widget.onMoveTrack != null
+                                  ? () => unawaited(moveLayer(-1))
+                                  : null,
+                              onIncrease:
+                                  !movingLayer &&
+                                      layerUpIndex != null &&
+                                      !widget.busy &&
+                                      project != null &&
+                                      widget.onMoveTrack != null
+                                  ? () => unawaited(moveLayer(1))
+                                  : null,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     action(
                       key: ValueKey('track-pill-move-up-${track.trackId}'),
                       icon: Icons.arrow_upward,
@@ -2622,6 +2883,9 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel>
   /// answers, and the two would disagree the first time a gesture moved it.
   double get timelineScrollPixels =>
       _horizontalController.hasClients ? _horizontalController.offset : 0.0;
+
+  /// The playhead time the timeline is currently drawing.
+  ProjectRationalTime? get playheadTime => _playhead.value;
 
   /// Puts the timeline back where a remembered tab left it.
   ///
@@ -4665,12 +4929,80 @@ class _TrackRenameDialogState extends State<_TrackRenameDialog> {
   }
 }
 
+/// Touch-friendly `− / Layer N / +` stepper shared by the track sheet (and any
+/// other layer surface), using the same 1-based layer numbering as the labels.
+class _TrackLayerStepper extends StatelessWidget {
+  const _TrackLayerStepper({
+    required this.layerNumber,
+    required this.onDecrease,
+    required this.onIncrease,
+    required this.decreaseKey,
+    required this.increaseKey,
+    required this.labelKey,
+  });
+
+  final int layerNumber;
+  final VoidCallback? onDecrease;
+  final VoidCallback? onIncrease;
+  final Key decreaseKey;
+  final Key increaseKey;
+  final Key labelKey;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: OrColors.surface,
+        borderRadius: BorderRadius.circular(OrRadii.small),
+        border: Border.all(color: OrColors.borderStrong),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            key: decreaseKey,
+            tooltip: 'Decrease layer',
+            onPressed: onDecrease,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+            icon: const Icon(Icons.remove, size: 17),
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 62, minHeight: 44),
+            child: Center(
+              child: Text(
+                'Layer $layerNumber',
+                key: labelKey,
+                maxLines: 1,
+                style: const TextStyle(
+                  color: OrColors.text,
+                  fontSize: OrType.metadataCompactSize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            key: increaseKey,
+            tooltip: 'Increase layer',
+            onPressed: onIncrease,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+            icon: const Icon(Icons.add, size: 17),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The compact sticky lane pill shown when the full track header is hidden on
 /// a phone in portrait: just the track label and a small state dot.
 class _CompactTrackPill extends StatelessWidget {
   const _CompactTrackPill({
     required this.track,
     required this.label,
+    this.layerNumber,
     required this.selected,
     required this.active,
     required this.anySolo,
@@ -4679,6 +5011,7 @@ class _CompactTrackPill extends StatelessWidget {
 
   final ProjectTimelineTrack track;
   final String label;
+  final int? layerNumber;
   final bool selected;
   final bool active;
   final bool anySolo;
@@ -4705,12 +5038,15 @@ class _CompactTrackPill extends StatelessWidget {
       button: true,
       selected: selected,
       label:
-          'Track $label${status.isEmpty ? '' : ', ${status.join(', ')}, '}'
+          'Track $label'
+          '${layerNumber == null ? '' : ', layer $layerNumber'}'
+          '${status.isEmpty ? '' : ', ${status.join(', ')}, '}'
           'tap for track controls',
       hint: 'Opens visibility, mute, lock, rename and track actions',
       child: Tooltip(
         message:
             '${trackKindLabel(track.kind)} $label'
+            '${layerNumber == null ? '' : ' · L$layerNumber'}'
             '${status.isEmpty ? '' : ' · ${status.join(' · ')}'}',
         child: Material(
           color: Colors.transparent,
@@ -4730,32 +5066,51 @@ class _CompactTrackPill extends StatelessWidget {
                 ),
               ),
               alignment: Alignment.center,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.clip,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: OrColors.text,
-                      fontSize: OrType.tinySize,
-                      fontWeight: FontWeight.w700,
-                      height: 1.1,
-                    ),
-                  ),
-                  if (dot != null)
-                    Container(
-                      width: 5,
-                      height: 5,
-                      margin: const EdgeInsets.only(top: 2),
-                      decoration: BoxDecoration(
-                        color: dot,
-                        shape: BoxShape.circle,
+              child: MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.0,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: OrColors.text,
+                        fontSize: OrType.metadataCompactSize,
+                        fontWeight: FontWeight.w700,
+                        height: 1.1,
                       ),
                     ),
-                ],
+                    if (layerNumber != null)
+                      Text(
+                        'L$layerNumber',
+                        key: ValueKey(
+                          'timeline-track-layer-pill-${track.trackId}',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.clip,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: OrColors.text.withValues(alpha: 0.6),
+                          fontSize: OrType.tinySize,
+                          fontWeight: FontWeight.w600,
+                          height: 1.05,
+                        ),
+                      ),
+                    if (dot != null)
+                      Container(
+                        width: 5,
+                        height: 5,
+                        margin: const EdgeInsets.only(top: 2),
+                        decoration: BoxDecoration(
+                          color: dot,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -4801,18 +5156,16 @@ const double _timelineLaneHeight = 58;
 /// Height of the strip that says a lane has more clips to load.
 const double _timelineLoadMoreHeight = 32;
 
-/// The largest text scale a track header's two lines can honour.
+/// The largest text scale a track header's lines can honour.
 ///
 /// The lane is a fixed [_timelineLaneHeight] because every clip on it is drawn
 /// against that height: the ruler, the drag maths and the clip bodies all agree
-/// on it. Two lines of [OrType.tinySize] at the theme's 1.3 line height need
-/// 28.6 px at 100 %, so a 2x system text size needs 57.2 px and the second line
-/// is clipped by a hair. Measured 2026-11-14: a 200 % preference raised
-/// "A RenderFlex overflowed by 7.0 pixels on the bottom" on every frame of the
-/// editor. Clamping here is the honest trade — the label cannot grow, so it
-/// grows as far as the lane allows instead of painting over the clip below it.
+/// on it. A visual track can carry three lines — name, layer and clip count —
+/// so the clamp is derived from that worst case instead of the audio two-line
+/// case: the label cannot grow, so it grows as far as the lane allows instead
+/// of painting over the clip below it.
 const double _trackHeaderMaxTextScale =
-    (_timelineLaneHeight - 2) / (2 * OrType.tinySize * 1.3 + 4);
+    (_timelineLaneHeight - 2) / (3 * OrType.tinySize * 1.3 + 4);
 
 /// How wide the playhead's grab band is in the lanes. Wide enough for a
 /// pointer, narrow enough that a clip press beside the line still selects.
@@ -5337,6 +5690,8 @@ enum _TrackHeaderAction {
   lock,
   solo,
   mix,
+  layerUp,
+  layerDown,
   moveUp,
   moveDown,
   muteSound,
@@ -5349,6 +5704,9 @@ class _TimelineTrackHeader extends StatelessWidget {
     required this.track,
     required this.label,
     required this.countLabel,
+    this.layerNumber,
+    this.layerUpIndex,
+    this.layerDownIndex,
     required this.trackIndex,
     required this.trackCount,
     required this.selected,
@@ -5372,6 +5730,9 @@ class _TimelineTrackHeader extends StatelessWidget {
   final List<ProjectAudioBus> buses;
   final String label;
   final String countLabel;
+  final int? layerNumber;
+  final int? layerUpIndex;
+  final int? layerDownIndex;
   final int trackIndex;
   final int trackCount;
   final bool selected;
@@ -5435,7 +5796,8 @@ class _TimelineTrackHeader extends StatelessWidget {
       container: true,
       selected: selected,
       label:
-          '$kind track $label, ${track.clipCount} clips, $activeLabel, ${track.state.locked ? 'locked' : 'unlocked'}, ${track.state.solo ? 'solo' : 'not solo'}, position ${trackIndex + 1} of $trackCount',
+          '$kind track $label, ${track.clipCount} clips, $activeLabel, ${track.state.locked ? 'locked' : 'unlocked'}, ${track.state.solo ? 'solo' : 'not solo'}, position ${trackIndex + 1} of $trackCount'
+          '${layerNumber == null ? '' : ', layer $layerNumber'}',
       child: GestureDetector(
         key: ValueKey('timeline-track-select-${track.trackId}'),
         behavior: HitTestBehavior.opaque,
@@ -5483,6 +5845,21 @@ class _TimelineTrackHeader extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
+                      if (layerNumber != null)
+                        Text(
+                          'L$layerNumber',
+                          key: ValueKey(
+                            'timeline-track-layer-header-${track.trackId}',
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: OrType.tinySize,
+                            color: OrColors.text.withValues(alpha: 0.6),
+                            fontWeight: FontWeight.w600,
+                            height: 1.15,
+                          ),
+                        ),
                       Text(
                         countLabel,
                         maxLines: 1,
@@ -5564,6 +5941,16 @@ class _TimelineTrackHeader extends StatelessWidget {
                           );
                         }
                         break;
+                      case _TrackHeaderAction.layerUp:
+                        if (onMove != null && layerUpIndex != null) {
+                          unawaited(onMove!(project!, track, layerUpIndex!));
+                        }
+                        break;
+                      case _TrackHeaderAction.layerDown:
+                        if (onMove != null && layerDownIndex != null) {
+                          unawaited(onMove!(project!, track, layerDownIndex!));
+                        }
+                        break;
                       case _TrackHeaderAction.moveUp:
                         if (onMove != null && trackIndex > 0) {
                           unawaited(onMove!(project!, track, trackIndex - 1));
@@ -5619,6 +6006,33 @@ class _TimelineTrackHeader extends StatelessWidget {
                         child: const Text('Mix track…'),
                       ),
                     const PopupMenuDivider(),
+                    if (layerNumber != null) ...[
+                      PopupMenuItem(
+                        key: ValueKey(
+                          'timeline-track-layer-up-${track.trackId}',
+                        ),
+                        value: _TrackHeaderAction.layerUp,
+                        enabled:
+                            layerUpIndex != null &&
+                            !busy &&
+                            project != null &&
+                            onMove != null,
+                        child: Text('Layer up (L${layerNumber! + 1})'),
+                      ),
+                      PopupMenuItem(
+                        key: ValueKey(
+                          'timeline-track-layer-down-${track.trackId}',
+                        ),
+                        value: _TrackHeaderAction.layerDown,
+                        enabled:
+                            layerDownIndex != null &&
+                            !busy &&
+                            project != null &&
+                            onMove != null,
+                        child: Text('Layer down (L${layerNumber! - 1})'),
+                      ),
+                      const PopupMenuDivider(),
+                    ],
                     PopupMenuItem(
                       value: _TrackHeaderAction.moveUp,
                       enabled: trackIndex > 0 && !busy && onMove != null,
@@ -5727,6 +6141,33 @@ class _TimelineTrackHeader extends StatelessWidget {
                             track.kind == ProjectTimelineTrackKind.video ||
                             track.state.effects.isNotEmpty),
                     itemBuilder: (context) => [
+                      if (layerNumber != null) ...[
+                        PopupMenuItem(
+                          key: ValueKey(
+                            'timeline-track-layer-up-${track.trackId}',
+                          ),
+                          value: -4,
+                          enabled:
+                              layerUpIndex != null &&
+                              !busy &&
+                              project != null &&
+                              onMove != null,
+                          child: Text('Layer up (L${layerNumber! + 1})'),
+                        ),
+                        PopupMenuItem(
+                          key: ValueKey(
+                            'timeline-track-layer-down-${track.trackId}',
+                          ),
+                          value: -5,
+                          enabled:
+                              layerDownIndex != null &&
+                              !busy &&
+                              project != null &&
+                              onMove != null,
+                          child: Text('Layer down (L${layerNumber! - 1})'),
+                        ),
+                        const PopupMenuDivider(),
+                      ],
                       PopupMenuItem(
                         value: trackIndex - 1,
                         enabled: trackIndex > 0,
@@ -5776,6 +6217,18 @@ class _TimelineTrackHeader extends StatelessWidget {
                       })(),
                     ],
                     onSelected: (target) {
+                      if (target == -4) {
+                        if (layerUpIndex != null) {
+                          unawaited(onMove!(project!, track, layerUpIndex!));
+                        }
+                        return;
+                      }
+                      if (target == -5) {
+                        if (layerDownIndex != null) {
+                          unawaited(onMove!(project!, track, layerDownIndex!));
+                        }
+                        return;
+                      }
                       if (target == -2) {
                         submit(track.state.copyWith(muted: !track.state.muted));
                         return;
@@ -6104,7 +6557,7 @@ class _TimelinePointerSurfaceState extends State<_TimelinePointerSurface> {
   int? _pointer;
   Offset? _start;
   bool _dragging = false;
-  DateTime? _lastTapAt;
+  Duration? _lastTapAt;
   Offset? _lastTapPosition;
 
   void _handleDown(PointerDownEvent event) {
@@ -6138,14 +6591,15 @@ class _TimelinePointerSurfaceState extends State<_TimelinePointerSurface> {
     if (_dragging) {
       widget.onPanEnd?.call(DragEndDetails(primaryVelocity: 0));
     } else {
-      final now = DateTime.now();
+      final now = event.timeStamp;
       final lastAt = _lastTapAt;
       final lastPosition = _lastTapPosition;
       final doubleTap =
           widget.onDoubleTap != null &&
           lastAt != null &&
           lastPosition != null &&
-          now.difference(lastAt) <= const Duration(milliseconds: 350) &&
+          now >= lastAt &&
+          now - lastAt <= const Duration(milliseconds: 350) &&
           (lastPosition - event.position).distance <= kTouchSlop * 2;
       if (doubleTap) {
         _lastTapAt = null;

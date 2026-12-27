@@ -1,4 +1,5 @@
 //! The web server over a real session on a real socket.
+#![allow(clippy::type_complexity)]
 //!
 //! Everything here starts the server on port 0 and speaks to it with a plain TCP
 //! client: the point of the crate is that a browser gets the project's own
@@ -201,6 +202,76 @@ fn post(address: std::net::SocketAddr, path: &str, body: &[u8]) -> Reply {
         body.len()
     );
     request(address, &head, body)
+}
+
+#[test]
+fn wildcard_bind_is_refused_and_auto_avoids_lan_interfaces() {
+    let fixture = Fixture::new("web-safe-bind");
+    let wildcard = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "0.0.0.0".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        None,
+    );
+    let error = match wildcard {
+        Ok(_) => panic!("wildcard bind must be refused without explicit opt-in"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), "WEB_INVALID_ADDRESS");
+    let v6 = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "::".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        None,
+    );
+    assert!(v6.is_err(), "IPv6 wildcard bind must also be refused");
+    let auto = or_web::default_web_bind_addresses();
+    assert!(auto.contains(&std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
+    for address in auto {
+        if address.is_loopback() {
+            continue;
+        }
+        let text = address.to_string();
+        assert!(
+            !text.starts_with("192.168.") && !text.starts_with("172.17."),
+            "auto bind must only add VPN interfaces, not LAN/docker: {text}"
+        );
+    }
+    let parsed = or_web::resolve_web_bind_addresses("127.0.0.1").unwrap();
+    assert_eq!(
+        parsed,
+        vec![std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)]
+    );
+}
+
+#[test]
+fn multiple_explicit_bind_addresses_share_one_port() {
+    let fixture = Fixture::new("web-multi-bind");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1,127.0.0.2".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        None,
+    )
+    .unwrap();
+    let port = server.address().port();
+    for ip in ["127.0.0.1", "127.0.0.2"] {
+        let reply = request(
+            std::net::SocketAddr::new(ip.parse().unwrap(), port),
+            "GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n",
+            b"",
+        );
+        assert_eq!(reply.status, 200);
+    }
 }
 
 #[test]
@@ -2005,6 +2076,381 @@ fn a_combined_tick_frame_request_returns_state_headers_and_the_picture() {
 }
 
 #[test]
+fn a_seek_frame_request_seeks_and_answers_the_picture_in_one_round_trip() {
+    struct Seeker(std::sync::Arc<std::sync::Mutex<Vec<TransportAction>>>);
+    impl PreviewFrameHandler for Seeker {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            unreachable!("the shared frame reply is overridden")
+        }
+
+        fn frame(&self, _request: FrameRequest) -> Result<FrameReply, FrameError> {
+            unreachable!("the shared frame reply is overridden")
+        }
+
+        fn frame_shared(
+            &self,
+            request: FrameRequest,
+        ) -> Result<or_web::SharedFrameReply, FrameError> {
+            assert_eq!(request.numerator, 3);
+            assert_eq!(request.denominator, 2);
+            assert_eq!(request.preset, Some(PreviewPreset::P360));
+            Ok(or_web::SharedFrameReply {
+                bytes: Arc::new(vec![9, 8, 7]),
+                content_type: "image/jpeg",
+                width: 640,
+                height: 360,
+                frame_sequence: 19,
+                cached: true,
+            })
+        }
+
+        fn state(&self) -> Option<PreviewStateSnapshot> {
+            Some(PreviewStateSnapshot {
+                position_numerator: 3,
+                position_denominator: 2,
+                playing: false,
+                width: 1920,
+                height: 1080,
+                generation: 4,
+                frame_sequence: 19,
+                carries_sound: false,
+                content_end_numerator: None,
+                content_end_denominator: None,
+                frame_rate_numerator: None,
+                frame_rate_denominator: None,
+            })
+        }
+
+        fn transport(&self, action: TransportAction) -> Result<PreviewStateSnapshot, FrameError> {
+            self.0.lock().unwrap().push(action);
+            Ok(self.state().unwrap())
+        }
+    }
+
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture = Fixture::new("web-seek-frame");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        Some(Arc::new(Seeker(Arc::clone(&seen)))),
+    )
+    .unwrap();
+    let reply = post(
+        server.address(),
+        "/api/preview/seek-frame?preset=360p",
+        br#"{"position":{"numerator":3,"denominator":2}}"#,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    assert_eq!(reply.header("Content-Type"), Some("image/jpeg"));
+    assert_eq!(reply.header("X-OR-Preview-Preset"), Some("360p"));
+    assert_eq!(reply.header("X-OR-Preview-Width"), Some("640"));
+    assert_eq!(reply.header("X-OR-Preview-Height"), Some("360"));
+    assert_eq!(reply.header("X-OR-Preview-Position-Numerator"), Some("3"));
+    assert_eq!(reply.header("X-OR-Preview-Position-Denominator"), Some("2"));
+    assert_eq!(reply.header("X-OR-Preview-Cached"), Some("1"));
+    assert!(reply.header("X-OR-Server-Ms").is_some());
+    assert_eq!(reply.body, vec![9, 8, 7]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![TransportAction::Seek {
+            numerator: 3,
+            denominator: 2
+        }]
+    );
+}
+
+#[test]
+fn a_project_snapshot_returns_tracks_clips_markers_and_media_in_one_compressed_reply() {
+    let fixture = Fixture::new("web-snapshot");
+    let media_path = fixture.scratch.join("clip.bin");
+    std::fs::write(&media_path, b"x").unwrap();
+    fixture.add_media(&media_path, 0);
+    let server = start(&fixture);
+    let reply = post(
+        server.address(),
+        "/api/project/snapshot",
+        br#"{"media_limit":10,"clip_limit":10,"marker_limit":10}"#,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert!(decoded.get("timeline_tracks").is_some());
+    assert!(
+        decoded
+            .pointer("/timeline_tracks/timeline_tracks_v2")
+            .is_some()
+    );
+    assert!(decoded.get("clips").is_some());
+    assert!(decoded.get("timeline_markers").is_some());
+    assert!(decoded.pointer("/media_page/media_page/items").is_some());
+    assert!(decoded.get("media_items").is_some());
+    assert!(reply.header("X-OR-Server-Ms").is_some());
+}
+
+#[test]
+fn preview_audio_negotiates_opus_and_falls_back_to_wav() {
+    struct Audio(Arc<std::sync::atomic::AtomicUsize>);
+    impl PreviewFrameHandler for Audio {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            unreachable!()
+        }
+
+        fn audio_wav(&self, _sn: i64, _sd: i64, _dn: i64, _dd: i64) -> Result<Vec<u8>, FrameError> {
+            Ok(b"RIFFwav".to_vec())
+        }
+
+        fn audio_opus(
+            &self,
+            _sn: i64,
+            _sd: i64,
+            _dn: i64,
+            _dd: i64,
+        ) -> Result<Vec<u8>, FrameError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(vec![0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4])
+        }
+    }
+    let fixture = Fixture::new("web-audio-opus");
+    let encode_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        Some(Arc::new(Audio(Arc::clone(&encode_calls)))),
+    )
+    .unwrap();
+    let query = "/api/preview/audio?start_numerator=0&start_denominator=1&duration_numerator=1&duration_denominator=1";
+    let webm = request(
+        server.address(),
+        &format!("GET {query}&format=opus HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(webm.status, 200);
+    assert_eq!(webm.header("Content-Type"), Some("audio/webm"));
+    assert_eq!(webm.header("X-OR-Audio-Format"), Some("opus"));
+    assert!(webm.header("Content-Length").is_some());
+    assert_eq!(webm.body, vec![0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4]);
+    let ranged = request(
+        server.address(),
+        &format!("GET {query}&format=opus HTTP/1.1\r\nHost: x\r\nRange: bytes=0-3\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(ranged.status, 206);
+    assert_eq!(ranged.body, vec![0x1A, 0x45, 0xDF, 0xA3]);
+    let ranged2 = request(
+        server.address(),
+        &format!("GET {query}&format=opus HTTP/1.1\r\nHost: x\r\nRange: bytes=2-5\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(ranged2.status, 206);
+    assert_eq!(ranged2.body, vec![0xDF, 0xA3, 1, 2]);
+    let ranged3 = request(
+        server.address(),
+        &format!("GET {query}&format=opus HTTP/1.1\r\nHost: x\r\nRange: bytes=4-7\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(ranged3.status, 206);
+    assert_eq!(
+        ranged3.header("Content-Range"),
+        Some("bytes 4-7/8"),
+        "a split range must report the full representation length"
+    );
+    let mut joined = ranged.body.clone();
+    joined.extend_from_slice(&ranged3.body);
+    assert_eq!(
+        joined,
+        vec![0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4],
+        "concatenating 206 pieces must equal the 200 body byte for byte"
+    );
+    let wav = request(
+        server.address(),
+        &format!("GET {query} HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(wav.status, 200);
+    assert_eq!(wav.header("Content-Type"), Some("audio/wav"));
+    assert_eq!(wav.body, b"RIFFwav");
+    assert_eq!(
+        encode_calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the same Opus window is encoded once across full and Range requests"
+    );
+}
+
+#[test]
+fn preview_audio_quality_tiers_have_separate_cache_keys_and_headers() {
+    struct TieredAudio {
+        calls: Arc<std::sync::Mutex<Vec<(String, u32, u16, u32)>>>,
+    }
+    impl PreviewFrameHandler for TieredAudio {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            unreachable!()
+        }
+
+        fn audio_wav(&self, _sn: i64, _sd: i64, _dn: i64, _dd: i64) -> Result<Vec<u8>, FrameError> {
+            Ok(b"RIFFwav".to_vec())
+        }
+
+        fn audio_opus(
+            &self,
+            _sn: i64,
+            _sd: i64,
+            _dn: i64,
+            _dd: i64,
+        ) -> Result<Vec<u8>, FrameError> {
+            unreachable!("tiered handler is called with the full encoding")
+        }
+
+        fn audio_opus_with_encoding(
+            &self,
+            _sn: i64,
+            _sd: i64,
+            _dn: i64,
+            _dd: i64,
+            encoding: or_web::PreviewAudioEncoding,
+        ) -> Result<Vec<u8>, FrameError> {
+            self.calls.lock().unwrap().push((
+                encoding.quality.as_str().to_owned(),
+                encoding.bitrate_kbps,
+                encoding.channels,
+                encoding.sample_rate,
+            ));
+            Ok(vec![
+                0x1A,
+                0x45,
+                0xDF,
+                0xA3,
+                encoding.bitrate_kbps as u8,
+                encoding.channels as u8,
+            ])
+        }
+    }
+    let fixture = Fixture::new("web-audio-quality");
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        Some(Arc::new(TieredAudio {
+            calls: Arc::clone(&calls),
+        })),
+    )
+    .unwrap();
+    let base = "/api/preview/audio?start_numerator=0&start_denominator=1&duration_numerator=6&duration_denominator=1&format=opus";
+    let low = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=low HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(low.status, 200);
+    assert_eq!(low.header("X-OR-Audio-Quality"), Some("low"));
+    assert_eq!(low.header("X-OR-Audio-Bitrate"), Some("24"));
+    assert_eq!(low.header("X-OR-Audio-Channels"), Some("1"));
+    assert_eq!(low.header("X-OR-Audio-Sample-Rate"), Some("48000"));
+    assert_eq!(low.body[4], 24);
+
+    let saver = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=saver HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(saver.status, 200);
+    assert_eq!(saver.header("X-OR-Audio-Quality"), Some("saver"));
+    assert_eq!(saver.body[4], 48);
+    assert_ne!(low.body, saver.body, "tiers must not share cached bytes");
+
+    let standard = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=standard HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(standard.status, 200);
+    assert_eq!(standard.body[4], 112);
+
+    // Explicit parameters resolve to the same encoding and hit the same cache row.
+    let explicit = request(
+        server.address(),
+        &format!("GET {base}&bitrate=48&channels=2&sample_rate=48000 HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(explicit.status, 200);
+    assert_eq!(explicit.body, saver.body);
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        3,
+        "low, saver and standard encode once each; explicit saver params reuse saver"
+    );
+    assert_eq!(calls.lock().unwrap()[0].0, "low");
+    assert_eq!(calls.lock().unwrap()[1].0, "saver");
+    assert_eq!(calls.lock().unwrap()[2].0, "standard");
+
+    let duration2 = request(
+        server.address(),
+        "GET /api/preview/audio?start_numerator=0&start_denominator=1&duration_numerator=2&duration_denominator=1&format=opus&audio_quality=low HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(duration2.status, 200);
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        4,
+        "a different duration must not reuse the six-second cache row"
+    );
+
+    let invalid = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=tiny HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(invalid.status, 400);
+    assert!(
+        String::from_utf8_lossy(&invalid.body).contains("WEB_INVALID_AUDIO_QUALITY"),
+        "{}",
+        String::from_utf8_lossy(&invalid.body)
+    );
+
+    // Range pieces still join byte-identical per tier.
+    let low_full = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=low HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    let first = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=low HTTP/1.1\r\nHost: x\r\nRange: bytes=0-2\r\n\r\n"),
+        b"",
+    );
+    let second = request(
+        server.address(),
+        &format!("GET {base}&audio_quality=low HTTP/1.1\r\nHost: x\r\nRange: bytes=3-5\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(first.status, 206);
+    assert_eq!(second.status, 206);
+    let mut joined = first.body;
+    joined.extend_from_slice(&second.body);
+    assert_eq!(joined, low_full.body);
+}
+
+#[test]
 fn a_frame_request_needs_a_time() {
     let fixture = Fixture::new("web-bad-time");
     let server = start(&fixture);
@@ -2915,4 +3361,257 @@ fn every_web_icon_is_the_canonical_or_mark() {
     ] {
         assert_eq!(png_size(bytes), (size, size));
     }
+}
+
+#[test]
+fn the_global_export_queue_routes_reorder_cancel_and_stream_via_http_sse() {
+    use or_core::{ExportQueueRequest, JobContext};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    struct QueueGate {
+        released: Mutex<bool>,
+        cv: Condvar,
+    }
+    impl QueueGate {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                released: Mutex::new(false),
+                cv: Condvar::new(),
+            })
+        }
+        fn wait(&self, job: &JobContext) {
+            let mut released = self.released.lock().unwrap();
+            while !*released && !job.is_cancelled() {
+                let (guard, _) = self
+                    .cv
+                    .wait_timeout(released, Duration::from_millis(10))
+                    .unwrap();
+                released = guard;
+            }
+        }
+        fn release(&self) {
+            *self.released.lock().unwrap() = true;
+            self.cv.notify_all();
+        }
+    }
+
+    let fixture = Fixture::new("web-export-queue-routes");
+    let server = start(&fixture);
+    let address = server.address();
+    let queue = or_core::export_queue();
+    let _ = queue.clear_finished();
+
+    let unique = format!("{}-{}", std::process::id(), queue.snapshot().history.len());
+    let gate = QueueGate::new();
+    let gate_for_job = Arc::clone(&gate);
+    let run = |project: &str, profile: &str, output: String, gate: Option<Arc<QueueGate>>| {
+        ExportQueueRequest {
+            project_id: format!("project-{project}"),
+            project_instance_id: format!("instance-{project}"),
+            project_name: format!("Project {project}"),
+            sequence_name: "Main timeline".to_owned(),
+            project_revision: 1,
+            profile: profile.to_owned(),
+            quality: "quality".to_owned(),
+            resolution: "1280x720".to_owned(),
+            fps: "30/1".to_owned(),
+            output_path: output,
+            total_frames: 30,
+            initial_detail: None,
+            codec: "h264".to_owned(),
+            video_quality: "quality".to_owned(),
+            width: 1280,
+            height: 720,
+            fps_numerator: 30,
+            fps_denominator: 1,
+            bit_depth: 8,
+            audio_codec: "aac".to_owned(),
+            audio_bitrate_bps: 192_000,
+            audio_sample_rate: 48_000,
+            audio_bit_depth: "16".to_owned(),
+            audio_channels: 2,
+            prores_profile: String::new(),
+            run: Box::new(move |job| {
+                if let Some(gate) = gate {
+                    gate.wait(job);
+                    if job.is_cancelled() {
+                        return Err(or_core::ExportQueueFailure::cancelled("cancelled"));
+                    }
+                }
+                job.report_progress(15, 30);
+                Ok(())
+            }),
+        }
+    };
+    let j1 = queue
+        .enqueue(run(
+            "A",
+            "mp4_h264_aac",
+            format!("queue-a-{unique}.mp4"),
+            Some(gate_for_job),
+        ))
+        .expect("J1")
+        .job_id;
+    let j2 = queue
+        .enqueue(run(
+            "B",
+            "webm_vp9_opus",
+            format!("queue-b-{unique}.webm"),
+            None,
+        ))
+        .expect("J2")
+        .job_id;
+    let j3 = queue
+        .enqueue(run(
+            "C",
+            "matroska_ffv1_pcm_s16le",
+            format!("queue-c-{unique}.mkv"),
+            None,
+        ))
+        .expect("J3")
+        .job_id;
+
+    // GET /api/export/queue lists the shared queue.
+    let listed = request(
+        address,
+        "GET /api/export/queue HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(listed.status, 200, "{}", listed.body_as_str());
+    let snapshot = listed.json();
+    assert_eq!(snapshot["running"]["job_id"], j1.to_string());
+    assert_eq!(snapshot["waiting"].as_array().unwrap().len(), 2);
+    assert_eq!(snapshot["waiting"][0]["profile"], "webm_vp9_opus");
+    assert_eq!(snapshot["waiting"][0]["project_name"], "Project B");
+
+    // POST reorder moves J3 to the front of waiting.
+    let reorder_body = serde_json::json!({
+        "job_id": j3.to_string(),
+        "new_waiting_index": 0,
+    });
+    let reordered = post(
+        address,
+        "/api/export/queue/reorder",
+        &serde_json::to_vec(&reorder_body).unwrap(),
+    );
+    assert_eq!(reordered.status, 200, "{}", reordered.body_as_str());
+    let reordered_json = reordered.json();
+    assert_eq!(reordered_json["succeeded"], true);
+    assert_eq!(
+        reordered_json["snapshot"]["waiting"][0]["job_id"],
+        j3.to_string()
+    );
+    assert_eq!(
+        reordered_json["snapshot"]["waiting"][1]["job_id"],
+        j2.to_string()
+    );
+
+    // POST cancel removes the waiting job without touching the running one.
+    let cancel_body = serde_json::json!({ "job_id": j2.to_string() });
+    let cancelled = post(
+        address,
+        "/api/export/queue/cancel",
+        &serde_json::to_vec(&cancel_body).unwrap(),
+    );
+    assert_eq!(cancelled.status, 200, "{}", cancelled.body_as_str());
+    let cancelled_json = cancelled.json();
+    assert_eq!(cancelled_json["succeeded"], true);
+    assert_eq!(
+        cancelled_json["snapshot"]["waiting"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        cancelled_json["snapshot"]["running"]["job_id"],
+        j1.to_string()
+    );
+    let history = cancelled_json["snapshot"]["history"].as_array().unwrap();
+    assert!(
+        history
+            .iter()
+            .any(|item| { item["job_id"] == j2.to_string() && item["status"] == "cancelled" })
+    );
+
+    // SSE stream announces the queue snapshot too.
+    {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        stream
+            .write_all(b"GET /api/events HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut seen_queue_event = false;
+        for _ in 0..40 {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if line.starts_with("event: export_queue") {
+                        seen_queue_event = true;
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        assert!(
+            seen_queue_event,
+            "SSE stream must announce export_queue state"
+        );
+    }
+
+    // The start route still answers valid JSON (a refusal here is fine) and
+    // never fails jsonEncode on a 64-bit numeric field.
+    let (project_id, instance_id) = fixture.ids();
+    let start_body = serde_json::json!({
+        "kind": "export",
+        "request": {
+            "operation": "start",
+            "request": {
+                "project_id": project_id,
+                "project_instance_id": instance_id,
+                "expected_project_revision": 0,
+                "destination": format!("/tmp/queue-http-{unique}.mp4"),
+                "profile": "mp4_h264_aac",
+            },
+        },
+    });
+    let start_reply = post(
+        address,
+        "/api/export/start",
+        &serde_json::to_vec(&start_body).unwrap(),
+    );
+    assert_eq!(start_reply.status, 200, "{}", start_reply.body_as_str());
+    let _: serde_json::Value =
+        serde_json::from_slice(&start_reply.body).expect("start answer is valid JSON");
+
+    gate.release();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while queue.snapshot().history.len() < 2 {
+        assert!(Instant::now() < deadline, "queue did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let finished = request(
+        address,
+        "GET /api/export/queue HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    )
+    .json();
+    assert!(finished["running"].is_null());
+    let finished_history = finished["history"].as_array().unwrap();
+    assert!(
+        finished_history
+            .iter()
+            .any(|item| { item["job_id"] == j1.to_string() && item["status"] == "succeeded" })
+    );
+    assert!(
+        finished_history
+            .iter()
+            .any(|item| { item["job_id"] == j3.to_string() && item["status"] == "succeeded" })
+    );
+    let _ = queue.clear_finished();
 }

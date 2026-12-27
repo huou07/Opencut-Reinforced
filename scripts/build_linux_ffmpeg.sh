@@ -81,6 +81,10 @@ export_configure_args+=(--enable-vaapi --enable-hwaccel=h264_vaapi --enable-enco
 # package stays self-contained and the export probe falls back to x264 on a
 # machine without an NVIDIA device.
 export_configure_args+=(--enable-ffnvcodec --enable-nvenc --enable-encoder=h264_nvenc)
+# HEVC/AV1 hardware encoders share the same VAAPI/NVENC drivers and are gated at
+# run time by an open probe; the native lossless/PCM audio encoders and 10-bit
+# pixel formats are part of the extended export surface.
+export_configure_args+=("--enable-encoder=hevc_vaapi,hevc_nvenc,av1_vaapi,av1_nvenc,flac,alac,pcm_s24le,pcm_s32le,pcm_f32le")
 configure_args=("--prefix=$prefix" "${common_configure_args[@]}" "${helper_configure_args[@]}" "${export_configure_args[@]}")
 codec_prefix="$(cd "$FFMPEG_CODEC_PREFIX" && pwd)"
 export PKG_CONFIG_PATH="$codec_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -100,7 +104,7 @@ done
 # ship on a build whose `--disable-everything` allowlist omitted it: the writer
 # answers "linked FFmpeg has no ProRes encoder" and the dialog would hide the
 # format on every host.
-for component in CONFIG_LIBX264_ENCODER CONFIG_H264_VAAPI_ENCODER CONFIG_H264_NVENC_ENCODER CONFIG_LIBVPX_VP9_ENCODER CONFIG_LIBOPUS_ENCODER CONFIG_PRORES_ENCODER; do
+for component in CONFIG_LIBX264_ENCODER CONFIG_H264_VAAPI_ENCODER CONFIG_H264_NVENC_ENCODER CONFIG_HEVC_VAAPI_ENCODER CONFIG_HEVC_NVENC_ENCODER CONFIG_LIBVPX_VP9_ENCODER CONFIG_LIBOPUS_ENCODER CONFIG_PRORES_ENCODER CONFIG_FLAC_ENCODER CONFIG_PCM_S24LE_ENCODER CONFIG_PCM_F32LE_ENCODER; do
   if ! grep -Eq "^#define $component 1$" config_components.h; then
     echo "FFmpeg did not configure $component; the delivery encoders are incomplete."
     exit 1

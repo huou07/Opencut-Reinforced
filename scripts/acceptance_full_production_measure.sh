@@ -24,10 +24,18 @@ descriptor="$work/reopen.descriptor.json"
 rm -f -- "$descriptor"
 "$or" session serve --file "$project" --descriptor "$descriptor" --json >/dev/null 2>&1 &
 server=$!
-for _ in $(seq 1 80); do
-  [ -s "$descriptor" ] && break
-  sleep 0.1
+ready=0
+deadline=$((SECONDS + 10))
+while ((SECONDS < deadline)); do
+  if [[ -s "$descriptor" ]]; then ready=1; break; fi
+  sleep 0.05
 done
+if [[ "$ready" != 1 ]]; then
+  echo "FAIL: session never published its descriptor within 10s" >&2
+  kill "$server" 2>/dev/null || true
+  wait "$server" 2>/dev/null || true
+  exit 1
+fi
 python3 "$root/scripts/acceptance_full_production_edit.py" "$or" "$descriptor" "$work"
 "$or" project save --attach "$descriptor" --json >/dev/null
 kill "$server" 2>/dev/null || true

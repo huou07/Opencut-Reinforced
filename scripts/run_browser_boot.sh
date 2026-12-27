@@ -104,10 +104,15 @@ trap cleanup EXIT
 
 (cd build/web && exec python3 -m http.server "$port" --bind 127.0.0.1) >/dev/null 2>&1 &
 server_pid=$!
-for _ in $(seq 1 40); do
-  if curl -sf -o /dev/null "http://127.0.0.1:$port/"; then break; fi
-  sleep 0.25
+server_ready=0
+for _ in $(seq 1 100); do
+  if curl -sf -o /dev/null "http://127.0.0.1:$port/"; then server_ready=1; break; fi
+  sleep 0.1
 done
+if [[ "$server_ready" != 1 ]]; then
+  echo "the local web server did not answer within 10 s" >&2
+  exit 1
+fi
 
 bound="${OR_BROWSER_BOOT_TIMEOUT:-90}"
 timeout "$bound" "$CHROME_EXECUTABLE" \

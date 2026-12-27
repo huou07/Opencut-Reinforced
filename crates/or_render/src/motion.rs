@@ -181,6 +181,8 @@ fn rasterize_impl(
         return Err(MotionRasterError::InvalidCanvas);
     }
     let byte_len = width as usize * height as usize * 4;
+    crate::trace::count("motion_canvas_alloc", 1);
+    crate::trace::sample("motion_canvas_bytes", byte_len as f64);
     let mut canvas = Canvas {
         width,
         height,
@@ -214,7 +216,7 @@ fn rasterize_impl(
     ))
 }
 
-use crate::text::TextRasterizer;
+use crate::text::{RenderScale, TextRasterizer};
 
 pub(crate) struct Canvas {
     width: u32,
@@ -772,6 +774,7 @@ fn draw_instruction(
             if explicit_box.is_some() {
                 formatting.anchor = TextVerticalAnchor::Top;
             }
+            crate::trace::count("text_measure_raster_count", 1);
             let mut measured = text.measure(content, formatting, max_width);
             let minimum_size = (requested_size * 0.6).max(10.0);
             loop {
@@ -785,6 +788,7 @@ fn draw_instruction(
                 size = (size - 1.0).max(minimum_size);
                 milli_points = (size * 750.0).round();
                 formatting.size_milli_points = milli_points as u32;
+                crate::trace::count("text_measure_raster_count", 1);
                 measured = text.measure(content, formatting, max_width);
             }
             let box_width = max_width.ceil() as u32;
@@ -815,8 +819,16 @@ fn draw_instruction(
                 })
                 .collect::<Vec<_>>();
             let layer = text
-                .rasterize_spans(content, &spans, formatting, box_width, box_height)
+                .rasterize_spans_cached(
+                    content,
+                    &spans,
+                    formatting,
+                    box_width,
+                    box_height,
+                    RenderScale::UNITY,
+                )
                 .map_err(|_| MotionRasterError::InvalidTextSize)?;
+            let layer = &layer.pixels;
             let center_x = instruction.position.x + box_width as f64 / 2.0;
             let center_y = instruction.position.y + box_height as f64 / 2.0;
             let min_x = instruction.position.x.floor() as i64;
@@ -1210,9 +1222,14 @@ fn produce_frame(
         frame_rate_denominator,
         scene.duration,
     )?;
+    let trace_evaluate = crate::trace::start();
     let frame = evaluate_scene_on_canvas(scene, time, canvas)
         .map_err(|_| MotionSequenceError::Frame(MotionRasterError::InvalidCanvas))?;
-    rasterize_with(&frame, images, text).map_err(MotionSequenceError::Frame)
+    crate::trace::record_at("motion_evaluate", trace_evaluate);
+    let trace_raster = crate::trace::start();
+    let rasterized = rasterize_with(&frame, images, text).map_err(MotionSequenceError::Frame);
+    crate::trace::record_at("motion_raster_shape", trace_raster);
+    rasterized
 }
 
 /// The one-thread path, used for a single frame or a canvas too large to buffer.
@@ -1397,6 +1414,22 @@ pub fn encode_jpeg(
         return Err(MotionRasterError::InvalidCanvas);
     }
     crate::fast_jpeg::encode(width, height, rgb, quality).ok_or(MotionRasterError::InvalidCanvas)
+}
+
+/// Encodes packed RGBA straight to JPEG without first copying it into an RGB
+/// scratch buffer. Alpha is ignored (preview frames are opaque).
+pub fn encode_jpeg_rgba(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    quality: u8,
+) -> Result<Vec<u8>, MotionRasterError> {
+    let expected = width as usize * height as usize * 4;
+    if width == 0 || height == 0 || rgba.len() != expected {
+        return Err(MotionRasterError::InvalidCanvas);
+    }
+    crate::fast_jpeg::encode_rgba(width, height, rgba, quality)
+        .ok_or(MotionRasterError::InvalidCanvas)
 }
 
 /// A PNG picture, decoded to packed RGBA.

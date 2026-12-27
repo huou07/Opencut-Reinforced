@@ -26,6 +26,7 @@ import 'package:or_app/production/narration_settings.dart';
 import 'package:or_app/shell/job_center.dart';
 import 'package:or_app/project/export_capability.dart';
 import 'package:or_app/project/export_profile.dart';
+import 'package:or_app/support/web_preview_quality.dart';
 import 'package:or_app/project/project_file_picker.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/library/catalogue_bytes.dart';
@@ -499,7 +500,7 @@ void main() {
     // preference file), so the lane gives it the frame it needs and then holds
     // what only the core could have said.
     await tester.pump(const Duration(milliseconds: 50));
-    expect(gateway.webSurfaceStarts, [('0.0.0.0', 8737)]);
+    expect(gateway.webSurfaceStarts, [('auto', 8737)]);
     expect(gateway.webSurface.running, isTrue);
 
     // Opening a recent project lands in the editor, and the editor draws no
@@ -534,7 +535,7 @@ void main() {
     // Turning it off is a decision, not a moment: the port is released rather than
     // merely hidden behind a false switch, and no second start was invented.
     expect(gateway.webSurface.running, isFalse);
-    expect(gateway.webSurfaceStarts, [('0.0.0.0', 8737)]);
+    expect(gateway.webSurfaceStarts, [('auto', 8737)]);
     // The cloud-voice panel on the same section asks the platform keychain for
     // each configured key, and an unmocked channel never answers: its 10 s
     // timer would otherwise still be pending when the lane ends. Drained here
@@ -8797,7 +8798,9 @@ void main() {
     expect(picker.lastExportProfile, ExportProfile.matroskaFfv1PcmS16le);
     expect(gateway.exportCalls, 1);
     expect(gateway.lastExportDestination, '/tmp/export-project.mkv');
-    expect(find.byKey(const ValueKey('cancel-export')), findsOneWidget);
+    expect(find.byKey(const ValueKey('cancel-export')), findsNothing);
+    expect(find.byKey(const ValueKey('export-project')), findsOneWidget);
+    expect(find.byKey(const ValueKey('export-queue-button')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('open-command-palette')));
     await tester.pumpAndSettle();
@@ -8811,15 +8814,18 @@ void main() {
     expect(gateway.closeCalls, 0);
     expect(
       find.text(
-        'Wait for the export to finish, or cancel it from the top bar, before '
+        'Wait for the export to finish, or cancel it from the Export Status Queue, before '
         'closing the project.',
       ),
       findsOneWidget,
     );
 
-    await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    await tester.tap(find.byKey(const ValueKey('export-queue-button')));
     await tester.pump();
-    await tester.pump();
+    expect(find.byKey(const ValueKey('export-status-queue')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('export-queue-cancel-running')));
+    await _pumpSpan(tester);
+    await _pumpSpan(tester);
     expect(gateway.exportCancelCalls, 1);
     expect(find.text('Export cancelled'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -8912,6 +8918,74 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('10-bit H.264 warns about libx264 and points at HEVC 10-bit', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/ten-bit.orproj'
+      ..exportPath = '/tmp/ten-bit.mp4';
+    final payload = <String, Object?>{
+      'h264_encoder': 'h264_vaapi',
+      'h264_hardware': true,
+      'mp4_available': true,
+      'webm_available': true,
+      'lossless_available': true,
+      'prores_available': true,
+      'preferred_profile': 'mp4_h264_aac',
+      'h265_encoder': 'hevc_vaapi',
+      'h265_available': true,
+      'av1_encoder': null,
+      'av1_available': false,
+      'webm_av1_available': false,
+      'mp4_av1_available': false,
+      'h264_max_dimension': 4096,
+      'h265_max_dimension': 8192,
+      'h264_10bit': true,
+      'h265_10bit': true,
+      'h264_10bit_hardware': false,
+      'h265_10bit_hardware': true,
+      'vp9_10bit': false,
+      'av1_10bit': false,
+      'aac_available': true,
+      'opus_available': true,
+      'flac_available': true,
+      'alac_available': false,
+      'pcm24_available': true,
+      'pcm_f32_available': true,
+      'aac_max_bitrate_bps': 512000,
+      'opus_max_bitrate_bps': 256000,
+      'aac_max_sample_rate': 96000,
+      'opus_max_sample_rate': 48000,
+    };
+    await _mount(
+      tester,
+      picker: picker,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+      exportCapabilityCache: ExportCapabilityCache(
+        fetch: () async => ExportCapability.fromJson(payload),
+      ),
+    );
+    await _createProject(tester, 'Ten bit project');
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('export-bit-depth')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-bit-depth')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('10-bit').last);
+    await tester.pumpAndSettle();
+    final warning = tester.widget<Text>(
+      find.byKey(const ValueKey('export-h264-10bit-warning')),
+    );
+    expect(warning.data, contains('libx264'));
+    expect(warning.data, contains('MP4 (H.265 / HEVC) 10-bit'));
+    expect(warning.data, contains('hevc_vaapi'));
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('export offers the platform default output profile', (
     tester,
   ) async {
@@ -8993,7 +9067,11 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('export-project')));
     await tester.pump();
+    await tester.ensureVisible(find.text('Faster'));
+    await tester.pump();
     await tester.tap(find.text('Faster'));
+    await tester.pump();
+    await tester.ensureVisible(find.text('Continue'));
     await tester.pump();
     await tester.tap(find.text('Continue'));
     await tester.pump();
@@ -9575,8 +9653,13 @@ void main() {
     expect(gateway.exportCalls, 1);
     expect(
       find.byKey(const ValueKey('cancel-export')),
+      findsNothing,
+      reason: 'cancel lives only inside the Export Status Queue panel',
+    );
+    expect(
+      find.byKey(const ValueKey('export-queue-progress-label')),
       findsOneWidget,
-      reason: 'the project being exported shows its own cancel button',
+      reason: 'the global queue badge is beside Export while work is active',
     );
 
     // A second project opens and takes the front. `pumpAndSettle` cannot be used
@@ -9590,12 +9673,13 @@ void main() {
     await _pumpSpan(tester);
     expect(gateway.openCalls, 1);
 
-    // The project in front is NOT exporting, so it can export and has nothing
-    // to cancel. The busy project keeps both facts on its own tab.
+    // The queue is global: the Export button stays Export on every tab and the
+    // background project's activity remains visible without a cancel button on
+    // the top bar.
     expect(
       find.byKey(const ValueKey('cancel-export')),
       findsNothing,
-      reason: 'the editor must not offer to cancel another project\'s export',
+      reason: 'the editor never offers a cancel button outside the queue panel',
     );
     expect(
       find.byKey(const ValueKey('export-project')),
@@ -9603,21 +9687,23 @@ void main() {
       reason: 'a project that is idle can export while another one encodes',
     );
     expect(
+      find.byKey(const ValueKey('export-queue-progress-label')),
+      findsOneWidget,
+      reason: 'the global queue badge shows the active export on every tab',
+    );
+    expect(
       find.byKey(const ValueKey('project-tab-activity')),
       findsOneWidget,
-      reason: 'the strip is the only place a background export is visible',
+      reason: 'the strip still marks the project that owns the active job',
     );
 
-    // Switching back shows the job the shell still holds for that project.
+    // Switching back leaves the same global queue controls visible.
     await tester.tap(
       find.byKey(const ValueKey('project-tab-/tmp/busy.orproj')),
     );
     await _pumpSpan(tester);
-    expect(
-      find.byKey(const ValueKey('cancel-export')),
-      findsOneWidget,
-      reason: 'the job belongs to the project that started it',
-    );
+    expect(find.byKey(const ValueKey('cancel-export')), findsNothing);
+    expect(find.byKey(const ValueKey('export-queue-button')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -13343,6 +13429,197 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'mobile track pills and sheet show layers for visual tracks only',
+    (tester) async {
+      _setViewport(tester, const Size(390, 844));
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'layer-v1',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 0,
+          ),
+          ProjectTimelineTrack(
+            trackId: 'layer-a1',
+            kind: ProjectTimelineTrackKind.audio,
+            clipCount: 0,
+          ),
+          ProjectTimelineTrack(
+            trackId: 'layer-v2',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 0,
+          ),
+        ];
+      final picker = _FakeProjectPicker()..savePath = '/tmp/layer-pills.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Layer pills');
+
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-pill-layer-v1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-pill-layer-v2')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-pill-layer-a1')),
+        findsNothing,
+        reason: 'an audio track has no compositing layer label',
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('timeline-track-layer-pill-layer-v1')),
+            )
+            .data,
+        'L1',
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('timeline-track-layer-pill-layer-v2')),
+            )
+            .data,
+        'L2',
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-track-pill-layer-v2')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('track-pill-layer-layer-v2')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('track-pill-layer-value-layer-v2')),
+            )
+            .data,
+        'Layer 2',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('track-pill-layer-down-layer-v2')),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.lastMovedTrackId, 'layer-v2');
+      expect(
+        gateway.lastMovedToIndex,
+        0,
+        reason: 'the next lower visual track is at global index 0 across audio',
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('track-pill-layer-value-layer-v2')),
+            )
+            .data,
+        'Layer 1',
+        reason: 'the open sheet follows the accepted layer move',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('track-pill-sheet-close-layer-v2')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('timeline-track-layer-pill-layer-v2')),
+            )
+            .data,
+        'L1',
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('timeline-track-layer-pill-layer-v1')),
+            )
+            .data,
+        'L2',
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-track-pill-layer-a1')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('track-pill-layer-layer-a1')),
+        findsNothing,
+        reason: 'the audio track sheet has no layer control',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'desktop track header layers move through the command path and keep timeline scroll',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      final gateway = _FakeProjectGateway()
+        ..initialTimelineTracks = const [
+          ProjectTimelineTrack(
+            trackId: 'desktop-v1',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 0,
+          ),
+          ProjectTimelineTrack(
+            trackId: 'desktop-a1',
+            kind: ProjectTimelineTrackKind.audio,
+            clipCount: 0,
+          ),
+          ProjectTimelineTrack(
+            trackId: 'desktop-v2',
+            kind: ProjectTimelineTrackKind.video,
+            clipCount: 0,
+          ),
+        ];
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/layer-desktop.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Layer desktop');
+
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-header-desktop-v1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-header-desktop-v2')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('timeline-track-layer-header-desktop-a1')),
+        findsNothing,
+      );
+      final panel = tester.state<EditorTimelinePanelState>(
+        find.byType(EditorTimelinePanel),
+      );
+      panel.restoreView(zoom: 1, scrollPixels: 240);
+      await tester.pumpAndSettle();
+      final beforeOffset = panel.timelineScrollPixels;
+      expect(beforeOffset, closeTo(240, 2));
+
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-track-move-desktop-v1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('timeline-track-layer-up-desktop-v1')),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.lastMovedTrackId, 'desktop-v1');
+      expect(gateway.lastMovedToIndex, 2);
+      expect(
+        panel.timelineScrollPixels,
+        closeTo(beforeOffset, 0.5),
+        reason: 'changing a layer must not move the timeline scroll offset',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('compact real timeline does not overflow', (tester) async {
     _setViewport(tester, const Size(390, 844));
     final clip = ProjectTimelineClip(
@@ -15766,7 +16043,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Export video'), findsOneWidget);
     expect(find.byKey(const ValueKey('export-resolution')), findsOneWidget);
-    await tester.tap(find.text('Match project'));
+    await tester.tap(find.byKey(const ValueKey('export-resolution')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('export-resolution-720')).last);
     await tester.pumpAndSettle();
@@ -15808,7 +16085,7 @@ void main() {
         reason: 'a beginner picks an intent, not a container',
       );
     }
-    expect(find.text(defaultProfile.label), findsNothing);
+    expect(find.text(defaultProfile.label), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('export-intent-share')));
     await tester.pumpAndSettle();
@@ -15845,11 +16122,11 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('export-project')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('export-resolution')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('export-advanced-toggle')));
-    await tester.pumpAndSettle();
-
     expect(find.byKey(const ValueKey('export-resolution')), findsOneWidget);
+    expect(find.byKey(const ValueKey('export-fps')), findsOneWidget);
+    expect(find.byKey(const ValueKey('export-bit-depth')), findsOneWidget);
+    expect(find.byKey(const ValueKey('export-audio-codec')), findsOneWidget);
+    expect(find.byKey(const ValueKey('export-advanced-toggle')), findsNothing);
     expect(find.text('Matroska lossless'), findsOneWidget);
     // The format list grew with the audio-only profile, so the tile is below
     // the fold. Scrolling to it first is what a person does; tapping an
@@ -15862,6 +16139,284 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(picker.lastExportProfile, ExportProfile.matroskaFfv1PcmS16le);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'guided mode shows every export control by default on portrait and desktop',
+    (tester) async {
+      for (final size in const [Size(390, 844), Size(1440, 900)]) {
+        _setViewport(tester, size);
+        final defaultProfile = ExportProfile.defaultForPlatform;
+        final gateway = _FakeProjectGateway();
+        final picker = _FakeProjectPicker()
+          ..savePath = '/tmp/guided-all.orproj'
+          ..exportPath =
+              '/tmp/guided-all.${defaultProfile.writesDirectory ? 'png' : defaultProfile.extension}';
+        await _mount(
+          tester,
+          gateway: gateway,
+          picker: picker,
+          editorSettingsStore: _editorSettings(simpleMode: true),
+        );
+        await _createProject(tester, 'Guided all settings');
+        await tester.tap(find.byKey(const ValueKey('export-project')));
+        await tester.pumpAndSettle();
+        expect(find.text('Export video'), findsOneWidget);
+        for (final key in const [
+          'export-resolution',
+          'export-fps',
+          'export-quality-quality',
+          'export-audio-codec',
+          'export-bit-depth',
+        ]) {
+          expect(
+            find.byKey(ValueKey(key)),
+            findsOneWidget,
+            reason: '$key must be visible by default at $size',
+          );
+        }
+        expect(find.text('Format / Codec'.toUpperCase()), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('export-advanced-toggle')),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull, reason: 'no overflow at $size');
+        // Sticky footer actions stay present and hittable.
+        expect(find.widgetWithText(TextButton, 'Cancel'), findsOneWidget);
+        expect(find.widgetWithText(FilledButton, 'Continue'), findsOneWidget);
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Export video'), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+      }
+    },
+  );
+
+  testWidgets(
+    'export dialog sends independent FPS, 5K+, bit depth and audio settings',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/settings.orproj'
+        ..exportPath = '/tmp/settings.mp4';
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        editorSettingsStore: _editorSettings(simpleMode: true),
+      );
+      await _createProject(tester, 'Export settings');
+      await tester.tap(find.byKey(const ValueKey('export-project')));
+      await tester.pumpAndSettle();
+
+      // Select HEVC so 10-bit is supported.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-profile-mp4_h265_aac')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('export-profile-mp4_h265_aac')),
+      );
+      await tester.pumpAndSettle();
+
+      // 5K resolution.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-resolution')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-resolution')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-resolution-2880')).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('export-resolution-2880')).last,
+      );
+      await tester.pumpAndSettle();
+
+      // Export FPS = 60.
+      await tester.ensureVisible(find.byKey(const ValueKey('export-fps')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const ValueKey('export-fps')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-fps')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-fps-60')).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-fps-60')).last);
+      await tester.pumpAndSettle();
+
+      // 10-bit video.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-bit-depth')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-bit-depth')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('10-bit').last);
+      await tester.pumpAndSettle();
+
+      // Audio 320 kbps, 96 kHz AAC, mono.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-audio-bitrate')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-audio-bitrate')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('320 kbps').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-audio-sample-rate')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-audio-sample-rate')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('96 kHz').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-audio-channels')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-audio-channels')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mono').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+      await tester.pump();
+      await tester.pump();
+      expect(gateway.lastExportProfile, 'mp4_h265_aac');
+      expect(gateway.lastExportShortSide, 2880);
+      final sent = gateway.lastExportSettings;
+      expect(sent, isNotNull);
+      expect(sent!.exportFrameRateNumerator, 60);
+      expect(sent.exportFrameRateDenominator, 1);
+      expect(sent.videoBitDepth, 10);
+      expect(sent.audioCodec, 'aac');
+      expect(sent.audioBitrateBps, 320000);
+      expect(sent.audioSampleRate, 96000);
+      expect(sent.audioChannels, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'custom export resolution and custom FPS validate and round even',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/custom.orproj'
+        ..exportPath = '/tmp/custom.mp4';
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        editorSettingsStore: _editorSettings(simpleMode: true),
+      );
+      await _createProject(tester, 'Custom export');
+      await tester.tap(find.byKey(const ValueKey('export-project')));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-resolution')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-resolution')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-resolution-custom')).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('export-resolution-custom')).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('export-custom-width')),
+        '5119',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('export-custom-height')),
+        '2879',
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(find.byKey(const ValueKey('export-fps')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-fps')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('export-fps-custom')).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('export-fps-custom')).last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('export-fps-custom')),
+        '30000/1001',
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Continue'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+      await tester.pump();
+      await tester.pump();
+      final sent = gateway.lastExportSettings!;
+      expect(sent.customWidth, 5118);
+      expect(sent.customHeight, 2878);
+      expect(sent.exportFrameRateNumerator, 30000);
+      expect(sent.exportFrameRateDenominator, 1001);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('preview FPS stays separate from the export job FPS', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    await webPreviewQuality().setFpsOverride(24);
+    addTearDown(() => webPreviewQuality().setFpsOverride(null));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/preview-fps.orproj'
+      ..exportPath = '/tmp/preview-fps.mp4';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(simpleMode: true),
+    );
+    await _createProject(tester, 'Preview fps independent');
+    await tester.tap(find.byKey(const ValueKey('export-project')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('export-fps')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('export-fps')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('export-fps-60')).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('export-fps-60')).last,
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(webPreviewQuality().fpsOverride, 24);
+    final sent = gateway.lastExportSettings!;
+    expect(sent.exportFrameRateNumerator, 60);
+    expect(sent.exportFrameRateDenominator, 1);
     expect(tester.takeException(), isNull);
   });
 
@@ -16249,9 +16804,28 @@ void main() {
           'otherwise',
     );
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
 
     // Back to the sequence: the sentence and the request must be the same
@@ -16275,9 +16849,28 @@ void main() {
           'folder they come from has to reach the host',
     );
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -16324,9 +16917,28 @@ void main() {
     gateway.completeExport(detail: '/tmp/same-frames');
     await _pumpSpan(tester);
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
 
     // The second delivery, to the very same folder.
@@ -16358,9 +16970,28 @@ void main() {
           'to render every frame',
     );
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -16423,9 +17054,28 @@ void main() {
           'path that is not coming',
     );
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -16482,9 +17132,28 @@ void main() {
           'folder the project last delivered has to survive it',
     );
 
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -16572,9 +17241,28 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
     await tester.pumpAndSettle();
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -16641,9 +17329,28 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
     await tester.pumpAndSettle();
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -17058,9 +17765,28 @@ void main() {
     expect(find.text('Sequence shutter changed'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
     await tester.pumpAndSettle();
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -17109,9 +17835,28 @@ void main() {
     await tester.pump();
     await tester.pump();
     await _pumpSpan(tester);
-    if (find.byKey(const ValueKey('cancel-export')).evaluate().isNotEmpty) {
-      await tester.tap(find.byKey(const ValueKey('cancel-export')));
+    if (find
+        .byKey(const ValueKey('export-queue-progress-label'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('export-queue-button')));
       await _pumpSpan(tester);
+      if (find
+          .byKey(const ValueKey('export-queue-cancel-running'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(
+          find.byKey(const ValueKey('export-queue-cancel-running')),
+        );
+        await _pumpSpan(tester);
+      }
+      if (find
+          .byKey(const ValueKey('export-queue-close'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('export-queue-close')));
+        await _pumpSpan(tester);
+      }
     }
   });
 
@@ -19791,6 +20536,7 @@ class _FakeProjectGateway implements ProjectGateway {
   int exportCancelCalls = 0;
   String? lastExportDestination;
   String? lastExportQuality;
+  ExportSettings? lastExportSettings;
   ProjectExportJob? _exportJob;
 
   void completeExport({String? detail}) {
@@ -22265,6 +23011,7 @@ class _FakeProjectGateway implements ProjectGateway {
     required BigInt frames,
     required BigInt frameRateNumerator,
     required BigInt frameRateDenominator,
+    ExportSettings? settings,
   }) async {
     // Mirrors `or_core::export_size_bound`: a rate-controlled profile is
     // bounded by its TARGET bitrate over the duration, a sequence by a tenth of
@@ -22319,6 +23066,7 @@ class _FakeProjectGateway implements ProjectGateway {
     String? profile,
     bool? transparentBackground,
     String? reuseFrom,
+    ExportSettings? settings,
   }) async {
     exportCalls++;
     lastExportDestination = destination;
@@ -22329,6 +23077,7 @@ class _FakeProjectGateway implements ProjectGateway {
     lastExportPreferredH264Encoder = preferredH264Encoder;
     lastExportProfile = profile;
     lastExportReuseFrom = reuseFrom;
+    lastExportSettings = settings;
     _exportJob = ProjectExportJob(
       succeeded: true,
       errorCode: '',
@@ -22375,6 +23124,92 @@ class _FakeProjectGateway implements ProjectGateway {
       progressTotal: _exportJob?.progressTotal,
     );
     return _exportJob!;
+  }
+
+  ProjectExportQueueItem _queueItem(ProjectExportJob job, String status) =>
+      ProjectExportQueueItem(
+        jobId: job.jobId,
+        projectId: 'project-id',
+        projectInstanceId: 'instance',
+        projectName: 'Export project',
+        sequenceName: 'Main timeline',
+        projectRevision: BigInt.zero,
+        profile: lastExportProfile ?? 'matroska_ffv1_pcm_s16le',
+        quality: lastExportQuality ?? 'quality',
+        resolution: '1920x1080',
+        fps: '30/1',
+        outputPath: lastExportDestination ?? '/tmp/export-project.mkv',
+        status: status,
+        currentFrame: job.progressCompleted ?? BigInt.zero,
+        totalFrames: job.progressTotal ?? BigInt.from(30),
+        positionInQueue: status == 'waiting' ? 1 : 0,
+      );
+
+  ProjectExportQueueSnapshot get _queueSnapshot {
+    final job = _exportJob;
+    if (job == null || job.state.isEmpty) {
+      return const ProjectExportQueueSnapshot();
+    }
+    if (job.state == 'queued') {
+      return ProjectExportQueueSnapshot(waiting: [_queueItem(job, 'waiting')]);
+    }
+    if (job.state == 'running') {
+      return ProjectExportQueueSnapshot(running: _queueItem(job, 'running'));
+    }
+    final status = switch (job.state) {
+      'succeeded' => 'succeeded',
+      'cancelled' => 'cancelled',
+      _ => 'failed',
+    };
+    return ProjectExportQueueSnapshot(history: [_queueItem(job, status)]);
+  }
+
+  @override
+  Future<ProjectExportQueueSnapshot> exportQueueSnapshot(
+    ProjectSessionHandle handle,
+  ) async => _queueSnapshot;
+
+  @override
+  Future<ProjectExportQueueResult> reorderExportQueue(
+    ProjectSessionHandle handle,
+    String jobId,
+    int newWaitingIndex,
+  ) async => ProjectExportQueueResult(
+    succeeded: true,
+    errorCode: '',
+    message: 'reordered',
+    snapshot: _queueSnapshot,
+  );
+
+  @override
+  Future<ProjectExportQueueResult> cancelExportQueue(
+    ProjectSessionHandle handle,
+    String jobId,
+  ) async {
+    exportCancelCalls++;
+    _exportJob = ProjectExportJob(
+      succeeded: true,
+      errorCode: '',
+      message: 'Export cancelled.',
+      jobId: jobId,
+      state: 'cancelled',
+      progressCompleted: _exportJob?.progressCompleted,
+      progressTotal: _exportJob?.progressTotal,
+    );
+    return ProjectExportQueueResult(
+      succeeded: true,
+      errorCode: '',
+      message: 'Export cancelled.',
+      snapshot: _queueSnapshot,
+    );
+  }
+
+  @override
+  Future<ProjectExportQueueSnapshot> clearFinishedExportQueue(
+    ProjectSessionHandle handle,
+  ) async {
+    _exportJob = null;
+    return const ProjectExportQueueSnapshot();
   }
 
   @override

@@ -3,6 +3,7 @@ import 'dart:js_interop';
 import 'package:flutter/foundation.dart';
 import 'package:web/web.dart' as web;
 
+/// Keyboard height the browser overlays on the layout viewport, in logical px.
 final ValueNotifier<double> webKeyboardOverlayInset = ValueNotifier<double>(0);
 
 bool _started = false;

@@ -120,7 +120,9 @@ fn the_bridge_starts_and_stops_the_surface_and_reports_where_it_is() {
     let fixture = Fixture::new("lifecycle");
     let stopped = fixture.handle.web_surface_state().unwrap();
     assert!(!stopped.running);
-    assert_eq!(stopped.host, "0.0.0.0");
+    // The default is "auto": loopback plus the host's VPN addresses, never
+    // the open LAN, so the stopped row reports that default instead of 0.0.0.0.
+    assert_eq!(stopped.host, "auto");
     assert_eq!(stopped.port, 8737);
 
     let port = fixture.start();
@@ -214,6 +216,74 @@ fn the_web_surface_answers_without_a_staged_flutter_bundle() {
         page.status, 404,
         "no second HTML editor is served when no Flutter bundle is staged"
     );
+}
+
+#[test]
+fn the_export_capability_route_matches_the_native_capability() {
+    let _web = web_surface_test_guard();
+    let fixture = Fixture::new("export-capability");
+    let port = fixture.start();
+    let reply = request(
+        port,
+        "GET /api/export/capabilities HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    assert_eq!(
+        reply.header("Content-Type"),
+        Some("application/json; charset=utf-8")
+    );
+    let remote: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let native = serde_json::to_value(or_app_bridge::api::project::export_capabilities()).unwrap();
+    assert_eq!(
+        remote, native,
+        "the HTTP route must carry the same fields and values as the native bridge"
+    );
+    // This host's VAAPI driver has no 10-bit H.264 profile while HEVC Main10
+    // opens on hevc_vaapi: the two hardware flags must not be flattened to the
+    // web fallback assumption.
+    if remote["h264_encoder"] == "h264_vaapi" {
+        assert_eq!(remote["h264_10bit_hardware"], false);
+    }
+    if remote["h265_encoder"] == "hevc_vaapi" {
+        assert_eq!(remote["h265_10bit_hardware"], true);
+    }
+}
+
+#[test]
+fn the_machine_profile_route_matches_the_native_profile() {
+    let _web = web_surface_test_guard();
+    let fixture = Fixture::new("machine-profile");
+    let port = fixture.start();
+    let reply = request(
+        port,
+        "GET /api/machine/profile HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    assert_eq!(
+        reply.header("Content-Type"),
+        Some("application/json; charset=utf-8")
+    );
+    let remote: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let native = serde_json::to_value(or_app_bridge::api::performance::machine_profile()).unwrap();
+    assert_eq!(
+        remote, native,
+        "the HTTP route must carry the same fields and values as the native bridge"
+    );
+    assert_eq!(remote["adapter_id"], "deb-x86");
+    assert!(remote["cpu_model"].as_str().is_some());
+    assert!(remote["encoders"].as_array().is_some());
 }
 
 #[test]

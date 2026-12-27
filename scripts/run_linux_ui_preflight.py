@@ -719,10 +719,14 @@ def supervise(command: list[str], budget: int,
             if minimum < 2 * GIB:
                 reason = "BLOCKED: available RAM fell below 2 GiB"
                 break
-            if time.monotonic() - started > budget:
+            remaining = budget - (time.monotonic() - started)
+            if remaining <= 0:
                 reason = f"TIMEOUT: {budget} second budget"
                 break
-            time.sleep(1)
+            try:
+                child.wait(timeout=min(remaining, 0.5))
+            except subprocess.TimeoutExpired:
+                pass
         code = child.poll() if reason is None else 124
     finally:
         # Stop the complete process group, including display/server descendants.

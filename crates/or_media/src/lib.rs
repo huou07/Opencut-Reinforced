@@ -3,6 +3,7 @@ pub mod audio_export;
 mod decoder;
 pub mod denoise;
 mod encoder;
+mod export_destination;
 pub mod gif;
 pub mod inventory;
 pub mod matting;
@@ -19,14 +20,36 @@ pub use audio_export::{
 #[cfg(unix)]
 pub use decoder::SeekableMediaIoCapability;
 pub use decoder::{
-    AudioChunk, DecodeError, DecodeOutput, SoftwareMediaDecoder, VideoDecodeSession,
-    VideoDecodeSessionMetrics, VideoFrame, probe_decoders,
+    AudioChunk, AudioDecodeSession, DecodeError, DecodeOutput, SoftwareMediaDecoder,
+    VideoDecodeSession, VideoDecodeSessionMetrics, VideoFrame, probe_decoders,
 };
+/// The process-wide frozen machine profile. The composition root seeds it with
+/// the real wgpu adapter snapshot; direct crate callers fall back to the OS
+/// adapter snapshots with an empty wgpu list, still initialized once.
+pub fn machine_profile() -> &'static or_platform::MachineProfile {
+    or_platform::machine_profile_or_init(|| {
+        or_platform::host().machine_profile(
+            encoder_probe_table(),
+            &or_platform::WgpuAdapterSnapshot::default(),
+        )
+    })
+}
+
+/// Seeds the process profile with the caller's wgpu adapter snapshot, once.
+pub fn ensure_machine_profile(
+    wgpu: &or_platform::WgpuAdapterSnapshot,
+) -> &'static or_platform::MachineProfile {
+    or_platform::machine_profile_or_init(|| {
+        or_platform::host().machine_profile(encoder_probe_table(), wgpu)
+    })
+}
+
 pub use encoder::{
     CopiedPrefix, ExportCapability, ExportEncodeError, ExportWriterOptions, FfmpegExportProfile,
-    FfmpegExportWriter, FfmpegSoftwareExportWriter, MatroskaFfv1PcmS16leWriter,
-    SoftwareExportProfile, check_export_destination, container_is_writable, copy_packets_until,
-    describe_export_capability, keyframe_interval_frames, probe_h264_encoders,
+    FfmpegExportWriter, FfmpegSoftwareExportWriter, MatroskaFfv1PcmS16leWriter, PreviewOpusOptions,
+    SoftwareExportProfile, Yuv10EncoderLayout, check_export_destination, container_is_writable,
+    copy_packets_until, describe_export_capability, encode_ogg_opus, encode_ogg_opus_with_options,
+    encoder_probe_table, keyframe_interval_frames, probe_h264_encoders,
 };
 pub use gif::{
     GifAnimation, GifConversion, GifConvertOptions, GifError, GifOutputFormat,
@@ -37,6 +60,7 @@ pub use gif::{
 pub use sequence_export::{
     PngSequenceExportWriter, SequenceContents, check_sequence_destination,
     check_sequence_refresh_destination, inspect_sequence, sequence_refreshes_in_place,
+    write_png_frame_file,
 };
 pub use snapshot_queue::{SnapshotItem, SnapshotQueue, SnapshotQueueSendError};
 
@@ -207,24 +231,16 @@ fn approved_license(license: &str) -> bool {
     if license == "LGPL version 2.1 or later" {
         return true;
     }
-    cfg!(target_os = "linux") && license == "GPL version 2 or later"
+    or_platform::host().identity().os == or_platform::OsFamily::Linux
+        && license == "GPL version 2 or later"
 }
 
 /// The libavutil this process actually mapped, so a licence refusal names the
 /// file instead of only the verdict. Linux only; other targets report unknown.
 fn loaded_avutil_path() -> Option<String> {
-    #[cfg(target_os = "linux")]
-    {
-        let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
-        maps.lines()
-            .find(|line| line.contains("libavutil.so"))
-            .and_then(|line| line.split_whitespace().last())
-            .map(std::string::ToString::to_string)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        None
-    }
+    or_platform::host()
+        .loader_hints(Some("libavutil.so"))
+        .loaded_library_path
 }
 
 /// Decodes the first frame of `source`, proving this host can actually play it.

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-27 — 0.1.33 Linux x86_64 release
+
+- `MachineProfile` detect-once contract in `or_platform` + Linux x86_64 planner in
+  `or_os_adapter_deb_x86`: CPU topology/hybrid P-E detection, GPU/DRM discovery,
+  render adapter policy, per-codec/bit-depth encode lanes, thread budgets,
+  distro/session/portal/Flatpak facts and explicit env overrides
+  (`OR_RENDER_GPU`, `OR_ENCODE_DEVICE`, `OR_DISABLE_HW_ENCODE=1`,
+  `OR_PROFILE_DEBUG=1`).
+- Export probe table and capability cached once per process; export reads the
+  frozen thread budgets and keeps one runtime fallback (`OR_ENCODE_FALLBACK`);
+  H.264 8-bit 1080p30 parity: 21.388 s / 84.2 fps / 50,424,370 B.
+- Web Settings **This machine** reads `GET /api/machine/profile` with one
+  session cache and no `dart:io`, fixing `Unsupported operation: _Namespace`;
+  unavailable FFmpeg software lanes (for example `libsvtav1`) show unavailable
+  instead of a ready lane.
+- Portable 100% synthetic `fixtures/ci-smoke-1s/` project and zero-compile CI
+  install/smoke lanes for `.deb` and `.flatpak`.
+
+
 All notable changes to Opencut Reinforced are recorded here.
 
 This project is **pre-MVP**. There are no stable releases. Developer Preview

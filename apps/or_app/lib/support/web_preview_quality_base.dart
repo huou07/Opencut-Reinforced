@@ -26,7 +26,7 @@ extension RemotePreviewPresetSpec on RemotePreviewPreset {
 
   int get maxFps => switch (this) {
     RemotePreviewPreset.p144 => 12,
-    RemotePreviewPreset.p360 => 15,
+    RemotePreviewPreset.p360 => 24,
     RemotePreviewPreset.p720 => 24,
     RemotePreviewPreset.p1080 => 24,
   };
