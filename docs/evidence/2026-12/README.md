@@ -11,6 +11,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | Receipt | Read it when | File |
 |---|---|---|
 | Schema 22 compatibility, missing media relink, and the desktop edit burst | you are checking what still read a `.orproj` as plain JSON, the missing-media/relink flow for a v22 copy without its `media/` folder, or the desktop edit-burst RSS/latency after the summary status cache and preview-queue fixes | `docs/evidence/2026-12-29/schema-22-compat-relink-and-desktop-edit-burst.md` |
+| `or-garbage-clean` — reclaiming OR's own build, cache and temp garbage | you are reclaiming disk space and want the allowlist, the measured survey and what is deliberately kept, or you are changing the garbage cleaner | `docs/evidence/2026-12-29/or-garbage-clean.md` |
 
 ## 2026-12-24
 

@@ -20,6 +20,7 @@ Host commands: [operations/local-macos.md](../operations/local-macos.md),
 | `scripts/check_os_boundary.py` + `scripts/os-boundary-allowlist.txt` | fails new `cfg(target_os)` / `LD_LIBRARY_PATH` outside adapters/composition root; allowlist only shrinks |
 | `scripts/check-lane-attributes.py`, `check-dart-doc-comments.py` | missing `#[test]`; detached Dart `///` blocks |
 | `scripts/verify_pinned_assets.py` | pinned runtime download URL/size/SHA check; `--only`, `--check` |
+| `scripts/or-garbage-clean.py` (installed `~/.local/bin/or-garbage-clean`) | reclaims OR's own build/dev garbage only: cargo `target/debug/incremental`, superseded `<lane>-<hash>` deps (newest per lane kept), `apps/or_app/build`, `.dart_tool/flutter_build`, dead `/tmp/or-*` entries and transport bundles whose heads are in the repo; `--deep` adds `hooks_runner` + `aeh-pub-cache`; `--dry-run` lists sizes; `--root` restricts to named verified OR checkouts; never touches sources, `.git`, projects, backups, toolchains, `/opt` or the running app |
 
 ## Measurement and probing
 

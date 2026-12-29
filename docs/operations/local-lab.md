@@ -195,6 +195,24 @@ sudo dpkg -i apps/or_app/build/local-lanes/opencut-reinforced-linux-x64-release.
 /opt/opencut-reinforced/or version
 ```
 
+Reclaiming disk (this host and any logout where OR builds pile up):
+
+```sh
+or-garbage-clean --dry-run        # sizes only, removes nothing
+or-garbage-clean                  # cargo incremental, superseded deps, flutter build/kernel, dead /tmp/or-*, transport bundles
+or-garbage-clean --deep           # also hooks_runner + aeh-pub-cache (the next flutter build rebuilds them)
+```
+
+The command is `scripts/or-garbage-clean.py` symlinked at `~/.local/bin/or-garbage-clean`
+(on `~/.bashrc`'s PATH). Its allowlist covers only build/cache/temp paths inside a
+verified OR checkout (`crates/or_core/Cargo.toml`, `apps/or_app/pubspec.yaml`,
+workspace `Cargo.toml`); it never touches sources, `.git`, projects, `~/backups`,
+`/opt/opencut-reinforced`, the running `or_app`, `~/or-build`, the cargo/rustup/pub
+caches or the installed `Models`/`speech-runtime`/`agent-workspace`/`tts` trees.
+Dead `/tmp/or-ipc-*` directories are detected by their socket not answering;
+a live socket or session pointer is kept. `--root PATH` restricts a run to that
+checkout. Survey and measurements: `docs/evidence/2026-12-29/or-garbage-clean.md`.
+
 ## Windows
 
 ```sh

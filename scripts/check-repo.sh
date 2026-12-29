@@ -499,6 +499,12 @@ run_test "the packaged app-bundle entrypoint checks failed" python3 scripts/test
 # logic rots, the gate silently becomes a rubber stamp.
 run_test "the aggregate release-gate logic checks failed" python3 scripts/test_release_gate.py
 
+# `or-garbage-clean` deletes files by an allowlist, so the allowlist itself is
+# the thing under test: verified OR checkouts only, build paths only, source /
+# .git / project / backup paths never, --dry-run removes nothing, and a live
+# IPC socket or assistant pointer is kept.
+run_test "the garbage-cleaner safety checks failed" python3 scripts/test_or_garbage_clean.py
+
 # The two satellite catalogues ship code and prose, and each has its own test
 # suite. Until 2026-12-08 nothing in this gate ran them, so the checked-in agent
 # bundle sat THREE releases behind its source: `tooling/or-agent-workspace` gained
