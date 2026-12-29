@@ -120,9 +120,9 @@ fn the_bridge_starts_and_stops_the_surface_and_reports_where_it_is() {
     let fixture = Fixture::new("lifecycle");
     let stopped = fixture.handle.web_surface_state().unwrap();
     assert!(!stopped.running);
-    // The default is "auto": loopback plus the host's VPN addresses, never
-    // the open LAN, so the stopped row reports that default instead of 0.0.0.0.
-    assert_eq!(stopped.host, "auto");
+    // Loopback is the default the surface binds when the person has not named an
+    // interface: the stopped row reports that default instead of 0.0.0.0.
+    assert_eq!(stopped.host, "127.0.0.1");
     assert_eq!(stopped.port, 8737);
 
     let port = fixture.start();
@@ -498,7 +498,7 @@ fn a_browser_gif_upload_converts_and_imports_on_a_real_socket() {
 
     let saved = post(port, "/api/save", b"");
     assert_eq!(saved.status, 200);
-    let project_text = std::fs::read_to_string(fixture.scratch.join("remote.orproj"))
+    let project_text = or_core::project_json_text(fixture.scratch.join("remote.orproj"))
         .expect("the saved project file");
     let project: serde_json::Value = serde_json::from_str(&project_text).unwrap();
     let entries = project["project"]["media"].as_array().expect("media rows");
@@ -511,4 +511,188 @@ fn a_browser_gif_upload_converts_and_imports_on_a_real_socket() {
         }),
         "the saved project should own the converted asset portably: {project_text}"
     );
+}
+
+/// Lists the local-IPC runtime directories that carry a descriptor for
+/// `project_id`. A host that is alive owns one; a closed one owns none.
+fn ipc_runtime_dirs_for(project_id: &str) -> Vec<std::path::PathBuf> {
+    let root = or_platform::host()
+        .paths()
+        .runtime_temp_dir
+        .unwrap_or_else(std::env::temp_dir);
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                return false;
+            };
+            if !name.starts_with("or-ipc-") {
+                return false;
+            }
+            std::fs::read_to_string(path.join("endpoint.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .and_then(|value| value["project_id"].as_str().map(str::to_owned))
+                .is_some_and(|id| id == project_id)
+        })
+        .collect()
+}
+
+/// Closing a browser-owned project must stop its local IPC server and drain its
+/// preview runtime, not only mark the shared session closing.
+///
+/// The 2026-12-28 audit measured the leak: `/api/close` on a project the browser
+/// opened left the IPC worker thread holding the live host — and through its
+/// handlers the preview runtime and its decoder sessions — alive, so each
+/// open/play/close cycle kept `av:ffv1`/`av:h264` threads and media file
+/// descriptors forever. The IPC descriptor is the visible half of that: before
+/// the teardown it stayed on disk and answering; after it, the server stops and
+/// its runtime directory is removed.
+#[test]
+fn closing_a_browser_owned_project_stops_its_ipc_server() {
+    let _web = web_surface_test_guard();
+    let scratch = Scratch::new("web-surface-close-teardown");
+    let path = scratch.join("browser-owned.orproj");
+    or_app_bridge::api::web_surface::start_web_surface_detached("127.0.0.1".to_owned(), 0)
+        .expect("the detached surface starts");
+    let port = or_app_bridge::api::web_surface::web_surface_state_detached()
+        .expect("the surface state")
+        .port;
+    let body = serde_json::json!({"path": path.display().to_string(), "name": "Browser Owned"});
+    let created = post(port, "/api/projects/create", body.to_string().as_bytes());
+    assert_eq!(
+        created.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&created.body)
+    );
+    let session: serde_json::Value = serde_json::from_slice(
+        &request(port, "GET /api/session HTTP/1.1\r\nHost: x\r\n\r\n", b"").body,
+    )
+    .expect("a session");
+    let project_id = session["project_id"]
+        .as_str()
+        .expect("project id")
+        .to_owned();
+    let instance_id = session["project_instance_id"]
+        .as_str()
+        .expect("instance id")
+        .to_owned();
+    assert!(
+        !ipc_runtime_dirs_for(&project_id).is_empty(),
+        "an open browser-owned project keeps its local IPC endpoint"
+    );
+
+    let close = post(
+        port,
+        "/api/close",
+        serde_json::json!({"project_instance_id": instance_id, "discard_unsaved": true})
+            .to_string()
+            .as_bytes(),
+    );
+    assert_eq!(
+        close.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&close.body)
+    );
+
+    assert!(
+        ipc_runtime_dirs_for(&project_id).is_empty(),
+        "closing must stop the local IPC server, not leave its endpoint alive"
+    );
+    // The registry entry is gone too: a fresh host may open the same path.
+    let reopened = or_app_bridge::api::project::open_project(path.display().to_string()).is_ok();
+    assert!(
+        reopened,
+        "the closed project must be openable again by a new host"
+    );
+    let _ = or_app_bridge::api::web_surface::reset_web_surface_for_tests();
+}
+
+/// Desktop closes a project the browser was viewing: `/api/session` must report
+/// "no project" (a clean empty session), not stay stuck on the borrowed entry
+/// whose shared host is closing (`503 WEB_SESSION_CLOSING`).
+///
+/// The borrowed entry comes from the canonical `tabs.json` the desktop writes;
+/// on close the desktop marks the shared host closing and removes the tab. The
+/// web workspace's sync used to keep that borrowed entry alive while the tab
+/// file still named it (and its `describe()` then answered `SessionClosing`)
+/// — leaving the page unable to open another project without a restart.
+#[test]
+fn closing_the_desktop_project_clears_the_borrowed_web_session() {
+    let _web = web_surface_test_guard();
+    let mut fixture = Fixture::new("desktop-close-web-session");
+    let support = std::env::temp_dir().join(format!(
+        "or-web-surface-sync-{}-{}",
+        std::process::id(),
+        fixture.scratch.path().display()
+    ));
+    let _ = std::fs::remove_dir_all(&support);
+    let support_root = support.join("io.github.huou07.or_app");
+    std::fs::create_dir_all(&support_root).expect("support root");
+    let previous_data_home = std::env::var_os("XDG_DATA_HOME");
+    // SAFETY: this test is serialised by `WEB_SURFACE_LOCK`; the env var is set
+    // for the duration of this single test.
+    unsafe {
+        std::env::set_var("XDG_DATA_HOME", &support);
+    }
+    let tabs_path = support_root.join("tabs.json");
+    let session = fixture.handle.summary().expect("the project describes");
+    let project_id = session.project_id.clone();
+    or_app_bridge::api::workspace_session::save_workspace_session(
+        tabs_path.display().to_string(),
+        vec![or_app_bridge::api::workspace_session::RememberedTab {
+            project_id: project_id.clone(),
+            path: fixture.scratch.join("remote.orproj").display().to_string(),
+            playhead: String::new(),
+            selected_clip_id: None,
+            selected_track_id: None,
+            scroll_pixels: 0,
+            zoom_per_mille: 0,
+            group_id: String::new(),
+        }],
+        project_id.clone(),
+        Vec::new(),
+    )
+    .expect("the canonical tab row writes");
+    or_app_bridge::api::web_surface::set_canonical_workspace_sync_for_tests(true);
+    let port = fixture.start();
+    let opened = request(port, "GET /api/session HTTP/1.1\r\nHost: x\r\n\r\n", b"");
+    assert_eq!(opened.status, 200);
+    let opened_body: serde_json::Value =
+        serde_json::from_slice(&opened.body).expect("a session body");
+    assert_eq!(opened_body["project_id"], project_id);
+
+    // The desktop window closes its project (clean one, no edits).
+    let result = fixture.handle.close(false, false);
+    assert!(result.succeeded, "{}", result.message);
+    let after = request(port, "GET /api/session HTTP/1.1\r\nHost: x\r\n\r\n", b"");
+    assert_eq!(
+        after.status,
+        200,
+        "a closed desktop project must read as an empty session, not WEB_SESSION_CLOSING: {}",
+        String::from_utf8_lossy(&after.body)
+    );
+    let after_body: serde_json::Value =
+        serde_json::from_slice(&after.body).expect("a session body");
+    assert_eq!(
+        after_body["project_id"],
+        serde_json::Value::Null,
+        "the borrowed entry is gone once the desktop host closed"
+    );
+
+    // Restore the environment and the default sync state.
+    unsafe {
+        match previous_data_home {
+            Some(value) => std::env::set_var("XDG_DATA_HOME", value),
+            None => std::env::remove_var("XDG_DATA_HOME"),
+        }
+    }
+    or_app_bridge::api::web_surface::set_canonical_workspace_sync_for_tests(false);
+    let _ = std::fs::remove_dir_all(&support);
 }

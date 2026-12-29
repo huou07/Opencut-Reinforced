@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from orproj_document import project_body
+
 FFMPEG = "ffmpeg"
 WIDTH, HEIGHT = 1280, 720
 
@@ -47,7 +49,7 @@ def main(paths: list[str]) -> int:
         raise SystemExit("usage: acceptance_code_video_check.py MP4 PROJECT WORKDIR")
     mp4, project, work = paths
     work_dir = Path(work)
-    document = json.loads(Path(project).read_text())["project"]
+    document = project_body(project)
     failures = 0
 
     # 1. Each code source produced a scene that validates and a still that draws.

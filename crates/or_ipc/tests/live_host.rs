@@ -458,11 +458,13 @@ fn direct_access_and_attached_ipc_share_one_session_history_save_and_events() {
         summary(&client).summary.project_revision,
         ProjectRevision::new(5)
     );
-    assert!(
-        fs::read_to_string(&project_path)
-            .unwrap()
-            .contains("\"name\": \"D\"")
-    );
+    // The saved file is schema 22 (compact JSON line + blob store), so the name
+    // is read from the decoded JSON document rather than by scanning raw bytes.
+    let saved: serde_json::Value = serde_json::from_str(
+        &or_core::project_json_text(&project_path).expect("the saved project is readable"),
+    )
+    .expect("the saved project JSON");
+    assert_eq!(saved["project"]["name"], serde_json::json!("D"));
 
     host.shutdown(false).unwrap();
     let closing = events.recv_timeout(Duration::from_secs(2)).unwrap();

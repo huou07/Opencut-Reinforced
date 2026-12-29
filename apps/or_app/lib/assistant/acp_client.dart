@@ -23,6 +23,11 @@ import '../support/host_platform.dart';
 /// that owns the same ACP process. Both expose the same ACP operations, so the
 /// panel, transcript and permission code above this boundary do not branch on
 /// where the harness runs.
+/// Optional capability: stop the active run and wait for the host's ack.
+abstract interface class AssistantRunStopper {
+  Future<void> stopRun();
+}
+
 abstract class AssistantClient {
   String? get sessionId;
   set sessionId(String? value);

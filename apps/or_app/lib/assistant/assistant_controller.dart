@@ -10,12 +10,16 @@ import 'package:path_provider/path_provider.dart';
 import 'acp_client.dart';
 import 'assistant_client_factory.dart';
 import 'agent_workspace.dart';
+import 'assistant_host_target.dart';
 import 'assistant_models.dart';
 import 'assistant_session_store.dart';
 import 'assistant_settings.dart';
 import '../support/host_platform.dart';
 
 import 'acp_json.dart';
+
+/// One closed lifecycle for an assistant turn.
+enum AssistantRunPhase { idle, submitting, running, stopping, error }
 
 /// One conversation the panel can switch between.
 ///
@@ -57,8 +61,16 @@ class _Conversation {
   int messageCount = 0;
   String? errorMessage;
   String? selectionError;
+  AssistantRunPhase runPhase = AssistantRunPhase.idle;
+  int runToken = 0;
+  Timer? stopTimer;
 
-  bool get busy => localBusy || hostBusy;
+  bool get busy =>
+      runPhase == AssistantRunPhase.submitting ||
+      runPhase == AssistantRunPhase.running ||
+      runPhase == AssistantRunPhase.stopping ||
+      localBusy ||
+      hostBusy;
 
   void clearTranscript() {
     entries.clear();
@@ -97,12 +109,20 @@ class AssistantController extends ChangeNotifier {
       required void Function(int exitCode, String stderrTail) onExit,
     })?
     clientFactory,
+    bool? useHostAssistant,
   }) : _settingsStore = settingsStore ?? AssistantSettingsStore(),
        _sessionStore =
            sessionStore ??
            AssistantSessionStore(supportDirectory: supportDirectory),
        _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
-       _clientFactory = clientFactory ?? _defaultClient;
+       _clientFactory = clientFactory ?? _defaultClient,
+       _hostBacked =
+           useHostAssistant ??
+           (kIsWeb ||
+               (clientFactory == null &&
+                   settingsStore == null &&
+                   sessionStore == null &&
+                   supportDirectory == null));
 
   static AssistantClient _defaultClient({
     required void Function(String? sessionId, Map<String, Object?> update)
@@ -133,6 +153,12 @@ class AssistantController extends ChangeNotifier {
     required void Function(int exitCode, String stderrTail) onExit,
   })
   _clientFactory;
+  final bool _hostBacked;
+
+  /// Whether this controller drives the host-owned Rust assistant service
+  /// (desktop production and every browser) rather than a test-injected
+  /// local client.
+  bool get hostBacked => _hostBacked;
 
   AssistantClient? _client;
   AssistantConnectionState _state = AssistantConnectionState.idle;
@@ -227,7 +253,7 @@ class AssistantController extends ChangeNotifier {
   /// The agent workspace is the default because its AGENTS.md routes the agent to
   /// the one guide a task needs. The project folder and a chosen folder remain
   /// selectable in Assistant settings.
-  String get workspace => kIsWeb
+  String get workspace => _hostBacked
       ? (_remoteWorkspace.isNotEmpty
             ? _remoteWorkspace
             : _settings.workspaceMode == AssistantWorkspaceMode.custom &&
@@ -274,8 +300,10 @@ class AssistantController extends ChangeNotifier {
   List<AssistantEntry> get entries => List.unmodifiable(_entries);
   bool get canSend =>
       _state == AssistantConnectionState.ready &&
-      !busy &&
       _current.hostStatus != 'offline';
+
+  /// Host-confirmed run phase for the active conversation.
+  AssistantRunPhase get runPhase => _current.runPhase;
   String get selectedModel => _selectedModel;
   String get selectedReasoning => _selectedReasoning;
 
@@ -480,7 +508,7 @@ class AssistantController extends ChangeNotifier {
   }
 
   Future<void> _ensureStoredSessionsLoaded() async {
-    if (kIsWeb || _storedSessionsLoaded) return;
+    if (_hostBacked || _storedSessionsLoaded) return;
     final load = _storedSessionsLoad ??= () async {
       try {
         _storedSessions = await _sessionStore.load();
@@ -493,7 +521,7 @@ class AssistantController extends ChangeNotifier {
   }
 
   void _mergeStoredConversations() {
-    if (kIsWeb || _storedSessions.isEmpty) return;
+    if (_hostBacked || _storedSessions.isEmpty) return;
     final existingIds = {
       for (final conversation in _conversations) conversation.id,
     };
@@ -557,6 +585,11 @@ class AssistantController extends ChangeNotifier {
     }
     conversation.hostStatus = summary.offline ? 'offline' : summary.status;
     conversation.hostBusy = summary.offline ? false : summary.busy;
+    if (summary.busy && !summary.offline) {
+      conversation.runPhase = AssistantRunPhase.running;
+    } else if (conversation.runPhase != AssistantRunPhase.stopping) {
+      conversation.runPhase = AssistantRunPhase.idle;
+    }
     if (summary.model.isNotEmpty) {
       conversation.model = assistantModelIdentity(summary.model).modelId;
     }
@@ -651,7 +684,7 @@ class AssistantController extends ChangeNotifier {
       );
 
   Future<void> _persistSessions() async {
-    if (kIsWeb) return;
+    if (_hostBacked) return;
     await _ensureStoredSessionsLoaded();
     final records = <AssistantStoredSession>[];
     for (final conversation in _conversations) {
@@ -673,7 +706,7 @@ class AssistantController extends ChangeNotifier {
   }
 
   void _schedulePersistSessions() {
-    if (kIsWeb || _disposed) return;
+    if (_hostBacked || _disposed) return;
     _sessionPersistTimer?.cancel();
     _sessionPersistTimer = Timer(const Duration(milliseconds: 250), () {
       _sessionPersistTimer = null;
@@ -807,7 +840,7 @@ class AssistantController extends ChangeNotifier {
     bool allowPlaceholder = true,
   }) async {
     final client = _client;
-    if (!kIsWeb) {
+    if (!_hostBacked) {
       await _ensureStoredSessionsLoaded();
       _mergeStoredConversations();
     }
@@ -992,6 +1025,47 @@ class AssistantController extends ChangeNotifier {
             ),
           );
         }
+      } else if (kind == 'thought') {
+        final text = event['text'];
+        if (text is String && text.isNotEmpty) {
+          conversation.entries.add(
+            AssistantEntry(
+              id: _nextEntryIdFor(conversation),
+              kind: AssistantEntryKind.thought,
+              title: (event['title'] as String?) ?? 'Thinking',
+              text: text,
+            ),
+          );
+        }
+      } else if (kind == 'tool') {
+        final content = event['content'];
+        final rawInput = event['raw_input'];
+        final detail = rawInput is Map || rawInput is List
+            ? const JsonEncoder.withIndent('  ').convert(rawInput)
+            : content is String
+            ? content
+            : '';
+        conversation.entries.add(
+          AssistantEntry(
+            id:
+                (event['tool_call_id'] as String?) ??
+                _nextEntryIdFor(conversation),
+            kind: AssistantEntryKind.tool,
+            title: (event['title'] as String?) ?? 'Tool call',
+            toolName: (event['tool_name'] as String?) ?? '',
+            toolKind: (event['tool_kind'] as String?) ?? 'other',
+            state: _toolState(event['status']),
+            detail: detail,
+          ),
+        );
+      } else if (kind == 'tool_result') {
+        final id = event['tool_call_id'];
+        if (id is String) {
+          final existing = _entryByIdIn(conversation, id);
+          if (existing != null) {
+            existing.state = _toolState(event['status']);
+          }
+        }
       } else if (kind == 'update') {
         final update = event['update'];
         if (update is Map) _onUpdate(conversation.id, asObjectMap(update));
@@ -1031,6 +1105,7 @@ class AssistantController extends ChangeNotifier {
       _active = target;
       _errorMessage = null;
       _errorHint = null;
+      await _restoreHistoryIfNeeded(target);
       _notify();
       return;
     }
@@ -1139,7 +1214,7 @@ class AssistantController extends ChangeNotifier {
   }
 
   Future<void> _loadSettings() async {
-    if (kIsWeb) {
+    if (_hostBacked) {
       // The host owns the harness and the workspace preferences; a browser
       // cannot read the app support directory. Ask the host before rendering
       // the selector or connecting, so a saved harness is never replaced by
@@ -1224,7 +1299,7 @@ class AssistantController extends ChangeNotifier {
         descriptorPath != _descriptorPath ||
         projectPath != _projectPath ||
         projectName != _projectName;
-    if (!changed && (_pointerPath != null || kIsWeb)) return;
+    if (!changed && (_pointerPath != null || _hostBacked)) return;
     _descriptorPath = descriptorPath;
     _projectPath = projectPath;
     _projectName = projectName;
@@ -1232,7 +1307,12 @@ class AssistantController extends ChangeNotifier {
     // must not try to write files, and it also cannot read the host's
     // descriptor path. Project identity still reaches the controller for the
     // prompt appendix and the panel's project label.
-    if (kIsWeb) {
+    if (_hostBacked) {
+      await setAssistantHostTarget(
+        descriptorPath: descriptorPath,
+        projectPath: projectPath,
+        projectName: projectName,
+      );
       _notify();
       return;
     }
@@ -1252,7 +1332,7 @@ class AssistantController extends ChangeNotifier {
   /// Changes the session workspace and restarts the conversation so the
   /// agent's working directory and file tools match the choice.
   Future<void> changeWorkspace(String path) async {
-    if (kIsWeb) {
+    if (_hostBacked) {
       // A browser cannot hand the host a folder; the host uses the open
       // project's folder. The panel hides this control on the web.
       _notify();
@@ -1297,7 +1377,7 @@ class AssistantController extends ChangeNotifier {
   /// Explicitly restarts the assistant, keeping the current workspace.
   Future<void> reconnect() async {
     if (_disposed || _state == AssistantConnectionState.connecting) return;
-    if (kIsWeb) {
+    if (_hostBacked) {
       if (_client == null || !_isConnected) {
         _state = AssistantConnectionState.idle;
         await connect();
@@ -1322,7 +1402,7 @@ class AssistantController extends ChangeNotifier {
 
   Future<void> connect() async {
     if (_state == AssistantConnectionState.connecting || _isConnected) return;
-    if (kIsWeb) {
+    if (_hostBacked) {
       await _connectRemote();
       return;
     }
@@ -1455,7 +1535,7 @@ class AssistantController extends ChangeNotifier {
   /// same detection the desktop uses at `/api/assistant/status`. Returns an
   /// empty map on a desktop build, where the local detector is the truth.
   Future<Map<String, Object?>> detectRemoteAssistant() async {
-    if (!kIsWeb) return const {};
+    if (!_hostBacked) return const {};
     final probe = _clientFactory(
       onUpdate: (_, _) {},
       onPermissionRequest: (_, _) async => null,
@@ -1539,7 +1619,17 @@ class AssistantController extends ChangeNotifier {
       _errorMessage = error is AcpException
           ? error.message
           : 'The assistant could not start: $error';
-      _errorHint = null;
+      final message = (_errorMessage ?? '').toLowerCase();
+      final authFailure =
+          message.contains('authentication') ||
+          message.contains('sign in') ||
+          message.contains('login') ||
+          message.contains('api key') ||
+          message.contains('unauthorized');
+      _errorHint = authFailure
+          ? 'Sign in or configure credentials directly in the harness '
+                '(${_settings.harnessKind.label}) from its own terminal, then retry.'
+          : null;
       _notify();
     }
   }
@@ -1596,9 +1686,8 @@ class AssistantController extends ChangeNotifier {
 
   Future<void> send(String text) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty || _current.busy || _current.hostStatus == 'offline') {
-      return;
-    }
+    if (trimmed.isEmpty) return;
+    if (_current.hostStatus == 'offline') return;
     if (!_isConnected) {
       await connect();
       if (!_isConnected) return;
@@ -1606,6 +1695,27 @@ class AssistantController extends ChangeNotifier {
     final client = _client;
     if (client == null) return;
     final conversation = _current;
+    // Steer while running: stop the active turn atomically on the host, then
+    // submit the new prompt on the same session. Stop wins over the old run.
+    if (conversation.busy) {
+      final previousToken = conversation.runToken;
+      conversation.runToken++;
+      conversation.runPhase = AssistantRunPhase.stopping;
+      conversation.localBusy = false;
+      conversation.hostBusy = false;
+      _notify();
+      try {
+        if (client is AssistantRunStopper) {
+          await (client as AssistantRunStopper).stopRun();
+        } else {
+          client.cancel();
+        }
+      } on Object {
+        // The new prompt below is still the authority; a host that already
+        // stopped answers it normally.
+      }
+      if (conversation.runToken != previousToken + 1) return;
+    }
     if (client.sessionId != conversation.id) {
       try {
         await client.selectSession(conversation.id);
@@ -1617,8 +1727,10 @@ class AssistantController extends ChangeNotifier {
             text: error is AcpException
                 ? error.message
                 : 'The assistant could not reach that session: $error',
+            retryText: trimmed,
           ),
         );
+        conversation.runPhase = AssistantRunPhase.error;
         _notify();
         return;
       }
@@ -1640,16 +1752,23 @@ class AssistantController extends ChangeNotifier {
     conversation.openThoughtEntryId = null;
     conversation.openAssistantMessageId = null;
     conversation.openThoughtMessageId = null;
+    final token = ++conversation.runToken;
+    conversation.stopTimer?.cancel();
+    conversation.stopTimer = null;
+    conversation.runPhase = AssistantRunPhase.submitting;
     conversation.localBusy = true;
     _notify();
     try {
       final reported = await client.prompt(
         trimmed + _context.toPromptAppendix(),
       );
+      if (token != conversation.runToken) return;
+      conversation.runPhase = AssistantRunPhase.running;
       if (reported != null && identical(_client, client)) {
         _applyReportedUsage(conversation, reported);
       }
     } catch (error) {
+      if (token != conversation.runToken) return;
       conversation.entries.add(
         AssistantEntry(
           id: _nextEntryIdFor(conversation),
@@ -1657,26 +1776,77 @@ class AssistantController extends ChangeNotifier {
           text: error is AcpException
               ? '${error.message}${error.stderrTail.isEmpty ? '' : '\n${error.stderrTail}'}'
               : '$error',
+          retryText: trimmed,
         ),
       );
+      conversation.runPhase = AssistantRunPhase.error;
       if (error is AcpException && error.code == 'ACP_EXITED') {
         _state = AssistantConnectionState.stopped;
       }
     } finally {
-      conversation.localBusy = false;
-      conversation.openAssistantEntryId = null;
-      conversation.openThoughtEntryId = null;
-      conversation.openAssistantMessageId = null;
-      conversation.openThoughtMessageId = null;
-      conversation.updatedAt = DateTime.now().millisecondsSinceEpoch;
-      _notify();
-      unawaited(_persistSessions());
+      if (token == conversation.runToken) {
+        conversation.stopTimer?.cancel();
+        conversation.stopTimer = null;
+        conversation.localBusy = false;
+        conversation.hostBusy = false;
+        if (conversation.runPhase != AssistantRunPhase.error) {
+          conversation.runPhase = AssistantRunPhase.idle;
+        }
+        conversation.openAssistantEntryId = null;
+        conversation.openThoughtEntryId = null;
+        conversation.openAssistantMessageId = null;
+        conversation.openThoughtMessageId = null;
+        conversation.updatedAt = DateTime.now().millisecondsSinceEpoch;
+        _notify();
+        unawaited(_persistSessions());
+      }
     }
   }
 
   void cancel() {
-    if (!_current.busy) return;
-    _client?.cancel();
+    final conversation = _current;
+    if (!conversation.busy &&
+        conversation.runPhase != AssistantRunPhase.error) {
+      return;
+    }
+    final token = ++conversation.runToken;
+    conversation.runPhase = AssistantRunPhase.stopping;
+    conversation.stopTimer?.cancel();
+    conversation.localBusy = false;
+    conversation.hostBusy = false;
+    _notify();
+    final client = _client;
+    void finish() {
+      if (token != conversation.runToken) return;
+      conversation.stopTimer?.cancel();
+      conversation.stopTimer = null;
+      conversation.localBusy = false;
+      conversation.hostBusy = false;
+      conversation.openAssistantEntryId = null;
+      conversation.openThoughtEntryId = null;
+      conversation.openAssistantMessageId = null;
+      conversation.openThoughtMessageId = null;
+      conversation.runPhase = AssistantRunPhase.idle;
+      _notify();
+    }
+
+    // Fail-safe: the UI must return to Send even if the host never answers.
+    conversation.stopTimer = Timer(const Duration(milliseconds: 1500), finish);
+    if (client == null) {
+      finish();
+      return;
+    }
+    if (client is AssistantRunStopper) {
+      unawaited(
+        (client as AssistantRunStopper).stopRun().then<void>(
+          (_) => finish(),
+          onError: (_) => finish(),
+        ),
+      );
+    } else {
+      client.cancel();
+      finish();
+    }
   }
 
   String _selectionFailure(Object error) {
@@ -1760,7 +1930,7 @@ class AssistantController extends ChangeNotifier {
     // path in the same file. A browser keeps the same preference in memory so
     // switching models or sessions within the page reapplies it consistently.
     _settings = _settings.copyWith(modelValue: value);
-    if (!kIsWeb) {
+    if (!_hostBacked) {
       unawaited(
         _settingsStore
             .update((current) => current.copyWith(modelValue: value))
@@ -1824,7 +1994,7 @@ class AssistantController extends ChangeNotifier {
       conversation.selectionError = null;
     }
     _settings = _settings.copyWith(reasoningValue: value);
-    if (!kIsWeb) {
+    if (!_hostBacked) {
       unawaited(
         _settingsStore
             .update((current) => current.copyWith(reasoningValue: value))
@@ -1893,7 +2063,7 @@ class AssistantController extends ChangeNotifier {
   ) async {
     final previousWorkspace = workspace;
     final before = _settings;
-    if (kIsWeb) {
+    if (_hostBacked) {
       final next = change(_settings);
       final workspaceChanged =
           next.workspaceMode != before.workspaceMode ||
@@ -2022,9 +2192,56 @@ class AssistantController extends ChangeNotifier {
   void _onUpdate(String? sessionId, Map<String, Object?> update) {
     final conversation = _conversationFor(sessionId);
     if (conversation == null) return;
+    if (conversation.runPhase == AssistantRunPhase.stopping) return;
     final kind = update['sessionUpdate'] as String?;
     conversation.updatedAt = DateTime.now().millisecondsSinceEpoch;
     switch (kind) {
+      case 'user_message':
+        // A prompt sent from the other surface (desktop or phone) arrives as a
+        // host event. The sender already added its own row, so skip the echo
+        // when the last row is the same user prompt.
+        final text = update['text'];
+        if (text is! String || text.isEmpty) return;
+        final last = conversation.entries.isEmpty
+            ? null
+            : conversation.entries.last;
+        if (last != null &&
+            last.kind == AssistantEntryKind.user &&
+            last.text == text) {
+          return;
+        }
+        conversation.entries.add(
+          AssistantEntry(
+            id: _nextEntryIdFor(conversation),
+            kind: AssistantEntryKind.user,
+            text: text,
+          ),
+        );
+        conversation.updatedAt = DateTime.now().millisecondsSinceEpoch;
+        _notify();
+        break;
+      case 'busy_state':
+        final busy = update['busy'] == true;
+        if (conversation.hostBusy == busy) return;
+        conversation.hostBusy = busy;
+        if (busy) {
+          if (conversation.runPhase == AssistantRunPhase.idle) {
+            conversation.runPhase = AssistantRunPhase.running;
+          }
+        } else if (!conversation.localBusy &&
+            (conversation.runPhase == AssistantRunPhase.running ||
+                conversation.runPhase == AssistantRunPhase.submitting)) {
+          final token = ++conversation.runToken;
+          if (token > 0) {
+            conversation.openAssistantEntryId = null;
+            conversation.openThoughtEntryId = null;
+            conversation.openAssistantMessageId = null;
+            conversation.openThoughtMessageId = null;
+          }
+          conversation.runPhase = AssistantRunPhase.idle;
+        }
+        _notify();
+        break;
       case 'agent_message_chunk':
         final text = _contentText(update['content']);
         if (text.isEmpty) return;

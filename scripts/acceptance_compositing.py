@@ -23,6 +23,7 @@ import atexit
 from pathlib import Path
 
 from bench_binary import bench_binary, newest_source
+from orproj_document import project_json
 
 ROOT = Path(__file__).resolve().parent.parent
 OR = ROOT / "target" / "debug" / "or"
@@ -155,7 +156,7 @@ def round_trip(project: Path) -> dict:
     descriptor = project.parent / "round-trip.descriptor.json"
     if descriptor.exists():
         descriptor.unlink()
-    before = json.loads(project.read_text())
+    before = project_json(project)
     untouched = project.parent / "before-round-trip.json"
     untouched.write_text(json.dumps(before, indent=1))
     server = subprocess.Popen(
@@ -192,7 +193,7 @@ def round_trip(project: Path) -> dict:
     finally:
         server.terminate()
         server.wait(timeout=20)
-    after = json.loads(project.read_text())
+    after = project_json(project)
     return {"before": json.loads(untouched.read_text())["project"], "after": after["project"]}
 
 

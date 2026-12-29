@@ -1679,9 +1679,7 @@ impl FfmpegExportWriter {
                             // The one runtime safety net: the frozen hardware lane
                             // failed on this job (device lost/profile refused), so go
                             // straight to the software lane chosen in MachineProfile.
-                            let fallback = crate::machine_profile()
-                                .software_encoder_for("h264", bit_depth)
-                                .unwrap_or_else(|| "libx264".to_owned());
+                            let fallback = crate::software_encoder_fallback("h264", bit_depth);
                             eprintln!(
                                 "OR_ENCODE_FALLBACK h264 {name} failed at runtime ({error}); using {fallback}"
                             );
@@ -1786,15 +1784,7 @@ impl FfmpegExportWriter {
                             } else {
                                 "av1"
                             };
-                            let fallback = crate::machine_profile()
-                                .software_encoder_for(codec_name, bit_depth)
-                                .unwrap_or_else(|| {
-                                    if codec_name == "hevc" {
-                                        "libx265".to_owned()
-                                    } else {
-                                        "libsvtav1".to_owned()
-                                    }
-                                });
+                            let fallback = crate::software_encoder_fallback(codec_name, bit_depth);
                             eprintln!(
                                 "OR_ENCODE_FALLBACK {codec_name} {name} failed at runtime ({error}); using {fallback}"
                             );

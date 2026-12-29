@@ -46,6 +46,60 @@ for the route it would take to the internet, so a wildcard bind never prints
 The server stays up while the active project changes or closes; it stops with the
 host window or the switch. Turning the switch off releases the port immediately.
 
+## 2026-12-29: desktop close clears the borrowed web session; caches capped
+
+- Closing a project in the desktop while the page viewed it left the borrowed
+  entry in the web workspace answering `503 WEB_SESSION_CLOSING` (its shared host
+  was closing) until a restart. `sync_from_canonical` now drops a borrowed entry
+  whose host is closing, so `/api/session` reports an empty session.
+- `web-thumbs` keeps at most 512 files (oldest pruned on write); `audio-cleanup`
+  keeps 64; stale `*.bak-*` copies in the app-support root older than 7 days are
+  removed at startup. `media` above 2 MiB is no longer embedded in the `.orproj`
+  bundle (schema 22) — it travels in the project's `media/` folder.
+- **The page sees a missing media source.** Every `/api/query` media answer
+  (`media.list`, `media.get`) and the `/api/media` and `/api/project/snapshot`
+  rows now carry `source_available`, the same `MediaSourceRef::is_available` the
+  window's rows read from the bridge. The remote gateway maps it to
+  `ProjectMediaItem.sourceAvailable` (absent → `true`, the old default). A
+  schema-22 copy whose `media/` folder was left behind now shows "Source file is
+  missing — Relink Source…" per row and the "Relink N Missing…" batch on the
+  page, instead of presenting the gone file as present and offering no repair.
+  `relink-missing` relinks the >2 MiB project-owned rows back to the folder that
+  moved (measured 2026-12-29: `Minh hoạ về AI` v22 copy without `media/` → 2
+  missing, relinked 2, 0 left).
+- **The snapshot clamps to the core page caps.** `/api/project/snapshot` clamped
+  `media_limit`/`clip_limit`/`marker_limit` to 200 while the core caps every
+  page at 100, so a caller asking for 150–200 got `INVALID_ARGUMENTS` on the
+  clips/media pages; the clamp is now the core's own `MAX_*_PAGE_SIZE`.
+- **One refresh is one read of the files.** `project.summary` (called by every
+  `/api/session`, bridge `summary()` and the viewer's 16 ms preview tick
+  through `ensure_program`) used to decode the canonical `.orproj` twice and the
+  recovery sidecar once per call while holding the host lock: 35–40 ms per
+  call on a 13 MB v21 project, so commands queued behind it for 200–1100 ms.
+  The status snapshot is now cached by the canonical + sidecar file stamps and a
+  miss reads the canonical once (`inspect_recovery_against`). A media page
+  refresh also stops re-requesting a preview that is already ready (the queue
+  was handed the whole page on every `project_changed`).
+
+## 2026-12-28: workspace watch, deferred capability probe, headless startup
+
+- The desktop window watches the support directory for atomic `tabs.json`
+  replacements (`SessionStore.watch`, directory watch + `FileSystemMoveEvent.destination`)
+  instead of reading the canonical row every 1.5 s; a 10 s safety timer remains
+  as the fallback when the store cannot watch (in-memory stores in tests) and
+  the watch re-arms if it errors or ends.
+- Home does not probe encoders: `ensure_machine_profile` builds the hardware
+  profile without the encoder open table and `ensure_machine_profile_with_encoders`
+  plans the encoder lanes when the Performance report, Export dialog or Settings
+  asks. `MachineProfile` probing restricts the Vulkan loader to hardware ICD
+  manifests (`VK_DRIVER_FILES`), so `lvp`/`gfxstream` are not loaded on a host
+  with a real GPU. `defaultEditorSettingsStore()` is one shared instance with a
+  stat-stamp cache, so `editor-settings.json` is not re-read on every open.
+- `--headless-web` skips `g_application_register` (which started the
+  `org.freedesktop.portal.Desktop` proxy) and runs a plain `GtkWindow` with the
+  session bus pointed at an unreachable socket, so a host with no session
+  D-Bus reaches `/api/health` 200 in ~130 ms instead of 42–50 s.
+
 ## What the page does
 
 - **Projects** — Home creates a project on the host, opens a host path, switches or

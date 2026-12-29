@@ -442,6 +442,15 @@ String projectErrorMessage(
     'The host could not describe this machine. Reopen Settings and try again.',
   'WEB_EXPORT_CAPABILITIES_UNREADABLE' => 'The host could not describe its export encoders. Exports still use the default for the file type.',
   'WEB_AUDIO_ENCODE_FAILED' => 'The page could not encode preview audio. Press play again, or choose another audio output.',
+  'WEB_PERFORMANCE_UNREADABLE' => 'The host could not answer the performance report. Reopen Settings and try again.',
+  'WEB_GRAPHICS_PREFERENCE_REFUSED' => 'The host does not have that graphics backend. Choose another one and try again.',
+  // Companion (Blender-class) renderers started from the Web surface.
+  'WEB_COMPANION_UNKNOWN' => 'This build does not know that companion renderer. Check the list in Settings and try again.',
+  'WEB_COMPANION_UNREADABLE' => 'The companion renderer list could not be read from the host. Reload the page and try again.',
+  'WEB_COMPANION_JOB_FAILED' => 'The companion renderer could not start. Check that the tool is installed and try again.',
+  'WEB_COMPANION_LAUNCH_FAILED' => 'The companion renderer could not be launched on the host. Check the tool setup and try again.',
+  'WEB_COMPANION_SETUP_FAILED' => 'The companion renderer setup could not be completed. Try again, or install it by hand on the host.',
+  'WEB_COMPANION_DESCRIBE_FAILED' => 'The companion renderer could not read that file. Check the path and try again.',
 
   // A job id that no longer exists: finished, cancelled, or from a session that has gone.
   'JOB_NOT_FOUND' => 'That job is no longer running. Its result, if it finished, is at its destination.',

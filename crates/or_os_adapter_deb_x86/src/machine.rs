@@ -717,27 +717,13 @@ pub fn plan_machine_profile(
             .push("XDG_DATA_HOME or XDG_CACHE_HOME is not writable; caches may fail".to_owned());
     }
     let render = plan_render(&gpus, wgpu, render_gpu.as_deref(), &mut warnings);
-    let mut selections = Vec::new();
-    for (codec, bit_depth) in [
-        ("h264", 8u8),
-        ("h264", 10u8),
-        ("hevc", 8u8),
-        ("hevc", 10u8),
-        ("vp9", 8u8),
-        ("vp9", 10u8),
-        ("av1", 8u8),
-        ("av1", 10u8),
-    ] {
-        selections.push(plan_encode_selection(
-            codec,
-            bit_depth,
-            &encoders.entries,
-            &gpus,
-            encode_device.as_deref(),
-            disable_hw,
-            &mut warnings,
-        ));
-    }
+    let selections = plan_encode_selections(
+        &gpus,
+        &encoders.entries,
+        encode_device.as_deref(),
+        disable_hw,
+        &mut warnings,
+    );
     let threads = plan_threads(&cpu);
     let fingerprint = format!(
         "{:08x}",
@@ -766,6 +752,43 @@ pub fn plan_machine_profile(
         warnings,
         fingerprint,
     }
+}
+
+/// Plans the eight encoder lanes for the whole codec/bit-depth matrix.
+///
+/// Split from `plan_machine_profile` so the composition root can build the
+/// hardware profile without probing encoders at startup and fill the encoder
+/// lanes later, when a surface actually asks for them. Probing opens FFmpeg
+/// encoders and (on Linux) libva/iHD, which Home does not need.
+pub fn plan_encode_selections(
+    gpus: &[GpuProfile],
+    entries: &[EncoderProbeEntry],
+    encode_device: Option<&str>,
+    disable_hw: bool,
+    warnings: &mut Vec<String>,
+) -> Vec<EncodeSelection> {
+    let mut selections = Vec::new();
+    for (codec, bit_depth) in [
+        ("h264", 8u8),
+        ("h264", 10u8),
+        ("hevc", 8u8),
+        ("hevc", 10u8),
+        ("vp9", 8u8),
+        ("vp9", 10u8),
+        ("av1", 8u8),
+        ("av1", 10u8),
+    ] {
+        selections.push(plan_encode_selection(
+            codec,
+            bit_depth,
+            entries,
+            gpus,
+            encode_device,
+            disable_hw,
+            warnings,
+        ));
+    }
+    selections
 }
 
 fn fnv1a(text: &str) -> u32 {

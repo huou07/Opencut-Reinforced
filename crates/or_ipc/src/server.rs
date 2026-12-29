@@ -988,7 +988,7 @@ fn dispatch_application_response(response: ApplicationResponse) -> IpcResponseRe
     }
 }
 
-fn describe(session: &ProjectFileSession) -> DescribeResponse {
+fn describe(session: &mut ProjectFileSession) -> DescribeResponse {
     let status = session.status_snapshot();
     DescribeResponse {
         protocol_version: OR_LOCAL_IPC_PROTOCOL_VERSION,

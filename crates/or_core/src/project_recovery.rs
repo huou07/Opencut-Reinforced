@@ -16,28 +16,56 @@ use std::{
 };
 
 const RECOVERY_FORMAT_MARKER: &str = "opencut-reinforced-recovery";
-pub const CURRENT_RECOVERY_SCHEMA_VERSION: u32 = 1;
+/// The schema the writer emits now.
+///
+/// Version 2 keeps the same envelope marker and the same recovery document, and
+/// replaces the second full copy of the base document with its identity: project
+/// id, base revision and a digest of the user content `same_user_content`
+/// compares (`ProjectDocument::user_content_digest`). Version 1 stored the base
+/// document in full beside the recovery document, so every 30 s autosave rewrote
+/// two copies of the project (26.5 MB for a 13.3 MB project) and every
+/// inspection decoded and re-encoded both. Version 1 sidecars still read, apply
+/// and discard exactly as before.
+pub const CURRENT_RECOVERY_SCHEMA_VERSION: u32 = 2;
+/// The v2 slot (also `CURRENT_RECOVERY_SCHEMA_VERSION`): compact JSON, one
+/// recovery document, digest base.
+const RECOVERY_SCHEMA_VERSION_V2: u64 = 2;
+/// Written before schema 2 (full base document + recovery document).
+const RECOVERY_SCHEMA_VERSION_V1: u64 = 1;
+
+/// The schema version 1 sidecars carry; still read, never written now.
+const LEGACY_RECOVERY_SCHEMA_VERSION: u64 = RECOVERY_SCHEMA_VERSION_V1;
 
 /// Maximum recovery sidecar size; an initial safety limit, not a target file size.
 pub const MAX_RECOVERY_FILE_BYTES: u64 = 136 * 1024 * 1024;
 
+/// One parsed recovery envelope, whichever schema version wrote it.
+///
+/// `deny_unknown_fields` keeps an unknown root key a refusal for both versions.
+/// The two optional base shapes are checked against `schema_version` after
+/// parsing so a version 1 file without `base_project` (or a version 2 file
+/// without `base`) is still an `InvalidEnvelope`, and an unknown future version
+/// still says `UnsupportedSchemaVersion`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RecoveryEnvelopeV1<'a> {
+struct RecoveryEnvelope<'a> {
     format: String,
     schema_version: u64,
-    #[serde(borrow)]
-    base_project: &'a RawValue,
-    #[serde(borrow)]
-    recovery_project: &'a RawValue,
+    #[serde(borrow, default)]
+    base_project: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    base: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    recovery_project: Option<&'a RawValue>,
 }
 
-#[derive(Serialize)]
-struct RecoveryEnvelopeWriteV1<'a> {
-    format: &'static str,
-    schema_version: u32,
-    base_project: &'a RawValue,
-    recovery_project: &'a RawValue,
+/// The base a version 2 sidecar was derived from: identity, not content.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RecoveryBaseV2 {
+    project_id: ProjectId,
+    revision: ProjectRevision,
+    user_content_digest: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,10 +231,34 @@ impl Error for ProjectRecoveryError {
     }
 }
 
+/// The base a checkpoint was derived from.
+///
+/// Version 1 stored the whole base document; version 2 stores only its identity
+/// and a digest of the user content it holds.
+enum CheckpointBase {
+    Document(ProjectDocument),
+    Identity { user_content_digest: String },
+}
+
 struct RecoveryCheckpoint {
-    base_project: ProjectDocument,
+    base: CheckpointBase,
     recovery_project: ProjectDocument,
     metadata: RecoveryMetadata,
+}
+
+impl RecoveryCheckpoint {
+    /// Whether `canonical` holds the same user content as the base this
+    /// checkpoint was written against.
+    fn base_matches(&self, canonical: &ProjectDocument) -> bool {
+        match &self.base {
+            CheckpointBase::Document(base) => canonical.same_user_content(base),
+            CheckpointBase::Identity {
+                user_content_digest,
+            } => canonical
+                .user_content_digest()
+                .is_ok_and(|digest| digest == *user_content_digest),
+        }
+    }
 }
 
 /// Writes a recovery snapshot only when the canonical file still equals its saved base.
@@ -224,8 +276,36 @@ pub fn write_recovery_checkpoint(
     }
 
     let bytes = encode_checkpoint(base_project, recovery_project)?;
-    let checkpoint_path = recovery_sidecar_path(project_path)?;
-    atomic_replace_bytes(&checkpoint_path, &bytes).map_err(ProjectRecoveryError::CheckpointWrite)
+    write_checkpoint_bytes(project_path, &bytes).map_err(ProjectRecoveryError::CheckpointWrite)?;
+    Ok(())
+}
+
+/// Writes a checkpoint against a canonical document the caller already loaded.
+///
+/// `autosave_checkpoint` inspects the recovery state first, which already read
+/// and decoded the canonical file; this is the write half without a second
+/// read+decode of a 13 MB document. The base comparison is the same exact
+/// document equality `write_recovery_checkpoint` does.
+pub(crate) fn write_recovery_checkpoint_against(
+    project_path: &Path,
+    disk_project: &ProjectDocument,
+    base_project: &ProjectDocument,
+    recovery_project: &ProjectDocument,
+) -> Result<(), ProjectRecoveryError> {
+    validate_pair(base_project, recovery_project)?;
+    if *disk_project != *base_project {
+        return Err(ProjectRecoveryError::DiskBaseMismatch);
+    }
+    let bytes = encode_checkpoint(base_project, recovery_project)?;
+    write_checkpoint_bytes(project_path, &bytes).map_err(ProjectRecoveryError::CheckpointWrite)?;
+    Ok(())
+}
+
+fn write_checkpoint_bytes(project_path: &Path, bytes: &[u8]) -> Result<(), ProjectStorageError> {
+    let checkpoint_path = recovery_sidecar_path(project_path).map_err(|_| {
+        ProjectStorageError::Io(io::Error::new(io::ErrorKind::InvalidInput, "project path"))
+    })?;
+    atomic_replace_bytes(&checkpoint_path, bytes)
 }
 
 /// Inspects a recovery sidecar without changing the canonical project or sidecar.
@@ -247,29 +327,52 @@ pub fn inspect_project_recovery(
         }
         Err(error) => return Err(ProjectRecoveryError::CanonicalProject(error)),
     };
+    Ok(inspect_checkpoint_against(&canonical, checkpoint))
+}
 
+/// Classifies the sidecar against a canonical document the caller already loaded.
+///
+/// `autosave_checkpoint` reads the canonical once and then needs both the
+/// inspection and the write's base comparison; this is the inspection half
+/// without a second read+decode of the canonical file.
+pub(crate) fn inspect_recovery_against(
+    canonical: &ProjectDocument,
+    project_path: &Path,
+) -> Result<RecoveryInspection, ProjectRecoveryError> {
+    let checkpoint_path = recovery_sidecar_path(project_path)?;
+    let Some(checkpoint) = read_checkpoint(&checkpoint_path)? else {
+        return Ok(RecoveryInspection::None);
+    };
+    Ok(inspect_checkpoint_against(canonical, checkpoint))
+}
+
+/// Classifies a parsed checkpoint against a canonical document already loaded.
+fn inspect_checkpoint_against(
+    canonical: &ProjectDocument,
+    checkpoint: RecoveryCheckpoint,
+) -> RecoveryInspection {
     if canonical.id() != checkpoint.metadata.project_id {
-        return Ok(RecoveryInspection::Conflict {
+        return RecoveryInspection::Conflict {
             metadata: checkpoint.metadata,
             reason: RecoveryConflictReason::ForeignProject,
-        });
+        };
     }
     if canonical.same_user_content(&checkpoint.recovery_project)
         || canonical.revision() > checkpoint.metadata.recovery_revision
     {
-        return Ok(RecoveryInspection::Stale(checkpoint.metadata));
+        return RecoveryInspection::Stale(checkpoint.metadata);
     }
-    if canonical.same_user_content(&checkpoint.base_project) {
-        return Ok(RecoveryInspection::Candidate(RecoveryCandidate {
+    if checkpoint.base_matches(canonical) {
+        return RecoveryInspection::Candidate(RecoveryCandidate {
             metadata: checkpoint.metadata,
             recovery_project: checkpoint.recovery_project,
-        }));
+        });
     }
 
-    Ok(RecoveryInspection::Conflict {
+    RecoveryInspection::Conflict {
         metadata: checkpoint.metadata,
         reason: RecoveryConflictReason::ChangedLineage,
-    })
+    }
 }
 
 /// Explicitly applies a freshly revalidated recovery candidate to the canonical file.
@@ -333,16 +436,25 @@ fn encode_checkpoint(
     base_project: &ProjectDocument,
     recovery_project: &ProjectDocument,
 ) -> Result<Vec<u8>, ProjectRecoveryError> {
-    let base_project = encode_project_value(base_project, true)?;
-    let recovery_project = encode_project_value(recovery_project, false)?;
-    let envelope = RecoveryEnvelopeWriteV1 {
-        format: RECOVERY_FORMAT_MARKER,
-        schema_version: CURRENT_RECOVERY_SCHEMA_VERSION,
-        base_project: &base_project,
-        recovery_project: &recovery_project,
+    let base = RecoveryBaseV2 {
+        project_id: base_project.id(),
+        revision: base_project.revision(),
+        user_content_digest: base_project
+            .user_content_digest()
+            .map_err(ProjectRecoveryError::InvalidBaseProject)?,
     };
+    // One copy of the recovery document, written as compact JSON (the schema-2
+    // envelope): the checkpoint is a recovery sidecar, not a file a person
+    // reads, and indentation only made it larger and slower to write.
+    let recovery_value = encode_project_value(recovery_project, false)?;
+    let envelope = serde_json::json!({
+        "format": RECOVERY_FORMAT_MARKER,
+        "schema_version": RECOVERY_SCHEMA_VERSION_V2,
+        "base": base,
+        "recovery_project": recovery_value,
+    });
     let mut bytes =
-        serde_json::to_vec_pretty(&envelope).map_err(|_| ProjectRecoveryError::EncodingFailure)?;
+        serde_json::to_vec(&envelope).map_err(|_| ProjectRecoveryError::EncodingFailure)?;
     bytes.push(b'\n');
     if bytes.len() as u64 > MAX_RECOVERY_FILE_BYTES {
         return Err(ProjectRecoveryError::FileTooLarge {
@@ -393,30 +505,75 @@ fn read_checkpoint(path: &Path) -> Result<Option<RecoveryCheckpoint>, ProjectRec
         });
     }
     let encoded = std::str::from_utf8(&bytes).map_err(|_| ProjectRecoveryError::InvalidUtf8)?;
-    let envelope: RecoveryEnvelopeV1<'_> =
+    let envelope: RecoveryEnvelope<'_> =
         serde_json::from_str(encoded).map_err(|_| ProjectRecoveryError::InvalidEnvelope)?;
     if envelope.format != RECOVERY_FORMAT_MARKER {
         return Err(ProjectRecoveryError::WrongFormatMarker);
     }
-    if envelope.schema_version != u64::from(CURRENT_RECOVERY_SCHEMA_VERSION) {
-        return Err(ProjectRecoveryError::UnsupportedSchemaVersion(
-            envelope.schema_version,
-        ));
+    match envelope.schema_version {
+        LEGACY_RECOVERY_SCHEMA_VERSION => {
+            let (Some(base_project), Some(recovery_project)) =
+                (envelope.base_project, envelope.recovery_project)
+            else {
+                return Err(ProjectRecoveryError::InvalidEnvelope);
+            };
+            if envelope.base.is_some() {
+                return Err(ProjectRecoveryError::InvalidEnvelope);
+            }
+            let base_project = decode_project_value(base_project, true)?;
+            let recovery_project = decode_project_value(recovery_project, false)?;
+            validate_pair(&base_project, &recovery_project)?;
+            let metadata = RecoveryMetadata {
+                project_id: base_project.id(),
+                base_revision: base_project.revision(),
+                recovery_revision: recovery_project.revision(),
+            };
+            Ok(Some(RecoveryCheckpoint {
+                base: CheckpointBase::Document(base_project),
+                recovery_project,
+                metadata,
+            }))
+        }
+        RECOVERY_SCHEMA_VERSION_V2 => {
+            let (Some(base), Some(recovery_project)) = (envelope.base, envelope.recovery_project)
+            else {
+                return Err(ProjectRecoveryError::InvalidEnvelope);
+            };
+            if envelope.base_project.is_some() {
+                return Err(ProjectRecoveryError::InvalidEnvelope);
+            }
+            let base: RecoveryBaseV2 = serde_json::from_str(base.get())
+                .map_err(|_| ProjectRecoveryError::InvalidEnvelope)?;
+            if base.user_content_digest.len() != 64
+                || !base
+                    .user_content_digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            {
+                return Err(ProjectRecoveryError::InvalidEnvelope);
+            }
+            let recovery_project = decode_project_value(recovery_project, false)?;
+            if base.project_id != recovery_project.id() {
+                return Err(ProjectRecoveryError::ProjectIdMismatch);
+            }
+            if recovery_project.revision() <= base.revision {
+                return Err(ProjectRecoveryError::InvalidRevisionOrdering);
+            }
+            let metadata = RecoveryMetadata {
+                project_id: base.project_id,
+                base_revision: base.revision,
+                recovery_revision: recovery_project.revision(),
+            };
+            Ok(Some(RecoveryCheckpoint {
+                base: CheckpointBase::Identity {
+                    user_content_digest: base.user_content_digest,
+                },
+                recovery_project,
+                metadata,
+            }))
+        }
+        version => Err(ProjectRecoveryError::UnsupportedSchemaVersion(version)),
     }
-
-    let base_project = decode_project_value(envelope.base_project, true)?;
-    let recovery_project = decode_project_value(envelope.recovery_project, false)?;
-    validate_pair(&base_project, &recovery_project)?;
-    let metadata = RecoveryMetadata {
-        project_id: base_project.id(),
-        base_revision: base_project.revision(),
-        recovery_revision: recovery_project.revision(),
-    };
-    Ok(Some(RecoveryCheckpoint {
-        base_project,
-        recovery_project,
-        metadata,
-    }))
 }
 
 fn decode_project_value(
@@ -430,14 +587,18 @@ fn decode_project_value(
             ProjectRecoveryError::InvalidRecoveryProject(error)
         }
     })?;
-    let canonical = encode_project(&project).map_err(|error| {
+    // The encoder's invariants, without serialising a 13 MB string only to
+    // measure it: `validate_project_for_encode` is exactly what `encode_project`
+    // checks before it writes, and the raw value's length is what the file
+    // itself carries (the encoder writes pretty JSON, as this value is).
+    crate::project_document::validate_project_for_encode(&project).map_err(|error| {
         if is_base {
             ProjectRecoveryError::InvalidBaseProject(error)
         } else {
             ProjectRecoveryError::InvalidRecoveryProject(error)
         }
     })?;
-    if canonical.len() as u64 > MAX_PROJECT_FILE_BYTES {
+    if value.get().len() as u64 > MAX_PROJECT_FILE_BYTES {
         return Err(ProjectRecoveryError::ProjectSnapshotTooLarge {
             max_bytes: MAX_PROJECT_FILE_BYTES,
         });

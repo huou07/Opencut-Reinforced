@@ -34,7 +34,37 @@ pub static DEB_X86: DebX86Adapter = DebX86Adapter;
 
 /// Install the Debian adapter as the process-wide host adapter. Idempotent.
 pub fn install_host() -> bool {
+    tune_glibc_allocator();
     or_platform::install_host(&DEB_X86)
+}
+
+/// Pins glibc's mmap and trim thresholds for the process.
+///
+/// Video decoding allocates and frees full-frame buffers (3–8 MB) on decoder
+/// worker threads. glibc's dynamic mmap threshold raised itself to ~32 MB after
+/// the first large block was freed, so later frame buffers could land in the
+/// per-thread arenas — and a freed frame stayed in the arena instead of being
+/// unmapped. Closing a project then showed ~900 MB resident at Home while only
+/// ~400 MB was live. Pinning the threshold keeps large buffers mmap'd (unmapped
+/// on free) and makes freed arena tops return to the OS. Setting
+/// `M_MMAP_THRESHOLD` explicitly also disables glibc's dynamic adjustment.
+fn tune_glibc_allocator() {
+    use std::sync::OnceLock;
+    static TUNED: OnceLock<()> = OnceLock::new();
+    TUNED.get_or_init(|| {
+        // SAFETY: `mallopt` takes two integers; both values are the documented
+        // glibc constants for the trim and mmap thresholds. No pointer or
+        // lifetime contract is involved.
+        unsafe extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        const M_TRIM_THRESHOLD: i32 = -1;
+        const M_MMAP_THRESHOLD: i32 = -3;
+        unsafe {
+            let _ = mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+            let _ = mallopt(M_TRIM_THRESHOLD, 128 * 1024);
+        }
+    });
 }
 
 const IDENTITY: RuntimeIdentity = RuntimeIdentity {
@@ -149,6 +179,22 @@ impl PlatformAdapter for DebX86Adapter {
         machine::plan_machine_profile(IDENTITY.adapter_id, &sysfs, &env, encoders, wgpu)
     }
 
+    fn machine_encoder_selections(
+        &self,
+        profile: &or_platform::MachineProfile,
+        encoders: &or_platform::EncoderProbeTable,
+    ) -> Vec<or_platform::EncodeSelection> {
+        let encode_device = profile.overrides.encode_device.as_deref();
+        let mut warnings = Vec::new();
+        machine::plan_encode_selections(
+            &profile.gpus,
+            &encoders.entries,
+            encode_device,
+            profile.overrides.disable_hw_encode,
+            &mut warnings,
+        )
+    }
+
     fn system_font_directories(&self) -> Vec<PathBuf> {
         probe::system_font_directories(self.paths().home.as_deref())
     }
@@ -159,6 +205,17 @@ impl PlatformAdapter for DebX86Adapter {
 
     fn program_search_directories(&self) -> Vec<PathBuf> {
         probe::program_search_directories()
+    }
+
+    fn release_freed_heap(&self) {
+        // SAFETY: `malloc_trim` takes a single `size_t` padding argument and has
+        // no pointer or lifetime contract; 0 releases everything releasable.
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        unsafe {
+            let _ = malloc_trim(0);
+        }
     }
 }
 

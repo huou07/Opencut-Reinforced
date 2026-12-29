@@ -23,6 +23,7 @@ class LocalTtsEngine {
     this.repository = '',
     this.repositoryRef = '',
     this.installArguments = const ['sync'],
+    this.prunePackages = const [],
     this.startArguments = const [],
     this.homepage = '',
   });
@@ -41,6 +42,18 @@ class LocalTtsEngine {
 
   /// Arguments for `uv` that prepare the checkout, e.g. `sync`.
   final List<String> installArguments;
+
+  /// Packages the engine's `uv sync` installs that its inference server never
+  /// imports (a Gradio web UI, audio-analysis stacks, plotting/ML extras).
+  ///
+  /// They are uninstalled from the engine's `.venv` right after install: the
+  /// VieNeu server (`apps/openai_speech.py`) on CPU loads only numpy,
+  /// onnxruntime, sea_g2p, tokenizers, fastapi/uvicorn and huggingface_hub
+  /// (measured 2026-12-29: 950 MB `.venv` -> 291 MB with these removed, and
+  /// synthesis still answers 200). Optional paths fall back gracefully (for
+  /// example librosa is imported inside a try/except with a soundfile+soxr
+  /// fallback).
+  final List<String> prunePackages;
 
   /// Arguments for `uv` that start the server, e.g.
   /// `['run', 'python', 'apps/openai_speech.py']`.
@@ -67,6 +80,27 @@ const localTtsEngines = <LocalTtsEngine>[
     homepage: 'https://github.com/pnnbao97/VieNeu-TTS',
     repository: 'https://github.com/pnnbao97/VieNeu-TTS.git',
     installArguments: ['sync'],
+    prunePackages: [
+      'gradio',
+      'gradio_client',
+      'llvmlite',
+      'numba',
+      'scipy',
+      'pandas',
+      'scikit-learn',
+      'sympy',
+      'mpmath',
+      'pillow',
+      'librosa',
+      'audioread',
+      'joblib',
+      'threadpoolctl',
+      'pooch',
+      'lazy_loader',
+      'pydub',
+      'ffmpy',
+      'groovy',
+    ],
     startArguments: ['run', 'python', 'apps/openai_speech.py'],
   ),
   LocalTtsEngine(
@@ -189,6 +223,30 @@ class LocalTtsServerManager extends ChangeNotifier {
           workingDirectory: directory,
           timeout: const Duration(minutes: 30),
         );
+      }
+      if (engine.prunePackages.isNotEmpty) {
+        // Best-effort slimming: the engine stays usable when this step fails
+        // (the packages are simply still there).
+        final python = _host.isWindows
+            ? '${directory.path}${Platform.pathSeparator}.venv'
+                  '${Platform.pathSeparator}Scripts${Platform.pathSeparator}python.exe'
+            : '${directory.path}${Platform.pathSeparator}.venv'
+                  '${Platform.pathSeparator}bin${Platform.pathSeparator}python';
+        try {
+          await _runStep(
+            _step(uv, [
+              'pip',
+              'uninstall',
+              '--python',
+              python,
+              ...engine.prunePackages,
+            ]),
+            workingDirectory: directory,
+            timeout: const Duration(minutes: 5),
+          );
+        } on Object {
+          // Keep whatever was installed; slimming is an optimisation.
+        }
       }
     } on LocalTtsException catch (error) {
       _error = error.message;

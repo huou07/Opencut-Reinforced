@@ -258,6 +258,9 @@ class HostPlatform {
 
   /// Opens a file, folder or HTTPS link with the host's default handler.
   Future<void> openExternal(String target) async {
+    if (isWeb) {
+      throw UnsupportedError('the browser opens links itself');
+    }
     final (:program, :arguments) = openCommandFor(target);
     final result = await Process.run(program, arguments);
     if (result.exitCode != 0) {
@@ -295,6 +298,9 @@ class HostPlatform {
   /// itself, macOS selects it in Finder, and the freedesktop hosts can only open
   /// the containing folder, which is why the caller keeps a clipboard fallback.
   Future<void> revealFile(String path) async {
+    if (isWeb) {
+      throw UnsupportedError('a browser cannot reveal host files');
+    }
     if (isWindows) {
       // explorer.exe reports 1 even when it opened the window.
       await Process.run('explorer.exe', ['/select,$path']);

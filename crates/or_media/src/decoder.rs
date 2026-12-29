@@ -201,6 +201,73 @@ fn open_video_decoder(
     context.decoder().video().map_err(DecodeError::Ffmpeg)
 }
 
+/// Pictures an FFmpeg frame-threaded video decoder allocates for itself, in
+/// bytes, charged to the decode budget for the life of the session.
+///
+/// A frame-threaded decoder keeps a picture per worker thread (the frame
+/// threads pool) plus the codec's reference/delay pictures, each an unsampled
+/// YUV frame of the source size (1.5 B/px for 4:2:0, 3 B/px for 4:4:4, more for
+/// 10-bit). Those buffers live in FFmpeg's own allocator: no `VideoFrame` this
+/// crate returns and no `FrameLease` accounts for them, which is how eight
+/// preview sessions of eight threads each sat at 32 ffv1 + 8 h264 threads
+/// (~1.4 GB anonymous) while the 256 MiB decode budget still reported mostly
+/// free. Charging the estimate at open makes the budget the real ceiling.
+///
+/// Returned as `u64` and `0` for stills (no threading) or a decoder that did
+/// not open frame threading; the exactness matters less than that every
+/// session pays for the memory it actually keeps.
+/// The per-picture byte size FFmpeg allocates for one decoded picture of this
+/// size and pixel format (plane-aligned, 4:2:0 chroma is half-width/half-height,
+/// 10-bit is two bytes per sample).
+fn decoded_picture_bytes(width: u64, height: u64, format: format::Pixel) -> u64 {
+    match format {
+        format::Pixel::YUV420P | format::Pixel::YUVJ420P | format::Pixel::NV12 => {
+            width * height + 2 * width.div_ceil(2) * height.div_ceil(2)
+        }
+        format::Pixel::YUV420P10LE | format::Pixel::YUV420P10BE | format::Pixel::P010LE => {
+            2 * (width * height + 2 * width.div_ceil(2) * height.div_ceil(2))
+        }
+        _ => width.saturating_mul(height).saturating_mul(4),
+    }
+}
+
+/// Total picture bytes an FFmpeg frame-threaded decoder keeps allocated:
+/// one picture per worker thread plus the active frame, plus the codec's own
+/// delay and reference pictures. FFmpeg pools frames, so this is bounded by the
+/// counts rather than by playback position.
+fn frame_thread_picture_bytes(
+    width: u64,
+    height: u64,
+    format: format::Pixel,
+    threads: u64,
+    delay: u64,
+    references: u64,
+) -> u64 {
+    let per_frame = decoded_picture_bytes(width, height, format);
+    let threads = threads.max(1);
+    let pictures = threads + 1 + delay.max(1) + references.max(1);
+    per_frame.saturating_mul(pictures)
+}
+
+fn decoder_thread_buffer_bytes(decoder: &codec::decoder::Video, still_image: bool) -> u64 {
+    if still_image {
+        return 0;
+    }
+    let width = decoder.width() as u64;
+    let height = decoder.height() as u64;
+    if width == 0 || height == 0 {
+        return 0;
+    }
+    frame_thread_picture_bytes(
+        width,
+        height,
+        decoder.format(),
+        decoder.threading().count as u64,
+        decoder.delay() as u64,
+        decoder.references() as u64,
+    )
+}
+
 /// Experiment knob over FFmpeg's automatic frame-threading count.
 ///
 /// The automatic count is one thread per core, which is the right default for
@@ -714,17 +781,27 @@ impl SoftwareMediaDecoder {
                 display_rotation,
             )
         };
-        let decoder = open_video_decoder(
-            context,
-            if still_image {
-                None
-            } else {
-                self.video_threads
-            },
-        )?;
+        let threads = if still_image {
+            None
+        } else {
+            self.video_threads
+        };
+        let decoder = open_video_decoder(context, threads)?;
+        let thread_bytes = decoder_thread_buffer_bytes(&decoder, still_image);
+        let thread_buffer_budget = if thread_bytes == 0 {
+            None
+        } else {
+            // A decoder that cannot fit is still opened: refusing playback over
+            // an accounting estimate would turn a memory limit into a broken
+            // preview. The caller evicts idle sessions until the new one fits;
+            // the lease (when granted) releases the bytes on drop.
+            self.budgets.decode().try_acquire_bytes(thread_bytes).ok()
+        };
         Ok(VideoDecodeSession {
             input,
             decoder,
+            thread_buffer_bytes: thread_bytes,
+            _thread_buffer_budget: thread_buffer_budget,
             output,
             stream_index,
             time_base,
@@ -1655,10 +1732,20 @@ pub struct VideoDecodeSessionMetrics {
 const FORWARD_WALK_LIMIT: u64 = 12;
 
 /// Stateful video decode for playback. It retains one preceding and one
-/// lookahead frame; both count against the shared decode budget.
+/// lookahead frame; both count against the shared decode budget, along with
+/// the picture buffers the FFmpeg frame-threaded decoder allocates itself.
 pub struct VideoDecodeSession {
     input: MediaInput,
     decoder: codec::decoder::Video,
+    /// Decode-budget lease charged for the FFmpeg decoder's own frame-thread
+    /// picture buffers. A frame-threaded decoder keeps one picture per thread
+    /// (plus its delay/ref pictures) outside every `VideoFrame` this crate
+    /// allocates, so without this lease the budget only saw the output frames
+    /// and 8+ sessions each holding 8 threads stayed far under a 256 MiB cap
+    /// while the process used 1.4 GB of anonymous memory (measured
+    /// 2026-12-28: 32 ffv1 + 8 h264 threads, anon 1.45 GB).
+    thread_buffer_bytes: u64,
+    _thread_buffer_budget: Option<BudgetLease>,
     output: DecodeOutput,
     stream_index: usize,
     time_base: TimestampBase,
@@ -1695,6 +1782,12 @@ unsafe impl Send for VideoDecodeSession {}
 impl VideoDecodeSession {
     pub fn metrics(&self) -> VideoDecodeSessionMetrics {
         self.metrics
+    }
+
+    /// Bytes this session charged to the decode budget for FFmpeg's pooled
+    /// frame-thread pictures.
+    pub const fn thread_buffer_bytes(&self) -> u64 {
+        self.thread_buffer_bytes
     }
 
     pub fn frame_at(
@@ -3580,5 +3673,28 @@ mod tests {
             DisplayRotation::from_degrees(45.0),
             Err(DecodeError::UnsupportedDisplayRotation(45))
         ));
+    }
+
+    #[test]
+    fn a_frame_threaded_decoder_is_charged_for_its_pooled_pictures() {
+        // 1080p 4:2:0 8-bit is 1.5 B/px = 3,110,400 B per picture. Eight frame
+        // threads plus the active frame and two reference pictures is
+        // (8 + 1 + 1 + 2) * 3,110,400 = 37,324,800 B (~35.6 MiB) — the memory an
+        // 8-thread ffv1/h264 preview session actually keeps outside `VideoFrame`
+        // and which the 256 MiB decode budget used to ignore. Without this charge
+        // 32 ffv1 + 8 h264 threads reached 1.4 GB anonymous with the budget
+        // mostly free (measured 2026-12-28).
+        let bytes = frame_thread_picture_bytes(1920, 1080, format::Pixel::YUV420P, 8, 1, 2);
+        assert_eq!(bytes, 12 * 3_110_400);
+        // 10-bit doubles the sample size; an unknown/packed layout falls back to
+        // the 4 B/px upper bound instead of under-counting.
+        let ten_bit = frame_thread_picture_bytes(1920, 1080, format::Pixel::YUV420P10LE, 8, 0, 0);
+        assert_eq!(ten_bit, 11 * 2 * 3_110_400);
+        let packed = frame_thread_picture_bytes(1920, 1080, format::Pixel::RGBA, 0, 0, 0);
+        assert_eq!(packed, 4 * 1920 * 1080 * 4);
+        // Eight concurrent 8-thread 1080p sessions exceed the 256 MiB budget, so
+        // the eviction path must be able to see the pressure.
+        let session = frame_thread_picture_bytes(1920, 1080, format::Pixel::YUV420P, 8, 1, 2);
+        assert!(8 * session > 256 * 1024 * 1024);
     }
 }

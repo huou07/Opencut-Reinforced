@@ -2414,7 +2414,15 @@ impl ProjectHostHandle {
     }
 
     pub fn autosave_checkpoint(&self) -> ProjectActionResult {
-        match self.host.autosave_checkpoint() {
+        let outcome = self.host.autosave_checkpoint();
+        // A checkpoint serialises the whole document (two JSON passes and the
+        // staging strings behind them) on the FRB worker thread; glibc keeps
+        // those freed arenas mapped. Ask the allocator to return them so a
+        // burst of edits does not leave RSS climbing (measured 2026-12-29).
+        if outcome.is_ok() {
+            or_platform::host().release_freed_heap();
+        }
+        match outcome {
             Ok(written) => ProjectActionResult {
                 succeeded: true,
                 error_code: String::new(),
@@ -2769,6 +2777,45 @@ impl ProjectHostHandle {
         }
     }
 
+    /// Runs the shared teardown a closing session owes its runtimes and drops
+    /// the caches that were charged to the project that just ended.
+    ///
+    /// Called by `close` and by the browser surface's own close (a project the
+    /// browser opened owns its host; the desktop window owns no tab for it and
+    /// never calls `close`). It does NOT decide the dirty policy: the caller has
+    /// already done that through the live host. `unregister_open_project` is
+    /// here because every close path drops the registry entry.
+    fn release_session_resources(&mut self) -> Result<(), crate::preview::PreviewError> {
+        let preview_shutdown = self.preview_runtime.shutdown();
+        if let Some(service) = self.media_artifact_service.take() {
+            service.shutdown();
+        }
+        unregister_open_project(&self.project_path);
+        crate::preview::release_project_caches();
+        preview_shutdown
+    }
+
+    /// Completes a close the browser surface started on a project it owns.
+    ///
+    /// `SharedProjectHost::close_shared` marks the shared session closing and
+    /// publishes the event, but it stops no IPC server and drains no preview
+    /// runtime. A browser-opened project's handle owns both (the desktop tab
+    /// handle also owns them, which is why a borrowed entry must never take
+    /// this path). Without this teardown the local IPC worker thread kept the
+    /// live host — and through its export/motion handlers the preview runtime
+    /// and every cached decoder session — alive after `/api/close`, so each
+    /// open/play/close cycle leaked its `av:*` decoders and file descriptors.
+    pub(crate) fn close_owned(
+        &mut self,
+        discard_unsaved: bool,
+        discard_recovery_checkpoint: bool,
+    ) -> Result<(), or_ipc::LiveProjectHostError> {
+        self.host
+            .shutdown_with_recovery_policy(discard_unsaved, discard_recovery_checkpoint)?;
+        let _ = self.release_session_resources();
+        Ok(())
+    }
+
     pub fn close(
         &mut self,
         discard_unsaved: bool,
@@ -2779,11 +2826,7 @@ impl ProjectHostHandle {
             .shutdown_with_recovery_policy(discard_unsaved, discard_recovery_checkpoint)
         {
             Ok(()) => {
-                let preview_shutdown = self.preview_runtime.shutdown();
-                if let Some(service) = self.media_artifact_service.take() {
-                    service.shutdown();
-                }
-                if let Err(error) = preview_shutdown {
+                if let Err(error) = self.release_session_resources() {
                     return ProjectActionResult {
                         succeeded: false,
                         error_code: error.code.to_owned(),
@@ -2791,7 +2834,6 @@ impl ProjectHostHandle {
                         view: None,
                     };
                 }
-                unregister_open_project(&self.project_path);
                 ProjectActionResult {
                     succeeded: true,
                     error_code: String::new(),

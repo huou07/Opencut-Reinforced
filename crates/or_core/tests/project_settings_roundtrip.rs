@@ -41,7 +41,7 @@ fn settings_of(value: &Value) -> Vec<((usize, usize), Value)> {
 fn re_encoding_a_real_project_leaves_every_clip_setting_untouched() {
     let path =
         std::env::var("OR_PROJECT_REENCODE").expect("set OR_PROJECT_REENCODE to a .orproj path");
-    let original_text = std::fs::read_to_string(&path).expect("the project is readable");
+    let original_text = or_core::project_json_text(&path).expect("the project is readable");
     let original: Value = serde_json::from_str(&original_text).expect("the project is JSON");
     let original_version = original["schema_version"]
         .as_u64()

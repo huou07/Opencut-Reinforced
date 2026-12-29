@@ -59,9 +59,7 @@ pub(crate) fn load_model_cached(
         time_key,
         scene_index.unwrap_or(0),
     );
-    type Cache = Mutex<LoadedModelCache>;
-    static CACHE: OnceLock<Cache> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(LoadedModelCache::default()));
+    let cache = loaded_model_cache();
     if let Ok(mut cache) = cache.lock() {
         cache.clock = cache.clock.wrapping_add(1);
         let clock = cache.clock;
@@ -95,6 +93,28 @@ pub(crate) fn load_model_cached(
 }
 
 const LOADED_MODEL_CACHE_ENTRIES: usize = 32;
+
+fn loaded_model_cache() -> &'static Mutex<LoadedModelCache> {
+    static CACHE: OnceLock<Mutex<LoadedModelCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(LoadedModelCache::default()))
+}
+
+/// Drops the process-wide model parse caches a closed project left behind.
+///
+/// The loaded-model cache holds up to 32 imported models (vertices, textures,
+/// animation tracks) and the parsed-glTF cache up to 8 parsed documents. They
+/// are keyed by file identity, not by project, so they outlive the project that
+/// loaded them. The next project re-imports what it needs.
+pub(crate) fn clear_model_caches() {
+    if let Ok(mut cache) = loaded_model_cache().lock() {
+        cache.entries.clear();
+        cache.clock = 0;
+    }
+    if let Ok(mut cache) = parsed_gltf_cache().lock() {
+        cache.entries.clear();
+        cache.clock = 0;
+    }
+}
 
 #[derive(Default)]
 #[allow(clippy::type_complexity)]
@@ -544,7 +564,38 @@ struct ParsedGltfCache {
 }
 
 const PARSED_GLTF_CACHE_ENTRIES: usize = 8;
-static GLTF_STATIC_PARSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Test-only per-path parse counter: the global cache is shared by every test
+/// in a parallel crate run, so a single global counter cannot say whether *this*
+/// fixture was parsed once per frame or re-parsed because another lane evicted
+/// it from the eight-entry cache.
+#[cfg(test)]
+fn gltf_static_parse_counter(
+    path: &Path,
+) -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, u64>> {
+    static COUNTS: OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, u64>>> =
+        OnceLock::new();
+    COUNTS.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        map.insert(path.to_path_buf(), 0);
+        std::sync::Mutex::new(map)
+    })
+}
+
+#[cfg(test)]
+fn count_gltf_static_parse(path: &Path) {
+    if let Ok(mut counts) = gltf_static_parse_counter(path).lock() {
+        *counts.entry(path.to_path_buf()).or_insert(0) += 1;
+    }
+}
+
+#[cfg(test)]
+fn gltf_static_parse_count(path: &Path) -> u64 {
+    gltf_static_parse_counter(path)
+        .lock()
+        .ok()
+        .and_then(|counts| counts.get(path).copied())
+        .unwrap_or(0)
+}
 
 fn parsed_gltf_cache() -> &'static Mutex<ParsedGltfCache> {
     static CACHE: OnceLock<Mutex<ParsedGltfCache>> = OnceLock::new();
@@ -641,7 +692,8 @@ fn parse_gltf_static(path: &Path) -> Result<Arc<ParsedGltf>, String> {
         texture_cache: Mutex::new(HashMap::new()),
     });
     crate::trace::count("gltf_static_parse", 1);
-    GLTF_STATIC_PARSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    count_gltf_static_parse(path);
     if let Ok(mut cache) = parsed_gltf_cache().lock() {
         cache.clock = cache.clock.wrapping_add(1);
         let clock = cache.clock;
@@ -3821,7 +3873,7 @@ mod tests {
     fn animated_gltf_reuses_static_parse_across_ten_timestamps() {
         let scratch = or_scratch::Scratch::new("gltf-static-parse");
         let path = fixture_gltf(scratch.path(), false);
-        let before = GLTF_STATIC_PARSES.load(std::sync::atomic::Ordering::Relaxed);
+        let before = gltf_static_parse_count(&path);
         let mut first_z = None;
         let mut last_z = None;
         for index in 0..10 {
@@ -3833,7 +3885,10 @@ mod tests {
             }
             last_z = Some(z);
         }
-        let after = GLTF_STATIC_PARSES.load(std::sync::atomic::Ordering::Relaxed);
+        // Per-fixture parse count: this lane's own fixture is parsed at most
+        // once regardless of what other lanes parse in parallel (the shared
+        // eight-entry cache can evict entries, which is not this claim).
+        let after = gltf_static_parse_count(&path);
         assert!(
             after.saturating_sub(before) <= 1,
             "static glTF parse must not repeat per frame: {} parses",

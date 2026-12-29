@@ -300,6 +300,52 @@ void main() {
     expect(loaded.readAsStringSync(), 'engine');
   });
 
+  test('engine tools the app never runs are not installed', () async {
+    // whisper.cpp ships its test, benchmark and quantise binaries in the same
+    // archive as `whisper-cli`; the app runs only whisper-cli, the provider and
+    // the shared libraries (2026-12-28 survey). They are skipped on copy.
+    final root = await Directory.systemTemp.createTemp('or-runtime-trim-');
+    addTearDown(() => root.delete(recursive: true));
+    final source = Directory('${root.path}/engine')
+      ..createSync(recursive: true);
+    for (final name in [
+      'whisper-cli',
+      'or-whisper-provider',
+      'libwhisper.so.1.9.5',
+      'test-parakeet',
+      'test-vad-full',
+      'whisper-bench',
+      'whisper-quantize',
+      'parakeet-quantize',
+      'bench',
+      'main',
+    ]) {
+      File('${source.path}/$name').writeAsStringSync('engine');
+    }
+    final target = Directory('${root.path}/runtime');
+
+    await const ResourceCenterService().addRuntimeTree(source, target);
+
+    final installed = target
+        .listSync()
+        .map((entry) => entry.uri.pathSegments.last)
+        .toSet();
+    expect(installed, contains('whisper-cli'));
+    expect(installed, contains('or-whisper-provider'));
+    expect(installed, contains('libwhisper.so.1.9.5'));
+    for (final skipped in [
+      'test-parakeet',
+      'test-vad-full',
+      'whisper-bench',
+      'whisper-quantize',
+      'parakeet-quantize',
+      'bench',
+      'main',
+    ]) {
+      expect(installed, isNot(contains(skipped)), reason: skipped);
+    }
+  });
+
   test('a package without the speech runtime says so instead of claiming it', () async {
     final directory = await Directory.systemTemp.createTemp('or-runtime-');
     addTearDown(() => directory.delete(recursive: true));

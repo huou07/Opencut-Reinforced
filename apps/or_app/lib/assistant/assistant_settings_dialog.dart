@@ -13,6 +13,7 @@ import 'assistant_controller.dart';
 import 'assistant_models.dart';
 import 'assistant_settings.dart';
 import 'assistant_workspace_dialog.dart';
+import '../updates/resource_center.dart';
 
 Future<void> showAssistantSettingsDialog({
   required BuildContext context,
@@ -91,7 +92,11 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   Future<void> _downloadHarness() async {
     final url = harnessDownloadUrl(_harnessKind);
     try {
-      await HostPlatform.current().openExternal(url);
+      if (kIsWeb) {
+        await const ResourceCenterService().openUrl(url);
+      } else {
+        await HostPlatform.current().openExternal(url);
+      }
     } catch (_) {
       // No browser or no default handler. Opening a download page is a
       // convenience, so a host that cannot do it must not break the dialog.
@@ -100,7 +105,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
 
   Future<void> _detect() async {
     if (_detecting) return;
-    if (kIsWeb) {
+    if (widget.controller.hostBacked) {
       setState(() => _detecting = true);
       try {
         final status = await widget.controller.detectRemoteAssistant();
@@ -255,7 +260,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   }
 
   String _workspaceDescription() {
-    if (kIsWeb) {
+    if (widget.controller.hostBacked) {
       return switch (_workspaceMode) {
         AssistantWorkspaceMode.agent =>
           "The host's installed agent workspace with AGENTS.md, guides, "
@@ -324,15 +329,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 ),
                 items: [
                   for (final kind in AssistantHarnessKind.values)
-                    DropdownMenuItem(
-                      value: kind,
-                      enabled: !kIsWeb || kind != AssistantHarnessKind.custom,
-                      child: Text(
-                        kIsWeb && kind == AssistantHarnessKind.custom
-                            ? 'Custom ACP command (desktop only)'
-                            : kind.label,
-                      ),
-                    ),
+                    DropdownMenuItem(value: kind, child: Text(kind.label)),
                 ],
                 onChanged: (value) {
                   if (value == null) return;
@@ -351,10 +348,10 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 keyName: 'assistant-settings-harness',
                 label: 'Harness executable',
                 controller: _harness,
-                hint: kIsWeb
-                    ? 'Resolved on the host — edit on desktop'
+                hint: widget.controller.hostBacked
+                    ? 'Resolved on the host — leave empty to auto-detect'
                     : 'Found automatically when empty',
-                enabled: !kIsWeb,
+                enabled: true,
               ),
               if (_detection.isNotEmpty) ...[
                 const SizedBox(height: OrSpacing.x1),
@@ -372,10 +369,10 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 keyName: 'assistant-settings-or-cli',
                 label: 'or CLI',
                 controller: _orCli,
-                hint: kIsWeb
-                    ? 'Resolved on the host — edit on desktop'
+                hint: widget.controller.hostBacked
+                    ? 'Resolved on the host — found beside the app or on PATH'
                     : 'Auto-detected from the checkout or PATH',
-                enabled: !kIsWeb,
+                enabled: !widget.controller.hostBacked,
               ),
               const SizedBox(height: OrSpacing.x3),
               DropdownButtonFormField<AssistantWorkspaceMode>(

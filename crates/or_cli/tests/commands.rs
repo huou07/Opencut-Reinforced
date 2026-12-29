@@ -290,7 +290,7 @@ fn json(args: &[&str]) -> Value {
 /// Every project-owned media file a saved `.orproj` names, relative to its folder.
 fn project_media_files(project: &std::path::Path) -> Vec<std::path::PathBuf> {
     let value: Value =
-        serde_json::from_str(&std::fs::read_to_string(project).expect("read project"))
+        serde_json::from_str(&or_core::project_json_text(project).expect("read project"))
             .expect("project JSON");
     value["project"]["media"]
         .as_array()
@@ -3381,7 +3381,9 @@ fn a_project_answers_the_credits_it_owes_without_a_command_line() {
     assert_eq!(both.status.code(), Some(2));
 
     // And a document naming an asset this build does not ship does not open.
-    let mut document: Value = serde_json::from_slice(&before).expect("json project");
+    let mut document: Value =
+        serde_json::from_str(&or_core::project_json_text(&project).expect("json project"))
+            .expect("json project");
     document["project"]["media"][0]["asset_id"] = serde_json::json!("or-sfx-gone");
     let patched = directory.0.join("patched.orproj");
     std::fs::write(&patched, document.to_string()).expect("write the patched project");
@@ -7766,7 +7768,7 @@ fn audio_add_is_project_owned_and_a_copied_project_restores_it() {
     ]);
 
     let raw: Value =
-        serde_json::from_str(&std::fs::read_to_string(&project).expect("read project"))
+        serde_json::from_str(&or_core::project_json_text(&project).expect("read project"))
             .expect("project JSON");
     assert_eq!(raw["project"]["media"][0]["source"]["kind"], "project_file");
     let relative = raw["project"]["media"][0]["source"]["uri"]

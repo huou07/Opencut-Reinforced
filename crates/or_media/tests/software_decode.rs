@@ -31,11 +31,15 @@ fn snapshot(start: RationalTime, duration: RationalTime) -> RenderSnapshot {
     RenderSnapshot::from_project(&project, TimeRange::new(start, duration).unwrap())
 }
 
+/// The decode budget now charges a frame-threaded decoder's own pooled
+/// pictures (~30 MB for the 720p fixture at 8 threads) as well as the frames it
+/// returns, so the test ceiling is raised to the production 128 MiB headroom
+/// rather than the old 32 MiB that was sized for output frames only.
 fn budgets() -> RuntimeBudgets {
     RuntimeBudgets::new(
+        BudgetLimits::new(8, 128 * 1024 * 1024).unwrap(),
         BudgetLimits::new(8, 32 * 1024 * 1024).unwrap(),
-        BudgetLimits::new(8, 32 * 1024 * 1024).unwrap(),
-        BudgetLimits::new(8, 32 * 1024 * 1024).unwrap(),
+        BudgetLimits::new(8, 128 * 1024 * 1024).unwrap(),
     )
 }
 
@@ -877,12 +881,14 @@ fn collect_audio(decoder: &SoftwareMediaDecoder, snap: RenderSnapshot) -> Vec<f3
     sink.clone()
 }
 
-/// The decoder's audio budget has to hold one window of the fixture.
+/// The decoder's audio budget has to hold one window of the fixture; the
+/// decode budget holds the frame-thread pool charge (~30 MB at 720p/8 threads)
+/// plus the output frames, so it matches the production decode ceiling headroom.
 fn roomy_budgets() -> RuntimeBudgets {
     RuntimeBudgets::new(
         BudgetLimits::new(8, 32 * 1024 * 1024).expect("nonzero render budget"),
         BudgetLimits::new(512, 512 * 1024 * 1024).expect("nonzero audio budget"),
-        BudgetLimits::new(8, 32 * 1024 * 1024).expect("nonzero decode budget"),
+        BudgetLimits::new(8, 128 * 1024 * 1024).expect("nonzero decode budget"),
     )
 }
 

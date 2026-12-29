@@ -91,14 +91,17 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
 
   Future<void> _refresh() async {
     final session = widget.session;
-    if (session == null) {
-      if (mounted) {
-        setState(() => _state = const ProjectWebSurfaceState.stopped());
-      }
-      return;
-    }
     try {
-      final state = await widget.gateway.webSurfaceState(session);
+      final ProjectWebSurfaceState state;
+      if (session == null) {
+        final gateway = widget.gateway;
+        state = gateway is DetachedWebSurfaceGateway
+            ? await (gateway as DetachedWebSurfaceGateway)
+                  .webSurfaceStateDetached()
+            : const ProjectWebSurfaceState.stopped();
+      } else {
+        state = await widget.gateway.webSurfaceState(session);
+      }
       if (!mounted) return;
       setState(() {
         _state = state;
@@ -116,20 +119,37 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
 
   Future<void> _toggle(bool start) async {
     final session = widget.session;
-    if (session == null) return;
     setState(() {
       _busy = true;
       _failure = null;
     });
     try {
       final asked = int.tryParse(_port.text.trim()) ?? _defaultPort;
-      final state = start
-          ? await widget.gateway.startWebSurface(
-              session,
-              host: 'auto',
-              port: asked,
-            )
-          : await widget.gateway.stopWebSurface(session);
+      final gateway = widget.gateway;
+      final ProjectWebSurfaceState state;
+      if (session == null) {
+        if (gateway is! DetachedWebSurfaceGateway) {
+          throw const ProjectGatewayException(
+            'WEB_SURFACE_UNAVAILABLE',
+            'this window cannot serve the remote surface',
+          );
+        }
+        final detached = gateway as DetachedWebSurfaceGateway;
+        state = start
+            ? await detached.startDetachedWebSurface(
+                host: '127.0.0.1',
+                port: asked,
+              )
+            : await detached.stopDetachedWebSurface();
+      } else {
+        state = start
+            ? await widget.gateway.startWebSurface(
+                session,
+                host: '127.0.0.1',
+                port: asked,
+              )
+            : await widget.gateway.stopWebSurface(session);
+      }
       if (!mounted) return;
       setState(() {
         _state = state;
@@ -228,21 +248,6 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
 
   @override
   Widget build(BuildContext context) {
-    final session = widget.session;
-    if (session == null) {
-      return const OrPanel(
-        key: ValueKey('settings-web-surface'),
-        title: 'Remote (web)',
-        child: Text(
-          'Open a project to serve it to a browser on this network.',
-          key: ValueKey('settings-web-surface-no-project'),
-          style: TextStyle(
-            color: OrColors.textMuted,
-            fontSize: OrType.metadataSize,
-          ),
-        ),
-      );
-    }
     final address = _state.address;
     return OrPanel(
       key: const ValueKey('settings-web-surface'),

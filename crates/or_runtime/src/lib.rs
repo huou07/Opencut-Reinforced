@@ -805,6 +805,17 @@ impl ViewerTextureAdapter {
         true
     }
 
+    /// Lets go of the retained latest frame, keeping the generation counter.
+    ///
+    /// Called when a project closes: the last picture of the closed project is
+    /// not something the next project should be shown, and it is a full-size
+    /// RGBA buffer held until something publishes over it. Flutter-owned leases
+    /// already handed out stay alive until released.
+    pub fn clear_latest(&self) {
+        let mut state = lock(&self.state);
+        state.latest = None;
+    }
+
     /// Publishes RGBA software pixels as a premultiplied BGRA Flutter frame.
     /// Older generations are rejected; the mailbox retains only the newest
     /// frame, while acquired leases remain alive through Flutter's release.
@@ -1228,6 +1239,37 @@ impl ResourceBudget {
         Ok(BudgetLease {
             budget: Some(self.clone()),
             bytes,
+            byte_only: false,
+        })
+    }
+
+    /// Reserves `bytes` against the byte ceiling without taking an in-flight
+    /// slot.
+    ///
+    /// Used for memory a long-lived decoder keeps allocated outside the frames
+    /// a caller acquires one at a time (FFmpeg's pooled frame-thread pictures):
+    /// it is charged to the same byte ceiling so the budget is the real memory
+    /// bound, but it is not one of the bounded in-flight frame slots — a
+    /// budget sized for `N` frames must not lose a slot to a session's own
+    /// pool. The lease releases the bytes on drop, and byte-only leases are not
+    /// counted in `in_flight` or its peak.
+    pub fn try_acquire_bytes(&self, bytes: u64) -> Result<BudgetLease, BudgetAcquireError> {
+        let mut state = lock(&self.state);
+        if bytes > self.limits.max_bytes.saturating_sub(state.bytes) {
+            state.byte_rejections = state.byte_rejections.saturating_add(1);
+            return Err(BudgetAcquireError::ByteLimit {
+                limit: self.limits.max_bytes,
+                requested_bytes: bytes,
+                in_use: state.bytes,
+            });
+        }
+        state.bytes += bytes;
+        state.peak_bytes = state.peak_bytes.max(state.bytes);
+        state.successful_acquisitions = state.successful_acquisitions.saturating_add(1);
+        Ok(BudgetLease {
+            budget: Some(self.clone()),
+            bytes,
+            byte_only: true,
         })
     }
 
@@ -1236,12 +1278,20 @@ impl ResourceBudget {
         state.in_flight = state.in_flight.saturating_sub(1);
         state.bytes = state.bytes.saturating_sub(bytes);
     }
+
+    fn release_bytes_only(&self, bytes: u64) {
+        let mut state = lock(&self.state);
+        state.bytes = state.bytes.saturating_sub(bytes);
+    }
 }
 
 #[derive(Debug)]
 pub struct BudgetLease {
     budget: Option<ResourceBudget>,
     bytes: u64,
+    /// Taken through [`ResourceBudget::try_acquire_bytes`]: releasing it must
+    /// not decrement the in-flight count it never incremented.
+    byte_only: bool,
 }
 
 impl BudgetLease {
@@ -1250,7 +1300,12 @@ impl BudgetLease {
     }
 
     fn release_inner(&mut self) {
-        if let Some(budget) = self.budget.take() {
+        let Some(budget) = self.budget.take() else {
+            return;
+        };
+        if self.byte_only {
+            budget.release_bytes_only(self.bytes);
+        } else {
             budget.release(self.bytes);
         }
     }
@@ -1808,6 +1863,25 @@ mod tests {
     }
 
     #[test]
+    fn viewer_clear_latest_drops_the_retained_frame_but_keeps_issued_leases() {
+        // A closed project's last frame must not stay resident (or be shown for
+        // the next project); Flutter-owned leases already handed out still live
+        // until they release.
+        let adapter = ViewerTextureAdapter::default();
+        adapter
+            .publish_rgba(7, 1, 1, RationalTime::ZERO, vec![255, 0, 0, 255])
+            .unwrap();
+        let lease = adapter.acquire_latest().unwrap();
+        assert_eq!(adapter.resource_snapshot(), (7, 1, 4));
+        adapter.clear_latest();
+        assert_eq!(adapter.resource_snapshot(), (7, 1, 0));
+        assert!(adapter.acquire_latest().is_none());
+        assert_eq!(lease.pixels(), [0, 0, 255, 255]);
+        drop(lease);
+        assert_eq!(adapter.resource_snapshot(), (7, 0, 0));
+    }
+
+    #[test]
     fn viewer_rgba_order_keeps_byte_order_and_premultiplies_transparency() {
         let adapter = ViewerTextureAdapter::default();
         adapter
@@ -2132,6 +2206,41 @@ mod tests {
                 in_use: 0,
             })
         ));
+    }
+
+    #[test]
+    fn a_byte_only_lease_charges_bytes_without_taking_an_in_flight_slot() {
+        // A decoder session's pooled frame-thread pictures are charged to the
+        // same byte ceiling as the frames it returns, but they must not consume
+        // one of the bounded frame slots: a budget of 2 frames still admits 2
+        // frames while a session holds its pool.
+        let limits = BudgetLimits::new(2, 1_000).unwrap();
+        let budgets = RuntimeBudgets::new(limits, limits, limits);
+        let pool = budgets.decode().try_acquire_bytes(700).unwrap();
+        assert_eq!(budgets.decode().bytes_in_use(), 700);
+        assert_eq!(budgets.decode().in_flight(), 0);
+        let frame = budgets.decode().try_acquire(200).unwrap();
+        let second = budgets.decode().try_acquire(100).unwrap();
+        assert_eq!(budgets.decode().in_flight(), 2);
+        assert!(matches!(
+            budgets.decode().try_acquire(1),
+            Err(BudgetAcquireError::InFlightLimit { limit: 2 })
+        ));
+        assert!(matches!(
+            budgets.decode().try_acquire_bytes(1),
+            Err(BudgetAcquireError::ByteLimit {
+                limit: 1_000,
+                requested_bytes: 1,
+                in_use: 1_000,
+            })
+        ));
+        drop(frame);
+        drop(second);
+        drop(pool);
+        assert_eq!(budgets.decode().bytes_in_use(), 0);
+        assert_eq!(budgets.decode().in_flight(), 0);
+        // The byte-only lease never touched the in-flight peak.
+        assert_eq!(budgets.decode().metrics().peak_in_flight, 2);
     }
 
     #[test]

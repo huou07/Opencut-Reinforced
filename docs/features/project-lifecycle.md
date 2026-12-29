@@ -16,7 +16,18 @@ leaves a recovery checkpoint that the user can inspect, apply or discard.
 - A new project derives a safe `.orproj` filename suggestion from the entered
   title; the native save dialog lets the user choose another location or name.
 - Save is explicit and atomic. Autosave writes only the recovery sidecar every
-  30 s while dirty and never overwrites the canonical file.
+  30 s while dirty and never overwrites the canonical file. The sidecar holds one
+  copy of the recovery document plus the base's identity (schema 2; schema 1
+  sidecars still read); when the canonical file moved under a dirty session one
+  salvage copy is written per distinct state and older copies are pruned.
+- The summary's file status (disk revision, recovery candidate/conflict) is
+  read from the canonical and sidecar files only when one of them changed since
+  the last answer (stamped by size/modified/inode/change time), and a miss
+  reads the canonical once. `project.summary` runs on every describe — the
+  desktop viewer's 16 ms preview tick among them — and decoding a 13 MB
+  `.orproj` twice plus the sidecar once per call held the host lock for tens of
+  milliseconds every tick
+  (`docs/evidence/2026-12-29/schema-22-compat-relink-and-desktop-edit-burst.md`).
 - A destination another program holds is outlasted, not reported at once: the
   file layer retries for 267 ms, and an explicit save keeps trying above it for
   eight seconds — twice the longest stall measured on a loaded machine (3.688 s).

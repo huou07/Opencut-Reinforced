@@ -8,9 +8,10 @@ cut all look correct in a project summary.
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
+
+from orproj_document import project_body
 
 FFMPEG = "ffmpeg"
 WIDTH, HEIGHT = 1920, 1080
@@ -72,7 +73,7 @@ def main(paths: list[str]) -> int:
     if len(paths) != 3:
         raise SystemExit("usage: acceptance_cinematic_check.py MP4 MKV PROJECT")
     mp4, mkv, project = paths
-    project_doc = json.loads(open(project).read())["project"]
+    project_doc = project_body(project)
     tracks = project_doc["timeline"]["tracks"]
     video = next(track for track in tracks if track["kind"] == "video")
     failures = 0

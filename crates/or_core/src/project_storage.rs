@@ -1,4 +1,4 @@
-use crate::{ProjectCodecError, ProjectDocument, decode_project, encode_project};
+use crate::{ProjectCodecError, ProjectDocument, encode_project_bytes};
 #[cfg(any(windows, test))]
 use std::time::Duration;
 use std::{
@@ -14,6 +14,27 @@ use uuid::Uuid;
 /// Maximum encoded project size accepted by the filesystem storage boundary.
 pub const MAX_PROJECT_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const TEMP_FILE_ATTEMPTS: usize = 8;
+
+/// The JSON text of a `.orproj` file: the whole file for a schema <= 21
+/// document, or the compact JSON header line for a schema 22 file (whose blob
+/// payloads live in a binary store after that line).
+///
+/// For tools that only inspect the document's JSON (audit, reports) without
+/// decoding blob payloads.
+pub fn project_json_text(path: impl AsRef<Path>) -> Result<String, ProjectStorageError> {
+    let bytes = fs::read(path.as_ref()).map_err(ProjectStorageError::Io)?;
+    if let Ok(text) = std::str::from_utf8(&bytes)
+        && serde_json::from_str::<serde_json::Value>(text).is_ok()
+    {
+        return Ok(text.to_owned());
+    }
+    let Some(position) = bytes.iter().position(|byte| *byte == b'\n') else {
+        return Err(ProjectStorageError::InvalidUtf8);
+    };
+    let header =
+        std::str::from_utf8(&bytes[..position]).map_err(|_| ProjectStorageError::InvalidUtf8)?;
+    Ok(header.to_owned())
+}
 
 /// Reads and validates a bounded `.orproj` document.
 pub fn load_project_file(path: impl AsRef<Path>) -> Result<ProjectDocument, ProjectStorageError> {
@@ -35,24 +56,41 @@ pub fn load_project_file(path: impl AsRef<Path>) -> Result<ProjectDocument, Proj
         });
     }
 
-    let encoded = std::str::from_utf8(&bytes).map_err(|_| ProjectStorageError::InvalidUtf8)?;
-    let mut document = decode_project(encoded).map_err(ProjectStorageError::Codec)?;
+    // Schema <= 21 files are UTF-8 JSON; schema 22 files are a JSON header line
+    // plus a binary blob store, so the whole document is decoded as bytes. A
+    // file whose leading JSON line is not text is still reported as invalid
+    // UTF-8 rather than as a damaged project.
+    let (mut document, had_agent_context, manual_notes) =
+        crate::project_document::decode_project_bytes_deferred(&bytes).map_err(|error| {
+            if std::str::from_utf8(&bytes).is_err() && !bytes.contains(&b'\n') {
+                ProjectStorageError::InvalidUtf8
+            } else {
+                ProjectStorageError::Codec(error)
+            }
+        })?;
     let project_dir = path.parent().unwrap_or_else(|| Path::new("."));
     document
         .resolve_project_media_sources(project_dir)
         .map_err(|_| ProjectStorageError::Codec(ProjectCodecError::InvalidV21Data))?;
+    // The derived context hashes the resolved media payload, so it is rebuilt
+    // after resolution (the schema-22 file itself stores no context).
+    crate::project_wire::restore_derived_context(
+        &mut document,
+        had_agent_context,
+        manual_notes.as_deref(),
+    );
     Ok(document)
 }
 
 fn encode_project_for_storage(
     path: &Path,
     document: &ProjectDocument,
-) -> Result<String, ProjectStorageError> {
+) -> Result<Vec<u8>, ProjectStorageError> {
     let project_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let stored = document
         .project_media_for_storage(project_dir)
         .map_err(|_| ProjectStorageError::Codec(ProjectCodecError::InvalidV21Data))?;
-    encode_project(&stored).map_err(ProjectStorageError::Codec)
+    encode_project_bytes(&stored).map_err(ProjectStorageError::Codec)
 }
 
 /// Writes canonical project state using a same-directory temporary file and atomic replace.
@@ -72,7 +110,7 @@ pub fn save_project_file_atomic(
         });
     }
 
-    atomic_replace_bytes(path, encoded.as_bytes())
+    atomic_replace_bytes(path, &encoded)
 }
 
 /// Creates a new project file without replacing a destination created by another process.
@@ -98,7 +136,7 @@ pub(crate) fn create_project_file_new(
     })?;
     let parent = parent_directory(path);
     let (temporary_path, file) = create_temporary_file(parent, target_name)?;
-    if let Err(error) = write_temporary_file(file, encoded.as_bytes()) {
+    if let Err(error) = write_temporary_file(file, &encoded) {
         let _ = fs::remove_file(&temporary_path);
         return Err(error);
     }

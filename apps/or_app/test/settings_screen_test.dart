@@ -38,12 +38,14 @@ class _StubSession implements ProjectSessionHandle {
 ///
 /// No socket and no Rust: this lane is about the row's layout and its wording, not
 /// about the server, whose own lanes run against a real project.
-class _StubProjectGateway implements ProjectGateway {
+class _StubProjectGateway implements ProjectGateway, DetachedWebSurfaceGateway {
   _StubProjectGateway({this.startAnswer});
 
   /// The state a start answers with, or the exception it throws.
   final ProjectWebSurfaceState? startAnswer;
   final List<(String, int)> starts = [];
+  final List<(String, int)> detachedStarts = [];
+  int detachedStops = 0;
 
   @override
   Future<ProjectWebSurfaceState> startWebSurface(
@@ -68,6 +70,32 @@ class _StubProjectGateway implements ProjectGateway {
   Future<ProjectWebSurfaceState> webSurfaceState(
     ProjectSessionHandle session,
   ) async => const ProjectWebSurfaceState.stopped();
+
+  @override
+  Future<ProjectWebSurfaceState> startDetachedWebSurface({
+    required String host,
+    required int port,
+  }) async {
+    detachedStarts.add((host, port));
+    return startAnswer ??
+        const ProjectWebSurfaceState(
+          running: true,
+          host: '127.0.0.1',
+          port: 8737,
+          address: '127.0.0.1:8737',
+          connections: 0,
+        );
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> stopDetachedWebSurface() async {
+    detachedStops++;
+    return const ProjectWebSurfaceState.stopped();
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> webSurfaceStateDetached() async =>
+      const ProjectWebSurfaceState.stopped();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -202,6 +230,25 @@ void main() {
     await _drainGeneralTimeout(tester);
   });
 
+  testWidgets('the web toggle works at Home before any project is open', (
+    tester,
+  ) async {
+    final gateway = _StubProjectGateway();
+    await _mount(tester, 'general', projectGateway: gateway);
+    final toggle = find.byKey(const ValueKey('settings-web-surface-toggle'));
+    expect(toggle, findsOneWidget);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(gateway.detachedStarts, [('127.0.0.1', 8737)]);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(gateway.detachedStops, 1);
+    expect(overflows, isEmpty);
+    await _drainGeneralTimeout(tester);
+  });
+
   testWidgets('the web row is absent when the screen has no project gateway', (
     tester,
   ) async {
@@ -232,9 +279,9 @@ void main() {
     await tester.ensureVisible(toggle);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    // Wildcard, not loopback: the point of the row is that a machine on the VPN
-    // can reach it.
-    expect(gateway.starts, [('auto', 8737)]);
+    // Loopback only by default: the host's relay (Turtle Shell) forwards the
+    // VPN address to it, so the two never fight over 10.8.0.1:8737.
+    expect(gateway.starts, [('127.0.0.1', 8737)]);
     expect(
       find.textContaining('http://192.168.1.20:8737/', skipOffstage: false),
       findsOneWidget,

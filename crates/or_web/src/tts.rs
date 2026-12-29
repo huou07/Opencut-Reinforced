@@ -1042,18 +1042,17 @@ fn local_engine_json(spec: LocalEngineSpec, healthy: bool) -> serde_json::Value 
     })
 }
 
-fn local_engines_response(healthy: bool) -> Response {
+fn local_engines_payload(healthy: bool) -> serde_json::Value {
     let engines: Vec<serde_json::Value> = LOCAL_ENGINE_SPECS
         .iter()
         .copied()
         .map(|spec| local_engine_json(spec, healthy))
         .collect();
-    Response::json(
-        200,
-        serde_json::json!({ "engines": engines })
-            .to_string()
-            .into_bytes(),
-    )
+    serde_json::json!({ "engines": engines })
+}
+
+fn local_engines_response(healthy: bool) -> Response {
+    Response::json(200, local_engines_payload(healthy).to_string().into_bytes())
 }
 
 pub(crate) fn local_engines() -> Response {

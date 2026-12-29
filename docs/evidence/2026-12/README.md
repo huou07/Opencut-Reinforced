@@ -6,6 +6,12 @@ Scope: every dated receipt written in 2026-12, newest day first. The index for t
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
 
+## 2026-12-29
+
+| Receipt | Read it when | File |
+|---|---|---|
+| Schema 22 compatibility, missing media relink, and the desktop edit burst | you are checking what still read a `.orproj` as plain JSON, the missing-media/relink flow for a v22 copy without its `media/` folder, or the desktop edit-burst RSS/latency after the summary status cache and preview-queue fixes | `docs/evidence/2026-12-29/schema-22-compat-relink-and-desktop-edit-burst.md` |
+
 ## 2026-12-24
 
 | Receipt | Read it when | File |

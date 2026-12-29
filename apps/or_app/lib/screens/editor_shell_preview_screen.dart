@@ -4105,302 +4105,308 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen>
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
+      enableDrag: false,
       backgroundColor: Colors.transparent,
-      builder: (sheetContext) => AnimatedBuilder(
-        animation: _mobileSheetRevision,
-        builder: (context, child) {
-          // Read the live viewport on every rebuild: capturing the height when
-          // the sheet opened left it sized for the pre-keyboard/layout viewport
-          // after the mobile keyboard closed or the window rotated.
-          //
-          // On the web `interactive-widget=resizes-content` already makes the
-          // layout viewport exclude the keyboard, so subtracting
-          // `viewInsets.bottom` again (and padding by it) reserved the keyboard
-          // a second time and left the Assistant floating with a black band
-          // when an Android close did not blur the input. Web uses the layout
-          // viewport alone; native still shifts above the keyboard inset.
+      // One inset source for every tool sheet (Inspector, Assistant, Media…):
+      // `effectiveKeyboardBottomInset` takes the larger of Flutter's
+      // viewInsets and the page's visualViewport delta, never their sum. The
+      // sheet subtracts it once from its height and pads once above the
+      // keyboard, so a browser that honours `resizes-content` reports zero and
+      // one that ignores it still lifts the sheet above the keyboard.
+      builder: (sheetContext) => ValueListenableBuilder<double>(
+        valueListenable: webKeyboardOverlayInset,
+        builder: (context, webOverlayInset, _) {
           final media = MediaQuery.of(context);
-          final keyboardInset = kIsWeb ? 0.0 : media.viewInsets.bottom;
+          final bottomInset = effectiveKeyboardBottomInset(
+            viewInsetsBottom: media.viewInsets.bottom,
+            webOverlayInset: webOverlayInset,
+          );
           final height =
-              (media.size.height - keyboardInset).clamp(0.0, double.infinity) *
+              (media.size.height - bottomInset).clamp(0.0, double.infinity) *
               0.82;
-          void onClose() => Navigator.of(sheetContext).pop();
+          return Padding(
+            padding: EdgeInsets.only(bottom: bottomInset),
+            child: AnimatedBuilder(
+              animation: _mobileSheetRevision,
+              builder: (context, child) {
+                void onClose() => Navigator.of(sheetContext).pop();
 
-          final selectedTrack = _selectedInspectorTrack;
-          // The drill-in REPLACES the inspector sheet while it is open: a person who
-          // asked what a sequence holds is reading one thing, and showing it beside an
-          // inspector for a clip on the root timeline would be two answers to two
-          // different questions.
-          if (tool == 'Inspector' && _openSequence != null) {
-            return SizedBox(
-              height: height,
-              child: SequenceContentsPanel(
-                sequence: _openSequence,
-                loading: _openSequenceLoading,
-                error: _openSequenceError,
-                onRefresh: _reloadOpenSequence,
-                onClose: _closeSequenceContents,
-                onAddTrack: _addTrackInsideOpenSequence,
-                onRemoveClip: _removeClipInsideOpenSequence,
-                onRename:
-                    widget.onRenameSequence == null || _openSequence == null
-                    ? null
-                    : () => _renameOpenSequence(_openSequence!),
-                onEditOutput:
-                    widget.onSetSequenceOutput == null || _openSequence == null
-                    ? null
-                    : () => _editOpenSequenceOutput(_openSequence!),
-                // The same three answers the desktop rail's drill-in gets. The
-                // panel draws each control only when its callback arrived
-                // (`sequence-contents-remove` under `if (onRemove != null)`, and
-                // `_titleOffer`/`_captionOffer` return null without theirs), so
-                // omitting them here meant a phone-sized window could not remove
-                // a sequence, add a title to it or add a caption to it — while
-                // the rail beside it drew all three. Measured at 800x900 on the
-                // Inspector sheet's drill-in: the header held four buttons and
-                // neither offer appeared over an empty sequence.
-                onRemove:
-                    widget.onRemoveSequence == null || _openSequence == null
-                    ? null
-                    : _removeOpenSequence,
-                onAskTitle:
-                    widget.onAskTitleText == null || _openSequence == null
-                    ? null
-                    : _askForSequenceTitle,
-                onAskCaption:
-                    widget.onAskTitleText == null || _openSequence == null
-                    ? null
-                    : _addCaptionInsideOpenSequence,
-                onAskMedia:
-                    widget.onInsertSequenceMediaClip == null ||
-                        _openSequence == null
-                    ? null
-                    : _askForSequenceMedia,
-                onAskMove: _moveClipInsideOpenSequence,
-                onTrimClip: _trimClipInsideOpenSequence,
-              ),
-            );
-          }
-          if (tool == 'Inspector') {
-            return SizedBox(
-              height: height,
-              child: EditorInspectorPanel(
-                pickLutTable: widget.pickLutTable,
-                isProjectWorkspace: widget.isProjectWorkspace,
-                project: widget.project,
-                gateway: widget.projectGateway,
-                session: widget.projectSession,
-                trackId: _selectedTrackId,
-                clipId: _selectedClipId,
-                clip: _selectedInspectorClip,
-                isVisualTrack:
-                    _selectedTrackKind == ProjectTimelineTrackKind.video ||
-                    _selectedTrackKind == ProjectTimelineTrackKind.text ||
-                    _selectedTrackKind == ProjectTimelineTrackKind.caption,
-                isAudioTrack:
-                    _selectedTrackKind == ProjectTimelineTrackKind.audio,
-                trackLocked: selectedTrack?.state.locked ?? true,
-                busy: widget.busy,
-                sequenceFrameRate: _previewState.value?.sequenceFrameRate,
-                contentEnd: _previewState.value?.contentEnd,
-                // The same four answers the desktop rail's inspector gets. A row
-                // whose callback is null is not drawn at all
-                // (`_reverseRow`/`_freezeRow` return `SizedBox.shrink()`, and the
-                // shutter becomes a fact row), so omitting them here meant a
-                // phone-sized window could not reverse or freeze a clip, and could
-                // not change the sequence's frame rate or shutter, from the one
-                // inspector it had.
-                onSetSequenceFrameRate: widget.onSetSequenceFrameRate,
-                sequenceShutterBasisPoints: _sequenceShutterBasisPoints,
-                onSetSequenceShutter: _canWrite ? _setSequenceShutter : null,
-                aiGeneration: _aiGeneration,
-                onSetAiGeneration: _canWrite ? _setAiGeneration : null,
-                onSetReversed: widget.onSetTimelineClipReversed,
-                onSetFrozen: widget.onSetTimelineClipFrozen,
-                playhead: _previewState.value?.position,
-                trackCount: widget.timelineTracks?.items.length ?? 0,
-                clipCount: widget.timelineClipPages.values.fold<int>(
-                  0,
-                  (total, page) => total + page.totalCount,
-                ),
-                onUpdate: widget.onUpdateTimelineClipVisualSettings,
-                onDetectBeats: widget.onDetectMediaBeats,
-                onUpdateAudio: widget.onUpdateTimelineClipAudioSettings,
-                onUpdatePlaybackRate: widget.onUpdateTimelineClipPlaybackRate,
-                onClose: onClose,
-              ),
-            );
-          }
-          if (tool == 'Assistant' && widget.assistant != null) {
-            return ValueListenableBuilder<double>(
-              valueListenable: webKeyboardOverlayInset,
-              builder: (context, webOverlayInset, _) {
-                final liveMedia = MediaQuery.of(context);
-                // Single padding source: Flutter's own viewInsets on native
-                // (or a browser that reports them) wins; on web the fallback
-                // visualViewport delta lifts the sheet only when
-                // resizes-content was ignored by the browser.
-                final bottomInset = effectiveKeyboardBottomInset(
-                  viewInsetsBottom: liveMedia.viewInsets.bottom,
-                  webOverlayInset: webOverlayInset,
-                );
-                final liveHeight =
-                    (liveMedia.size.height - bottomInset).clamp(
-                      0.0,
-                      double.infinity,
-                    ) *
-                    0.82;
-                return Padding(
-                  padding: EdgeInsets.only(bottom: bottomInset),
-                  child: SizedBox(
-                    height: liveHeight,
+                final selectedTrack = _selectedInspectorTrack;
+                // The drill-in REPLACES the inspector sheet while it is open: a person who
+                // asked what a sequence holds is reading one thing, and showing it beside an
+                // inspector for a clip on the root timeline would be two answers to two
+                // different questions.
+                if (tool == 'Inspector' && _openSequence != null) {
+                  return SizedBox(
+                    height: height,
+                    child: SequenceContentsPanel(
+                      sequence: _openSequence,
+                      loading: _openSequenceLoading,
+                      error: _openSequenceError,
+                      onRefresh: _reloadOpenSequence,
+                      onClose: _closeSequenceContents,
+                      onAddTrack: _addTrackInsideOpenSequence,
+                      onRemoveClip: _removeClipInsideOpenSequence,
+                      onRename:
+                          widget.onRenameSequence == null ||
+                              _openSequence == null
+                          ? null
+                          : () => _renameOpenSequence(_openSequence!),
+                      onEditOutput:
+                          widget.onSetSequenceOutput == null ||
+                              _openSequence == null
+                          ? null
+                          : () => _editOpenSequenceOutput(_openSequence!),
+                      // The same three answers the desktop rail's drill-in gets. The
+                      // panel draws each control only when its callback arrived
+                      // (`sequence-contents-remove` under `if (onRemove != null)`, and
+                      // `_titleOffer`/`_captionOffer` return null without theirs), so
+                      // omitting them here meant a phone-sized window could not remove
+                      // a sequence, add a title to it or add a caption to it — while
+                      // the rail beside it drew all three. Measured at 800x900 on the
+                      // Inspector sheet's drill-in: the header held four buttons and
+                      // neither offer appeared over an empty sequence.
+                      onRemove:
+                          widget.onRemoveSequence == null ||
+                              _openSequence == null
+                          ? null
+                          : _removeOpenSequence,
+                      onAskTitle:
+                          widget.onAskTitleText == null || _openSequence == null
+                          ? null
+                          : _askForSequenceTitle,
+                      onAskCaption:
+                          widget.onAskTitleText == null || _openSequence == null
+                          ? null
+                          : _addCaptionInsideOpenSequence,
+                      onAskMedia:
+                          widget.onInsertSequenceMediaClip == null ||
+                              _openSequence == null
+                          ? null
+                          : _askForSequenceMedia,
+                      onAskMove: _moveClipInsideOpenSequence,
+                      onTrimClip: _trimClipInsideOpenSequence,
+                    ),
+                  );
+                }
+                if (tool == 'Inspector') {
+                  return SizedBox(
+                    height: height,
+                    child: EditorInspectorPanel(
+                      pickLutTable: widget.pickLutTable,
+                      isProjectWorkspace: widget.isProjectWorkspace,
+                      project: widget.project,
+                      gateway: widget.projectGateway,
+                      session: widget.projectSession,
+                      trackId: _selectedTrackId,
+                      clipId: _selectedClipId,
+                      clip: _selectedInspectorClip,
+                      isVisualTrack:
+                          _selectedTrackKind ==
+                              ProjectTimelineTrackKind.video ||
+                          _selectedTrackKind == ProjectTimelineTrackKind.text ||
+                          _selectedTrackKind ==
+                              ProjectTimelineTrackKind.caption,
+                      isAudioTrack:
+                          _selectedTrackKind == ProjectTimelineTrackKind.audio,
+                      trackLocked: selectedTrack?.state.locked ?? true,
+                      busy: widget.busy,
+                      sequenceFrameRate: _previewState.value?.sequenceFrameRate,
+                      contentEnd: _previewState.value?.contentEnd,
+                      // The same four answers the desktop rail's inspector gets. A row
+                      // whose callback is null is not drawn at all
+                      // (`_reverseRow`/`_freezeRow` return `SizedBox.shrink()`, and the
+                      // shutter becomes a fact row), so omitting them here meant a
+                      // phone-sized window could not reverse or freeze a clip, and could
+                      // not change the sequence's frame rate or shutter, from the one
+                      // inspector it had.
+                      onSetSequenceFrameRate: widget.onSetSequenceFrameRate,
+                      sequenceShutterBasisPoints: _sequenceShutterBasisPoints,
+                      onSetSequenceShutter: _canWrite
+                          ? _setSequenceShutter
+                          : null,
+                      aiGeneration: _aiGeneration,
+                      onSetAiGeneration: _canWrite ? _setAiGeneration : null,
+                      onSetReversed: widget.onSetTimelineClipReversed,
+                      onSetFrozen: widget.onSetTimelineClipFrozen,
+                      playhead: _previewState.value?.position,
+                      trackCount: widget.timelineTracks?.items.length ?? 0,
+                      clipCount: widget.timelineClipPages.values.fold<int>(
+                        0,
+                        (total, page) => total + page.totalCount,
+                      ),
+                      onUpdate: widget.onUpdateTimelineClipVisualSettings,
+                      onDetectBeats: widget.onDetectMediaBeats,
+                      onUpdateAudio: widget.onUpdateTimelineClipAudioSettings,
+                      onUpdatePlaybackRate:
+                          widget.onUpdateTimelineClipPlaybackRate,
+                      onClose: onClose,
+                    ),
+                  );
+                }
+                if (tool == 'Assistant' && widget.assistant != null) {
+                  return SizedBox(
+                    height: height,
                     child: AssistantPanel(
                       controller: widget.assistant!,
                       compact: true,
                     ),
-                  ),
-                );
-              },
-            );
-          }
-          // Levels and Scopes belong to this list for the same reason Media
-          // does: the three of them read state the screen already holds, and
-          // without a branch here a phone-sized window answered the dock's
-          // Levels and Scopes buttons with "Unavailable in this Developer
-          // Preview" while the desktop rail drew both panels.
-          if ((tool == 'Media' ||
-                  tool == 'Text' ||
-                  tool == 'Audio' ||
-                  tool == 'Motion' ||
-                  tool == '3D' ||
-                  tool == 'Levels' ||
-                  tool == 'Scopes') &&
-              widget.isProjectWorkspace) {
-            return SizedBox(
-              height: height,
-              child: _EditorToolPanel(
-                compact: true,
-                motionLibrary: _motionLibrary,
-                compositions: _compositionRows,
-                onReloadCompositions:
-                    widget.projectGateway != null &&
-                        widget.projectSession != null
-                    ? _reloadCompositionsByHand
-                    : null,
-                onOpenCompositionClip: _openCompositionClip,
-                onLoadCompositionDependencies: _loadCompositionDependencies,
-                onRenderComposition: _renderComposition,
-                onCompositionRenderStatus: _compositionRenderStatus,
-                onCancelCompositionRender: _cancelCompositionRender,
-                onCompositionRenderFinished: () =>
-                    unawaited(_loadCompositions()),
-                onToggleCompositionWatch: _toggleCompositionWatch,
-                motionOutputDirectory: widget.motionOutputDirectory,
-                motionInsertLog: widget.motionInsertLog,
-                onInsertMotionClip: widget.onInsertMotionClip,
-                pickMotionImage: widget.pickMotionImage,
-                pickMotionScene: widget.pickMotionScene,
-                threeDService: widget.threeDService,
-                projectPath: widget.projectPath,
-                onImportCompanionOutput: widget.onImportCompanionOutput,
-                pickModelFile: widget.pickModelFile,
-                onPreviewScene3d: widget.onPreviewScene3d,
-                onAddScene3dClip: widget.onAddScene3dClip,
-                onUpdateScene3d: widget.onUpdateScene3d,
-                onNotice: (message) => OrSnackBar.show(context, message),
-                // Null when there is no session, so the reset is absent rather
-                // than a button that cannot reset.
-                onResetMeterHolds:
-                    widget.projectGateway != null &&
-                        widget.projectSession != null
-                    ? _resetMeterHolds
-                    : null,
-                masterGainMillidecibels: _masterGain,
-                masterCeilingMillidecibels: _masterCeiling,
-                loudnessCorrection: _loudnessCorrection,
-                onAskLoudnessCorrection: _canWrite
-                    ? _askLoudnessCorrection
-                    : null,
-                onApplyLoudnessCorrection: _canWrite
-                    ? _applyLoudnessCorrection
-                    : null,
-                onSetMaster: _canWrite ? _setMaster : null,
-                selectedTool: tool,
-                onSelectedTool: (picked) {
-                  setState(() => _selectedTool = picked);
-                  _syncPreviewScopes();
-                  if (picked == 'Levels') {
-                    _compositionWatch.start();
-                    unawaited(_loadMasterSettings());
-                    unawaited(_reloadCompositionsByHand());
-                  }
-                },
-                mediaSearchController: _mediaSearchController,
-                isProjectWorkspace: true,
-                project: widget.project,
-                previewState: _previewState.value,
-                mediaPage: widget.mediaPage,
-                timelineTracks: widget.timelineTracks,
-                mediaPreviews: widget.mediaPreviews,
-                mediaPreviewUpdates: widget.mediaPreviewUpdates,
-                mediaLoading: widget.mediaLoading,
-                mediaLoadingMore: widget.mediaLoadingMore,
-                mediaLoadError: widget.mediaLoadError,
-                onImportMedia: widget.busy ? null : widget.onImportMedia,
-                onImportMediaFolder: widget.busy
-                    ? null
-                    : widget.onImportMediaFolder,
-                onLoadMoreMedia: widget.onLoadMoreMedia,
-                onSearchMedia: widget.onSearchMedia,
-                onRefreshMedia: widget.onRefreshMedia,
-                onRetryMediaPreview: widget.onRetryMediaPreview,
-                onRemoveMedia: widget.busy ? null : widget.onRemoveMedia,
-                onRelinkMedia: widget.busy ? null : widget.onRelinkMedia,
-                onRelinkMissingMedia: widget.busy
-                    ? null
-                    : widget.onRelinkMissingMedia,
-                onGenerateCaptions: widget.busy
-                    ? null
-                    : widget.onGenerateCaptions,
-                onManageSpeechModel: widget.busy
-                    ? null
-                    : widget.onManageSpeechModel,
-                onRecordVoice: widget.busy ? null : widget.onRecordVoice,
-                onGenerateVoiceover: widget.busy
-                    ? null
-                    : widget.onGenerateVoiceover,
-                onGenerateMusic: widget.busy ? null : widget.onGenerateMusic,
-                onCleanUpAudio: widget.busy ? null : widget.onCleanUpAudio,
-                onAddMediaToTimeline: widget.busy
-                    ? null
-                    : widget.onAddMediaToTimeline,
-                // The rail passes this and the sheet did not, so on a phone-sized
-                // window adding a clip to an empty timeline answered "Add a
-                // compatible Video or Audio track first." — the dead end the
-                // media dialog had already closed by creating the track its
-                // insert needs (`showInsertTimelineDialog`). Same rule on both
-                // mounts, because the sentence is the same sentence.
-                onEnsureTrack: widget.isProjectWorkspace && !widget.busy
-                    ? widget.onEnsureTrack
-                    : null,
-                onAddTextTrack: widget.busy ? null : widget.onAddTextTrack,
-                onAddCaptionTrack: widget.busy
-                    ? null
-                    : widget.onAddCaptionTrack,
-                onAddAudioTrack: widget.busy ? null : widget.onAddAudioTrack,
-                onImportCaptions: widget.busy ? null : widget.onImportCaptions,
-                onExportCaptions: widget.busy ? null : widget.onExportCaptions,
-                onOpenMotion: widget.busy
-                    ? null
-                    : () {
-                        onClose();
-                        widget.onOpenMotion?.call();
+                  );
+                }
+                // Levels and Scopes belong to this list for the same reason Media
+                // does: the three of them read state the screen already holds, and
+                // without a branch here a phone-sized window answered the dock's
+                // Levels and Scopes buttons with "Unavailable in this Developer
+                // Preview" while the desktop rail drew both panels.
+                if ((tool == 'Media' ||
+                        tool == 'Text' ||
+                        tool == 'Audio' ||
+                        tool == 'Motion' ||
+                        tool == '3D' ||
+                        tool == 'Levels' ||
+                        tool == 'Scopes') &&
+                    widget.isProjectWorkspace) {
+                  return SizedBox(
+                    height: height,
+                    child: _EditorToolPanel(
+                      compact: true,
+                      motionLibrary: _motionLibrary,
+                      compositions: _compositionRows,
+                      onReloadCompositions:
+                          widget.projectGateway != null &&
+                              widget.projectSession != null
+                          ? _reloadCompositionsByHand
+                          : null,
+                      onOpenCompositionClip: _openCompositionClip,
+                      onLoadCompositionDependencies:
+                          _loadCompositionDependencies,
+                      onRenderComposition: _renderComposition,
+                      onCompositionRenderStatus: _compositionRenderStatus,
+                      onCancelCompositionRender: _cancelCompositionRender,
+                      onCompositionRenderFinished: () =>
+                          unawaited(_loadCompositions()),
+                      onToggleCompositionWatch: _toggleCompositionWatch,
+                      motionOutputDirectory: widget.motionOutputDirectory,
+                      motionInsertLog: widget.motionInsertLog,
+                      onInsertMotionClip: widget.onInsertMotionClip,
+                      pickMotionImage: widget.pickMotionImage,
+                      pickMotionScene: widget.pickMotionScene,
+                      threeDService: widget.threeDService,
+                      projectPath: widget.projectPath,
+                      onImportCompanionOutput: widget.onImportCompanionOutput,
+                      pickModelFile: widget.pickModelFile,
+                      onPreviewScene3d: widget.onPreviewScene3d,
+                      onAddScene3dClip: widget.onAddScene3dClip,
+                      onUpdateScene3d: widget.onUpdateScene3d,
+                      onNotice: (message) => OrSnackBar.show(context, message),
+                      // Null when there is no session, so the reset is absent rather
+                      // than a button that cannot reset.
+                      onResetMeterHolds:
+                          widget.projectGateway != null &&
+                              widget.projectSession != null
+                          ? _resetMeterHolds
+                          : null,
+                      masterGainMillidecibels: _masterGain,
+                      masterCeilingMillidecibels: _masterCeiling,
+                      loudnessCorrection: _loudnessCorrection,
+                      onAskLoudnessCorrection: _canWrite
+                          ? _askLoudnessCorrection
+                          : null,
+                      onApplyLoudnessCorrection: _canWrite
+                          ? _applyLoudnessCorrection
+                          : null,
+                      onSetMaster: _canWrite ? _setMaster : null,
+                      selectedTool: tool,
+                      onSelectedTool: (picked) {
+                        setState(() => _selectedTool = picked);
+                        _syncPreviewScopes();
+                        if (picked == 'Levels') {
+                          _compositionWatch.start();
+                          unawaited(_loadMasterSettings());
+                          unawaited(_reloadCompositionsByHand());
+                        }
                       },
-                onClose: onClose,
-              ),
-            );
-          }
-          return _UnavailableToolSheet(tool: tool);
+                      mediaSearchController: _mediaSearchController,
+                      isProjectWorkspace: true,
+                      project: widget.project,
+                      previewState: _previewState.value,
+                      mediaPage: widget.mediaPage,
+                      timelineTracks: widget.timelineTracks,
+                      mediaPreviews: widget.mediaPreviews,
+                      mediaPreviewUpdates: widget.mediaPreviewUpdates,
+                      mediaLoading: widget.mediaLoading,
+                      mediaLoadingMore: widget.mediaLoadingMore,
+                      mediaLoadError: widget.mediaLoadError,
+                      onImportMedia: widget.busy ? null : widget.onImportMedia,
+                      onImportMediaFolder: widget.busy
+                          ? null
+                          : widget.onImportMediaFolder,
+                      onLoadMoreMedia: widget.onLoadMoreMedia,
+                      onSearchMedia: widget.onSearchMedia,
+                      onRefreshMedia: widget.onRefreshMedia,
+                      onRetryMediaPreview: widget.onRetryMediaPreview,
+                      onRemoveMedia: widget.busy ? null : widget.onRemoveMedia,
+                      onRelinkMedia: widget.busy ? null : widget.onRelinkMedia,
+                      onRelinkMissingMedia: widget.busy
+                          ? null
+                          : widget.onRelinkMissingMedia,
+                      onGenerateCaptions: widget.busy
+                          ? null
+                          : widget.onGenerateCaptions,
+                      onManageSpeechModel: widget.busy
+                          ? null
+                          : widget.onManageSpeechModel,
+                      onRecordVoice: widget.busy ? null : widget.onRecordVoice,
+                      onGenerateVoiceover: widget.busy
+                          ? null
+                          : widget.onGenerateVoiceover,
+                      onGenerateMusic: widget.busy
+                          ? null
+                          : widget.onGenerateMusic,
+                      onCleanUpAudio: widget.busy
+                          ? null
+                          : widget.onCleanUpAudio,
+                      onAddMediaToTimeline: widget.busy
+                          ? null
+                          : widget.onAddMediaToTimeline,
+                      // The rail passes this and the sheet did not, so on a phone-sized
+                      // window adding a clip to an empty timeline answered "Add a
+                      // compatible Video or Audio track first." — the dead end the
+                      // media dialog had already closed by creating the track its
+                      // insert needs (`showInsertTimelineDialog`). Same rule on both
+                      // mounts, because the sentence is the same sentence.
+                      onEnsureTrack: widget.isProjectWorkspace && !widget.busy
+                          ? widget.onEnsureTrack
+                          : null,
+                      onAddTextTrack: widget.busy
+                          ? null
+                          : widget.onAddTextTrack,
+                      onAddCaptionTrack: widget.busy
+                          ? null
+                          : widget.onAddCaptionTrack,
+                      onAddAudioTrack: widget.busy
+                          ? null
+                          : widget.onAddAudioTrack,
+                      onImportCaptions: widget.busy
+                          ? null
+                          : widget.onImportCaptions,
+                      onExportCaptions: widget.busy
+                          ? null
+                          : widget.onExportCaptions,
+                      onOpenMotion: widget.busy
+                          ? null
+                          : () {
+                              onClose();
+                              widget.onOpenMotion?.call();
+                            },
+                      onClose: onClose,
+                    ),
+                  );
+                }
+                return _UnavailableToolSheet(tool: tool);
+              },
+            ),
+          );
         },
       ),
     );

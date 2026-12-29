@@ -254,8 +254,9 @@ project unsaved for review.
 
 - The transcript keeps user prompts, streamed assistant text, collapsible
   reasoning, tool cards with queued/running/done/failed state and expandable
-  output, errors and notes. Text and code are selectable; replies render fenced
-  code as monospace blocks.
+  output, errors and notes. Text and code carry a Copy action instead of a
+  selection gesture recognizer, so one-finger touch drags always scroll the
+  transcript; replies render fenced code as monospace blocks.
 - The editor publishes the selected clip and playhead as prompt context, so
   "this clip" and "here" refer to what the user sees.
 - ACP permission requests render inline with the harness's own options. **Allow

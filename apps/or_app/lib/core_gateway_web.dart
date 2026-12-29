@@ -1,3 +1,5 @@
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
+
 import 'core_gateway.dart';
 import 'project/project_gateway.dart' show AssetEntry, ProjectGatewayException;
 import 'project/remote_project_gateway.dart' show RemoteProjectTransport;
@@ -97,10 +99,97 @@ class WebCoreGateway implements CoreGateway {
   }
 
   @override
-  Future<dynamic> noSuchMethod(Invocation invocation) => throw UnsupportedError(
-    '${invocation.memberName} reads this machine, and the surface does not '
-    'publish it yet: docs/architecture/remote-web-shares-the-window.md',
-  );
+  Future<rust.PerformanceReportView> performanceReport() async {
+    final answer = await transport.get('/api/performance/report');
+    return _performanceReport(answer);
+  }
+
+  @override
+  Future<rust.EncodingPlanView> encodingPlan({
+    required String profile,
+    String? preferredH264Encoder,
+  }) async {
+    final answer = await transport.post('/api/performance/plan', {
+      'profile': profile,
+      'preferred_h264_encoder': ?preferredH264Encoder,
+    });
+    return _encodingPlan(answer);
+  }
+
+  @override
+  Future<void> setGraphicsPreference(String backend) async {
+    await transport.post('/api/performance/graphics', {'backend': backend});
+  }
+
+  rust.EncodingPlanView _encodingPlan(Map<String, Object?> value) =>
+      rust.EncodingPlanView(
+        profile: _string(value, 'profile'),
+        quality: _string(value, 'quality'),
+        h264Encoder: _nullableString(value, 'h264_encoder'),
+        hardware: value['hardware'] == true,
+        software: value['software'] == true,
+        fallback: _nullableString(value, 'fallback'),
+        notes: _stringList(value, 'notes'),
+        summary: _string(value, 'summary'),
+      );
+
+  rust.PerformanceReportView _performanceReport(Map<String, Object?> value) {
+    final rawEncoders = value['h264_encoders'];
+    final rawDecoders = value['decoders'];
+    final rawPlans = value['plans'];
+    return rust.PerformanceReportView(
+      cpuArch: _string(value, 'cpu_arch'),
+      logicalCores: _int(value, 'logical_cores'),
+      gpuName: _string(value, 'gpu_name'),
+      gpuBackend: _string(value, 'gpu_backend'),
+      gpuDeviceType: _string(value, 'gpu_device_type'),
+      gpuDriver: _string(value, 'gpu_driver'),
+      gpuDriverInfo: _string(value, 'gpu_driver_info'),
+      gpuCompiledBackends: _stringList(value, 'gpu_compiled_backends'),
+      preferredBackend: _string(value, 'preferred_backend'),
+      gpuError: _nullableString(value, 'gpu_error'),
+      h264Encoders: [
+        if (rawEncoders is List)
+          for (final raw in rawEncoders)
+            if (raw is Map<String, Object?>)
+              rust.EncoderProbeView(
+                name: _string(raw, 'name'),
+                present: raw['present'] == true,
+                opens: raw['opens'] == true,
+                hardware: raw['hardware'] == true,
+                note: _nullableString(raw, 'note'),
+              ),
+      ],
+      decoders: [
+        if (rawDecoders is List)
+          for (final raw in rawDecoders)
+            if (raw is Map<String, Object?>)
+              rust.DecoderProbeView(
+                name: _string(raw, 'name'),
+                present: raw['present'] == true,
+              ),
+      ],
+      plans: [
+        if (rawPlans is List)
+          for (final raw in rawPlans)
+            if (raw is Map<String, Object?>) _encodingPlan(raw),
+      ],
+    );
+  }
+
+  String? _nullableString(Map<String, Object?> value, String key) {
+    final raw = value[key];
+    return raw is String && raw.isNotEmpty ? raw : null;
+  }
+
+  List<String> _stringList(Map<String, Object?> value, String key) {
+    final raw = value[key];
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is String) item,
+    ];
+  }
 
   String _string(Map<String, Object?> answer, String key) {
     final value = answer[key];

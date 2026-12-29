@@ -134,6 +134,17 @@ abstract interface class SessionStore {
   Future<RememberedSession> load();
 
   Future<void> save(RememberedSession session);
+
+  /// A stream of external changes to the stored session, or `null` when the
+  /// store cannot observe its backing storage (in-memory and host-backed
+  /// stores have no file to watch).
+  ///
+  /// The shell used to poll `tabs.json` every 1.5 s on a timer; a file watch
+  /// answers the same question when the browser (or another process) has
+  /// replaced the file, without reading and decoding it on every tick. The
+  /// stream emits once per observed change (coalescing write+rename pairs);
+  /// the listener then reads the canonical row exactly as before.
+  Stream<void>? watch();
 }
 
 /// Keeps the tab list in the app's support directory, through the Rust session model.
@@ -193,6 +204,77 @@ class PersistentSessionStore implements SessionStore {
       // The names file is a convenience; a read-only support folder must not
       // stop the tab list itself from being saved.
     }
+  }
+
+  /// Watches the support directory for `tabs.json` changes.
+  ///
+  /// The canonical session is written atomically (temp file + rename), so
+  /// watching the file itself loses the event on the rename and has to re-arm.
+  /// Watching the parent directory instead sees the rename as a `MOVED_TO` /
+  /// `moved` event naming `tabs.json` (and the temp file's events are ignored),
+  /// so the stream survives any number of atomic writes.
+  @override
+  Stream<void>? watch() {
+    try {
+      return _watchDirectory();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Stream<void> _watchDirectory() {
+    final controller = StreamController<void>();
+    Timer? debounce;
+    StreamSubscription<FileSystemEvent>? subscription;
+    Future<void> arm() async {
+      final Directory directory;
+      try {
+        directory = await _supportDirectory();
+        if (!await directory.exists()) await directory.create(recursive: true);
+      } catch (_) {
+        // No support directory: nothing to watch. The stream stays open so a
+        // caller can listen without a null check; the shell's safety timer is
+        // the fallback in that case.
+        return;
+      }
+      if (controller.isClosed) return;
+      final tabsSuffix = '${Platform.pathSeparator}$fileName';
+      subscription = directory.watch().listen(
+        (event) {
+          // Only the canonical tab row matters here; the names file and the
+          // temp file writes are part of a save the shell itself just made.
+          // An atomic save is a rename: on Linux the watch reports the move
+          // with `path` = temp name and `destination` = tabs.json, so the
+          // destination is what decides.
+          final movedOntoTabs =
+              event is FileSystemMoveEvent &&
+              (event.destination?.endsWith(tabsSuffix) ?? false);
+          if (movedOntoTabs ||
+              event.path.endsWith(tabsSuffix) ||
+              event.path.endsWith('$tabsSuffix.tmp')) {
+            debounce?.cancel();
+            debounce = Timer(const Duration(milliseconds: 120), () {
+              if (!controller.isClosed) controller.add(null);
+            });
+          }
+        },
+        onError: (Object error) {
+          if (!controller.isClosed) controller.addError(error);
+        },
+        cancelOnError: false,
+      );
+    }
+
+    controller.onListen = () {
+      unawaited(arm());
+    };
+    controller.onCancel = () async {
+      debounce?.cancel();
+      debounce = null;
+      await subscription?.cancel();
+      subscription = null;
+    };
+    return controller.stream;
   }
 
   @override
@@ -294,6 +376,9 @@ class MemorySessionStore implements SessionStore {
     this.session = session;
     saves++;
   }
+
+  @override
+  Stream<void>? watch() => null;
 }
 
 /// The view a remembered tab carried, for a shell that wants to re-apply it.

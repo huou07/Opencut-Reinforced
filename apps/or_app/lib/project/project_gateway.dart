@@ -14,6 +14,18 @@ abstract interface class ProjectSessionHandle {}
 /// Scopes cost a full-frame pass and worker threads per rendered frame, so the
 /// viewer turns them on only while the Scopes tool is open. The browser route
 /// does not carry scopes and its gateway does not implement this interface.
+/// A host that can download and install a speech model itself.
+///
+/// The desktop reads the model bytes over its own `HttpClient` into the host
+/// path. A browser cannot write that path, so it asks the host to run the same
+/// begin/verify/finish download and waits for the installed model.
+abstract interface class TranscriptionModelHostDownloadGateway {
+  Future<ProjectTranscriptionModel> downloadTranscriptionModelOnHost(
+    ProjectSessionHandle session,
+    String modelId,
+  );
+}
+
 abstract interface class ProjectPreviewScopesGateway {
   Future<ProjectPreviewState> previewSetScopes(
     ProjectSessionHandle session, {
@@ -4948,6 +4960,8 @@ abstract interface class DetachedWebSurfaceGateway {
     required String host,
     required int port,
   });
+  Future<ProjectWebSurfaceState> stopDetachedWebSurface();
+  Future<ProjectWebSurfaceState> webSurfaceStateDetached();
 }
 
 /// A surface that can write the open project to another file without closing it.

@@ -2162,8 +2162,7 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
 /// project these verbs need is the same one `composition_render_for` reads, so a caller
 /// that already decoded it passes the ids rather than decoding twice.
 fn composition_media_ids(project: &Path) -> Option<std::collections::HashSet<String>> {
-    let encoded = std::fs::read_to_string(project).ok()?;
-    let document = or_core::decode_project(&encoded).ok()?;
+    let document = or_core::load_project_file(project).ok()?;
     Some(
         document
             .media_items()
@@ -2248,10 +2247,8 @@ fn composition_dependencies(
 /// that recorded 30 fps for a project rendered at 25 would report every render stale
 /// the moment it was made.
 fn composition_render_for(project: &Path, json: bool) -> Result<CompositionRender, CliError> {
-    let encoded = std::fs::read_to_string(project)
+    let document = or_core::load_project_file(project)
         .map_err(|error| CliError::usage(json, format!("the project cannot be read: {error}")))?;
-    let document = or_core::decode_project(&encoded)
-        .map_err(|error| CliError::usage(json, error.to_string()))?;
     let rate = document.timeline().sequence_frame_rate();
     let canvas = document.timeline().sequence_canvas();
     let mut render = CompositionRender::DEFAULT;

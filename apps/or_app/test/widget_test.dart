@@ -19056,6 +19056,126 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a burst of project_changed events refreshes once at a time', (
+    tester,
+  ) async {
+    // Ten edits announced while the first refresh is still in flight used to
+    // start ten overlapping refreshes, each re-reading the whole timeline: the
+    // isolate stayed busy and several copies of the timeline were alive at once
+    // (measured 2026-12-29 on Minh hoạ về AI: ~20 MB RSS per edit and
+    // 450–1000 ms per /api/command). The shell now keeps one event-driven
+    // refresh in flight and folds later announcements into one follow-up.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/burst.orproj';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(),
+    );
+    await _createProject(tester, 'Burst');
+    final session = gateway.lastSession!;
+    final summaryBefore = gateway.summaryCalls;
+    final tracksBefore = gateway.timelineTracksCalls;
+    final revisionBefore = session.view.revision;
+    for (var index = 1; index <= 10; index++) {
+      session.view = _copyView(
+        session.view,
+        name: 'Edit $index',
+        revision: revisionBefore + BigInt.from(index),
+        dirty: true,
+      );
+      session.emit('project_changed');
+    }
+    await tester.pumpAndSettle();
+    final summaryDelta = gateway.summaryCalls - summaryBefore;
+    final tracksDelta = gateway.timelineTracksCalls - tracksBefore;
+    expect(
+      summaryDelta,
+      lessThanOrEqualTo(3),
+      reason:
+          'ten announcements in one burst must coalesce into at most one '
+          'refresh plus one follow-up (saw $summaryDelta summary reads)',
+    );
+    expect(
+      tracksDelta,
+      lessThanOrEqualTo(3),
+      reason:
+          'timeline tracks must not be re-read per announcement ($tracksDelta)',
+    );
+    expect(
+      session.view.name,
+      'Edit 10',
+      reason: 'the follow-up refresh lands on the newest revision',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'a project refresh does not re-request a preview that is already ready',
+    (tester) async {
+      // Every edit re-reads the media page; the preview queue used to be handed
+      // the whole page again, so one edit re-requested and re-read every
+      // thumbnail (measured 2026-12-29 on Minh hoạ về AI: ~50 PNG decodes per
+      // edit, RSS +20 MB per edit). A ready preview of the same kind is kept.
+      _setViewport(tester, const Size(1440, 900));
+      final png = await _tinyPngBytes();
+      final gateway = _FakeProjectGateway()
+        ..initialMedia = [_mediaFixture('kept-video', '/tmp/kept.mp4')]
+        ..artifactRequestResponses['kept-video:thumbnail'] =
+            const ProjectMediaArtifactRequest(
+              mediaId: 'kept-video',
+              kind: ProjectMediaArtifactKind.thumbnail,
+              state: ProjectMediaArtifactRequestState.ready,
+              cacheKey: 'kept-thumbnail',
+            )
+        ..artifactResponses['kept-thumbnail'] = ProjectMediaArtifact(
+          bytes: png,
+          mimeType: 'image/png',
+        );
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/preview-kept.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Preview Kept');
+
+      expect(gateway.thumbnailRequests, 1);
+      expect(gateway.mediaPreviewReads, 1);
+      expect(
+        find.byKey(const ValueKey('media-preview-image-kept-video')),
+        findsOneWidget,
+      );
+
+      final session = gateway.lastSession!;
+      session.view = _copyView(
+        session.view,
+        name: 'Renamed',
+        revision: session.view.revision + BigInt.one,
+        dirty: true,
+      );
+      session.emit('project_changed');
+      await tester.pumpAndSettle();
+
+      expect(
+        gateway.thumbnailRequests,
+        1,
+        reason:
+            'the ready preview must survive a project refresh instead of '
+            'being requested again',
+      );
+      expect(
+        gateway.mediaPreviewReads,
+        1,
+        reason: 'a kept preview must not be read from the cache again',
+      );
+      expect(
+        find.byKey(const ValueKey('media-preview-image-kept-video')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 double _contrastRatio(Color foreground, Color background) {

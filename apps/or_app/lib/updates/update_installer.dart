@@ -71,6 +71,7 @@ class UpdateInstaller {
   /// build. Windows is handled by the installer's own restart flag; macOS has
   /// no such flag, so the bundle just copied into place is opened here.
   Future<void> quit() async {
+    if (_host.isWeb) return;
     final relaunch = _relaunchPath;
     if (relaunch != null) {
       try {
@@ -84,6 +85,11 @@ class UpdateInstaller {
 
   /// Installs [artifact], returning what the user still has to do.
   Future<UpdateInstallResult> install(File artifact) async {
+    if (_host.isWeb) {
+      return const UpdateInstallResult(
+        message: 'Updates are installed by the host application.',
+      );
+    }
     final name = artifact.path.toLowerCase();
     if (name.endsWith('.dmg')) return _installOnMac(artifact);
     if (name.endsWith('.exe') || name.endsWith('.msi')) {

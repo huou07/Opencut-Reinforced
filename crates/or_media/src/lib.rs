@@ -25,13 +25,17 @@ pub use decoder::{
 };
 /// The process-wide frozen machine profile. The composition root seeds it with
 /// the real wgpu adapter snapshot; direct crate callers fall back to the OS
-/// adapter snapshots with an empty wgpu list, still initialized once.
+/// adapter snapshots with an empty wgpu list, still initialized once. Encoder
+/// lanes are left empty here: the probe table opens hardware encoders and is
+/// only needed by surfaces that plan an export.
 pub fn machine_profile() -> &'static or_platform::MachineProfile {
     or_platform::machine_profile_or_init(|| {
-        or_platform::host().machine_profile(
-            encoder_probe_table(),
+        let mut profile = or_platform::host().machine_profile(
+            &or_platform::EncoderProbeTable::default(),
             &or_platform::WgpuAdapterSnapshot::default(),
-        )
+        );
+        profile.encoders.clear();
+        profile
     })
 }
 
@@ -42,6 +46,28 @@ pub fn ensure_machine_profile(
     or_platform::machine_profile_or_init(|| {
         or_platform::host().machine_profile(encoder_probe_table(), wgpu)
     })
+}
+
+/// The software encoder that backs `codec` at `bit_depth` when a hardware lane
+/// fails at runtime.
+///
+/// Reads the frozen profile when it carries encoder lanes; the startup profile
+/// built without encoder probing does not, and the codec-level software
+/// encoder is a static fact (`libx264`, `libx265`, `libvpx-vp9`, `libsvtav1`)
+/// that needs no probe.
+pub fn software_encoder_fallback(codec: &str, bit_depth: u8) -> String {
+    if let Some(selection) = or_platform::installed_machine_profile()
+        .and_then(|profile| profile.software_encoder_for(codec, bit_depth))
+    {
+        return selection;
+    }
+    match codec {
+        "hevc" => "libx265",
+        "vp9" => "libvpx-vp9",
+        "av1" => "libsvtav1",
+        _ => "libx264",
+    }
+    .to_owned()
 }
 
 pub use encoder::{

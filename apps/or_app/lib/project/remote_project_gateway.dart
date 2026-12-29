@@ -316,7 +316,8 @@ class RemoteProjectGateway
         ProjectPreviewCacheGateway,
         ProjectRemoteCacheGateway,
         ProjectPreviewAudioGateway,
-        ProjectRefreshSnapshotGateway {
+        ProjectRefreshSnapshotGateway,
+        TranscriptionModelHostDownloadGateway {
   RemoteProjectGateway({
     required this.transport,
     this.projectId = '',
@@ -999,7 +1000,6 @@ class RemoteProjectGateway
 
   @override
   Future<ProjectAiModelCatalog> aiModels() async {
-    await ensureAttached();
     final answer = await transport.get('/api/ai-models');
     return ProjectAiModelCatalog.fromMap(answer);
   }
@@ -1010,7 +1010,6 @@ class RemoteProjectGateway
     required String sourcePath,
   }) async {
     try {
-      await ensureAttached();
       final answer = await transport.post('/api/ai-models/install', {
         'model_id': modelId,
         'source_path': sourcePath,
@@ -1030,7 +1029,6 @@ class RemoteProjectGateway
   @override
   Future<ProjectAiModelActionResult> removeAiModel(String modelId) async {
     try {
-      await ensureAttached();
       final answer = await transport.post('/api/ai-models/remove', {
         'model_id': modelId,
       });
@@ -1502,6 +1500,13 @@ class RemoteProjectGateway
       containerDuration: _rationalTime(metadataMap['duration']),
       firstVideoDuration: firstVideoDuration,
       firstAudioDuration: firstAudioDuration,
+      // The host answers `source_available` on each media row (the same walk
+      // `MediaSourceRef::is_available` makes for the window's rows). A host that
+      // predates the field omits it; the row then reads as available, the old
+      // default, rather than showing every row as missing.
+      sourceAvailable: value['source_available'] is bool
+          ? value['source_available']! as bool
+          : true,
     );
   }
 
@@ -8027,6 +8032,26 @@ class RemoteProjectGateway
       sizeBytes: size is num ? BigInt.from(size) : BigInt.zero,
       license: (answer['license'] as String?) ?? '',
     );
+  }
+
+  @override
+  Future<ProjectTranscriptionModel> downloadTranscriptionModelOnHost(
+    ProjectSessionHandle session,
+    String modelId,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post(
+      '/api/transcription/model/download/host',
+      {'model_id': modelId},
+    );
+    final model = answer['model'];
+    if (model is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'TRANSCRIPTION_MODEL_UNREADABLE',
+        'the host did not describe the installed speech model',
+      );
+    }
+    return _transcriptionModelFromJson(model);
   }
 
   @override

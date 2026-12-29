@@ -628,7 +628,8 @@ fn headless_media_commands_import_page_remove_and_save() {
             .len(),
         2
     );
-    let saved_bytes: Value = serde_json::from_slice(&fs::read(&project_path).unwrap()).unwrap();
+    let saved_bytes: Value =
+        serde_json::from_str(&or_core::project_json_text(&project_path).unwrap()).unwrap();
     assert_eq!(
         saved_bytes["schema_version"],
         CURRENT_PROJECT_SCHEMA_VERSION
@@ -1793,7 +1794,8 @@ fn headless_timeline_cli_uses_commands_saves_the_current_schema_and_keeps_exact_
     );
     assert_eq!(page["timeline_clip_page_v2"]["next_offset"], 1);
 
-    let saved_bytes: Value = serde_json::from_slice(&fs::read(&project_path).unwrap()).unwrap();
+    let saved_bytes: Value =
+        serde_json::from_str(&or_core::project_json_text(&project_path).unwrap()).unwrap();
     assert_eq!(
         saved_bytes["schema_version"],
         CURRENT_PROJECT_SCHEMA_VERSION
@@ -2250,7 +2252,8 @@ fn headless_advanced_timeline_cli_uses_absolute_times_and_saves_the_current_sche
         ProjectRevision::new(7)
     );
     assert_eq!(
-        serde_json::from_slice::<Value>(&fs::read(&project_path).unwrap()).unwrap()["schema_version"],
+        serde_json::from_str::<Value>(&or_core::project_json_text(&project_path).unwrap()).unwrap()
+            ["schema_version"],
         CURRENT_PROJECT_SCHEMA_VERSION
     );
 }

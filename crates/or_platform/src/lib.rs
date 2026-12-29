@@ -490,6 +490,15 @@ pub trait PlatformAdapter: Send + Sync + 'static {
     fn hardware_hints(&self) -> HardwareHints;
     fn system_font_directories(&self) -> Vec<PathBuf>;
 
+    /// Asks the platform allocator to hand freed heap pages back to the OS.
+    ///
+    /// Closing a project frees its decoders, textures and caches, but glibc keeps
+    /// per-thread arenas mapped after a burst of large allocations — a process
+    /// back at Home held ~900 MB of resident memory that was free but still
+    /// mapped. Linux/glibc answers `malloc_trim(0)`; platforms whose allocator
+    /// already returns large blocks on free keep the no-op default.
+    fn release_freed_heap(&self) {}
+
     /// Builds the immutable process machine profile from raw OS snapshots and
     /// the runtime encoder/wgpu probe tables. Adapters override this with their
     /// pure parser/planner; the default keeps isolated tests working.
@@ -499,6 +508,22 @@ pub trait PlatformAdapter: Send + Sync + 'static {
         wgpu: &WgpuAdapterSnapshot,
     ) -> MachineProfile {
         fallback_machine_profile(encoders, wgpu)
+    }
+
+    /// Re-plans only the encoder lanes of an already-built profile.
+    ///
+    /// Startup builds the machine profile without probing encoders (opening
+    /// FFmpeg encoders and loading libva/iHD on Linux is not needed to show
+    /// Home). Surfaces that need to know which encoder will open — the
+    /// Performance report, the Export dialog's plan, a hardware-encode runtime
+    /// fallback — call this with the probe table, which triggers that probe on
+    /// demand. The default reuses the fallback planner's software-only lanes.
+    fn machine_encoder_selections(
+        &self,
+        _profile: &MachineProfile,
+        encoders: &EncoderProbeTable,
+    ) -> Vec<EncodeSelection> {
+        fallback_machine_profile(encoders, &WgpuAdapterSnapshot::default()).encoders
     }
 
     /// Active VPN interface IPv4 addresses the Web host may bind safely.

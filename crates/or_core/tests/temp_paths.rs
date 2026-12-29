@@ -25,6 +25,13 @@ const REVIEWED: &[(&str, &str)] = &[
         "TransientDirectory: a Drop guard removes it on every path, including a panic",
     ),
     (
+        "crates/or_app_bridge/src/api/web_surface/runtime_setup.rs",
+        "a temporary speech-runtime folder holds the downloaded archive and its extracted \
+         tree while the runtime is installed; remove_dir_all removes it on every return \
+         of the install block, success or error (a failed create_dir_all leaves nothing \
+         to remove)",
+    ),
+    (
         "crates/or_app_bridge/src/lib.rs",
         "the panic crash-diagnostic log opencut-reinforced-errors.log, opened append-only \
          from the panic hook; the operator or OS temp cleanup removes it",

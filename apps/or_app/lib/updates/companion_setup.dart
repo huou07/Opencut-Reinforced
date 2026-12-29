@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../support/host_platform.dart';
+
 /// Runs a companion tool's setup or removal command inside the app.
 ///
 /// The catalog states the exact command per platform and the panel shows it so
@@ -128,6 +130,7 @@ class CompanionSetup {
   /// Used after a successful folder uninstall: the package is gone, and the
   /// folder exists only because this app made it.
   static Future<void> removeCompanionDirectory(String directory) async {
+    if (HostPlatform.current().isWeb) return;
     final folder = Directory(directory);
     if (await folder.exists()) await folder.delete(recursive: true);
   }
@@ -143,6 +146,16 @@ class CompanionSetup {
     void Function(String line)? onLine,
     Duration timeout = const Duration(minutes: 10),
   }) async {
+    if (HostPlatform.current().isWeb) {
+      const line = 'Setup runs on the host, not in the browser.';
+      onLine?.call(line);
+      return CompanionSetupResult(
+        command: command,
+        exitCode: -1,
+        output: const <String>[line],
+        elapsed: Duration.zero,
+      );
+    }
     final invocation = invocationFor(command);
     final result = <String>[];
     final started = DateTime.now();

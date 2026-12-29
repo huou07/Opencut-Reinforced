@@ -1,11 +1,12 @@
 use or_core::{
-    ApplicationRequest, ApplicationResponse, CURRENT_PROJECT_SCHEMA_VERSION, ClipContent, ClipId,
-    ClipSettings, CommandEnvelope, MAX_RECOVERY_FILE_BYTES, MarkerId, MediaId, OperationErrorCode,
-    ProjectDocument, ProjectFileSession, ProjectRecoveryError, ProjectRevision, ProjectSession,
-    RationalRate, RationalTime, RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection,
-    TextFormatting, TimeRange, TrackId, TrackKind, VisualSettings, apply_project_recovery,
-    decode_project, discard_project_recovery, encode_project, inspect_project_recovery,
-    load_project_file, save_project_file_atomic, write_recovery_checkpoint,
+    ApplicationRequest, ApplicationResponse, CURRENT_PROJECT_SCHEMA_VERSION,
+    CURRENT_RECOVERY_SCHEMA_VERSION, ClipContent, ClipId, ClipSettings, CommandEnvelope,
+    MAX_RECOVERY_FILE_BYTES, MarkerId, MediaId, OperationErrorCode, ProjectDocument,
+    ProjectFileSession, ProjectRecoveryError, ProjectRevision, ProjectSession, RationalRate,
+    RationalTime, RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, TextFormatting,
+    TimeRange, TrackId, TrackKind, VisualSettings, apply_project_recovery, decode_project,
+    discard_project_recovery, encode_project, inspect_project_recovery, load_project_file,
+    save_project_file_atomic, write_recovery_checkpoint,
 };
 use serde_json::{Value, json};
 use std::{
@@ -203,8 +204,13 @@ fn valid_checkpoint_inspects_candidate_with_metadata_and_recovered_document() {
     assert_eq!(fs::read(recovery_path(&path)).unwrap(), before);
     assert_eq!(wire.as_object().unwrap().len(), 4);
     assert_eq!(wire["format"], "opencut-reinforced-recovery");
-    assert_eq!(wire["schema_version"], 1);
-    assert_eq!(wire["base_project"]["format"], "opencut-reinforced-project");
+    assert_eq!(wire["schema_version"], CURRENT_RECOVERY_SCHEMA_VERSION);
+    assert_eq!(wire["base"]["project_id"], base.id().to_string());
+    assert_eq!(wire["base"]["revision"], base.revision().value());
+    assert_eq!(
+        wire["base"]["user_content_digest"],
+        base.user_content_digest().unwrap()
+    );
     assert_eq!(
         wire["recovery_project"]["format"],
         "opencut-reinforced-project"
@@ -264,7 +270,7 @@ fn dirty_timeline_commands_round_trip_through_recovery_snapshot_and_apply() {
 
     write_recovery_checkpoint(&path, &base, &recovery).unwrap();
     let sidecar: Value = serde_json::from_slice(&fs::read(recovery_path(&path)).unwrap()).unwrap();
-    assert_eq!(sidecar["schema_version"], 1);
+    assert_eq!(sidecar["schema_version"], CURRENT_RECOVERY_SCHEMA_VERSION);
     assert_eq!(
         sidecar["recovery_project"]["schema_version"],
         CURRENT_PROJECT_SCHEMA_VERSION
@@ -377,7 +383,7 @@ fn recovery_v1_preserves_typed_text_clips_through_a_current_schema_snapshot_and_
     assert_eq!(recovered.revision(), ProjectRevision::new(2));
     write_recovery_checkpoint(&path, &base, &recovered).unwrap();
     let sidecar: Value = serde_json::from_slice(&fs::read(recovery_path(&path)).unwrap()).unwrap();
-    assert_eq!(sidecar["schema_version"], 1);
+    assert_eq!(sidecar["schema_version"], CURRENT_RECOVERY_SCHEMA_VERSION);
     assert_eq!(
         sidecar["recovery_project"]["schema_version"],
         CURRENT_PROJECT_SCHEMA_VERSION
@@ -898,12 +904,13 @@ fn unsupported_recovery_schema_is_rejected_without_v1_decode() {
     let (recovery, _) = rename(&base, &["B"]);
     save_project_file_atomic(&path, &base).unwrap();
     let mut wire = recovery_wire(&base, &recovery);
-    wire["schema_version"] = json!(2);
+    wire["schema_version"] = json!(CURRENT_RECOVERY_SCHEMA_VERSION + 1);
     write_raw_recovery(&path, &wire);
 
     assert!(matches!(
         inspect_project_recovery(&path),
-        Err(ProjectRecoveryError::UnsupportedSchemaVersion(2))
+        Err(ProjectRecoveryError::UnsupportedSchemaVersion(version))
+            if version == u64::from(CURRENT_RECOVERY_SCHEMA_VERSION) + 1
     ));
 }
 
@@ -1272,4 +1279,188 @@ fn a_recovered_project_still_refuses_to_remove_a_sequence_a_clip_draws() {
     };
     let error = recovered.execute_command(envelope).unwrap_err();
     assert_eq!(error.code, OperationErrorCode::TimelineSequenceInUse);
+}
+
+/// The writer emits schema 2, whose base is an identity + user-content digest
+/// instead of a second copy of the project document. A project whose only size
+/// is its embedded authoring bundle used to make the sidecar twice the project
+/// (26.5 MB for 13.3 MB); schema 2 writes one copy of the recovery document.
+/// A project whose `.orproj` is mostly its embedded authoring bundle (a
+/// project-owned media file beside it, bundled by `sync_portable_data`), the
+/// shape that made the schema 1 sidecar twice the project size.
+fn bundled_project(path: &Path, name: &str) -> ProjectDocument {
+    let directory = path.parent().unwrap();
+    fs::create_dir_all(directory.join("media")).unwrap();
+    let payload = vec![0x5a_u8; 512 * 1024];
+    fs::write(directory.join("media/payload.bin"), &payload).unwrap();
+    let mut wire: Value =
+        serde_json::from_str(&encode_project(&ProjectDocument::new(name)).unwrap()).unwrap();
+    wire["project"]["media"] = json!([{
+        "id": "44444444-4444-4444-8444-444444444444",
+        "source": {"kind": "project_file", "uri": "media/payload.bin"},
+        "metadata": {
+            "format_names": ["matroska"],
+            "duration": null,
+            "file_size_bytes": 42,
+            "streams": []
+        }
+    }]);
+    let mut document = decode_project(&wire.to_string()).unwrap();
+    or_core::sync_portable_data(&mut document, path).unwrap();
+    assert!(
+        document
+            .authoring_bundle()
+            .is_some_and(|bundle| !bundle.blobs.is_empty()),
+        "the fixture must carry a bundle blob"
+    );
+    document
+}
+
+#[test]
+fn schema_v2_checkpoint_stores_one_document_and_reads_back_as_a_candidate() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    let base = bundled_project(&path, "A");
+    save_project_file_atomic(&path, &base).unwrap();
+    // The saved file resolves project-owned media to absolute paths on read;
+    // the base a session holds is that resolved document.
+    let base = load_project_file(&path).unwrap();
+    let (recovery, _) = rename(&base, &["B"]);
+    assert_eq!(base.authoring_bundle(), recovery.authoring_bundle());
+
+    let base_size = fs::metadata(&path).unwrap().len();
+    write_recovery_checkpoint(&path, &base, &recovery).unwrap();
+    let sidecar_size = fs::metadata(recovery_path(&path)).unwrap().len();
+
+    // Schema 2: one recovery document, compact JSON, digest base.
+    let sidecar = fs::read(recovery_path(&path)).unwrap();
+    let wire: Value = serde_json::from_slice(&sidecar).unwrap();
+    assert_eq!(wire["schema_version"], 2);
+    assert!(
+        wire.get("base_project").is_none(),
+        "schema 2 does not store the base document"
+    );
+    assert_eq!(wire["base"]["project_id"], base.id().to_string());
+    assert_eq!(wire["base"]["revision"], base.revision().value());
+    assert_eq!(
+        wire["base"]["user_content_digest"],
+        base.user_content_digest().unwrap()
+    );
+    // One copy of the recovery document plus the small identity envelope.
+    // The sidecar keeps the recovery document as inline JSON (base64 blobs),
+    // while the `.orproj` (schema 22) stores its blobs in a binary store, so
+    // the sidecar can be somewhat larger than the project file; what matters
+    // is that it holds ONE copy of the document, not the base document too
+    // (`base_project` is absent, asserted above), and no indentation bloat.
+    assert!(
+        sidecar_size < base_size * 3,
+        "the schema 2 sidecar ({sidecar_size} B) must hold one copy of the project ({base_size} B), not two"
+    );
+    let sidecar_text = String::from_utf8_lossy(&sidecar);
+    assert!(
+        !sidecar_text.contains("\n  "),
+        "the schema 2 sidecar is written as compact JSON (no pretty indentation)"
+    );
+
+    let RecoveryInspection::Candidate(candidate) = inspect_project_recovery(&path).unwrap() else {
+        panic!("expected a candidate from the schema 2 sidecar");
+    };
+    assert_eq!(candidate.metadata().base_revision, base.revision());
+    assert_eq!(candidate.metadata().recovery_revision, recovery.revision());
+    assert_eq!(candidate.recovery_project(), &recovery);
+    apply_project_recovery(&path).unwrap();
+    assert_eq!(load_project_file(&path).unwrap().name(), "B");
+}
+
+/// A schema 2 sidecar whose base digest is not the canonical's user content is
+/// a lineage conflict, the same answer the schema 1 full-base comparison gives.
+#[test]
+fn schema_v2_checkpoint_with_a_different_base_digest_is_a_changed_lineage_conflict() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    let base = ProjectDocument::new("A");
+    let (recovery, _) = rename(&base, &["B"]);
+    save_project_file_atomic(&path, &base).unwrap();
+    let wrong = ProjectDocument::new("Another base");
+    let wire = json!({
+        "format": "opencut-reinforced-recovery",
+        "schema_version": 2,
+        "base": {
+            "project_id": base.id(),
+            "revision": base.revision().value(),
+            "user_content_digest": wrong.user_content_digest().unwrap(),
+        },
+        "recovery_project": serde_json::from_str::<Value>(&encode_project(&recovery).unwrap()).unwrap(),
+    });
+    write_raw_recovery(&path, &wire);
+
+    assert!(matches!(
+        inspect_project_recovery(&path).unwrap(),
+        RecoveryInspection::Conflict {
+            reason: RecoveryConflictReason::ChangedLineage,
+            ..
+        }
+    ));
+}
+
+/// A schema 2 sidecar with malformed base identity is refused as an envelope
+/// error, before any project decode.
+#[test]
+fn schema_v2_checkpoint_rejects_a_malformed_base_identity() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    let base = ProjectDocument::new("A");
+    let (recovery, _) = rename(&base, &["B"]);
+    save_project_file_atomic(&path, &base).unwrap();
+    let recovery_value =
+        serde_json::from_str::<Value>(&encode_project(&recovery).unwrap()).unwrap();
+
+    for base in [
+        json!({"project_id": base.id(), "revision": 0, "user_content_digest": "not-a-digest"}),
+        json!({"project_id": base.id(), "revision": 0}),
+        json!({"project_id": base.id(), "revision": 0, "user_content_digest": base.user_content_digest().unwrap(), "extra": true}),
+    ] {
+        write_raw_recovery(
+            &path,
+            &json!({
+                "format": "opencut-reinforced-recovery",
+                "schema_version": 2,
+                "base": base,
+                "recovery_project": recovery_value,
+            }),
+        );
+        assert!(matches!(
+            inspect_project_recovery(&path),
+            Err(ProjectRecoveryError::InvalidEnvelope)
+        ));
+    }
+}
+
+/// A schema 1 sidecar — the full base document plus the recovery document —
+/// still inspects as a candidate and applies, so sidecars written before the
+/// schema 2 writer keep working.
+#[test]
+fn schema_v1_sidecar_with_both_documents_still_reads_and_applies() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    let base = ProjectDocument::new("A");
+    let (recovery, _) = rename(&base, &["B"]);
+    save_project_file_atomic(&path, &base).unwrap();
+    let wire = json!({
+        "format": "opencut-reinforced-recovery",
+        "schema_version": 1,
+        "base_project": serde_json::from_str::<Value>(&encode_project(&base).unwrap()).unwrap(),
+        "recovery_project": serde_json::from_str::<Value>(&encode_project(&recovery).unwrap()).unwrap(),
+    });
+    write_raw_recovery(&path, &wire);
+
+    let RecoveryInspection::Candidate(candidate) = inspect_project_recovery(&path).unwrap() else {
+        panic!("expected the schema 1 sidecar to read as a candidate");
+    };
+    assert_eq!(candidate.recovery_project(), &recovery);
+    assert!(matches!(
+        apply_project_recovery(&path).unwrap(),
+        RecoveryApplyOutcome::AppliedAndCleaned
+    ));
+    assert_eq!(load_project_file(&path).unwrap().name(), "B");
 }

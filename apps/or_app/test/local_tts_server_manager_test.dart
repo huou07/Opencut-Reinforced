@@ -71,6 +71,28 @@ void main() {
     expect(notifications, 1);
   });
 
+  test('the VieNeu recipe prunes the packages its server never imports', () {
+    final vieneu = localTtsEngines.firstWhere(
+      (engine) => engine.id == 'vieneu',
+    );
+    // The CPU inference server loads numpy/onnxruntime/sea_g2p/tokenizers/
+    // fastapi/uvicorn/huggingface_hub; the gradio UI and audio-analysis stack
+    // are not imported (measured 2026-12-29: 950 MB -> 291 MB .venv).
+    for (final package in [
+      'gradio',
+      'llvmlite',
+      'scipy',
+      'pandas',
+      'scikit-learn',
+      'sympy',
+    ]) {
+      expect(vieneu.prunePackages, contains(package));
+    }
+    expect(vieneu.prunePackages, isNot(contains('numpy')));
+    expect(vieneu.prunePackages, isNot(contains('onnxruntime')));
+    expect(vieneu.prunePackages, isNot(contains('fastapi')));
+  });
+
   test('a missing command is refused instead of started', () async {
     final manager = LocalTtsServerManager(
       supportDirectory: () async => Directory.systemTemp,

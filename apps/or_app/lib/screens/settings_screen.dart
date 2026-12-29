@@ -16,6 +16,7 @@ import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_settings_dialog.dart';
 import '../assistant/assistant_settings.dart';
 import '../project/ai_models.dart';
+import '../project/local_tts_engine_gateway.dart';
 import '../project/project_gateway.dart';
 import '../support/web_audio_quality.dart';
 import '../support/web_build_tag.dart';
@@ -23,6 +24,7 @@ import '../support/web_cache_limit.dart';
 import '../support/web_preview_cache.dart';
 import '../support/web_low_data.dart';
 import '../support/web_preview_quality.dart';
+import '../project/export_capability.dart';
 import '../updates/export_capability_panel.dart';
 import '../updates/performance_panel.dart';
 import '../updates/system_check_panel.dart';
@@ -56,6 +58,7 @@ class SettingsScreen extends StatefulWidget {
     required this.onCopyDescriptor,
     required this.onOpenEditorPreview,
     this.editorSettingsStore,
+    this.exportCapabilityCache,
     this.narrationSettingsStore,
     this.initialSection = SettingsSection.appearance,
     this.onManageSpeechModels,
@@ -87,6 +90,11 @@ class SettingsScreen extends StatefulWidget {
   /// again; a private store per screen would put two copies of one file behind
   /// one window.
   final EditorSettingsStore? editorSettingsStore;
+
+  /// The window's one measured export-capability cache. Passing the shell's
+  /// instance keeps Settings from re-probing the encoder every time the panel
+  /// is rebuilt; null falls back to a private cache (tests).
+  final ExportCapabilityCache? exportCapabilityCache;
 
   /// The window's one store for narration preferences.
   ///
@@ -411,7 +419,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: OrSpacing.x3),
             const SystemCheckPanel(),
             const SizedBox(height: OrSpacing.x3),
-            const ExportCapabilityPanel(),
+            ExportCapabilityPanel(capability: widget.exportCapabilityCache),
             const SizedBox(height: OrSpacing.x3),
             ExternalToolsPanel(
               pickJobInput: widget.pickCompanionInput == null
@@ -423,7 +431,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onJobOutput: widget.onImportCompanionOutput,
             ),
             const SizedBox(height: OrSpacing.x3),
-            const RuntimeSetupPanel(),
+            RuntimeSetupPanel(
+              hostGateway: widget.projectGateway is LocalTtsEngineGateway
+                  ? widget.projectGateway! as LocalTtsEngineGateway
+                  : null,
+            ),
           ],
         );
       },

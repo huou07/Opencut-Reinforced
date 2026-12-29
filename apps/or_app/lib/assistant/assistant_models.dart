@@ -35,6 +35,7 @@ class AssistantEntry {
     this.detail = '',
     this.images = const [],
     this.expanded = false,
+    this.retryText = '',
   });
 
   final String id;
@@ -47,6 +48,9 @@ class AssistantEntry {
   String detail;
   List<AssistantImage> images;
   bool expanded;
+
+  /// The prompt text to send again when an error bubble offers Retry.
+  String retryText;
 
   bool get isStreamingText =>
       kind == AssistantEntryKind.assistant ||

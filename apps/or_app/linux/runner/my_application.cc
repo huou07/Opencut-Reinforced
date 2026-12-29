@@ -10,20 +10,35 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  gboolean headless;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
+  // `--headless-web` never presents a window: the view still realizes (Flutter
+  // needs an X drawable) but is left unmapped.
+  if (self->headless) {
+    return;
+  }
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  // `--headless-web` runs the Dart entrypoint only to start the Web Remote
+  // surface and never shows a window. A plain GtkWindow avoids the
+  // GtkApplication startup signal, whose GTK settings handler opens a
+  // synchronous org.freedesktop.portal proxy (25 s stall on a host with no
+  // session bus, plus 10 s when a portal then tries to start — measured
+  // 2026-12-28: 42–50 s before /api/health answered). The desktop window
+  // keeps the normal GtkApplicationWindow.
   GtkWindow* window =
-      GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+      self->headless
+          ? GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL))
+          : GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
   // Use a header bar when running in GNOME as this is the common style used
   // by applications and is the setup most users will be using (e.g. Ubuntu
@@ -85,6 +100,48 @@ static gboolean my_application_local_command_line(GApplication* application,
   MyApplication* self = MY_APPLICATION(application);
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  self->headless = FALSE;
+  for (int i = 1; (*arguments)[i] != nullptr; i++) {
+    if (g_strcmp0((*arguments)[i], "--headless-web") == 0) {
+      self->headless = TRUE;
+    }
+  }
+
+  // `--headless-web` never shows a window: the Dart entrypoint only starts the
+  // Web Remote surface and stays alive. Registering the GApplication with
+  // GApplication::startup (g_application_register) emits `startup`, and the
+  // default GTK handler opens the org.freedesktop.portal.Desktop proxy with a
+  // synchronous D-Bus call; on a host without a session bus or portal that
+  // blocked the process for 25 s (plus another 10 s when a portal attempted to
+  // start). Skip registration and call the activate handler directly so the
+  // headless path only needs an X display for Flutter's hidden window.
+  if (self->headless) {
+    // `gtk_init` is the display/theme setup GtkApplication's default `startup`
+    // does when registering; without it the first widget created has no
+    // display connection ("Can't create a GtkStyleContext without a display
+    // connection"). It opens no D-Bus proxy and makes no portal call.
+    // Flutter's GTK embedder starts an FlSettingsPortal proxy on realize
+    // (`org.freedesktop.portal.Settings`), and the ATK bridge looks up
+    // `org.a11y.Bus`. On a host whose session bus exists but whose portal/
+    // a11y service is not running, D-Bus activation waits 25 s for each
+    // (measured 2026-12-28: 25 s after the GtkApplication portal stall was
+    // removed; 42–50 s before). Headless needs no D-Bus: pointing the session
+    // bus at an unreachable socket makes those optional lookups fail at once,
+    // instead of waiting on a service activation that will never finish.
+    g_setenv("NO_AT_BRIDGE", "1", TRUE);
+    g_setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null", TRUE);
+    gtk_init(nullptr, nullptr);
+    my_application_activate(application);
+    // `g_application_run` only iterates the GLib main loop after
+    // `local_command_line` when the application is registered; the headless
+    // path skipped registration on purpose (its startup handler opens the
+    // portal proxy), so it runs the loop itself. The Flutter engine and the
+    // embedded Web server live on this loop/its worker threads.
+    GMainLoop* loop = g_main_loop_new(nullptr, FALSE);
+    g_main_loop_run(loop);
+    *exit_status = 0;
+    return TRUE;
+  }
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
@@ -133,7 +190,9 @@ static void my_application_class_init(MyApplicationClass* klass) {
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
 }
 
-static void my_application_init(MyApplication* self) {}
+static void my_application_init(MyApplication* self) {
+  self->headless = FALSE;
+}
 
 MyApplication* my_application_new() {
   // Set the program name to the application ID, which helps various systems

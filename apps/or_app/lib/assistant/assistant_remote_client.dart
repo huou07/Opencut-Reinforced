@@ -13,7 +13,7 @@ import 'assistant_models.dart';
 /// sends the same operations [AcpClient] sends to stdio over the host's HTTP
 /// surface instead; the host runs the one ACP process and the one `or mcp`
 /// server, so browser and desktop assistant edits use the same project host.
-class RemoteAssistantClient implements AssistantClient {
+class RemoteAssistantClient implements AssistantClient, AssistantRunStopper {
   RemoteAssistantClient({
     required this.transport,
     this.onUpdate,
@@ -54,6 +54,10 @@ class RemoteAssistantClient implements AssistantClient {
   Timer? _pollTimer;
   bool _polling = false;
   bool _disposed = false;
+
+  /// True: this client drives the host-owned Rust assistant service (the
+  /// desktop bridge or the Web Remote HTTP surface).
+  bool get hostOwned => true;
 
   @override
   String get label => _label;
@@ -343,6 +347,18 @@ class RemoteAssistantClient implements AssistantClient {
   }
 
   @override
+  Future<void> stopRun() async {
+    final active = sessionId;
+    try {
+      await transport.post('/api/assistant/cancel', {
+        if (active != null && active.isNotEmpty) 'session_id': active,
+      });
+    } on ProjectGatewayException catch (error) {
+      throw AcpException(projectErrorMessage(error), error.code);
+    }
+  }
+
+  @override
   Future<void> changeWorkspace({
     required String mode,
     required String path,
@@ -452,6 +468,15 @@ class RemoteAssistantClient implements AssistantClient {
               if (update is Map<String, Object?>) {
                 onUpdate?.call(requested, update);
               }
+            case 'user':
+              final text = item['text'];
+              if (text is String && text.isNotEmpty) {
+                onUpdate?.call(requested, {
+                  'sessionUpdate': 'user_message',
+                  'text': text,
+                  'sequence': item['sequence'],
+                });
+              }
             case 'permission':
               unawaited(_answerPermission(item, requested));
             case 'exit':
@@ -466,6 +491,13 @@ class RemoteAssistantClient implements AssistantClient {
         }
       }
       _afterBySession[requested] = cursor;
+      final busy = answer['busy'];
+      if (busy is bool) {
+        onUpdate?.call(requested, {
+          'sessionUpdate': 'busy_state',
+          'busy': busy,
+        });
+      }
       // A host that died keeps reporting running=false; deliver one exit so the
       // panel does not sit in "connected" forever.
       if (answer['running'] == false && eventSession == requested) {

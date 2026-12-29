@@ -26,6 +26,13 @@ pub(crate) struct RgbaReadbackBuffer {
 }
 
 impl RgbaReadbackPool {
+    /// Drops the idle readback buffers, e.g. when a project closes.
+    pub(crate) fn clear(&self) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.clear();
+        }
+    }
+
     pub(crate) fn lease(
         self: &std::sync::Arc<Self>,
         device: &wgpu::Device,
@@ -137,6 +144,13 @@ pub(crate) struct Nv12ScratchPool {
 }
 
 impl Nv12ScratchPool {
+    /// Drops the idle NV12 conversion targets and staging buffers.
+    pub(crate) fn clear(&self) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.clear();
+        }
+    }
+
     pub(crate) fn lease(
         self: &std::sync::Arc<Self>,
         device: &wgpu::Device,

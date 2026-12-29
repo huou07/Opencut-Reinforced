@@ -26,7 +26,7 @@ void main() {
     expect(html, isNot(contains('translateY(')));
     // None of the old estimated thresholds or IME-breaking focus calls remain.
     expect(html, isNot(contains('delta > 80')));
-    expect(html, isNot(contains('baselineHeight')));
+    expect(html, contains('baselineHeight'));
     expect(html, isNot(contains('keyboardMode')));
     expect(html, isNot(contains('blurStaleEditingElement')));
     expect(html, isNot(contains('active.blur()')));
@@ -64,6 +64,11 @@ void main() {
       '-webkit-user-select: text !important',
       'touch-action: manipulation !important',
       'pointer-events: auto !important',
+      'flutter-view,',
+      'flt-glass-pane,',
+      'flt-scene-host {',
+      'touch-action: none;',
+      'overscroll-behavior: contain;',
     ]) {
       expect(html, contains(signal), reason: signal);
     }
@@ -220,14 +225,15 @@ void main() {
         .readAsStringSync();
     expect(source, contains('webKeyboardOverlayInset'));
     expect(source, contains('ValueListenableBuilder<double>'));
-    expect(source, contains('liveMedia.viewInsets.bottom'));
+    expect(source, contains('effectiveKeyboardBottomInset'));
     expect(source, contains('padding: EdgeInsets.only(bottom: bottomInset)'));
-    expect(source, contains('(liveMedia.size.height - bottomInset)'));
+    expect(source, contains('(media.size.height - bottomInset)'));
     expect(
       source,
       isNot(
         contains('padding: EdgeInsets.only(bottom: media.viewInsets.bottom)'),
       ),
     );
+    expect(source, isNot(contains('final keyboardInset = kIsWeb ? 0.0')));
   });
 }

@@ -7,6 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+// These functions are ignored because they are not marked as `pub`: `ok_json`, `parse_body`, `query_param`, `reply_error`, `target`
+
 /// Reads the persisted host assistant preferences as a JSON object string.
 Future<String> assistantHostPreferences() =>
     RustLib.instance.api.crateApiAssistantHostAssistantHostPreferences();
@@ -18,4 +20,29 @@ Future<String> setAssistantHostHarness({
 }) => RustLib.instance.api.crateApiAssistantHostSetAssistantHostHarness(
   kind: kind,
   path: path,
+);
+
+/// Records the project the desktop window is editing so host-backed Assistant
+/// calls target the same live project (the one handle in RAM).
+Future<void> assistantHostSetTarget({
+  required String descriptorPath,
+  required String projectPath,
+  required String projectName,
+}) => RustLib.instance.api.crateApiAssistantHostAssistantHostSetTarget(
+  descriptorPath: descriptorPath,
+  projectPath: projectPath,
+  projectName: projectName,
+);
+
+/// Reads one assistant route for the desktop UI through the shared service.
+Future<String> assistantHostGet({required String path}) =>
+    RustLib.instance.api.crateApiAssistantHostAssistantHostGet(path: path);
+
+/// Applies one assistant mutation for the desktop UI through the shared service.
+Future<String> assistantHostPost({
+  required String path,
+  required String body,
+}) => RustLib.instance.api.crateApiAssistantHostAssistantHostPost(
+  path: path,
+  body: body,
 );

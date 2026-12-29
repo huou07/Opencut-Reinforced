@@ -106,6 +106,24 @@ class RustProjectGateway
   }
 
   @override
+  Future<ProjectWebSurfaceState> stopDetachedWebSurface() async {
+    try {
+      return _webState(await rust.stopWebSurfaceDetached());
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> webSurfaceStateDetached() async {
+    try {
+      return _webState(await rust.webSurfaceStateDetached());
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
   Future<ProjectWebSurfaceState> stopWebSurface(
     ProjectSessionHandle session,
   ) async {
