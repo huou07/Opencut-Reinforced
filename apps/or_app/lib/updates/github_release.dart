@@ -65,10 +65,15 @@ class GithubRelease {
   /// the DMG could never install it. Extensions are ranked by how directly the
   /// platform can run them, and a name that states this machine's architecture
   /// wins over a generic or foreign-architecture artifact.
+  ///
+  /// A Linux host inside the Flatpak sandbox installs only the `.flatpak`
+  /// bundle: handing it the `.deb` would tell a Flatpak user to run a package
+  /// manager they do not have, and would replace the wrong installation.
   GithubReleaseAsset? assetFor({
     bool isWindows = false,
     bool isMacOS = false,
     bool isLinux = false,
+    bool isFlatpak = false,
     required String architecture,
   }) {
     final ranks = isMacOS
@@ -76,7 +81,9 @@ class GithubRelease {
         : isWindows
         ? const ['.exe', '.msi', '.zip']
         : isLinux
-        ? const ['.deb', '.appimage', '.tar.gz', '.zip']
+        ? (isFlatpak
+              ? const ['.flatpak']
+              : const ['.deb', '.appimage', '.tar.gz', '.zip'])
         : const <String>[];
     if (ranks.isEmpty) return null;
     final arm = architecture.toLowerCase().contains('arm');
@@ -90,7 +97,8 @@ class GithubRelease {
       if (rank < 0) continue;
       var score = (ranks.length - rank) * 10;
       if (name.contains(wanted) ||
-          (wanted == 'x64' && name.contains('amd64'))) {
+          (wanted == 'x64' &&
+              (name.contains('amd64') || name.contains('x86_64')))) {
         score += 2;
       } else if (name.contains(foreign)) {
         score -= 2;

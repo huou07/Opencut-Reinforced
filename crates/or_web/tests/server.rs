@@ -3730,3 +3730,28 @@ fn ai_models_catalog_answers_with_no_project_open() {
             .is_some()
     );
 }
+
+#[test]
+fn the_transcription_catalog_at_home_asks_for_a_project_not_a_runtime() {
+    // With no project open there is nothing for the speech runtime to refuse:
+    // the page should be told to open a project (409 WEB_NO_PROJECT), not that
+    // local transcription is unavailable on the host (503), which reads as a
+    // broken installation (2026-12-30 audit).
+    let server = home_server();
+    for path in ["/api/transcription/models", "/api/transcription/model"] {
+        let reply = request(
+            server.address(),
+            &format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n"),
+            b"",
+        );
+        assert_eq!(reply.status, 409, "{path}");
+        let body = reply.json();
+        assert_eq!(body["code"], "WEB_NO_PROJECT", "{path}: {body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("project")),
+            "{path}: the message names the missing project: {body}"
+        );
+    }
+}

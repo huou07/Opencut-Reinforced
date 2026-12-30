@@ -1490,6 +1490,7 @@ impl AssistantService {
             "permission_mode": ASSISTANT_PERMISSION_MODE,
             "approval_policy": ASSISTANT_APPROVAL_POLICY,
             "full_access": true,
+            "sandboxed": or_platform::is_flatpak_sandbox(),
         })
     }
 
@@ -3295,10 +3296,31 @@ fn harnesses() -> Vec<Value> {
         .collect()
 }
 
+/// Refuses to start an ACP harness inside the Flatpak sandbox.
+///
+/// The ACP harness is an external host program: it boots with the user's
+/// provider credentials, relies on the host's Node/runtime toolchain and calls
+/// the `or` CLI back over the host's local IPC descriptor. A Flatpak sandbox
+/// has none of that (its /tmp is private and its home is ~/.var/app/<id>), so
+/// starting a harness from inside it would report a started session that can
+/// never edit the project. Pure so the decision can be tested without a
+/// sandbox, matching ADR 0009's App Sandbox boundary for macOS.
+fn harness_sandbox_refusal(flatpak_sandbox: bool) -> Option<FrameError> {
+    flatpak_sandbox.then(|| {
+        assistant_error(
+            "ASSISTANT_SANDBOX_HOST_REQUIRED",
+            "The Assistant cannot start an ACP harness inside the Flatpak sandbox: the harness needs the host's runtime, credentials and IPC bridge. Use the .deb build for the Assistant, or run the host harness there.",
+        )
+    })
+}
+
 fn find_requested_harness(
     wanted: Option<&str>,
     custom_path: &str,
 ) -> Result<HarnessInfo, FrameError> {
+    if let Some(refusal) = harness_sandbox_refusal(or_platform::is_flatpak_sandbox()) {
+        return Err(refusal);
+    }
     let requested = wanted.filter(|value| !value.trim().is_empty());
     if requested == Some("custom") {
         let trimmed = custom_path.trim();
@@ -4136,6 +4158,30 @@ mod full_access_tests {
         assert_eq!(status["permission_mode"], "danger-full-access");
         assert_eq!(status["approval_policy"], "never");
         assert_eq!(status["full_access"], true);
+    }
+
+    #[test]
+    fn the_sandbox_refuses_to_start_a_host_harness_and_says_why() {
+        assert!(harness_sandbox_refusal(false).is_none());
+        let refusal = harness_sandbox_refusal(true).expect("a Flatpak sandbox refuses");
+        assert_eq!(refusal.code, "ASSISTANT_SANDBOX_HOST_REQUIRED");
+        assert!(
+            refusal.message.contains("Flatpak sandbox"),
+            "{}",
+            refusal.message
+        );
+        assert!(refusal.message.contains(".deb"), "{}", refusal.message);
+    }
+
+    #[test]
+    fn status_reports_whether_the_host_is_sandboxed() {
+        let service = AssistantService::new();
+        let status = service.status(None);
+        assert_eq!(
+            status["sandboxed"],
+            or_platform::is_flatpak_sandbox(),
+            "the status carries the same sandbox fact the refusal uses"
+        );
     }
 
     #[test]

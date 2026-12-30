@@ -95,8 +95,13 @@ pub struct TranscriptionService {
     downloads: Mutex<HashMap<Uuid, DownloadFile>>,
     model_root: PathBuf,
     active_model: Mutex<String>,
-    provider_binary: PathBuf,
-    whisper_cli: PathBuf,
+    /// Fixed helper paths chosen at construction (an explicit env override or
+    /// a test's deliberate non-existent path). `None` means the helper is
+    /// resolved from the current install state on every question, so a speech
+    /// runtime installed from the GUI is recognised at once without restarting
+    /// the app.
+    provider_override: Option<PathBuf>,
+    whisper_override: Option<PathBuf>,
 }
 
 impl TranscriptionService {
@@ -111,8 +116,8 @@ impl TranscriptionService {
             downloads: Mutex::new(HashMap::new()),
             model_root,
             active_model: Mutex::new(active_model),
-            provider_binary: helper_path("OR_WHISPER_PROVIDER_PATH", "or-whisper-provider"),
-            whisper_cli: helper_path("OR_WHISPER_CLI_PATH", "whisper-cli"),
+            provider_override: helper_override("OR_WHISPER_PROVIDER_PATH"),
+            whisper_override: helper_override("OR_WHISPER_CLI_PATH"),
         })
     }
 
@@ -125,14 +130,26 @@ impl TranscriptionService {
             downloads: Mutex::new(HashMap::new()),
             active_model: Mutex::new(read_active_model(&model_root)),
             model_root,
-            provider_binary: PathBuf::from("/nonexistent/or-whisper-provider"),
-            whisper_cli: PathBuf::from("/nonexistent/whisper-cli"),
+            provider_override: Some(PathBuf::from("/nonexistent/or-whisper-provider")),
+            whisper_override: Some(PathBuf::from("/nonexistent/whisper-cli")),
         }
     }
 
     fn active_manifest(&self) -> ModelManifest {
         let id = lock(&self.active_model).clone();
         or_ai::whisper_model(&id).unwrap_or_else(or_ai::default_whisper_model)
+    }
+
+    fn provider_binary(&self) -> PathBuf {
+        self.provider_override
+            .clone()
+            .unwrap_or_else(|| helper_path("OR_WHISPER_PROVIDER_PATH", "or-whisper-provider"))
+    }
+
+    fn whisper_cli(&self) -> PathBuf {
+        self.whisper_override
+            .clone()
+            .unwrap_or_else(|| helper_path("OR_WHISPER_CLI_PATH", "whisper-cli"))
     }
 
     fn model_info_for(&self, manifest: &ModelManifest) -> TranscriptionModelInfo {
@@ -146,7 +163,7 @@ impl TranscriptionService {
             size_bytes: manifest.size_bytes,
             source: manifest.source.clone(),
             installed: or_ai::model_artifact_present(&self.model_root, manifest),
-            provider_available: self.provider_binary.is_file() && self.whisper_cli.is_file(),
+            provider_available: self.provider_binary().is_file() && self.whisper_cli().is_file(),
             active,
         }
     }
@@ -290,8 +307,8 @@ impl TranscriptionService {
 
         let model_root = self.model_root.clone();
         let model = self.active_manifest();
-        let provider_binary = self.provider_binary.clone();
-        let whisper_cli = self.whisper_cli.clone();
+        let provider_binary = self.provider_binary();
+        let whisper_cli = self.whisper_cli();
         let state = Arc::clone(&self.state);
         let media_id = media.id();
         let job_id = self
@@ -930,16 +947,51 @@ pub(crate) fn model_store_root() -> Option<PathBuf> {
     app_data_root().map(|root| root.join("Models"))
 }
 
+/// An explicit env override for a helper path, if the operator set one.
+fn helper_override(environment_name: &str) -> Option<PathBuf> {
+    env::var_os(environment_name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
 fn helper_path(environment_name: &str, binary_name: &str) -> PathBuf {
-    if let Some(path) = env::var_os(environment_name).filter(|value| !value.is_empty()) {
-        return PathBuf::from(path);
-    }
+    let override_path = env::var_os(environment_name).filter(|value| !value.is_empty());
     let file_name = crate::platform::helper_binary_name(binary_name);
-    if let Some(directory) = env::current_exe()
+    let executable_dir = env::current_exe()
         .ok()
-        .and_then(|path| path.parent().map(Path::to_path_buf))
-    {
-        let packaged = directory.join(&file_name);
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    let data_root = app_data_root();
+    let path_env = env::var_os("PATH");
+    resolve_helper_path(
+        &file_name,
+        override_path.as_deref().map(Path::new),
+        executable_dir.as_deref(),
+        data_root.as_deref(),
+        path_env.as_deref(),
+    )
+}
+
+/// Resolves one transcription helper executable from the facts `helper_path`
+/// reads from the process.
+///
+/// Order: explicit override → packaged sibling of the running executable →
+/// macOS `Resources` → speech runtime the setup surface installed under
+/// `XDG_DATA_HOME/opencut-reinforced/speech-runtime` → `PATH` → bare name.
+/// Pure so the "installed from the GUI, recognised without restart" rule can be
+/// tested: the data-root check reads the filesystem each time, so the file
+/// appearing after construction is seen on the next question.
+fn resolve_helper_path(
+    file_name: &str,
+    override_path: Option<&Path>,
+    executable_dir: Option<&Path>,
+    data_root: Option<&Path>,
+    path_env: Option<&OsStr>,
+) -> PathBuf {
+    if let Some(path) = override_path {
+        return path.to_path_buf();
+    }
+    if let Some(directory) = executable_dir {
+        let packaged = directory.join(file_name);
         if packaged.is_file() {
             return packaged;
         }
@@ -947,7 +999,7 @@ fn helper_path(environment_name: &str, binary_name: &str) -> PathBuf {
         // accept it so packaging can choose either the executable folder or the
         // resource folder without the app silently losing the runtime.
         if let Some(resources) = directory.parent().map(|parent| parent.join("Resources")) {
-            let packaged = resources.join(&file_name);
+            let packaged = resources.join(file_name);
             if packaged.is_file() {
                 return packaged;
             }
@@ -956,13 +1008,13 @@ fn helper_path(environment_name: &str, binary_name: &str) -> PathBuf {
     // A runtime the setup surface installed for this user, outside the
     // application package. A packaged runtime wins, so an installation keeps
     // using what it shipped with.
-    if let Some(installed) = app_data_root()
-        .map(|root| root.join("speech-runtime").join(&file_name))
+    if let Some(installed) = data_root
+        .map(|root| root.join("speech-runtime").join(file_name))
         .filter(|candidate| candidate.is_file())
     {
         return installed;
     }
-    if let Some(found) = env::var_os("PATH").and_then(|path| helper_on_path(&file_name, &path)) {
+    if let Some(found) = path_env.and_then(|path| helper_on_path(file_name, path)) {
         return found;
     }
     PathBuf::from(file_name)
@@ -1126,5 +1178,64 @@ mod tests {
             Err(TranscriptionServiceError::ModelNotFound)
         ));
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_speech_runtime_installed_after_construction_is_found_without_restart() {
+        let scratch = or_scratch::Scratch::new("or-whisper-runtime-refresh");
+        let data_root = scratch.path().join("opencut-reinforced");
+        let runtime = data_root.join("speech-runtime");
+        let exec_dir = scratch.path().join("app");
+        fs::create_dir_all(&exec_dir).unwrap();
+        let path = env::join_paths([std::path::Path::new("/bin")]).unwrap();
+        // Before the GUI install: no packaged sibling, no runtime in app-data,
+        // nothing on PATH → the bare name (never a file).
+        let before = resolve_helper_path(
+            "whisper-cli",
+            None,
+            Some(&exec_dir),
+            Some(&data_root),
+            Some(&path),
+        );
+        assert_eq!(before, PathBuf::from("whisper-cli"));
+        assert!(!before.is_file());
+        // The one-click installer writes the runtime under the app-data root;
+        // the next question resolves the real path with no restart.
+        fs::create_dir_all(&runtime).unwrap();
+        let installed = runtime.join("whisper-cli");
+        fs::write(&installed, b"engine").unwrap();
+        let after = resolve_helper_path(
+            "whisper-cli",
+            None,
+            Some(&exec_dir),
+            Some(&data_root),
+            Some(&path),
+        );
+        assert_eq!(after, installed);
+        // A packaged sibling still wins over the per-user runtime.
+        let packaged = exec_dir.join("whisper-cli");
+        fs::write(&packaged, b"bundled").unwrap();
+        assert_eq!(
+            resolve_helper_path(
+                "whisper-cli",
+                None,
+                Some(&exec_dir),
+                Some(&data_root),
+                Some(&path),
+            ),
+            packaged
+        );
+        // An explicit override still wins over everything.
+        let chosen = scratch.path().join("chosen-whisper-cli");
+        assert_eq!(
+            resolve_helper_path(
+                "whisper-cli",
+                Some(&chosen),
+                Some(&exec_dir),
+                Some(&data_root),
+                Some(&path),
+            ),
+            chosen
+        );
     }
 }

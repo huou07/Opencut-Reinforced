@@ -204,4 +204,94 @@ void main() {
     expect(root.listSync(), isEmpty);
     expect(await service.hasSpeechInstallRecord(), isFalse);
   });
+
+  test(
+    'an archive without whisper-cli leaves an installed runtime untouched',
+    () async {
+      // An older runtime is already installed and working.
+      await File('${root.path}/$_engineName').writeAsString('old engine');
+      await File('${root.path}/keep-me').writeAsString('user file');
+      // A checksummed archive whose payload has no whisper command.
+      final wrongHome = await Directory.systemTemp.createTemp(
+        'or-speech-wrong-',
+      );
+      addTearDown(() async {
+        if (wrongHome.existsSync()) await wrongHome.delete(recursive: true);
+      });
+      final wrongStage = Directory(
+        '${wrongHome.path}/stage/whisper-bin-ubuntu-x64',
+      );
+      await wrongStage.create(recursive: true);
+      await File('${wrongStage.path}/README.md').writeAsString('no engine');
+      final wrongArchive = File('${wrongHome.path}/wrong.tar.gz');
+      final tar = await Process.run('tar', [
+        '-czf',
+        wrongArchive.path,
+        '-C',
+        Directory('${wrongHome.path}/stage').path,
+        'whisper-bin-ubuntu-x64',
+      ]);
+      expect(tar.exitCode, 0, reason: '${tar.stderr}');
+      final service = _TempService(root);
+      final bytes = await wrongArchive.readAsBytes();
+      final wrongAsset = SpeechRuntimeAsset(
+        url: _url,
+        fileName: 'whisper-bin-ubuntu-x64.tar.gz',
+        sizeBytes: await wrongArchive.length(),
+        sha256: await sha256Of(wrongArchive),
+        zip: false,
+      );
+      await expectLater(
+        HttpOverrides.runZoned(
+          () => service.installSpeechRuntime(asset: wrongAsset),
+          createHttpClient: (_) => _CannedClient(bytes),
+        ),
+        throwsA(
+          isA<GithubReleaseException>().having(
+            (error) => error.message,
+            'message',
+            contains('no whisper command'),
+          ),
+        ),
+      );
+      expect(
+        File('${root.path}/$_engineName').readAsStringSync(),
+        'old engine',
+        reason: 'the previous runtime must stay in place',
+      );
+      expect(File('${root.path}/keep-me').readAsStringSync(), 'user file');
+      expect(
+        root.parent.listSync().whereType<Directory>().where(
+          (entry) => entry.path.contains('.speech-runtime-'),
+        ),
+        isEmpty,
+        reason: 'a failed install leaves no staging or backup folder',
+      );
+    },
+  );
+
+  test(
+    'a complete install replaces the runtime and drops stale files',
+    () async {
+      await File('${root.path}/$_engineName').writeAsString('old engine');
+      await File('${root.path}/stale-file').writeAsString('old');
+      final bytes = await archive.readAsBytes();
+      final service = _TempService(root);
+      final goodAsset = await assetFor(archive);
+      await HttpOverrides.runZoned(
+        () => service.installSpeechRuntime(asset: goodAsset),
+        createHttpClient: (_) => _CannedClient(bytes),
+      );
+      expect(File('${root.path}/$_engineName').readAsStringSync(), 'engine');
+      expect(File('${root.path}/stale-file').existsSync(), isFalse);
+      expect(await service.hasSpeechInstallRecord(), isTrue);
+      expect(
+        root.parent.listSync().whereType<Directory>().where(
+          (entry) => entry.path.contains('.speech-runtime-'),
+        ),
+        isEmpty,
+        reason: 'the swap removes its staging and backup folders',
+      );
+    },
+  );
 }

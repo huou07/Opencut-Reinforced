@@ -21,6 +21,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -39,6 +41,12 @@ LAUNCHERS = {
     "windows": "or_app.exe",
     "macos": "Contents/MacOS/or_app",
 }
+
+# The Android JNI asset the transitive `jni` FFI plugin builds on Linux. It links
+# `libjvm.so` (a host JDK) and nothing on Linux loads it; a clean machine has no
+# JDK, so shipping it is dead weight that fails `ldd` (2026-12-30 audit).
+FORBIDDEN_LINUX_LIBRARIES = ("libdartjni.so",)
+FORBIDDEN_LINUX_NEEDED = ("libjvm.so",)
 
 
 class BundleError(Exception):
@@ -70,6 +78,48 @@ def find_test_entrypoint(bundle: Path) -> list[str]:
     return problems
 
 
+def is_elf(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def elf_needed(path: Path) -> list[str]:
+    """The DT_NEEDED entries of an ELF, or an empty list if readelf fails."""
+    try:
+        output = subprocess.run(
+            ["readelf", "-d", str(path)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", output)
+
+
+def linux_payload_problems(bundle: Path) -> list[str]:
+    """Android JNI / host-JDK leftovers in a Linux desktop bundle."""
+    problems: list[str] = []
+    for path in sorted(bundle.rglob("*")):
+        if path.name in FORBIDDEN_LINUX_LIBRARIES and path.is_file():
+            problems.append(
+                f"{path}: is the Android JNI asset ({path.name}), which needs libjvm.so; "
+                "remove it from the Linux bundle"
+            )
+    for path in sorted(bundle.rglob("*")):
+        if not path.is_file() or not is_elf(path):
+            continue
+        for needed in elf_needed(path):
+            if needed in FORBIDDEN_LINUX_NEEDED:
+                problems.append(
+                    f"{path}: needs {needed} (a host JDK), which a clean machine does not have"
+                )
+    return problems
+
+
 def verify(bundle: Path, platform: str) -> None:
     if not bundle.is_dir():
         raise BundleError(f"bundle directory does not exist: {bundle}")
@@ -86,6 +136,8 @@ def verify(bundle: Path, platform: str) -> None:
         )
 
     problems = find_test_entrypoint(bundle)
+    if platform == "linux":
+        problems.extend(linux_payload_problems(bundle))
     if problems:
         raise BundleError("\n".join(problems))
 

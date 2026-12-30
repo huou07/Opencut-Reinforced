@@ -16,10 +16,13 @@ import '../support/host_platform.dart';
 /// Nothing is installed behind the user's back: the caller only reaches this
 /// object from a button that names the command it is about to run.
 class CompanionSetup {
-  const CompanionSetup({this.isWindows});
+  const CompanionSetup({this.isWindows, this.platform});
 
   /// Simulated for tests; the real host answers through [Platform.isWindows].
   final bool? isWindows;
+
+  /// The host platform the sandbox check reads; null uses the real host.
+  final HostPlatform? platform;
 
   bool get _windows => isWindows ?? Platform.isWindows;
 
@@ -125,6 +128,94 @@ class CompanionSetup {
     required bool projectScoped,
   }) => removalFor(installCommand, projectScoped: projectScoped) != null;
 
+  /// The refusal when a setup command needs a tool the Flatpak sandbox does
+  /// not provide, or null when the command can run inside the sandbox.
+  ///
+  /// A Flatpak carries the GNOME runtime (sh, tar, curl, python3, ffmpeg) but
+  /// not Node.js/npm, pip, git, sudo or apt. Running the panel's "Set up here"
+  /// command there used to end in a raw `npm: not found` or a failing `sudo
+  /// apt …`; the companion tools instead need the host toolchain (and often a
+  /// Chromium), so the panel stops early and says so — the app's own features
+  /// run in the Flatpak, companion setup needs the `.deb` build or the command
+  /// run on the host (2026-12-30 audit).
+  static String? sandboxRefusal(
+    String command, {
+    HostPlatform? platform,
+    bool? flatpak,
+  }) {
+    final host = platform ?? HostPlatform.current();
+    final inSandbox = flatpak ?? host.isFlatpakSandbox;
+    if (!inSandbox) return null;
+    final missing = missingSandboxTool(command, host);
+    if (missing == null) return null;
+    return 'Setup needs "$missing", which the Flatpak sandbox does not '
+        'provide. Companion tools (Node.js, pip, Git, apt) install on the host: '
+        'install "$missing" on your machine and use the .deb build to run the '
+        'setup here, or run the setup command on the host. Editing, media '
+        'import/export, 3D scenes, Speech runtime and AI models keep working '
+        'inside the Flatpak.';
+  }
+
+  /// The first tool a setup command needs that [host] cannot find, or null.
+  ///
+  /// Only meaningful for a Flatpak sandbox: the host's `/usr/bin` there is the
+  /// GNOME runtime, so a missing `npm`/`pip`/`git`/`apt`/`sudo` is evidence the
+  /// sandbox cannot run the command rather than a broken install.
+  static String? missingSandboxTool(String command, HostPlatform host) {
+    final tokens = command
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((token) => token.isNotEmpty)
+        .toList();
+    // Skip leading `NAME=value` environment assignments.
+    var index = 0;
+    while (index < tokens.length &&
+        RegExp(r'^[A-Za-z_][A-Za-z0-9_]*=').hasMatch(tokens[index])) {
+      index++;
+    }
+    if (index >= tokens.length) return null;
+    var program = tokens[index];
+    if (program == 'sudo') {
+      index++;
+      while (index < tokens.length && tokens[index].startsWith('-')) {
+        index++;
+      }
+      if (index >= tokens.length) return 'sudo';
+      program = tokens[index];
+    }
+    program = program.split('/').last;
+    final base = program.toLowerCase();
+    final needsNode = const {'npm', 'npx', 'node', 'pnpm', 'yarn'};
+    if (needsNode.contains(base)) {
+      return host.findExecutable('node') == null ? 'Node.js (node/npm)' : null;
+    }
+    if (base == 'pip' || base == 'pip3') {
+      final pip = host.findExecutable('pip') ?? host.findExecutable('pip3');
+      return pip == null ? 'pip' : null;
+    }
+    if (base == 'python' || base == 'python3') {
+      // `python3 -m pip install …` needs the pip module, which the GNOME
+      // runtime's python3 does not carry.
+      if (tokens.contains('pip')) {
+        final hasPip = host.findExecutable('pip') != null ||
+            host.findExecutable('pip3') != null;
+        if (!hasPip) return 'pip';
+      }
+      return null;
+    }
+    if (base == 'git') return host.findExecutable('git') == null ? 'git' : null;
+    if (base == 'apt' || base == 'apt-get') {
+      return host.findExecutable(base) == null ? 'apt' : null;
+    }
+    if (base == 'clang' || base == 'make' || base == 'gcc' || base == 'cc') {
+      return host.findExecutable(base) == null ? base : null;
+    }
+    if (base == 'bash' || base == 'sh') return null;
+    // Any other program is checked by name: absent in the sandbox runtime is
+    // the same evidence as the known tools above.
+    return host.findExecutable(base) == null ? base : null;
+  }
+
   /// Removes the folder this app installed a companion into.
   ///
   /// Used after a successful folder uninstall: the package is gone, and the
@@ -153,6 +244,16 @@ class CompanionSetup {
         command: command,
         exitCode: -1,
         output: const <String>[line],
+        elapsed: Duration.zero,
+      );
+    }
+    final refusal = CompanionSetup.sandboxRefusal(command, platform: platform);
+    if (refusal != null) {
+      onLine?.call(refusal);
+      return CompanionSetupResult(
+        command: command,
+        exitCode: -1,
+        output: [refusal],
         elapsed: Duration.zero,
       );
     }

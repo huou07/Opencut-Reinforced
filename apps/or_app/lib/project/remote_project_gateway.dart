@@ -309,6 +309,7 @@ class RemoteProjectGateway
         ProjectAiGenerationGateway,
         ProjectDiagnosticsGateway,
         ProjectAiModelGateway,
+        ProjectAiModelDownloadGateway,
         GifConversionGateway,
         TimelineBusLevelGateway,
         ProjectPreviewSeekFrameGateway,
@@ -1038,6 +1039,24 @@ class RemoteProjectGateway
         ok: false,
         modelId: modelId,
         installed: true,
+        code: error.code,
+        message: projectErrorMessage(error),
+      );
+    }
+  }
+
+  @override
+  Future<ProjectAiModelActionResult> downloadAiModel(String modelId) async {
+    try {
+      final answer = await transport.post('/api/ai-models/download', {
+        'model_id': modelId,
+      });
+      return parseAiModelActionResult(answer);
+    } on ProjectGatewayException catch (error) {
+      return ProjectAiModelActionResult(
+        ok: false,
+        modelId: modelId,
+        installed: false,
         code: error.code,
         message: projectErrorMessage(error),
       );
@@ -2810,6 +2829,9 @@ class RemoteProjectGateway
       audioBitDepth: _string(value, 'audio_bit_depth', fallback: ''),
       audioChannels: count('audio_channels'),
       proresProfile: _string(value, 'prores_profile', fallback: ''),
+      fpsNow: value['fps_now'] is num
+          ? (value['fps_now']! as num).toDouble()
+          : null,
     );
   }
 
@@ -2863,6 +2885,9 @@ class RemoteProjectGateway
           : null,
       progressTotal: progressMap['total'] is int
           ? BigInt.from(progressMap['total']! as int)
+          : null,
+      progressFps: progressMap['fps'] is num
+          ? (progressMap['fps']! as num).toDouble()
           : null,
       detail: jobMap['detail'] is String ? jobMap['detail']! as String : null,
       failureMessage: jobMap['failure_message'] is String

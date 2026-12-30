@@ -1412,6 +1412,21 @@ class AssistantController extends ChangeNotifier {
     _notify();
     try {
       await initialize();
+      // ADR 0009: the harness is an external host program that boots with the
+      // user's provider credentials, needs the host's Node/runtime toolchain
+      // and edits the project through the host's local IPC bridge. A Flatpak
+      // sandbox has none of that (its `/tmp` is private and its home is
+      // ~/.var/app/<id>), so say so truthfully instead of reporting a session
+      // that could never edit the project.
+      if (HostPlatform.current().isFlatpakSandbox) {
+        throw const AssistantHarnessFailure(
+          'The Assistant cannot start an ACP harness inside the Flatpak '
+          'sandbox.',
+          hint:
+              'The harness needs the host\'s runtime, credentials and IPC '
+              'bridge. Use the .deb build to run the Assistant.',
+        );
+      }
       final directory = await _assistantDirectory();
       final patchFile = File(
         '${directory.path}${Platform.pathSeparator}harness.patch.yml',
@@ -1684,16 +1699,24 @@ class AssistantController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> send(String text) async {
+  /// Sends [text] as a prompt on the active conversation (or steers a running
+  /// turn to it).
+  ///
+  /// Returns `true` when the prompt was handed to the assistant client, and
+  /// `false` when it was refused before anything left this device — offline,
+  /// not connected, no client, a superseded stop, or a session the client
+  /// could not reach. A caller that clears its composer optimistically uses
+  /// this answer to put the refused text back.
+  Future<bool> send(String text) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty) return;
-    if (_current.hostStatus == 'offline') return;
+    if (trimmed.isEmpty) return false;
+    if (_current.hostStatus == 'offline') return false;
     if (!_isConnected) {
       await connect();
-      if (!_isConnected) return;
+      if (!_isConnected) return false;
     }
     final client = _client;
-    if (client == null) return;
+    if (client == null) return false;
     final conversation = _current;
     // Steer while running: stop the active turn atomically on the host, then
     // submit the new prompt on the same session. Stop wins over the old run.
@@ -1714,7 +1737,7 @@ class AssistantController extends ChangeNotifier {
         // The new prompt below is still the authority; a host that already
         // stopped answers it normally.
       }
-      if (conversation.runToken != previousToken + 1) return;
+      if (conversation.runToken != previousToken + 1) return false;
     }
     if (client.sessionId != conversation.id) {
       try {
@@ -1732,7 +1755,7 @@ class AssistantController extends ChangeNotifier {
         );
         conversation.runPhase = AssistantRunPhase.error;
         _notify();
-        return;
+        return false;
       }
     }
     if (conversation.messageCount == 0 &&
@@ -1762,13 +1785,13 @@ class AssistantController extends ChangeNotifier {
       final reported = await client.prompt(
         trimmed + _context.toPromptAppendix(),
       );
-      if (token != conversation.runToken) return;
+      if (token != conversation.runToken) return false;
       conversation.runPhase = AssistantRunPhase.running;
       if (reported != null && identical(_client, client)) {
         _applyReportedUsage(conversation, reported);
       }
     } catch (error) {
-      if (token != conversation.runToken) return;
+      if (token != conversation.runToken) return true;
       conversation.entries.add(
         AssistantEntry(
           id: _nextEntryIdFor(conversation),
@@ -1801,6 +1824,7 @@ class AssistantController extends ChangeNotifier {
         unawaited(_persistSessions());
       }
     }
+    return true;
   }
 
   void cancel() {

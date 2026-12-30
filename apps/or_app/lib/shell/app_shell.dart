@@ -29,6 +29,8 @@ import '../design/or_spacing.dart';
 import '../production/editor_settings.dart';
 import '../production/editor_settings_factory.dart';
 import '../updates/machine_profile.dart';
+import '../updates/github_release.dart';
+import '../updates/resource_center.dart';
 import '../updates/system_check.dart';
 import '../project/export_capability.dart';
 import '../project/export_profile.dart';
@@ -176,7 +178,12 @@ class AppShell extends StatefulWidget {
     this.workspaceRoot = workspaceForProjectPath,
     this.workspaceReader = readWorkspaceFromBridge,
     this.catalogueLookup = catalogueEntryForFile,
+    this.resourceCenterService = const ResourceCenterService(),
   });
+
+  /// Installs the speech runtime from the caption dialog when the packaged
+  /// runtime is missing; injectable so a widget lane does not download.
+  final ResourceCenterService resourceCenterService;
 
   /// Asks which catalogue entry a file's own bytes are.
   ///
@@ -6516,6 +6523,124 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Offers the one-click speech-runtime install when the caption flow finds no
+  /// runtime, with progress, and returns true when the runtime is now present.
+  ///
+  /// The message used to say the feature was "not included in this
+  /// installation" with no way forward; a clean machine can install the same
+  /// pinned Whisper engine the settings panel uses (2026-12-30 audit).
+  Future<bool> _offerSpeechRuntimeInstall() async {
+    var received = 0;
+    var total = 0;
+    var busy = false;
+    var errorText = '';
+    var installed = false;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          return AlertDialog(
+            scrollable: true,
+            key: const ValueKey('speech-runtime-install-dialog'),
+            title: const Text('Speech runtime needed'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Local caption generation needs the speech runtime (Whisper). '
+                  'It is not installed yet; the app can download and verify the '
+                  'pinned engine now.',
+                ),
+                if (busy) ...[
+                  const SizedBox(height: 12),
+                  LinearProgressIndicator(
+                    value: total > 0 ? received / total : null,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    total > 0
+                        ? 'Downloading ${(received / (1024 * 1024)).toStringAsFixed(1)} of ${(total / (1024 * 1024)).toStringAsFixed(1)} MiB…'
+                        : 'Installing…',
+                    key: const ValueKey('speech-runtime-install-progress'),
+                    style: const TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: OrType.tinySize,
+                    ),
+                  ),
+                ],
+                if (errorText.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorText,
+                    key: const ValueKey('speech-runtime-install-error'),
+                    style: TextStyle(
+                      color: Theme.of(dialogContext).colorScheme.error,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const ValueKey('speech-runtime-install-confirm'),
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setDialogState(() {
+                          busy = true;
+                          errorText = '';
+                          received = 0;
+                          total = 0;
+                        });
+                        try {
+                          await widget.resourceCenterService
+                              .installSpeechRuntimeForPanel(
+                                onProgress: (now, target) {
+                                  if (!dialogContext.mounted) return;
+                                  setDialogState(() {
+                                    received = now;
+                                    total = target;
+                                  });
+                                },
+                              );
+                          if (!dialogContext.mounted) return;
+                          installed = true;
+                          setDialogState(() => busy = false);
+                          Navigator.of(dialogContext).pop();
+                        } on GithubReleaseException catch (error) {
+                          if (!mounted || !dialogContext.mounted) return;
+                          setDialogState(() {
+                            busy = false;
+                            errorText = error.message;
+                          });
+                        } catch (_) {
+                          if (!mounted || !dialogContext.mounted) return;
+                          setDialogState(() {
+                            busy = false;
+                            errorText =
+                                'The speech runtime could not be installed. '
+                                'Try again.';
+                          });
+                        }
+                      },
+                child: Text(busy ? 'Installing…' : 'Install speech runtime'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    return installed;
+  }
+
   Future<void> _generateCaptions(ProjectMediaItem media) async {
     final session = _activeSession;
     final snapshot = _activeProject;
@@ -6546,10 +6671,24 @@ class _AppShellState extends State<AppShell> {
         orElse: () => models.first,
       );
       if (!model.providerAvailable) {
-        _showUnavailable(
-          'Local caption generation is not included in this installation.',
+        // Offer the same one-click install the settings panel has, then re-read
+        // the catalogue: the host recognises the installed runtime without a
+        // restart, so the caption run can continue right away.
+        final installedHere = await _offerSpeechRuntimeInstall();
+        if (!installedHere || !mounted) return;
+        models = await widget.projectGateway.transcriptionModels(session);
+        if (models.isEmpty) return;
+        model = models.firstWhere(
+          (candidate) => candidate.active,
+          orElse: () => models.first,
         );
-        return;
+        if (!model.providerAvailable) {
+          _showUnavailable(
+            'The speech runtime is still not available after installing it. '
+            'Reopen the app and try again.',
+          );
+          return;
+        }
       }
       if (!model.installed) {
         final chosen = await _chooseSpeechModel(session, models);
@@ -6857,12 +6996,36 @@ class _AppShellState extends State<AppShell> {
                   if (!providerAvailable) ...[
                     const SizedBox(height: 8),
                     Text(
-                      'This build does not include the local speech runtime, so '
-                      'models cannot be downloaded or run here. Reinstall the '
-                      'packaged app or install the local transcription helpers.',
+                      'The local speech runtime (Whisper) is not installed, so '
+                      'models cannot be downloaded or run yet. Install it here '
+                      'or from Settings → Resources.',
                       key: const ValueKey('speech-model-runtime-missing'),
                       style: TextStyle(
                         color: Theme.of(dialogContext).colorScheme.error,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('speech-model-install-runtime'),
+                        onPressed: () async {
+                          final installedHere =
+                              await _offerSpeechRuntimeInstall();
+                          if (!installedHere || !dialogContext.mounted) return;
+                          final refreshed = await widget.projectGateway
+                              .transcriptionModels(session);
+                          if (!dialogContext.mounted) return;
+                          setDialogState(() {
+                            if (refreshed.isNotEmpty) {
+                              catalog = refreshed;
+                              choice = activeOne() ?? refreshed.first;
+                            }
+                            errorText = '';
+                          });
+                        },
+                        icon: const Icon(Icons.download_outlined, size: 16),
+                        label: const Text('Install speech runtime'),
                       ),
                     ),
                   ],
@@ -7110,7 +7273,8 @@ class _AppShellState extends State<AppShell> {
       if (chosen == null || !mounted) return;
       if (!chosen.providerAvailable) {
         _showUnavailable(
-          'Local caption generation is not included in this installation.',
+          'Local caption generation needs the speech runtime. Install it from '
+          'Settings → Resources.',
         );
         return;
       }

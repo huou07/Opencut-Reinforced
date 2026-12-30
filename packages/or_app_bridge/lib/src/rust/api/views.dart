@@ -1201,6 +1201,10 @@ class ProjectExportJobView {
   final BigInt? progressCompleted;
   final BigInt? progressTotal;
 
+  /// Measured export throughput in frames per second over a short window,
+  /// `None` while preparing or before two progress ticks have landed.
+  final double? progressFps;
+
   /// The encoder this job opened, when it reached that decision.
   final String? detail;
   final String? failureMessage;
@@ -1213,6 +1217,7 @@ class ProjectExportJobView {
     required this.state,
     this.progressCompleted,
     this.progressTotal,
+    this.progressFps,
     this.detail,
     this.failureMessage,
   });
@@ -1226,6 +1231,7 @@ class ProjectExportJobView {
       state.hashCode ^
       progressCompleted.hashCode ^
       progressTotal.hashCode ^
+      progressFps.hashCode ^
       detail.hashCode ^
       failureMessage.hashCode;
 
@@ -1241,6 +1247,7 @@ class ProjectExportJobView {
           state == other.state &&
           progressCompleted == other.progressCompleted &&
           progressTotal == other.progressTotal &&
+          progressFps == other.progressFps &&
           detail == other.detail &&
           failureMessage == other.failureMessage;
 }
@@ -1278,6 +1285,10 @@ class ProjectExportQueueItemView {
   final int audioChannels;
   final String proresProfile;
 
+  /// Measured export throughput in frames per second over a short window,
+  /// `None` while the job is waiting or has not reported two ticks yet.
+  final double? fpsNow;
+
   const ProjectExportQueueItemView({
     required this.jobId,
     required this.projectId,
@@ -1310,6 +1321,7 @@ class ProjectExportQueueItemView {
     required this.audioBitDepth,
     required this.audioChannels,
     required this.proresProfile,
+    this.fpsNow,
   });
 
   @override
@@ -1344,7 +1356,8 @@ class ProjectExportQueueItemView {
       audioSampleRate.hashCode ^
       audioBitDepth.hashCode ^
       audioChannels.hashCode ^
-      proresProfile.hashCode;
+      proresProfile.hashCode ^
+      fpsNow.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1381,7 +1394,8 @@ class ProjectExportQueueItemView {
           audioSampleRate == other.audioSampleRate &&
           audioBitDepth == other.audioBitDepth &&
           audioChannels == other.audioChannels &&
-          proresProfile == other.proresProfile;
+          proresProfile == other.proresProfile &&
+          fpsNow == other.fpsNow;
 }
 
 class ProjectExportQueueResultView {

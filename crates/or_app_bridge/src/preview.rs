@@ -8759,6 +8759,7 @@ mod desktop {
             Some(or_core::JobProgress {
                 completed: item.current_frame.min(item.total_frames),
                 total: item.total_frames,
+                fps: item.fps_now,
             })
         } else {
             None

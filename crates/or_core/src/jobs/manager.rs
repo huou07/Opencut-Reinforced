@@ -113,6 +113,9 @@ impl JobFailure {
 pub struct JobContext {
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     progress: Arc<Mutex<Option<JobProgress>>>,
+    /// Instant and completed count of the last accepted progress report, for
+    /// the short-window throughput estimate carried by [`JobProgress::fps`].
+    fps_window: Arc<Mutex<Option<(std::time::Instant, u64)>>>,
     detail: Arc<Mutex<Option<String>>>,
     /// Set by a body once its irreversible effect has landed. A cancel that
     /// arrives after that point cannot un-land it, so the record must report
@@ -131,6 +134,7 @@ impl JobContext {
         Self {
             cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             progress: Arc::new(Mutex::new(None)),
+            fps_window: Arc::new(Mutex::new(None)),
             detail: Arc::new(Mutex::new(None)),
             committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
@@ -148,6 +152,12 @@ impl JobContext {
             .progress
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The latest measured throughput (work units per second), if the job has
+    /// already reported progress across a measurable interval.
+    pub(crate) fn fps(&self) -> Option<f32> {
+        self.progress().and_then(|progress| progress.fps)
     }
 
     /// The latest recorded detail line, when one exists.
@@ -219,35 +229,82 @@ impl JobContext {
     }
 
     /// Reports bounded monotonic work progress when a total is known.
+    ///
+    /// Also measures throughput: the frames (or other work units) completed per
+    /// second over a short sliding window, carried in [`JobProgress::fps`] so a
+    /// progress badge can say how fast an export is running. The estimate is
+    /// `None` until at least two accepted reports with distinct counts span a
+    /// measurable interval, so a freshly queued job never shows `0.0 fps`.
     pub fn report_progress(&self, completed: u64, total: u64) {
         if total == 0 {
             return;
         }
-        let progress = JobProgress {
-            completed: completed.min(total),
-            total,
-        };
+        let accepted = completed.min(total);
         let mut current = self
             .progress
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if current.is_none_or(|previous| {
-            previous.total != progress.total || progress.completed >= previous.completed
-        }) {
-            *current = Some(progress);
+        let monotonic = current
+            .is_none_or(|previous| previous.total != total || accepted >= previous.completed);
+        if !monotonic {
+            return;
+        }
+        let fps = self.record_fps_sample(accepted);
+        let previous_fps = current.and_then(|previous| previous.fps);
+        *current = Some(JobProgress {
+            completed: accepted,
+            total,
+            fps: fps.or(previous_fps),
+        });
+    }
+
+    /// Measures completed work units per second over a short window and keeps
+    /// the last sample it saw. Every accepted progress report moves the window,
+    /// so a long export averages over the last few hundred milliseconds rather
+    /// than over the whole run, and a burst of frames does not make the number
+    /// jitter from one tick to the next.
+    fn record_fps_sample(&self, completed: u64) -> Option<f32> {
+        let now = std::time::Instant::now();
+        let mut slot = self
+            .fps_window
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some((started, started_completed)) = *slot else {
+            *slot = Some((now, completed));
+            return None;
+        };
+        let elapsed = now.saturating_duration_since(started).as_secs_f64();
+        if elapsed < 0.15 {
+            return None;
+        }
+        let frames = completed.saturating_sub(started_completed);
+        *slot = Some((now, completed));
+        if frames == 0 {
+            return None;
+        }
+        let rate = frames as f64 / elapsed;
+        if rate.is_finite() && rate > 0.0 {
+            Some(rate as f32)
+        } else {
+            None
         }
     }
 }
 
 /// Exact completed and total work units for a bounded background job.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JobProgress {
     pub completed: u64,
     pub total: u64,
+    /// Measured work units per second over a short window, when the job has
+    /// reported at least two accepted progress ticks far enough apart. `None`
+    /// while preparing or when no throughput can be measured yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fps: Option<f32>,
 }
 
 /// Read-only snapshot of one tracked job.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JobSnapshot {
     pub id: JobId,
     pub kind: JobKind,
@@ -757,6 +814,7 @@ fn worker_loop(shared: Arc<Shared>) {
         let context = JobContext {
             cancelled: Arc::clone(&cancel),
             progress,
+            fps_window: Arc::new(Mutex::new(None)),
             detail,
             committed: Arc::clone(&committed),
         };
@@ -920,6 +978,39 @@ mod tests {
 
     fn submit_success(manager: &JobManager) -> JobId {
         manager.submit(JobKind::MediaProbe, |_| Ok(())).unwrap()
+    }
+
+    #[test]
+    fn progress_reports_a_measured_rate_only_after_two_ticks() {
+        let context = JobContext::new_for_export_queue();
+        context.report_progress(1, 100);
+        // One tick cannot measure a rate yet; the surface must not show 0.0 fps.
+        assert_eq!(context.fps(), None);
+        std::thread::sleep(Duration::from_millis(180));
+        context.report_progress(11, 100);
+        let rate = context
+            .fps()
+            .expect("two ticks across a window measure a rate");
+        assert!(
+            rate > 10.0 && rate < 200.0,
+            "10 frames over ~0.18 s is roughly 55 fps, got {rate}"
+        );
+        // A second window moves the estimate rather than averaging the whole
+        // run: 5 frames in another ~0.18 s is still a positive rate and the
+        // carried value never drops back to None once measured.
+        std::thread::sleep(Duration::from_millis(180));
+        context.report_progress(16, 100);
+        let rate = context
+            .fps()
+            .expect("the rate stays present after a new window");
+        assert!(rate > 0.0 && rate.is_finite(), "got {rate}");
+        // Non-monotonic reports are refused and do not clobber the estimate.
+        context.report_progress(2, 100);
+        assert_eq!(
+            context.progress().map(|progress| progress.completed),
+            Some(16)
+        );
+        assert!(context.fps().is_some());
     }
 
     #[test]
@@ -1231,6 +1322,7 @@ mod tests {
         let expected_progress = Some(JobProgress {
             completed: 10,
             total: 10,
+            fps: None,
         });
         let deadline = Instant::now() + Duration::from_secs(5);
         let progress = loop {

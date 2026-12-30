@@ -628,7 +628,8 @@ for step in "${step_list[@]}"; do
           OR_LANE_CODEC_PREFIX="$CODEC_PREFIX" OR_LANE_BUNDLE="$BUNDLE" \
           OR_LANE_DEB="$LANE_DIR/opencut-reinforced-linux-x64-$BUILD_MODE.deb" \
           OR_LANE_BUILD_MODE="$BUILD_MODE" \
-          OR_LANE_HEAD="$head" OR_LANE_FFMPEG_COPYING="$copying" OR_LANE_CODEC_NOTICES="$notices"
+          OR_LANE_HEAD="$head" OR_LANE_FFMPEG_COPYING="$copying" OR_LANE_CODEC_NOTICES="$notices" \
+          OR_BUILDER_HOME="${HOME}"
         run_step deb "$log" "$(step_command_text deb)" \
           python3 scripts/run_linux_ui_preflight.py --exec \
             --ffmpeg-prefix "$FFMPEG_PREFIX" --codec-prefix "$CODEC_PREFIX" \

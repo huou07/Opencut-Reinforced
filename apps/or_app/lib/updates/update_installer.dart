@@ -103,6 +103,14 @@ class UpdateInstaller {
             'manager; the app then updates itself on next launch.',
       );
     }
+    if (name.endsWith('.flatpak')) {
+      return UpdateInstallResult(
+        message:
+            'The Flatpak bundle is ready at ${artifact.path}. Install it with '
+            '`flatpak install --user <file>`, or update from your software '
+            'centre; the app then updates itself on next launch.',
+      );
+    }
     throw const GithubReleaseException(
       'This download is not an installer this build can run.',
     );

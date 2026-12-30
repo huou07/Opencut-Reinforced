@@ -742,4 +742,79 @@ void main() {
       expect(gateway.lastProfile, ExportProfile.matroskaFfv1PcmS16le.wireName);
     },
   );
+
+  test(
+    'export progress carries the measured fps in badge and queue labels',
+    () {
+      const withRate = ExportProgress(
+        phase: ExportProgressPhase.running,
+        currentFrame: 120,
+        totalFrames: 300,
+        fps: 42.54,
+      );
+      expect(withRate.fpsLabel, '42.5 fps');
+      expect(withRate.compactLabel, '120/300 · 42.5 fps');
+      expect(withRate.fullLabel, '120 / 300 frames · 40% · 42.5 fps');
+
+      // No measured rate yet: the badge shows the counts only, never 0.0 fps.
+      const preparing = ExportProgress(phase: ExportProgressPhase.preparing);
+      expect(preparing.fpsLabel, isNull);
+      expect(preparing.compactLabel, '0/...');
+      expect(preparing.fullLabel, 'Preparing…');
+
+      // Once the job finishes the frame count is the whole story again.
+      const completed = ExportProgress(
+        phase: ExportProgressPhase.completed,
+        currentFrame: 300,
+        totalFrames: 300,
+        fps: 42.5,
+      );
+      expect(completed.compactLabel, '300/300');
+      expect(completed.fullLabel, '300 / 300 frames · 100%');
+    },
+  );
+
+  test('a running job view maps its measured fps into the progress badge', () {
+    final running = ExportProgress.fromJob(
+      ProjectExportJob(
+        succeeded: true,
+        errorCode: '',
+        message: '',
+        jobId: '9',
+        state: 'running',
+        progressCompleted: BigInt.from(42),
+        progressTotal: BigInt.from(300),
+        progressFps: 42.5,
+      ),
+    );
+    expect(running.phase, ExportProgressPhase.running);
+    expect(running.fps, 42.5);
+    expect(running.fpsLabel, '42.5 fps');
+    expect(running.compactLabel, '42/300 · 42.5 fps');
+
+    final noRate = ExportProgress.fromJob(
+      ProjectExportJob(
+        succeeded: true,
+        errorCode: '',
+        message: '',
+        jobId: '9',
+        state: 'running',
+        progressCompleted: BigInt.zero,
+        progressTotal: BigInt.from(300),
+      ),
+    );
+    expect(noRate.fps, isNull);
+    expect(noRate.compactLabel, '0/300');
+    expect(noRate.fpsLabel, isNull);
+  });
+
+  test('formatExportFps refuses a zero, negative or non-finite rate', () {
+    expect(formatExportFps(null), isNull);
+    expect(formatExportFps(0), isNull);
+    expect(formatExportFps(-3), isNull);
+    expect(formatExportFps(double.nan), isNull);
+    expect(formatExportFps(double.infinity), isNull);
+    expect(formatExportFps(12.0), '12.0 fps');
+    expect(formatExportFps(8.25), '8.3 fps');
+  });
 }

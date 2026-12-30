@@ -1825,6 +1825,7 @@ fn render_composition_job(response: &ExportResponse, json: bool) -> Result<Strin
             "state": job.state.name(),
             "progress_completed": job.progress.map(|progress| progress.completed),
             "progress_total": job.progress.map(|progress| progress.total),
+            "progress_fps": job.progress.and_then(|progress| progress.fps),
             "detail": job.detail,
             "failure_message": job.failure_message,
             "message": response.message,

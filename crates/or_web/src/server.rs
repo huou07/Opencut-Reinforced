@@ -283,6 +283,17 @@ pub trait WebProjectActions: Send + Sync {
         })
     }
 
+    /// Downloads one model whose catalog `source` is a direct file URL, verifies
+    /// it and installs it into the managed store (the one-click path for the
+    /// matting models; the beat model stays install-from-file).
+    fn download_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = model_id;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot download local AI models".to_owned(),
+        })
+    }
+
     /// Project lookup tables stored beside the open project.
     fn list_luts(&self) -> Result<serde_json::Value, FrameError> {
         Err(FrameError {
@@ -989,6 +1000,14 @@ pub trait WebProjectHosting: Send + Sync {
         Err(FrameError {
             code: "WEB_AI_MODELS_UNSUPPORTED".to_owned(),
             message: "this surface cannot remove host local AI models".to_owned(),
+        })
+    }
+
+    fn download_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = model_id;
+        Err(FrameError {
+            code: "WEB_AI_MODELS_UNSUPPORTED".to_owned(),
+            message: "this surface cannot download host local AI models".to_owned(),
         })
     }
 
@@ -2956,6 +2975,16 @@ fn route(request: &Request, context: &Context) -> Route {
                     context.projects.remove_ai_model(model_id),
                 ))
             }
+            "/api/ai-models/download" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let model_id = body
+                    .get("model_id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                Route::Respond(host_value_response(
+                    context.projects.download_ai_model(model_id),
+                ))
+            }
             "/api/runtime/speech/install" => {
                 Route::Respond(runtime_action(context.projects.install_speech_runtime()))
             }
@@ -4685,12 +4714,9 @@ fn transition_preset_delete_action(request: &Request, context: &Context) -> Resp
 
 /// The transcription model catalog and its install state.
 fn transcription_models(context: &Context) -> Response {
-    let Some(service) = transcription_service(context) else {
-        return Response::error(
-            503,
-            "TRANSCRIPTION_UNAVAILABLE",
-            "local transcription is not available on this host",
-        );
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
     };
     let models = service.models();
     Response::json(
@@ -4702,12 +4728,9 @@ fn transcription_models(context: &Context) -> Response {
 }
 
 fn transcription_model(context: &Context) -> Response {
-    let Some(service) = transcription_service(context) else {
-        return Response::error(
-            503,
-            "TRANSCRIPTION_UNAVAILABLE",
-            "local transcription is not available on this host",
-        );
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
     };
     let model = service.model();
     Response::json(
@@ -4718,18 +4741,29 @@ fn transcription_model(context: &Context) -> Response {
     )
 }
 
-fn transcription_service(context: &Context) -> Option<Arc<dyn WebTranscriptionControl>> {
-    let surface = context.projects.surface()?;
-    surface.transcription.clone()
-}
-
-fn transcription_proposal_route(request: &Request, context: &Context) -> Response {
-    let Some(service) = transcription_service(context) else {
-        return Response::error(
+/// The transcription control for the active project, or the refusal a page can
+/// act on.
+///
+/// A surface with no project answers `409 WEB_NO_PROJECT` ("open a project"),
+/// not `TRANSCRIPTION_UNAVAILABLE`: with no project open nothing is wrong with
+/// the speech runtime, and the old answer made an empty Home screen read like
+/// a broken installation (2026-12-30 audit). Only a project surface that really
+/// has no transcription control is reported unavailable.
+fn transcription_service(context: &Context) -> Result<Arc<dyn WebTranscriptionControl>, Response> {
+    let surface = context.projects.surface().ok_or_else(no_project)?;
+    surface.transcription.clone().ok_or_else(|| {
+        Response::error(
             503,
             "TRANSCRIPTION_UNAVAILABLE",
             "local transcription is not available on this host",
-        );
+        )
+    })
+}
+
+fn transcription_proposal_route(request: &Request, context: &Context) -> Response {
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
     };
     let Some(body) = request.json() else {
         return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
@@ -4759,12 +4793,9 @@ fn transcription_proposal_route(request: &Request, context: &Context) -> Respons
 }
 
 fn transcription_clear_proposal_route(request: &Request, context: &Context) -> Response {
-    let Some(service) = transcription_service(context) else {
-        return Response::error(
-            503,
-            "TRANSCRIPTION_UNAVAILABLE",
-            "local transcription is not available on this host",
-        );
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
     };
     let Some(body) = request.json() else {
         return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
@@ -4796,12 +4827,9 @@ fn runtime_action(result: Result<serde_json::Value, FrameError>) -> Response {
 }
 
 fn transcription_host_download(request: &Request, context: &Context) -> Response {
-    let Some(service) = transcription_service(context) else {
-        return Response::error(
-            503,
-            "TRANSCRIPTION_UNAVAILABLE",
-            "local transcription is not available on this host",
-        );
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
     };
     let Some(body) = request.json() else {
         return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
@@ -4826,12 +4854,9 @@ fn transcription_host_download(request: &Request, context: &Context) -> Response
 }
 
 fn transcription_model_action(request: &Request, context: &Context, action: u8) -> Response {
-    let Some(service) = transcription_service(context) else {
-        return Response::error(
-            503,
-            "TRANSCRIPTION_UNAVAILABLE",
-            "local transcription is not available on this host",
-        );
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
     };
     let Some(body) = request.json() else {
         return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
@@ -4895,6 +4920,7 @@ fn assistant_error_response(error: FrameError) -> Response {
     let status = match error.code.as_str() {
         "ASSISTANT_HARNESS_NOT_FOUND"
         | "ASSISTANT_OR_CLI_MISSING"
+        | "ASSISTANT_SANDBOX_HOST_REQUIRED"
         | "ASSISTANT_START_FAILED"
         | "ASSISTANT_INITIALIZE_FAILED"
         | "ASSISTANT_SESSION_FAILED"

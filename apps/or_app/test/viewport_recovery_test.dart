@@ -74,6 +74,47 @@ void main() {
     }
   });
 
+  test('the page script reconciles the geometry after a composer submit', () {
+    final html = File('web/index.html').readAsStringSync();
+    for (final signal in [
+      "window.addEventListener('focusout', onViewportEvent",
+      'function keyboardIsOpen()',
+      'keyboardWasOpen',
+      'wasOpen',
+      'function reconcileKeyboardGeometry()',
+      'window.__orReconcileKeyboard = reconcileKeyboardGeometry;',
+      // The synthetic resize must be dispatched when the keyboard just went
+      // away, not only when the overlay inset was previously non-zero.
+      'if (previous > 0 || moved || wasOpen) notifyViewportOnce();',
+      // Reconcile: reset the scroll offset and nudge the viewport whenever no
+      // keyboard covers the page.
+      'if (inset <= 0 && !isOpen) {',
+    ]) {
+      expect(html, contains(signal), reason: signal);
+    }
+  });
+
+  test('the web inset service exposes the reconcile hook', () {
+    final source = File('lib/support/web_keyboard_inset.dart')
+        .readAsStringSync();
+    expect(source, contains('void reconcileWebKeyboardGeometry()'));
+    final web = File('lib/support/web_keyboard_inset_web.dart')
+        .readAsStringSync();
+    expect(web, contains("@JS('__orReconcileKeyboard')"));
+    expect(web, contains('void reconcileWebKeyboardGeometry()'));
+  });
+
+  test('sending a prompt dismisses the keyboard and reconciles on web', () {
+    final source = File('lib/assistant/assistant_panel.dart')
+        .readAsStringSync();
+    expect(source, contains('void _dismissKeyboardAfterSend()'));
+    expect(source, contains('unfocus()'));
+    expect(source, contains('reconcileWebKeyboardGeometry()'));
+    expect(source, contains('ComposerTextEditingController'));
+    expect(source, contains('clearSubmitted(text)'));
+    expect(source, contains('restoreRefused(text)'));
+  });
+
   group('computeWebHiddenBottom', () {
     test('filters only sub-4px noise, keeps 48px and 320px', () {
       expect(

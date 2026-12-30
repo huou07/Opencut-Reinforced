@@ -354,6 +354,19 @@ jobs:
           OR_PACKAGED_MEDIA_RUNTIME_DIRECTORY: ${{ runner.temp }}/or-packaged-media-runtime
         run: flutter build linux --release --no-pub
 
+      - name: Build and stage the web editor beside the Linux app
+        working-directory: apps/or_app
+        run: |
+          set -euo pipefail
+          # The release bundle serves the same Flutter web editor as the window
+          # (Web Remote reads data/web beside the binary). flutter build linux
+          # rewrites the bundle, so the web build is staged after it, before
+          # packaging, and both .deb and .flatpak carry the one staged tree.
+          flutter build web --release --no-pub --no-web-resources-cdn
+          bash "$GITHUB_WORKSPACE/scripts/stage_web_bundle.sh" \
+            "$GITHUB_WORKSPACE/apps/or_app/build/linux/x64/release/bundle" \
+            "$GITHUB_WORKSPACE/apps/or_app/build/web"
+
       - name: Stage FFmpeg, the speech runtime and the or CLI beside the app
         env:
           OR_REQUIRE_RUNTIME: '1'
@@ -399,6 +412,8 @@ jobs:
           bash scripts/stage_codec_licences.sh verify "$bundle"
 
       - name: Build the Debian package
+        env:
+          OR_REQUIRE_RELEASE_PAYLOAD: '1'
         run: |
           set -euo pipefail
           bundle="$GITHUB_WORKSPACE/apps/or_app/build/linux/x64/release/bundle"
@@ -406,11 +421,29 @@ jobs:
             "$RUNNER_TEMP/Opencut-Reinforced-linux-x64.deb" "$GITHUB_SHA"
           bash scripts/test_linux_deb_install.sh "$RUNNER_TEMP/Opencut-Reinforced-linux-x64.deb"
 
+      - name: Build the Flatpak bundle from the same staged Linux bundle
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder appstream
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive --assumeyes flathub org.gnome.Platform//49 org.gnome.Sdk//49
+          bundle="$GITHUB_WORKSPACE/apps/or_app/build/linux/x64/release/bundle"
+          bash scripts/package_linux_flatpak.sh "$bundle" \
+            "$RUNNER_TEMP/Opencut-Reinforced-x86_64.flatpak" "$GITHUB_SHA"
+
       - name: Upload the Debian package
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: opencut-reinforced-linux-x64
           path: ${{ runner.temp }}/Opencut-Reinforced-linux-x64.deb
+          retention-days: 14
+
+      - name: Upload the Flatpak bundle
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: opencut-reinforced-flatpak
+          path: ${{ runner.temp }}/Opencut-Reinforced-x86_64.flatpak
           retention-days: 14
 
   windows:
@@ -543,6 +576,7 @@ jobs:
           cd dist
           rm -f SHA256SUMS.txt
           for file in *.deb; do mv "$file" "Opencut-Reinforced-${version}-linux-x64.deb"; done
+          for file in *.flatpak; do mv "$file" "Opencut-Reinforced-${version}-x86_64.flatpak"; done
           for file in *.zip; do mv "$file" "Opencut-Reinforced-${version}-windows-x64.zip"; done
           ls -l
           sha256sum ./* > SHA256SUMS.txt
@@ -576,6 +610,11 @@ jobs:
             grep -qF "/$path" <<<"$listing" || {
               echo "the Windows archive is missing $path"; exit 1; }
           done
+          # The Flatpak is built from the same staged bundle and
+          # package_linux_flatpak.sh verifies its licences/ tree before building;
+          # a flatpak bundle is an OSTree archive that cannot be listed by the
+          # `file`/`unzip` tools above, so the gate is in that script.
+          ls -l dist/Opencut-Reinforced-${version}-x86_64.flatpak
           echo "licence texts present in both archives"
 
       - name: Create or update the release

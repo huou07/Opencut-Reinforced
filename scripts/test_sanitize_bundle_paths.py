@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Hermetic checks for the bundle path sanitiser and RUNPATH normaliser.
+
+The 2026-12-30 clean-machine audit found a release `.deb` built by the local
+packaged lane still carried `/home/<builder>` in eleven payload files and three
+ELFs with a RUNPATH into the build tree or a dev JDK. `sanitize_bundle_paths.py`
+now strips every builder home it finds in the payload (not just the caller's
+`$HOME`, which the lane points at a sandbox) and rewrites any ELF RUNPATH that
+leaves the payload to `$ORIGIN`/`$ORIGIN/lib`.
+
+These checks pin that behaviour on fake bundles; the ELF part needs a C
+compiler and `patchelf` and skips cleanly without them.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "sanitize_bundle_paths.py"
+
+
+def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *arguments],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+class SanitizeBundlePathsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory(prefix="or-sanitize-")
+        self.root = Path(self.directory.name)
+        self.bundle = self.root / "bundle"
+        (self.bundle / "lib").mkdir(parents=True)
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def test_builder_home_is_found_in_the_payload_not_only_in_argument(self) -> None:
+        binary = self.bundle / "lib" / "libapp.so"
+        binary.write_bytes(
+            b"prefix /home/builder/.cargo/registry/src/x/crate/src/lib.rs suffix"
+        )
+        # The caller passes the lane's sandboxed HOME, which is not the path in
+        # the payload: discovery has to read the payload's own strings.
+        sandbox = self.root / "deb-home"
+        result = run(str(self.bundle), str(sandbox))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(b"/home/builder/", binary.read_bytes())
+        self.assertIn(b"/build/xxxxxx/.cargo/registry", binary.read_bytes())
+
+    def test_same_byte_length_is_kept(self) -> None:
+        binary = self.bundle / "or"
+        original = b"x/home/builder/y"
+        binary.write_bytes(original)
+        result = run(str(self.bundle))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rewritten = binary.read_bytes()
+        self.assertEqual(len(rewritten), len(original))
+        self.assertEqual(rewritten[:1], b"x")
+        self.assertEqual(rewritten[-2:], b"/y")
+
+    def test_macos_user_path_is_stripped_too(self) -> None:
+        binary = self.bundle / "lib" / "libdylib.dylib"
+        binary.write_bytes(b"/Users/alice/Library/Caches/thing")
+        result = run(str(self.bundle))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(b"/Users/alice/", binary.read_bytes())
+
+    def test_an_absolute_elf_runpath_is_rewritten_to_the_install_layout(self) -> None:
+        if shutil.which("cc") is None or shutil.which("patchelf") is None:
+            self.skipTest("a C compiler and patchelf are needed for the ELF checks")
+        source = self.root / "lib.c"
+        source.write_text("int or_test_symbol(void) { return 1; }\n")
+        library = self.bundle / "lib" / "libfixture_plugin.so"
+        compiled = subprocess.run(
+            ["cc", "-shared", "-fPIC", str(source), "-o", str(library)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(compiled.returncode, 0, compiled.stderr)
+        subprocess.run(
+            ["patchelf", "--set-rpath", "/home/builder/Projects/OR/ephemeral", str(library)],
+            check=True,
+        )
+        top = self.bundle / "or_app"
+        top.write_bytes(b"launcher")
+        result = run(str(self.bundle))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = subprocess.run(
+            ["readelf", "-d", str(library)], capture_output=True, text=True, check=True
+        ).stdout
+        self.assertIn("RUNPATH", output)
+        self.assertIn("[$ORIGIN]", output)
+        self.assertNotIn("/home/builder", output)
+
+    def test_a_relative_runpath_is_left_alone(self) -> None:
+        if shutil.which("cc") is None or shutil.which("patchelf") is None:
+            self.skipTest("a C compiler and patchelf are needed for the ELF checks")
+        source = self.root / "lib.c"
+        source.write_text("int or_test_symbol(void) { return 1; }\n")
+        library = self.bundle / "lib" / "libfixture_plugin.so"
+        subprocess.run(
+            ["cc", "-shared", "-fPIC", str(source), "-o", str(library)],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(library)], check=True)
+        result = run(str(self.bundle))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("normalised RUNPATH", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

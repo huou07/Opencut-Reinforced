@@ -390,6 +390,10 @@ class VoiceoverService {
 
   String _unavailableMessage(ProcessException error, String label) {
     if (_host.isLinux) {
+      if (_host.isFlatpakSandbox) {
+        return 'The system voice is unavailable (${error.message}). Use the '
+            'local speech engine (VieNeu) in the voiceover dialog instead.';
+      }
       return 'The system voice is unavailable (${error.message}). Install '
           'espeak-ng with your package manager, for example '
           '`sudo apt install espeak-ng`, or use a local voice server instead.';
@@ -405,6 +409,15 @@ class VoiceoverService {
         extraDirectories: _host.systemSearchDirectories,
       );
       if (found != null) return found;
+    }
+    if (_host.isFlatpakSandbox) {
+      // Inside the Flatpak the sandbox has no apt; a `sudo apt install` hint
+      // there is useless. The bundled espeak-ng (manifest module) is expected
+      // to be present; if it is not, point at the local engine that is.
+      throw const VoiceoverException(
+        'The system voice is unavailable in this Flatpak. Choose the local '
+        'speech engine (VieNeu) in the voiceover dialog instead.',
+      );
     }
     throw const VoiceoverException(
       'The system voice needs espeak-ng on Linux. Install it with your package '

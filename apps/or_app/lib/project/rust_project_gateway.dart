@@ -1,3 +1,4 @@
+import 'ai_model_download.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -24,6 +25,7 @@ class RustProjectGateway
         ProjectAiGenerationGateway,
         ProjectDiagnosticsGateway,
         ProjectAiModelGateway,
+        ProjectAiModelDownloadGateway,
         GifConversionGateway,
         TimelineBusLevelGateway {
   const RustProjectGateway();
@@ -496,6 +498,62 @@ class RustProjectGateway
         code: error.code,
         message: error.message,
       );
+    }
+  }
+
+  @override
+  Future<ProjectAiModelActionResult> downloadAiModel(String modelId) async {
+    final catalog = await aiModels();
+    ProjectAiModel? model;
+    for (final candidate in catalog.models) {
+      if (candidate.modelId == modelId) {
+        model = candidate;
+        break;
+      }
+    }
+    if (model == null) {
+      return ProjectAiModelActionResult(
+        ok: false,
+        modelId: modelId,
+        installed: false,
+        code: 'UNKNOWN_AI_MODEL',
+        message: 'no local AI model is named $modelId',
+      );
+    }
+    if (model.installed) {
+      return ProjectAiModelActionResult(
+        ok: true,
+        modelId: modelId,
+        installed: true,
+        code: '',
+        message: 'The model is already installed.',
+      );
+    }
+    File? downloaded;
+    try {
+      downloaded = await downloadAiModelFile(model);
+      return await installAiModel(
+        modelId: modelId,
+        sourcePath: downloaded.path,
+      );
+    } on AiModelDownloadException catch (error) {
+      return ProjectAiModelActionResult(
+        ok: false,
+        modelId: modelId,
+        installed: false,
+        code: error.code,
+        message: error.message,
+      );
+    } catch (error) {
+      return ProjectAiModelActionResult(
+        ok: false,
+        modelId: modelId,
+        installed: false,
+        code: 'MODEL_DOWNLOAD_FAILED',
+        message: 'The model could not be downloaded: $error',
+      );
+    } finally {
+      if (downloaded != null) await deleteAiModelDownload(downloaded);
     }
   }
 
@@ -3768,6 +3826,7 @@ class RustProjectGateway
         state: value.state,
         progressCompleted: value.progressCompleted,
         progressTotal: value.progressTotal,
+        progressFps: value.progressFps,
         detail: value.detail,
         failureMessage: value.failureMessage,
       );
@@ -3806,6 +3865,7 @@ class RustProjectGateway
     audioBitDepth: value.audioBitDepth,
     audioChannels: value.audioChannels,
     proresProfile: value.proresProfile,
+    fpsNow: value.fpsNow,
   );
 
   static ProjectExportQueueSnapshot _exportQueueSnapshot(

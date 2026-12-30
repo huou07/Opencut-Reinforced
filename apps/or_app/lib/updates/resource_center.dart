@@ -348,12 +348,14 @@ class ResourceCenterService {
           'The downloaded speech engine archive had no whisper command.',
         );
       }
-      final target = await speechRuntimeDirectory();
-      await target.create(recursive: true);
-      final installed = <String>[];
-      await _copyDirectory(binary.parent, target, installed: installed);
-      await _recordInstall(target, installed);
-      return target;
+      // Install into a staging folder beside the runtime and swap it in only
+      // after the payload is complete: a lost network or a full disk halfway
+      // through must not leave a half-written `speech-runtime` that looks
+      // installed and cannot start (2026-12-30 clean-machine audit). The await
+      // keeps the extracted archive alive until the copy has finished; the
+      // `finally` below removes it right after.
+      final installed = await _installRuntimeAtomically(binary.parent);
+      return installed;
     } finally {
       try {
         await temporary.delete(recursive: true);
@@ -366,12 +368,80 @@ class ResourceCenterService {
   /// Copies a folder the user picked (an extracted release, or a development
   /// build's `target/release`) into the per-user runtime folder.
   Future<Directory> addSpeechRuntimeFiles(Directory source) async {
+    final host = HostPlatform.current();
+    final binary = await _findFile(
+      source,
+      'whisper-cli${host.executableSuffix}',
+    );
+    if (binary == null) {
+      throw const GithubReleaseException('That folder has no whisper command.');
+    }
+    return _installRuntimeAtomically(binary.parent);
+  }
+
+  /// Builds the runtime in a staging folder beside [speechRuntimeDirectory]
+  /// and swaps it into place only after it is complete.
+  ///
+  /// The staging folder lives in the same parent directory as the target, so
+  /// the final rename stays on one filesystem and is atomic. If the swap fails
+  /// after the old runtime was moved aside, the old runtime is restored and the
+  /// error is rethrown; a failure before the swap leaves the old runtime
+  /// untouched and deletes the staging folder.
+  Future<Directory> _installRuntimeAtomically(Directory source) async {
     final target = await speechRuntimeDirectory();
-    await target.create(recursive: true);
-    final installed = <String>[];
-    await _copyDirectory(source, target, installed: installed);
-    await _recordInstall(target, installed);
-    return target;
+    final parent = target.parent;
+    await parent.create(recursive: true);
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final staging = Directory(
+      '${parent.path}${Platform.pathSeparator}.speech-runtime-staging-$stamp',
+    );
+    final backup = Directory(
+      '${parent.path}${Platform.pathSeparator}.speech-runtime-backup-$stamp',
+    );
+    var swapped = false;
+    Directory? movedAside;
+    try {
+      await staging.create(recursive: true);
+      final installed = <String>[];
+      await _copyDirectory(source, staging, installed: installed);
+      await _recordInstall(staging, installed);
+      final host = HostPlatform.current();
+      final engine = File(
+        '${staging.path}${Platform.pathSeparator}whisper-cli${host.executableSuffix}',
+      );
+      if (!await engine.exists()) {
+        throw const GithubReleaseException(
+          'The speech engine copy had no whisper command.',
+        );
+      }
+      if (await target.exists()) {
+        await target.rename(backup.path);
+        movedAside = backup;
+      }
+      try {
+        await staging.rename(target.path);
+        swapped = true;
+      } on FileSystemException {
+        // Put the previous runtime back so the app keeps what it had.
+        final moved = movedAside;
+        if (moved != null && await moved.exists()) {
+          await moved.rename(target.path).catchError((_) => target);
+          movedAside = null;
+        }
+        rethrow;
+      }
+      return target;
+    } finally {
+      if (!swapped) {
+        if (await staging.exists()) {
+          await staging.delete(recursive: true).catchError((_) => staging);
+        }
+      }
+      final moved = movedAside;
+      if (swapped && moved != null && await moved.exists()) {
+        await moved.delete(recursive: true).catchError((_) => moved);
+      }
+    }
   }
 
   /// Unpacks a pinned archive with the system `tar`.
@@ -641,6 +711,7 @@ class ResourceCenterService {
       isWindows: host.isWindows,
       isMacOS: host.isMacOS,
       isLinux: host.isLinux,
+      isFlatpak: host.isFlatpakSandbox,
       architecture: await hostArchitecture(),
     );
   }

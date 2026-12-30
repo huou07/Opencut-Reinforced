@@ -706,9 +706,15 @@ pub fn plan_machine_profile(
                 .to_owned(),
         );
     }
-    if environment.app_tree_read_only {
+    // A read-only application tree is the normal Flatpak state (the sandbox
+    // mounts `/app` read-only and the app already keeps caches/settings under
+    // XDG_DATA_HOME/XDG_CACHE_HOME); the Settings "Sandbox" row already says so,
+    // so a warning line there on every Flatpak launch is noise (2026-12-30
+    // audit). Only a non-sandbox host whose app folder is unexpectedly read-only
+    // gets the warning.
+    if environment.app_tree_read_only && !environment.flatpak {
         warnings.push(
-            "the application tree is read-only (sandbox); caches use XDG_DATA_HOME/XDG_CACHE_HOME"
+            "the application folder is read-only; caches and settings are kept in XDG_DATA_HOME/XDG_CACHE_HOME"
                 .to_owned(),
         );
     }
@@ -1505,8 +1511,10 @@ mod tests {
                 .iter()
                 .any(|warning| warning.contains("Flatpak sandbox"))
         );
+        // A Flatpak's read-only app tree is its normal state: no "read-only"
+        // warning noise on every launch (the Sandbox row already describes it).
         assert!(
-            profile
+            !profile
                 .warnings
                 .iter()
                 .any(|warning| warning.contains("read-only"))
@@ -1516,6 +1524,28 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|warning| warning.contains("not writable"))
+        );
+    }
+
+    #[test]
+    fn a_non_sandbox_read_only_app_tree_still_warns() {
+        let mut sysfs = base_sysfs();
+        sysfs.app_tree_read_only = true;
+        let env = env(&[("XDG_SESSION_TYPE", "x11"), ("DISPLAY", ":0")]);
+        let profile = plan_machine_profile(
+            "deb-x86",
+            &sysfs,
+            &env,
+            &EncoderProbeTable::default(),
+            &WgpuAdapterSnapshot::default(),
+        );
+        assert!(!profile.environment.flatpak);
+        assert!(profile.environment.app_tree_read_only);
+        assert!(
+            profile
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("read-only"))
         );
     }
 

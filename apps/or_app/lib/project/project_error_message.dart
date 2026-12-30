@@ -13,6 +13,10 @@ String projectErrorMessage(
   'ASSISTANT_BUSY' =>
     'That assistant session is still answering a prompt. Stop it or wait for '
         'the turn to finish, then send again.',
+  'ASSISTANT_SANDBOX_HOST_REQUIRED' =>
+    'The Assistant cannot start an ACP harness inside the Flatpak sandbox: '
+        'the harness needs the host\'s runtime, credentials and IPC bridge. Use '
+        'the .deb build to run the Assistant.',
   'ASSISTANT_SESSION_UNKNOWN' =>
     'That assistant session is no longer open. Pick another session or create a '
         'new one.',
@@ -675,6 +679,8 @@ String projectErrorMessage(
   'WEB_STATE_UNAVAILABLE' =>
     'The web surface is not running any more. Turn it on again from this row.',
   'WEB_PREVIEW_NOT_READY' => 'The viewer has not drawn a frame at that position yet. Move the playhead and try again.',
+  'WEB_NO_PROJECT' =>
+    'No project is open on this host. Open or create a project first.',
   'WEB_INVALID_TIME' => 'The playhead is at a time this build cannot ask for. Move it and try again.',
   'INVALID_BACKGROUND_REMOVAL' =>
     'Background removal needs u2netp or isnet-general, an edge shift between -50% and 50%, '
@@ -809,8 +815,29 @@ String? previewErrorMessage(String? code, String? message) {
     'STALE_PREVIEW_REQUEST' => null,
     'AUDIO_MIX_FAILED' => 'The audio could not be mixed for this frame. Check the audio clips and try playing again.',
     'MATTING_INFERENCE_FAILED' => 'Background removal could not finish on this frame. Try the other model or a smaller frame.',
-    'MATTING_MODEL_INVALID' => 'The installed background-removal model is not valid. Reinstall it from the model store.',
-    'MATTING_MODEL_MISSING' => 'The selected background-removal model is not installed. Install it in the model store or choose another model.',
+    'MATTING_MODEL_INVALID' => 'The installed background-removal model is not valid. Reinstall it from Settings → Background removal & beat models.',
+    'MATTING_MODEL_MISSING' =>
+      'The selected background-removal model is not installed. Install it in '
+          'Settings → Background removal & beat models, then choose the model '
+          'again.',
+    'BEAT_MODEL_MISSING' =>
+      'The Beat This! model is not installed. Install it in Settings → '
+          'Background removal & beat models, then detect beats again.',
+    'MODEL_NOT_DOWNLOADABLE' =>
+      'This model has no direct download link in the catalog. Download it from '
+          'its page and use Install from file… in Settings → Background removal '
+          '& beat models.',
+    'MODEL_DOWNLOAD_FAILED' =>
+      'The model could not be downloaded. Check the connection and try again.',
+    'MODEL_DOWNLOAD_CHECKSUM' =>
+      'The downloaded model did not match the catalog checksum, so it was not '
+          'installed. Try the download again.',
+    'MODEL_DOWNLOAD_UNTRUSTED' =>
+      'The model download URL is not a trusted GitHub address, so nothing was '
+          'downloaded.',
+    'MODEL_CATALOG_INCOMPLETE' =>
+      'The catalog entry has no size or checksum, so the download cannot be '
+          'verified.',
     'MATTING_MODEL_UNKNOWN' => 'That background-removal model is not one this build knows. Choose u2netp or isnet-general.',
     'SCENE3D_RENDER_FAILED' =>
       'The 3D scene could not be rendered. Check its model and scene settings.',

@@ -17,6 +17,7 @@ import 'project/project_gateway.dart';
 import 'project/recent_projects.dart';
 import 'project/recent_projects_factory.dart';
 import 'project/project_gateway_factory.dart';
+import 'updates/resource_center.dart';
 import 'core_gateway_factory.dart';
 import 'production/delivery_memory.dart';
 import 'production/editor_settings.dart';
@@ -238,7 +239,12 @@ class OrApp extends StatelessWidget {
     this.workspaceReader,
     this.catalogueLookup = catalogueEntryForFile,
     this.assistantController,
+    this.resourceCenterService = const ResourceCenterService(),
   });
+
+  /// Installs the speech runtime from the caption dialog when missing; see
+  /// [AppShell.resourceCenterService]. Injectable for widget lanes.
+  final ResourceCenterService resourceCenterService;
 
   /// The assistant the editor rail offers, when the caller owns one.
   ///
@@ -315,6 +321,7 @@ class OrApp extends StatelessWidget {
             : Platform.environment['OR_OPEN_PROJECT'],
         catalogueLookup: catalogueLookup,
         assistantController: assistantController,
+        resourceCenterService: resourceCenterService,
       ),
     );
   }

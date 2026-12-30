@@ -236,6 +236,106 @@ pub fn removal_command(install: &str) -> Option<String> {
     Some(format!("npm uninstall -g {}", package.join(" ")))
 }
 
+/// The first tool a setup command needs that [present] cannot find, or `None`.
+///
+/// A Flatpak carries the GNOME runtime (sh, tar, curl, python3, ffmpeg) but not
+/// Node.js/npm, pip, git, sudo or apt. Running the panel's "Set up here"
+/// command there used to end in a raw `npm: not found` or a failing `sudo apt
+/// …`; companion tools instead need the host toolchain (and often Chromium), so
+/// the setup stops early with a sentence saying so (2026-12-30 audit). Pure so
+/// the rule is testable with a fabricated presence check.
+pub fn missing_sandbox_tool(command: &str, present: impl Fn(&str) -> bool) -> Option<String> {
+    let tokens: Vec<&str> = command.split_whitespace().collect();
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = tokens[index];
+        let Some((name, _)) = token.split_once('=') else {
+            break;
+        };
+        let valid_name = !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !name.chars().next().is_some_and(|c| c.is_ascii_digit());
+        if !valid_name {
+            break;
+        }
+        index += 1;
+    }
+    if index >= tokens.len() {
+        return None;
+    }
+    let mut program = tokens[index];
+    if program == "sudo" {
+        index += 1;
+        while index < tokens.len() && tokens[index].starts_with('-') {
+            index += 1;
+        }
+        if index >= tokens.len() {
+            return Some("sudo".to_owned());
+        }
+        program = tokens[index];
+    }
+    let base = program
+        .rsplit('/')
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    match base.as_str() {
+        "npm" | "npx" | "node" | "pnpm" | "yarn" => {
+            if present("node") {
+                None
+            } else {
+                Some("Node.js (node/npm)".to_owned())
+            }
+        }
+        "pip" | "pip3" => {
+            if present("pip") || present("pip3") {
+                None
+            } else {
+                Some("pip".to_owned())
+            }
+        }
+        "python" | "python3" => {
+            if tokens.contains(&"pip") && !(present("pip") || present("pip3")) {
+                Some("pip".to_owned())
+            } else {
+                None
+            }
+        }
+        "git" | "apt" | "apt-get" | "clang" | "make" | "gcc" | "cc" => {
+            if present(&base) {
+                None
+            } else if base == "apt-get" {
+                Some("apt".to_owned())
+            } else {
+                Some(base)
+            }
+        }
+        "bash" | "sh" => None,
+        other => {
+            if present(other) {
+                None
+            } else {
+                Some(other.to_owned())
+            }
+        }
+    }
+}
+
+/// The refusal a companion setup command gets inside the Flatpak sandbox when
+/// it needs a tool the sandbox does not provide; `None` outside a sandbox or
+/// when the tools are present.
+pub fn sandbox_setup_refusal(command: &str) -> Option<String> {
+    if !or_platform::is_flatpak_sandbox() {
+        return None;
+    }
+    let missing = missing_sandbox_tool(command, |name| {
+        or_platform::host().find_program(name).is_some()
+    })?;
+    Some(format!(
+        "Setup needs \"{missing}\", which the Flatpak sandbox does not provide. Companion tools (Node.js, pip, Git, apt) install on the host: install \"{missing}\" on your machine and use the .deb build to run the setup here, or run the setup command on the host. Editing, media import/export, 3D scenes, Speech runtime and AI models keep working inside the Flatpak."
+    ))
+}
+
 /// Runs a setup (or removal) command the way a terminal would.
 ///
 /// The catalog states one shell command per platform, so this is the only place
@@ -296,6 +396,9 @@ pub fn run_setup(id: &str, remove: bool, timeout: Duration) -> Result<CommandOut
         process.arg("/C").arg(&command);
         process
     } else {
+        if !remove && let Some(refusal) = sandbox_setup_refusal(&command) {
+            return Err(refusal);
+        }
         let mut process = std::process::Command::new("/bin/sh");
         process.arg("-lc").arg(&command);
         process
@@ -745,5 +848,49 @@ mod setup_tests {
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         })
+    }
+
+    #[test]
+    fn a_flatpak_setup_command_names_the_tool_the_sandbox_lacks() {
+        // Inside a Flatpak only the GNOME runtime is on PATH: node, pip, git
+        // and apt are missing, so each of those setup commands reports the tool
+        // by name instead of letting the shell print `npm: not found`.
+        let nothing = |_name: &str| false;
+        assert_eq!(
+            missing_sandbox_tool("npm install --prefix \"/x\" three", nothing).as_deref(),
+            Some("Node.js (node/npm)")
+        );
+        assert_eq!(
+            missing_sandbox_tool("python3 -m pip install manim", nothing).as_deref(),
+            Some("pip")
+        );
+        assert_eq!(
+            missing_sandbox_tool("sudo apt-get install blender", nothing).as_deref(),
+            Some("apt")
+        );
+        assert_eq!(
+            missing_sandbox_tool(
+                "RIVE_RUNTIME_SRC=\"$HOME/rive-runtime\" bash build_rive_companion.sh",
+                nothing
+            )
+            .as_deref(),
+            None,
+            "bash is in the runtime"
+        );
+        // A tool that IS in the sandbox is not refused: ffmpeg/curl/tar/bash
+        // commands can run inside it.
+        let runtime = |name: &str| matches!(name, "ffmpeg" | "curl" | "tar" | "bash");
+        assert_eq!(missing_sandbox_tool("ffmpeg -version", runtime), None);
+        assert_eq!(
+            missing_sandbox_tool("ffmpeg -version", nothing).as_deref(),
+            Some("ffmpeg")
+        );
+    }
+
+    #[test]
+    fn sandbox_setup_refusal_is_silent_outside_a_sandbox() {
+        // This test host is not a Flatpak, so the refusal must not fire —
+        // ordinary .deb/developer machines keep their existing behaviour.
+        assert_eq!(sandbox_setup_refusal("npm install three"), None);
     }
 }

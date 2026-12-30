@@ -161,6 +161,9 @@ pub struct ProjectExportQueueItemView {
     pub audio_bit_depth: String,
     pub audio_channels: u32,
     pub prores_profile: String,
+    /// Measured export throughput in frames per second over a short window,
+    /// `None` while the job is waiting or has not reported two ticks yet.
+    pub fps_now: Option<f32>,
 }
 
 /// Per-job extended export settings crossing the bridge.
@@ -249,6 +252,9 @@ pub struct ProjectExportJobView {
     pub state: String,
     pub progress_completed: Option<u64>,
     pub progress_total: Option<u64>,
+    /// Measured export throughput in frames per second over a short window,
+    /// `None` while preparing or before two progress ticks have landed.
+    pub progress_fps: Option<f32>,
     /// The encoder this job opened, when it reached that decision.
     pub detail: Option<String>,
     pub failure_message: Option<String>,

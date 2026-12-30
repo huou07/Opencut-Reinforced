@@ -1,10 +1,19 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-30
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-30
+
+| Receipt | Read it when | File |
+|---|---|---|
+| Clean-machine `.deb` install audit — builder paths, RUNPATHs and full flows | you are packaging a Linux `.deb`, changing `sanitize_bundle_paths.py` or `package_linux_deb.sh`, or checking what a clean Debian install does across Home/Web Remote, v21/v22 projects, media/preview/3D, export, upload/download, the assistant and the model catalogue | `docs/evidence/2026-12-30/clean-machine-deb-install-audit.md` |
+| Linux clean install step 1 — one payload for `.deb`/Flatpak, no JNI asset, atomic speech runtime, Flatpak paths/harness/update | you are packaging Linux, removing `libdartjni.so`, changing speech-runtime install, or working on Flatpak filesystem/harness/update behaviour | `docs/evidence/2026-12-30/linux-clean-install-step1-flatpak-deb-parity.md` |
+| Linux clean install step 2 — one-click GUI setup: uv lookup, git-free VieNeu, in-dialog runtime install, catalog AI download, sandbox companion refusal | you are working on speech-runtime/AI-model one-click install, VieNeu TTS install/directory, companion setup in Flatpak, or transcription-model route behaviour at Home | `docs/evidence/2026-12-30/linux-clean-install-step2-one-click-gui-setup.md` |
+| Linux clean install step 3 — GUI startup without D-Bus (0.13 s vs 25 s), docs sync, release rebuild and clean-install smoke | you are changing the GTK startup path, packaging the `.deb`/Flatpak release, or checking the step 1–3 smoke results and what still needs a `bwrap` host | `docs/evidence/2026-12-30/linux-clean-install-step3-gui-startup-and-release.md` |
 
 ## 2026-12-29
 

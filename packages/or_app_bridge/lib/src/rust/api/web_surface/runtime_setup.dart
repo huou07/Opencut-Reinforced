@@ -9,7 +9,7 @@ import 'dart:convert';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `copy_tree`, `curl_to_file`, `data_root`, `executable_name`, `find_file`, `frame_error`, `install_directory`, `install_speech_runtime_locked`, `locate_in`, `locate`, `record_install`, `sha256_file`, `speech_runtime_directory`
+// These functions are ignored because they are not marked as `pub`: `copy_tree`, `curl_to_file`, `data_root`, `executable_name`, `find_file`, `frame_error`, `install_directory`, `install_runtime_from_tree`, `install_speech_runtime_from_archive`, `install_speech_runtime_locked`, `locate_in`, `locate`, `record_install`, `sha256_file`, `speech_runtime_directory`, `unused_speech_runtime_file`
 
 /// The same facts `describeRuntime` reads on the desktop.
 Future<Object?> runtimeSnapshot() =>

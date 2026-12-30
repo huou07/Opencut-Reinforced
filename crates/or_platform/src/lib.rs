@@ -606,6 +606,30 @@ pub fn portable_relative_path(path: &Path) -> Option<String> {
     }
 }
 
+/// Whether a process with this sandbox evidence runs inside a Flatpak sandbox.
+///
+/// Flatpak sets `FLATPAK_ID` in the environment and mounts a `/.flatpak-info`
+/// file at the sandbox root. Either fact is enough: some launchers clear the
+/// variable while the mount remains, and `flatpak run --env` can add the
+/// variable to a process that is already sandboxed. Pure so tests can feed both
+/// facts without a sandbox.
+pub fn flatpak_sandbox_evidence(flatpak_id: Option<&str>, flatpak_info_present: bool) -> bool {
+    flatpak_id.is_some_and(|value| !value.trim().is_empty()) || flatpak_info_present
+}
+
+/// Whether the running process is inside a Flatpak sandbox.
+///
+/// Reads the two facts [`flatpak_sandbox_evidence`] takes: the `FLATPAK_ID`
+/// variable and the `/.flatpak-info` mount. A `.deb`, macOS, Windows or Android
+/// process answers `false`.
+pub fn is_flatpak_sandbox() -> bool {
+    let flatpak_id = std::env::var_os("FLATPAK_ID");
+    flatpak_sandbox_evidence(
+        flatpak_id.as_deref().and_then(|value| value.to_str()),
+        std::path::Path::new("/.flatpak-info").is_file(),
+    )
+}
+
 /// Install the process-wide adapter selected at the composition root.
 ///
 /// Returns `false` when an adapter was already installed. The install happens
@@ -953,6 +977,22 @@ mod tests {
         ] {
             assert_eq!(portable_relative_path(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn flatpak_sandbox_evidence_requires_a_flatpak_variable_or_mount() {
+        assert!(flatpak_sandbox_evidence(
+            Some("io.github.huou07.or_app"),
+            false
+        ));
+        assert!(flatpak_sandbox_evidence(None, true));
+        assert!(flatpak_sandbox_evidence(
+            Some("io.github.huou07.or_app"),
+            true
+        ));
+        assert!(!flatpak_sandbox_evidence(None, false));
+        assert!(!flatpak_sandbox_evidence(Some(""), false));
+        assert!(!flatpak_sandbox_evidence(Some("  "), false));
     }
 
     #[test]

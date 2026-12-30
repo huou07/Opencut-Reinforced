@@ -9,6 +9,28 @@ use std::fs::File;
 
 use or_ai::ModelManifest;
 
+/// Whether a model's catalog `source` is a direct file download.
+///
+/// The matting models point at GitHub release assets (`.../u2netp.onnx`,
+/// `.../isnet-general-use.onnx`) — the app can fetch and verify those itself.
+/// The beat model's `source` is the project page (`.../CPJKU/beat_this`), not a
+/// file, so it stays install-from-file. A `source` counts as a file URL when it
+/// is HTTPS and its path ends in a known model-file extension.
+fn is_direct_file_url(source: &str) -> bool {
+    let trimmed = source.trim();
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return false;
+    };
+    let path = rest.split(['?', '#']).next().unwrap_or(rest);
+    let Some(name) = path.rsplit('/').next() else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    [".onnx", ".bin", ".safetensors", ".pt", ".pth", ".tflite"]
+        .iter()
+        .any(|extension| lower.ends_with(extension) && lower.len() > extension.len())
+}
+
 #[derive(Clone, Debug)]
 pub struct AiModelInfoView {
     pub model_id: String,
@@ -144,6 +166,7 @@ pub fn ai_models_json() -> serde_json::Value {
                 "size_bytes": model.size_bytes,
                 "sha256": model.sha256,
                 "installed": model.installed,
+                "downloadable": is_direct_file_url(&model.source),
             }))
             .collect::<Vec<_>>(),
     })
@@ -250,5 +273,120 @@ pub fn remove_ai_model(model_id: String) -> AiModelActionResult {
             "MODEL_REMOVE_FAILED",
             format!("the model could not be removed: {error}"),
         ),
+    }
+}
+
+/// Downloads one model whose catalog `source` is a direct file URL, verifies it
+/// and installs it into the managed store.
+///
+/// The download goes to a temporary file and then through [`install_ai_model`],
+/// which is the same size + SHA-256 verification and atomic install the
+/// "Install from file…" path uses. A model whose `source` is not a file URL (the
+/// beat model's project page) is refused with a pointer to the file flow.
+pub fn download_ai_model(model_id: String) -> AiModelActionResult {
+    let Some((manifest, _, _, _)) = manifest_for(&model_id) else {
+        return failure(
+            &model_id,
+            "UNKNOWN_AI_MODEL",
+            format!("no local AI model is named {model_id}"),
+        );
+    };
+    if !is_direct_file_url(&manifest.source) {
+        return failure(
+            &model_id,
+            "MODEL_NOT_DOWNLOADABLE",
+            format!(
+                "{model_id} has no direct download link in the catalog; download it from {} and use Install from file…",
+                manifest.source
+            ),
+        );
+    }
+    let Some(root) = crate::model_store_directory() else {
+        return failure(
+            &model_id,
+            "MODEL_STORE_UNAVAILABLE",
+            "this host has no managed model folder",
+        );
+    };
+    if or_ai::model_artifact_present(&root, &manifest) {
+        return AiModelActionResult {
+            ok: true,
+            model_id,
+            installed: true,
+            code: String::new(),
+            message: "The model is already installed.".to_owned(),
+        };
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let temporary = std::env::temp_dir().join(format!(
+        "or-ai-model-{model_id}-{}-{stamp}.download",
+        std::process::id()
+    ));
+    let downloaded = crate::api::web_surface::runtime_setup::curl_to_file(
+        &manifest.source,
+        &temporary,
+        "MODEL_DOWNLOAD_FAILED",
+    );
+    if let Err(error) = downloaded {
+        let _ = std::fs::remove_file(&temporary);
+        return failure(&model_id, &error.code, error.message);
+    }
+    let result = install_ai_model(model_id.clone(), temporary.to_string_lossy().into_owned());
+    let _ = std::fs::remove_file(&temporary);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_file_urls_count_as_directly_downloadable() {
+        assert!(is_direct_file_url(
+            "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx"
+        ));
+        assert!(is_direct_file_url(
+            "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx"
+        ));
+        assert!(is_direct_file_url(
+            "https://example.invalid/model.bin?raw=1"
+        ));
+        // The beat model's catalog source is the project page, not a file.
+        assert!(!is_direct_file_url("https://github.com/CPJKU/beat_this"));
+        assert!(!is_direct_file_url("http://example.invalid/model.onnx"));
+        assert!(!is_direct_file_url("file:///tmp/model.onnx"));
+        assert!(!is_direct_file_url(""));
+    }
+
+    #[test]
+    fn the_catalog_marks_matting_models_downloadable_and_beats_not() {
+        let catalog = ai_models_json();
+        let models = catalog["models"].as_array().expect("models");
+        let by_id = |id: &str| {
+            models
+                .iter()
+                .find(|model| model["model_id"] == id)
+                .unwrap_or_else(|| panic!("model {id} in the catalog"))
+        };
+        assert_eq!(by_id("u2netp")["downloadable"], true);
+        assert_eq!(by_id("isnet-general")["downloadable"], true);
+        assert_eq!(by_id("beat-this-small0")["downloadable"], false);
+    }
+
+    #[test]
+    fn a_model_without_a_direct_source_is_refused_by_download_with_a_pointer() {
+        let result = download_ai_model("beat-this-small0".to_owned());
+        assert!(!result.ok);
+        assert_eq!(result.code, "MODEL_NOT_DOWNLOADABLE");
+        assert!(
+            result.message.contains("Install from file"),
+            "{}",
+            result.message
+        );
+        let unknown = download_ai_model("not-a-model".to_owned());
+        assert_eq!(unknown.code, "UNKNOWN_AI_MODEL");
     }
 }

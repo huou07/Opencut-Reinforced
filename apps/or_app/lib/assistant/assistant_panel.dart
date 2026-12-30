@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 
 import '../support/assistant_draft.dart';
+import '../support/composer_text_controller.dart';
 import '../support/host_platform.dart';
 import '../support/or_scroll_behavior.dart';
 import '../support/web_keyboard_inset.dart';
@@ -40,7 +41,7 @@ class AssistantPanel extends StatefulWidget {
 }
 
 class _AssistantPanelState extends State<AssistantPanel> {
-  final _input = TextEditingController();
+  final _input = ComposerTextEditingController();
   final _scroll = ScrollController();
   final _focus = FocusNode();
   final _draftStore = assistantDraftStore();
@@ -279,7 +280,11 @@ class _AssistantPanelState extends State<AssistantPanel> {
   void _restoreDraftForActiveSession() {
     final sessionId = controller.activeSessionId;
     if (sessionId.isEmpty || _draftSessionId == sessionId) return;
+    final switched = _draftSessionId.isNotEmpty;
     _draftSessionId = sessionId;
+    // A different session is not an echo of the one just submitted. The very
+    // first id (empty -> session) is just a late connection, not a switch.
+    if (switched) _input.endEchoGuard();
     final saved = _draftStore.read(sessionId);
     if (saved != null && saved.isNotEmpty && _input.text.isEmpty) {
       _input.text = saved;
@@ -341,17 +346,53 @@ class _AssistantPanelState extends State<AssistantPanel> {
   Future<void> _send() async {
     final text = _input.text;
     if (text.trim().isEmpty || !controller.canSend) return;
-    // Clear with an explicit empty TextEditingValue, including any active IME
-    // composing range. `clear()` keeps the platform editing state on some
-    // Android/Flutter Web IMEs and the word reappears on the next frame.
+    // Clear immediately with an explicit empty TextEditingValue (no composing
+    // range): `clear()` keeps the platform editing state on some
+    // Android/Flutter Web IMEs, and the word reappears on the next frame.
+    // `clearSubmitted` additionally arms a short echo guard so the IME or the
+    // DOM cannot write the sent sentence back into the empty field.
     _draftWriteTimer?.cancel();
     _draftWriteTimer = null;
     _pendingDraftSessionId = null;
-    _input.value = TextEditingValue.empty;
+    _input.clearSubmitted(text);
     if (_inputHasText.value) _inputHasText.value = false;
     final sessionId = controller.activeSessionId;
     if (sessionId.isNotEmpty) _writeDraft(sessionId, '');
-    await controller.send(text);
+    _dismissKeyboardAfterSend();
+    final sent = await controller.send(text);
+    if (!sent) {
+      // Nothing left the device: put the text back so nothing is lost.
+      if (mounted && _input.text.trim().isEmpty) {
+        _input.restoreRefused(text);
+      }
+      return;
+    }
+  }
+
+  /// On the web, closes the soft keyboard and reconciles the keyboard
+  /// geometry after a prompt was sent.
+  ///
+  /// The keyboard would otherwise stay up (Enter/Done on the soft keyboard
+  /// inserts into the multi-line field rather than leaving it) and, worse, on
+  /// Android Chrome the layout can remain lifted after the keyboard closes:
+  /// clearing the field mid-composition races the browser, the keyboard
+  /// disappears without the engine's cached `viewInsets` / page offset being
+  /// recomputed. Unfocusing closes the IME connection deterministically, and
+  /// the page script's reconciliation re-measures the viewport right away and
+  /// again once the keyboard has finished hiding.
+  void _dismissKeyboardAfterSend() {
+    if (!kIsWeb) return;
+    if (_focus.hasFocus) _focus.unfocus();
+    reconcileWebKeyboardGeometry();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      reconcileWebKeyboardGeometry();
+    });
+    // The keyboard hide animation settles later; reconcile once more.
+    Future<void>.delayed(const Duration(milliseconds: 320), () {
+      if (!mounted) return;
+      reconcileWebKeyboardGeometry();
+    });
   }
 
   Future<void> _retryEntry(AssistantEntry entry) async {

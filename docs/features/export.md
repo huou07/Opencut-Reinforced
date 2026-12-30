@@ -1,6 +1,6 @@
 # Feature — Export
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-30
 
 Scope: turning a project into a playable file — profiles, job behaviour, failure
 semantics, and how an export is validated.
@@ -448,6 +448,16 @@ with a real Intel GPU, and Windows in an interactive session.
 
 - Export captures one project revision and queues bounded background work with
   monotonic frame progress and cancellation.
+- Progress carries a measured encode/export throughput (`JobProgress::fps`):
+  `JobContext::report_progress` measures the accepted work units per second over
+  a short window (~0.15 s minimum, reset every accepted tick), `None` until two
+  ticks span it — so a preparing job never shows `0.0 fps`. The rate crosses the
+  bridge as `progress_fps` on `ProjectExportJobView` and as `fps_now` on
+  `ExportQueueItem`, the web surface adds `progress.fps` to `/api/export/status`
+  (and `/api/export/queue` serializes the snapshot whole), and the app renders
+  `42.5 fps` beside the frame count on the top-bar export badge (compact and
+  desktop) and on the running row of the Export Status Queue — both Desktop App
+  and Web Remote read the same `ProjectExportJob.progressFps`.
 - Preview and export share the same timeline evaluation, renderer, text
   rasteriser and transform/effect path; resolution, quality and scheduling may
   differ.

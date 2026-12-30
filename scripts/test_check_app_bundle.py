@@ -8,6 +8,7 @@ Flutter SDK or a device: a fake bundle is enough to prove the classification.
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -104,6 +105,67 @@ class AppBundleGuardCase(unittest.TestCase):
             completed = run("macos", bundle)
             self.assertEqual(completed.returncode, 1)
             self.assertIn("no Contents/MacOS/or_app launcher", completed.stderr)
+
+    def test_a_linux_bundle_with_the_android_jni_asset_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = make_bundle(Path(directory), "linux", PRODUCT_KERNEL)
+            (bundle / "lib").mkdir()
+            (bundle / "lib/libdartjni.so").write_bytes(b"\x7fELF not really")
+            completed = run("linux", bundle)
+            self.assertEqual(completed.returncode, 1, completed.stdout)
+            self.assertIn("libdartjni.so", completed.stderr)
+            self.assertIn("Android JNI asset", completed.stderr)
+
+    def test_a_linux_elf_that_needs_libjvm_is_refused(self) -> None:
+        if shutil.which("cc") is None or shutil.which("patchelf") is None:
+            self.skipTest("a C compiler and patchelf are needed for the ELF check")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = make_bundle(root, "linux", PRODUCT_KERNEL)
+            (bundle / "lib").mkdir()
+            source = root / "jni.c"
+            source.write_text("int or_jni_probe(void) { return 1; }\n")
+            library = bundle / "lib/libjvmclient.so"
+            compiled = subprocess.run(
+                ["cc", "-shared", "-fPIC", str(source), "-o", str(library)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            subprocess.run(
+                ["patchelf", "--add-needed", "libjvm.so", str(library)],
+                check=True,
+            )
+            completed = run("linux", bundle)
+            self.assertEqual(completed.returncode, 1, completed.stdout)
+            self.assertIn("libjvm.so", completed.stderr)
+            self.assertIn("host JDK", completed.stderr)
+
+    def test_a_clean_linux_bundle_still_passes_the_payload_guard(self) -> None:
+        if shutil.which("cc") is None:
+            self.skipTest("a C compiler is needed for the ELF check")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = make_bundle(root, "linux", PRODUCT_KERNEL)
+            (bundle / "lib").mkdir()
+            source = root / "plain.c"
+            source.write_text("int or_plain_probe(void) { return 1; }\n")
+            compiled = subprocess.run(
+                [
+                    "cc",
+                    "-shared",
+                    "-fPIC",
+                    str(source),
+                    "-o",
+                    str(bundle / "lib/libplain.so"),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            completed = run("linux", bundle)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn("APP BUNDLE OK", completed.stdout)
 
 
 if __name__ == "__main__":

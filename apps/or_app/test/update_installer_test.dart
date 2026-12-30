@@ -34,6 +34,23 @@ void main() {
   );
 
   test(
+    'a Flatpak bundle explains the flatpak step instead of the Debian one',
+    () async {
+      final installer = UpdateInstaller(
+        platform: _host(linux: true),
+        exitApp: (_) {},
+      );
+      final result = await installer.install(
+        File('/tmp/Opencut-Reinforced-0.1.9-x86_64.flatpak'),
+      );
+      expect(result.installed, isFalse);
+      expect(result.restartRequired, isFalse);
+      expect(result.message, contains('flatpak install --user'));
+      expect(result.message, isNot(contains('package manager')));
+    },
+  );
+
+  test(
     'a Windows setup program runs silently and asks for a restart',
     () async {
       final calls = <String>[];

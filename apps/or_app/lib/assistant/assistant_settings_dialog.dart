@@ -122,9 +122,13 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
           }
         }
         if (!mounted) return;
+        final sandboxed = status['sandboxed'] == true;
         setState(() {
           _detecting = false;
-          _detection = found.isEmpty
+          _detection = sandboxed
+              ? 'The Assistant cannot start an ACP harness inside the Flatpak '
+                    'sandbox. Use the .deb build for the Assistant.'
+              : found.isEmpty
               ? 'The host found no ACP harness. Install one where the host '
                     'runs, or choose a custom command there.'
               : 'The host can start: ${found.join('; ')}.';
@@ -139,6 +143,15 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
       return;
     }
     setState(() => _detecting = true);
+    if (HostPlatform.current().isFlatpakSandbox) {
+      setState(() {
+        _detecting = false;
+        _detection =
+            'The Assistant cannot start an ACP harness inside the Flatpak '
+            'sandbox. Use the .deb build for the Assistant.';
+      });
+      return;
+    }
     final current = widget.controller.settings;
     // Detect for the harness the dropdown is showing, not for the preferred
     // family: choosing Codex and pressing Detect must look for Codex.

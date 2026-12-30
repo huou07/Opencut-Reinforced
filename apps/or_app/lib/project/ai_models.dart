@@ -26,6 +26,11 @@ class ProjectAiModel {
   final String sha256;
   final bool installed;
 
+  /// Whether `source` is a direct file URL the app can download and verify
+  /// itself. The matting models point at GitHub release assets; the beat
+  /// model's source is its project page, so it stays install-from-file.
+  bool get downloadable => aiModelSourceIsDownloadable(source);
+
   factory ProjectAiModel.fromMap(Map<String, Object?> raw) => ProjectAiModel(
     modelId: raw['model_id']?.toString() ?? '',
     label: raw['label']?.toString() ?? '',
@@ -78,6 +83,34 @@ class ProjectAiModelActionResult {
   final String message;
 }
 
+/// Whether a model's catalog `source` is a direct HTTPS file URL.
+///
+/// Same rule as the Rust host (`or_app_bridge::api::ai_models`): `https://` and a
+/// path whose last segment ends in a known model-file extension. The beat
+/// model's `source` is `https://github.com/CPJKU/beat_this` — a project page — so
+/// it is not downloadable and keeps the Install-from-file flow.
+bool aiModelSourceIsDownloadable(String source) {
+  final trimmed = source.trim();
+  if (!trimmed.startsWith('https://')) return false;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return false;
+  final path = uri.path;
+  final name = path.split('/').last.toLowerCase();
+  for (final extension in const [
+    '.onnx',
+    '.bin',
+    '.safetensors',
+    '.pt',
+    '.pth',
+    '.tflite',
+  ]) {
+    if (name.endsWith(extension) && name.length > extension.length) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Host-global optional AI model management.
 abstract interface class ProjectAiModelGateway {
   Future<ProjectAiModelCatalog> aiModels();
@@ -86,6 +119,14 @@ abstract interface class ProjectAiModelGateway {
     required String sourcePath,
   });
   Future<ProjectAiModelActionResult> removeAiModel(String modelId);
+}
+
+/// Downloads a catalog model directly from its `source` URL, verifies it
+/// against the catalog size/SHA-256 and installs it through the same atomic
+/// path as `installAiModel`.
+///
+abstract interface class ProjectAiModelDownloadGateway {
+  Future<ProjectAiModelActionResult> downloadAiModel(String modelId);
 }
 
 ProjectAiModelActionResult parseAiModelActionResult(Map<String, Object?> raw) =>

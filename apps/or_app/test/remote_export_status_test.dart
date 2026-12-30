@@ -23,6 +23,15 @@ class _Host implements RemoteProjectTransport {
       paths.add(path);
       return bound ?? const {'bound': 148000000};
     }
+    if (path.startsWith('/api/export/queue')) {
+      paths.add(path);
+      return answer ??
+          const {
+            'running': null,
+            'waiting': <Object?>[],
+            'history': <Object?>[],
+          };
+    }
     return const {
       'project_id': 'a7f1',
       'project_instance_id': 'b8e2',
@@ -149,6 +158,88 @@ void main() {
     expect(job.jobId, '', reason: 'no job started, so there is no id to show');
     expect(job.state, '');
     expect(job.isActive, isFalse);
+  });
+
+  test('a status answer carries the measured export rate', () async {
+    final host = _Host(
+      answer: const {
+        'kind': 'export',
+        'result': {
+          'succeeded': true,
+          'error_code': '',
+          'message': 'rendering',
+          'job': {
+            'id': 'job-4',
+            'state': 'running',
+            'progress': {'completed': 42, 'total': 300, 'fps': 42.5},
+            'detail': null,
+            'failure_message': null,
+          },
+        },
+      },
+    );
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    final job = await gateway.exportStatus(session, current, 'job-4');
+    expect(job.progressFps, 42.5);
+
+    // A host that has not measured a rate yet sends no number; the job reads
+    // as having no rate rather than a second-hand zero.
+    final withoutRate = _Host(
+      answer: const {
+        'kind': 'export',
+        'result': {
+          'succeeded': true,
+          'error_code': '',
+          'message': 'rendering',
+          'job': {
+            'id': 'job-4',
+            'state': 'running',
+            'progress': {'completed': 0, 'total': 300},
+          },
+        },
+      },
+    );
+    final gateway2 = RemoteProjectGateway(transport: withoutRate);
+    final session2 = await gateway2.openProject('');
+    final current2 = await gateway2.summary(session2);
+    final job2 = await gateway2.exportStatus(session2, current2, 'job-4');
+    expect(job2.progressFps, isNull);
+  });
+
+  test('a queue snapshot carries the running job\'s measured rate', () async {
+    final host = _Host(
+      answer: const {
+        'running': {
+          'job_id': 'job-4',
+          'project_id': 'a7f1',
+          'project_instance_id': 'b8e2',
+          'project_name': 'Fixture',
+          'sequence_name': 'Main',
+          'project_revision': 7,
+          'profile': 'mp4',
+          'quality': 'quality',
+          'resolution': '1920x1080',
+          'fps': '30/1',
+          'output_path': '/tmp/out.mp4',
+          'status': 'running',
+          'current_frame': 42,
+          'total_frames': 300,
+          'position_in_queue': 0,
+          'fps_now': 42.5,
+        },
+        'waiting': <Object?>[],
+        'history': <Object?>[],
+      },
+    );
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+
+    final snapshot = await gateway.exportQueueSnapshot(session);
+    expect(snapshot.running?.fpsNow, 42.5);
+    expect(snapshot.running?.progressLabel, '42/300 · 42.5 fps');
   });
 
   test('a size bound asks the host for its own arithmetic', () async {

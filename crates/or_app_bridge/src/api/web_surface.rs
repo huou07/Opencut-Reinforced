@@ -699,6 +699,7 @@ fn export_job_value(view: ProjectExportJobView) -> serde_json::Value {
             "progress": {
                 "completed": view.progress_completed,
                 "total": view.progress_total,
+                "fps": view.progress_fps,
             },
             "detail": view.detail,
             "failure_message": view.failure_message,
@@ -862,6 +863,18 @@ impl WebProjectActions for SurfaceProjectActions {
 
     fn remove_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
         let result = crate::api::ai_models::remove_ai_model(model_id.to_owned());
+        if result.ok {
+            Ok(crate::api::ai_models::model_action_json(result))
+        } else {
+            Err(FrameError {
+                code: result.code,
+                message: result.message,
+            })
+        }
+    }
+
+    fn download_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let result = crate::api::ai_models::download_ai_model(model_id.to_owned());
         if result.ok {
             Ok(crate::api::ai_models::model_action_json(result))
         } else {
@@ -3940,6 +3953,18 @@ impl WebProjectHosting for WebProjectWorkspace {
         }
     }
 
+    fn download_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let result = crate::api::ai_models::download_ai_model(model_id.to_owned());
+        if result.ok {
+            Ok(crate::api::ai_models::model_action_json(result))
+        } else {
+            Err(FrameError {
+                code: result.code,
+                message: result.message,
+            })
+        }
+    }
+
     fn companion_tools(&self) -> Result<serde_json::Value, FrameError> {
         let tools = crate::api::external_tools::list_external_tools();
         serde_json::to_value(tools)
@@ -4433,15 +4458,40 @@ fn web_error(code: &str, message: &str) -> ProjectBridgeError {
 #[cfg(test)]
 mod tests {
     use super::{
-        FrameEncodeCache, FrameEncodeKey, FrameEncoding, encode_pcm_wav, preset_dimensions,
-        reachable_address, scale_bgra_premultiplied_to_rgb, scale_premultiplied_to_rgb,
-        scaled_content_hash, unpremultiply,
+        FrameEncodeCache, FrameEncodeKey, FrameEncoding, encode_pcm_wav, export_job_value,
+        preset_dimensions, reachable_address, scale_bgra_premultiplied_to_rgb,
+        scale_premultiplied_to_rgb, scaled_content_hash, unpremultiply,
     };
     use or_core::{MediaSourceRef, ProjectDocument, RationalTime, TimeRange};
     use or_media::{SnapshotQueue, SoftwareMediaDecoder};
     use or_runtime::{BudgetLimits, CancellationToken, RenderSnapshot, RuntimeBudgets};
     use or_web::PreviewPreset;
     use std::sync::Arc;
+
+    /// The remote export progress carries the measured frames-per-second rate
+    /// beside the frame counts, and omits it while no rate has been measured.
+    #[test]
+    fn the_remote_export_job_payload_carries_the_measured_rate() {
+        let view = |fps: Option<f32>| crate::api::views::ProjectExportJobView {
+            succeeded: true,
+            error_code: String::new(),
+            message: "Export status.".to_owned(),
+            job_id: "job-1".to_owned(),
+            state: "running".to_owned(),
+            progress_completed: Some(42),
+            progress_total: Some(300),
+            progress_fps: fps,
+            detail: None,
+            failure_message: None,
+        };
+        let running = export_job_value(view(Some(42.5)));
+        assert_eq!(running["job"]["progress"]["completed"], 42);
+        assert_eq!(running["job"]["progress"]["total"], 300);
+        assert_eq!(running["job"]["progress"]["fps"], 42.5);
+
+        let preparing = export_job_value(view(None));
+        assert!(preparing["job"]["progress"]["fps"].is_null());
+    }
 
     #[test]
     fn preview_wav_and_webm_opus_tiers_decode_to_clean_audible_one_second_audio() {

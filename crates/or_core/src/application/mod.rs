@@ -281,7 +281,7 @@ mod export_profile_tests {
 }
 
 /// Result for an export request. Export work never changes the project revision.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportResponse {
     pub succeeded: bool,
@@ -331,7 +331,7 @@ impl ExportResponse {
 }
 
 /// The typed result of dispatching an [`ApplicationRequest`].
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     content = "result",

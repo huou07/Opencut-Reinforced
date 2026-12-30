@@ -301,6 +301,14 @@ pub fn run_external_tool_setup(id: String, remove: bool) -> Result<serde_json::V
     } else {
         command
     };
+    if !remove && let Some(refusal) = or_tools::sandbox_setup_refusal(&command) {
+        return Ok(serde_json::json!({
+            "succeeded": false,
+            "command": command,
+            "summary": refusal,
+            "output": refusal,
+        }));
+    }
     let output = if std::env::consts::OS == "windows" {
         std::process::Command::new("cmd.exe")
             .args(["/c", &command])

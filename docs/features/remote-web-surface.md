@@ -1,6 +1,6 @@
 # Remote Web Surface
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-30
 
 Scope: how the host serves the same editor to a browser, which projects and host
 tools the page can use, and what it deliberately does not do. The trust question is
@@ -45,6 +45,37 @@ for the route it would take to the internet, so a wildcard bind never prints
 
 The server stays up while the active project changes or closes; it stops with the
 host window or the switch. Turning the switch off releases the port immediately.
+
+## 2026-12-30: Assistant composer submit reset; export fps on the page
+
+- Sending a prompt (Send button or the soft keyboard's Enter/Done) on Mobile
+  Web left the layout lifted: clearing the composer mid-composition raced
+  Android Chrome + the Flutter web engine's cached viewport geometry, the
+  soft keyboard closed, and neither a `visualViewport` resize nor the page
+  offset was reconciled (it only recovered after opening and closing the
+  keyboard again). `index.html` now tracks the keyboard open -> closed
+  transition (`keyboardIsOpen`, `keyboardWasOpen`) and always dispatches a
+  synthetic viewport resize when it ends, and exposes
+  `window.__orReconcileKeyboard`; Dart's `reconcileWebKeyboardGeometry()`
+  (called after submit, on the next frame and after the keyboard hide
+  settles) plus `FocusNode.unfocus()` on web closes the IME connection
+  deterministically and re-measures the viewport.
+- The sent prompt could reappear in the empty composer a frame later: the
+  Gboard/Vietnamese IME wrote the committed sentence back through
+  `TextInputClient.updateEditingValue`. The composer uses
+  `ComposerTextEditingController`: `clearSubmitted` empties the value
+  (composing included) and arms a short echo guard that swallows the sent text
+  or a re-composed prefix of it, re-asserting the empty editing state to the
+  DOM; new text typed by the person ends the guard, and `restoreRefused` puts
+  the text back when `AssistantController.send` returns `false` (refused
+  before dispatch). Test: `apps/or_app/test/composer_text_controller_test.dart`,
+  `apps/or_app/test/assistant_controls_test.dart`,
+  `apps/or_app/test/viewport_recovery_test.dart`.
+- The export progress badge and the Export Status Queue row show the measured
+  throughput (`42.5 fps`) when a rate exists — from the same
+  `ProjectExportJob.progressFps` / `ProjectExportQueueItem.fpsNow` the desktop
+  reads (`progress.fps` on `/api/export/status`, `fps_now` in the queue
+  snapshot).
 
 ## 2026-12-29: desktop close clears the borrowed web session; caches capped
 

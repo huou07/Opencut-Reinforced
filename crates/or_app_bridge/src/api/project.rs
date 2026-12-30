@@ -3886,6 +3886,7 @@ fn export_queue_item_view(item: &or_core::ExportQueueItem) -> ProjectExportQueue
         audio_bit_depth: item.audio_bit_depth.clone(),
         audio_channels: item.audio_channels,
         prores_profile: item.prores_profile.clone(),
+        fps_now: item.fps_now,
     }
 }
 
@@ -3930,6 +3931,9 @@ fn export_job_view(response: ExportResponse) -> ProjectExportJobView {
         progress_total: job
             .as_ref()
             .and_then(|job: &JobSnapshot| job.progress.map(|progress| progress.total)),
+        progress_fps: job
+            .as_ref()
+            .and_then(|job: &JobSnapshot| job.progress.and_then(|progress| progress.fps)),
         detail: job.as_ref().and_then(|job| job.detail.clone()),
         failure_message: job.and_then(|job| job.failure_message),
     }
@@ -5737,6 +5741,42 @@ pub(super) mod tests {
         let view =
             super::export_job_view(or_core::ExportResponse::status("Export status.", running));
         assert!(view.error_code.is_empty(), "a running job has no code");
+    }
+
+    /// The measured export rate crosses the bridge: a running job's view
+    /// carries the engine's frames-per-second estimate, and a job that has not
+    /// measured one yet reports none rather than a misleading zero.
+    #[test]
+    fn a_job_view_carries_the_measured_export_rate() {
+        let running = |fps: Option<f32>| or_core::JobSnapshot {
+            id: or_core::JobId::generate(),
+            kind: or_core::JobKind::Export,
+            state: or_core::JobState::Running,
+            owner: or_core::JobOwnerId::shared(),
+            priority: or_core::JobPriority::Interactive,
+            sequence: 1,
+            progress: Some(or_core::JobProgress {
+                completed: 42,
+                total: 300,
+                fps,
+            }),
+            detail: None,
+            failure_code: None,
+            failure_message: None,
+        };
+        let view = super::export_job_view(or_core::ExportResponse::status(
+            "Export status.",
+            running(Some(42.5)),
+        ));
+        assert_eq!(view.progress_fps, Some(42.5));
+        assert_eq!(view.progress_completed, Some(42));
+        assert_eq!(view.progress_total, Some(300));
+
+        let preparing = super::export_job_view(or_core::ExportResponse::status(
+            "Export status.",
+            running(None),
+        ));
+        assert_eq!(preparing.progress_fps, None);
     }
 
     /// A `file:` URI naming a file that is not there is missing, whatever

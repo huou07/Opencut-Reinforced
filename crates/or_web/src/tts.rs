@@ -80,10 +80,7 @@ pub(crate) fn voices() -> Response {
             }
         }
     } else {
-        espeak_error = Some(
-            "espeak-ng is not installed on the host; install it to use installed narration."
-                .to_owned(),
-        );
+        espeak_error = Some(espeak_unavailable_message().to_owned());
     }
     if voices.is_empty() {
         return Response::error(
@@ -172,11 +169,7 @@ pub(crate) fn synthesize(request: &Request) -> Response {
         match espeak_program() {
             Some(program) => Some(program),
             None => {
-                return Response::error(
-                    503,
-                    "WEB_TTS_UNAVAILABLE",
-                    "espeak-ng is not installed on the host; install it to use installed narration.",
-                );
+                return Response::error(503, "WEB_TTS_UNAVAILABLE", espeak_unavailable_message());
             }
         }
     } else {
@@ -312,11 +305,7 @@ pub(crate) fn preview(request: &Request) -> Response {
         };
     }
     let Some(program) = espeak_program() else {
-        return Response::error(
-            503,
-            "WEB_TTS_UNAVAILABLE",
-            "espeak-ng is not installed on the host; install it to use installed narration.",
-        );
+        return Response::error(503, "WEB_TTS_UNAVAILABLE", espeak_unavailable_message());
     };
     let Some(root) = app_data_root() else {
         return Response::error(
@@ -774,6 +763,19 @@ fn speak(program: &Path, voice: &str, rate: u32, text: &str, output: &Path) -> R
     }
 }
 
+/// The sentence a surface gets when the system voice (espeak-ng) is missing.
+///
+/// Inside the Flatpak a `sudo apt install espeak-ng` hint is useless (no apt in
+/// the sandbox); the message points at the local speech engine (VieNeu) that
+/// installs from the voiceover dialog instead (2026-12-30 audit).
+fn espeak_unavailable_message() -> &'static str {
+    if or_platform::is_flatpak_sandbox() {
+        "The system voice is unavailable in this Flatpak. Choose the local speech engine (VieNeu) instead."
+    } else {
+        "espeak-ng is not installed on the host; install it to use installed narration."
+    }
+}
+
 fn espeak_program() -> Option<PathBuf> {
     if let Some(path) = env::var_os("OR_ESPEAK_PATH").filter(|value| !value.is_empty()) {
         let path = PathBuf::from(path);
@@ -856,6 +858,9 @@ struct LocalEngineSpec {
     label: &'static str,
     description: &'static str,
     repository: &'static str,
+    /// Branch or tag the source archive is fetched from when `git` is not
+    /// available; empty means the repository's default branch (`main`).
+    repository_ref: &'static str,
     homepage: &'static str,
     install_args: &'static [&'static str],
     start_args: &'static [&'static str],
@@ -868,6 +873,7 @@ const LOCAL_ENGINE_SPECS: [LocalEngineSpec; 2] = [
         label: "VieNeu-TTS (Vietnamese)",
         description: "OpenAI-compatible Vietnamese speech with voice cloning. Downloads the engine on first use; no account or key.",
         repository: "https://github.com/pnnbao97/VieNeu-TTS.git",
+        repository_ref: "main",
         homepage: "https://github.com/pnnbao97/VieNeu-TTS",
         install_args: &["sync"],
         start_args: &["run", "python", "apps/openai_speech.py"],
@@ -878,6 +884,7 @@ const LOCAL_ENGINE_SPECS: [LocalEngineSpec; 2] = [
         label: "Custom OpenAI-compatible server",
         description: "Any loopback server that answers GET /health and POST /v1/audio/speech. Choose this for Kokoro, Chatterbox, Piper wrappers or your own engine.",
         repository: "",
+        repository_ref: "",
         homepage: "",
         install_args: &[],
         start_args: &[],
@@ -918,16 +925,34 @@ fn local_engine_spec(id: &str) -> Option<LocalEngineSpec> {
 }
 
 fn find_program(name: &str) -> Option<PathBuf> {
-    if let Some(paths) = env::var_os("PATH") {
-        for directory in env::split_paths(&paths) {
+    find_program_in(
+        name,
+        env::var_os("PATH").as_deref(),
+        env::var_os("HOME").map(PathBuf::from).as_deref(),
+    )
+}
+
+/// Finds `name` on `path`, then in the per-user installer folders `uv` and
+/// `pip --user` write to (`$HOME/.local/bin`, `$HOME/.cargo/bin`).
+///
+/// Pure so the answer `ensure_uv` depends on after bootstrapping `uv` can be
+/// tested without changing the process environment. The 2026-12-30 audit
+/// carried two contradictory notes about this lookup; this is the one rule both
+/// the desktop Dart `HostPlatform.findExecutable` and this function follow.
+fn find_program_in(
+    name: &str,
+    path: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(paths) = path {
+        for directory in env::split_paths(paths) {
             let candidate = directory.join(name);
             if candidate.is_file() {
                 return Some(candidate);
             }
         }
     }
-    if let Some(home) = env::var_os("HOME") {
-        let home = PathBuf::from(home);
+    if let Some(home) = home {
         for directory in [home.join(".local/bin"), home.join(".cargo/bin")] {
             let candidate = directory.join(name);
             if candidate.is_file() {
@@ -938,12 +963,103 @@ fn find_program(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// The source archive URL for an engine's repository at `repository_ref`.
+///
+/// The GitHub tarball endpoint redirects to codeload and needs no `git`; the
+/// archive unpacks with one top-level folder that `--strip-components=1`
+/// removes. Empty when the repository is not a GitHub HTTPS URL (the custom
+/// server has none).
+fn repository_archive_url(repository: &str, repository_ref: &str) -> Option<String> {
+    let trimmed = repository.trim().trim_end_matches('/');
+    let base = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+    let rest = base.strip_prefix("https://github.com/")?;
+    let mut parts = rest.split('/');
+    let owner = parts.next().filter(|value| !value.is_empty())?;
+    let repo = parts.next().filter(|value| !value.is_empty())?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let reference = if repository_ref.trim().is_empty() {
+        "main"
+    } else {
+        repository_ref.trim()
+    };
+    Some(format!(
+        "https://github.com/{owner}/{repo}/archive/refs/heads/{reference}.tar.gz"
+    ))
+}
+
+/// Whether an engine directory holds an installed, usable engine.
+///
+/// The source tree (`pyproject.toml`) plus the virtual environment `uv sync`
+/// creates (`.venv`) is the same rule Dart's `LocalTtsServerManager.isInstalled`
+/// uses. A `.git` folder alone is not enough: a clone whose `uv sync` failed is
+/// half-installed and the UI must offer the install again.
+fn engine_directory_installed(directory: &Path) -> bool {
+    directory.join("pyproject.toml").is_file() && directory.join(".venv").is_dir()
+}
+
+/// The canonical engine folder, migrating an engine installed by an older
+/// build from the legacy `opencut-reinforced/tts/<id>` folder once.
+///
+/// Both the desktop Dart manager and this host keep engines under
+/// `app_support_root()/tts/<id>` (Linux: `$XDG_DATA_HOME/io.github.huou07.or_app/tts/<id>`).
+/// An older build put them under `$XDG_DATA_HOME/opencut-reinforced/tts/<id>`;
+/// this moves that folder into place on first access so an already-installed
+/// engine keeps working, and never deletes a legacy folder it could not move
+/// cleanly.
 fn local_engine_directory(spec: LocalEngineSpec) -> Result<PathBuf, String> {
-    crate::assistant::app_support_root()
-        .map(|root| root.join("tts").join(spec.id))
-        .ok_or_else(|| {
-            "the host has no application support directory for local speech engines".to_owned()
-        })
+    let root = crate::assistant::app_support_root().ok_or_else(|| {
+        "the host has no application support directory for local speech engines".to_owned()
+    })?;
+    let canonical = root.join("tts").join(spec.id);
+    if canonical.exists() {
+        return Ok(canonical);
+    }
+    if let Some(legacy_root) = app_data_root() {
+        adopt_legacy_engine(&legacy_root.join("tts").join(spec.id), &canonical);
+    }
+    Ok(canonical)
+}
+
+/// Moves a legacy engine folder (`opencut-reinforced/tts/<id>`) into the shared
+/// support root (`io.github.huou07.or_app/tts/<id>`) when the canonical folder
+/// does not exist yet. Never overwrites a canonical folder; on a rename across
+/// filesystems it copies first and removes the legacy tree only after the copy
+/// landed, so a failure leaves both copies rather than losing the engine.
+fn adopt_legacy_engine(legacy: &Path, canonical: &Path) {
+    if canonical.exists() || !legacy.is_dir() {
+        return;
+    }
+    if let Some(parent) = canonical.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if fs::rename(legacy, canonical).is_err() && copy_engine_tree(legacy, canonical).is_ok() {
+        let _ = fs::remove_dir_all(legacy);
+    }
+}
+
+fn copy_engine_tree(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_engine_tree(&from, &to)?;
+        } else if kind.is_symlink() {
+            if let Ok(link) = fs::read_link(&from) {
+                #[cfg(unix)]
+                let _ = std::os::unix::fs::symlink(&link, &to);
+                #[cfg(not(unix))]
+                let _ = (link, &to);
+            }
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 fn local_engine_installed(spec: LocalEngineSpec) -> bool {
@@ -951,7 +1067,7 @@ fn local_engine_installed(spec: LocalEngineSpec) -> bool {
         return true;
     }
     local_engine_directory(spec)
-        .map(|directory| directory.join(".git").is_dir())
+        .map(|directory| engine_directory_installed(&directory))
         .unwrap_or(false)
 }
 
@@ -997,7 +1113,7 @@ fn local_engine_json(spec: LocalEngineSpec, healthy: bool) -> serde_json::Value 
     let installed = if !spec.installable {
         true
     } else {
-        directory.join(".git").is_dir()
+        engine_directory_installed(&directory)
     };
     let uv_available = find_program("uv").is_some();
     let (owned, starting, installing, install_error, error) = {
@@ -1116,6 +1232,211 @@ fn ensure_uv(directory: &Path, log: &mut fs::File) -> Result<PathBuf, String> {
         .ok_or_else(|| "uv was installed but was not found on PATH or in ~/.local/bin".to_owned())
 }
 
+/// Downloads the engine's source archive with `curl` and unpacks it into
+/// `directory` with `tar --strip-components=1` (no `git` on this host).
+///
+/// The archive lands in a temp file beside the engine folder and is removed
+/// after extraction; a failed download or unpack leaves `directory` without
+/// `pyproject.toml`, so `local_engine_installed` stays false and the install
+/// can be retried.
+fn fetch_engine_archive(
+    spec: LocalEngineSpec,
+    directory: &Path,
+    log: &mut fs::File,
+) -> Result<(), String> {
+    let url = repository_archive_url(spec.repository, spec.repository_ref)
+        .ok_or_else(|| "the engine repository has no downloadable GitHub archive".to_owned())?;
+    let curl = find_program("curl").ok_or_else(|| {
+        "curl is required to download the engine source but was not found".to_owned()
+    })?;
+    let tar = find_program("tar").ok_or_else(|| {
+        "tar is required to unpack the engine source but was not found".to_owned()
+    })?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let archive =
+        std::env::temp_dir().join(format!("or-engine-{}-{stamp}.tar.gz", std::process::id()));
+    let result = (|| -> Result<(), String> {
+        append_log(log, &format!("downloading {url}"));
+        let download_args = vec![
+            "--fail".to_owned(),
+            "--location".to_owned(),
+            "--silent".to_owned(),
+            "--show-error".to_owned(),
+            "--output".to_owned(),
+            archive.to_string_lossy().into_owned(),
+            url,
+        ];
+        run_engine_step(
+            &curl,
+            &download_args,
+            directory,
+            log,
+            "engine source download",
+        )?;
+        unpack_engine_archive(&tar, &archive, directory, log, &std::env::temp_dir())
+    })();
+    let _ = fs::remove_file(&archive);
+    result
+}
+
+/// Unpacks a GitHub source archive into a staging folder beside `directory`,
+/// checks the source tree has `pyproject.toml`, then moves the entries into
+/// `directory`. A truncated archive or a failed unpack leaves `directory` as it
+/// was and removes the staging folder (2026-12-30 audit: tarball install with
+/// no `git` on PATH must not leave a half-extracted engine behind).
+fn unpack_engine_archive(
+    tar: &Path,
+    archive: &Path,
+    directory: &Path,
+    log: &mut fs::File,
+    staging_root: &Path,
+) -> Result<(), String> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let staging = staging_root.join(format!("or-engine-stage-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(&staging)
+        .map_err(|error| format!("the engine staging folder could not be created: {error}"))?;
+    let result = (|| -> Result<(), String> {
+        let unpack_args = vec![
+            "-xzf".to_owned(),
+            archive.to_string_lossy().into_owned(),
+            "--strip-components=1".to_owned(),
+            "-C".to_owned(),
+            staging.to_string_lossy().into_owned(),
+        ];
+        run_engine_step(tar, &unpack_args, &staging, log, "engine source unpack")?;
+        if !staging.join("pyproject.toml").is_file() {
+            return Err("the engine source archive had no pyproject.toml".to_owned());
+        }
+        move_engine_tree(&staging, directory)
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
+/// Moves every entry of `source` into `target`, replacing same-named entries.
+fn move_engine_tree(source: &Path, target: &Path) -> Result<(), String> {
+    fs::create_dir_all(target)
+        .map_err(|error| format!("the engine folder could not be created: {error}"))?;
+    let entries = fs::read_dir(source).map_err(|error| error.to_string())?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let to = target.join(&name);
+        let from = entry.path();
+        if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            if to.is_dir() {
+                move_engine_tree(&from, &to)?;
+            } else {
+                fs::rename(&from, &to).map_err(|error| error.to_string())?;
+            }
+        } else {
+            if to.exists() {
+                let _ = fs::remove_file(&to);
+            }
+            fs::rename(&from, &to).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+
+    fn tar_archive(root: &Path, folder: &str, files: &[(&str, &str)], name: &str) -> PathBuf {
+        let source = root.join(folder);
+        fs::create_dir_all(&source).unwrap();
+        for (file, contents) in files {
+            fs::write(source.join(file), contents).unwrap();
+        }
+        let archive = root.join(name);
+        let status = Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(root)
+            .arg(folder)
+            .status()
+            .expect("tar starts");
+        assert!(status.success(), "tar failed");
+        archive
+    }
+
+    #[test]
+    fn a_source_archive_unpacks_into_the_engine_folder_without_leaving_staging() {
+        let scratch = or_scratch::Scratch::new("or-web-engine-tarball");
+        let archive = tar_archive(
+            scratch.path(),
+            "VieNeu-TTS-main",
+            &[("pyproject.toml", "[project]\n"), ("app.py", "print(1)\n")],
+            "engine.tar.gz",
+        );
+        let directory = scratch.path().join("engine");
+        let mut log = fs::File::create(scratch.path().join("engine.log")).unwrap();
+        let tar = PathBuf::from("tar");
+        unpack_engine_archive(&tar, &archive, &directory, &mut log, scratch.path())
+            .expect("unpacks");
+        assert!(directory.join("pyproject.toml").is_file());
+        assert!(directory.join("app.py").is_file());
+        let leftovers: Vec<_> = fs::read_dir(scratch.path())
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.starts_with("or-engine-stage-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "staging folders left behind: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn a_broken_archive_leaves_the_engine_folder_as_it_was() {
+        let scratch = or_scratch::Scratch::new("or-web-engine-tarball-broken");
+        let directory = scratch.path().join("engine");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("keep.txt"), "old").unwrap();
+        let archive = scratch.path().join("broken.tar.gz");
+        fs::write(&archive, b"not a tar archive").unwrap();
+        let mut log = fs::File::create(scratch.path().join("engine.log")).unwrap();
+        let tar = PathBuf::from("tar");
+        let error = unpack_engine_archive(&tar, &archive, &directory, &mut log, scratch.path())
+            .expect_err("a broken archive is refused");
+        assert!(error.contains("engine source unpack"), "{error}");
+        assert!(!directory.join("pyproject.toml").exists());
+        assert_eq!(
+            fs::read_to_string(directory.join("keep.txt")).unwrap(),
+            "old"
+        );
+    }
+
+    #[test]
+    fn an_archive_without_pyproject_is_refused_and_does_not_touch_the_engine_folder() {
+        let scratch = or_scratch::Scratch::new("or-web-engine-tarball-empty");
+        let archive = tar_archive(
+            scratch.path(),
+            "VieNeu-TTS-main",
+            &[("README.md", "no project file")],
+            "engine.tar.gz",
+        );
+        let directory = scratch.path().join("engine");
+        let mut log = fs::File::create(scratch.path().join("engine.log")).unwrap();
+        let tar = PathBuf::from("tar");
+        let error = unpack_engine_archive(&tar, &archive, &directory, &mut log, scratch.path())
+            .expect_err("an archive without pyproject.toml is refused");
+        assert!(error.contains("pyproject.toml"), "{error}");
+        assert!(
+            !directory.exists(),
+            "the engine folder must not be half-populated"
+        );
+    }
+}
+
 fn install_local_engine(spec: LocalEngineSpec) {
     let result = (|| -> Result<(), String> {
         let directory = local_engine_directory(spec)?;
@@ -1129,18 +1450,39 @@ fn install_local_engine(spec: LocalEngineSpec) {
             .open(&log_path)
             .map_err(|error| format!("the install log could not be opened: {error}"))?;
         append_log(&mut log, "installing the local speech engine");
-        if !directory.join(".git").is_dir() {
-            let git = find_program("git").ok_or_else(|| {
-                "Git is required to install this engine but was not found".to_owned()
-            })?;
-            let arguments = vec![
-                "clone".to_owned(),
-                "--depth".to_owned(),
-                "1".to_owned(),
-                spec.repository.to_owned(),
-                ".".to_owned(),
-            ];
-            run_engine_step(&git, &arguments, &directory, &mut log, "git clone")?;
+        // The source tree is what `uv sync` needs. Prefer `git` when the host
+        // has it (keeps the shallow clone and its provenance), otherwise fetch
+        // the GitHub source archive with `curl` and unpack it with `tar` — both
+        // are in the Flatpak runtime and on a stock Linux host, so a machine
+        // without `git` can still install the engine (2026-12-30 audit).
+        if !directory.join("pyproject.toml").is_file() && !directory.join(".git").is_dir() {
+            match find_program("git") {
+                Some(git) => {
+                    let arguments = vec![
+                        "clone".to_owned(),
+                        "--depth".to_owned(),
+                        "1".to_owned(),
+                        if spec.repository_ref.is_empty() {
+                            String::new()
+                        } else {
+                            "--branch".to_owned()
+                        },
+                    ];
+                    let mut arguments: Vec<String> = arguments
+                        .into_iter()
+                        .filter(|argument| !argument.is_empty())
+                        .collect();
+                    if !spec.repository_ref.is_empty() {
+                        arguments.push(spec.repository_ref.to_owned());
+                    }
+                    arguments.push(spec.repository.to_owned());
+                    arguments.push(".".to_owned());
+                    run_engine_step(&git, &arguments, &directory, &mut log, "git clone")?;
+                }
+                None => {
+                    fetch_engine_archive(spec, &directory, &mut log)?;
+                }
+            }
         }
         let uv = ensure_uv(&directory, &mut log)?;
         let arguments: Vec<String> = spec
@@ -1793,5 +2135,114 @@ mod tests {
             name: "Ngọc Huyền".to_owned(),
         };
         assert_eq!(local_voice_name(&voice), "Local · Ngọc Huyền");
+    }
+
+    #[test]
+    fn a_github_repository_has_a_source_archive_url_for_the_installed_ref() {
+        let vieneu = local_engine_spec("vieneu").unwrap();
+        assert_eq!(
+            repository_archive_url(vieneu.repository, vieneu.repository_ref).as_deref(),
+            Some("https://github.com/pnnbao97/VieNeu-TTS/archive/refs/heads/main.tar.gz")
+        );
+        assert_eq!(
+            repository_archive_url(vieneu.repository, "").as_deref(),
+            Some("https://github.com/pnnbao97/VieNeu-TTS/archive/refs/heads/main.tar.gz")
+        );
+        assert_eq!(
+            repository_archive_url("https://example.com/x/y", "main"),
+            None
+        );
+        assert_eq!(repository_archive_url("", "main"), None);
+    }
+
+    #[test]
+    fn an_engine_counts_as_installed_only_with_its_venv() {
+        let scratch = or_scratch::Scratch::new("or-web-engine-installed");
+        let directory = scratch.path().join("vieneu");
+        assert!(!engine_directory_installed(&directory));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("pyproject.toml"), b"[project]\n").unwrap();
+        // Source without `.venv` is a half-installed clone whose `uv sync`
+        // never finished; the install must still be offered.
+        assert!(!engine_directory_installed(&directory));
+        fs::create_dir_all(directory.join(".venv")).unwrap();
+        assert!(engine_directory_installed(&directory));
+    }
+
+    #[test]
+    fn a_legacy_engine_folder_is_moved_to_the_shared_support_root() {
+        let scratch = or_scratch::Scratch::new("or-web-engine-migrate");
+        let legacy = scratch.path().join("opencut-reinforced/tts/vieneu");
+        let canonical = scratch.path().join("io.github.huou07.or_app/tts/vieneu");
+        fs::create_dir_all(legacy.join(".venv")).unwrap();
+        fs::write(legacy.join("pyproject.toml"), b"[project]\n").unwrap();
+        adopt_legacy_engine(&legacy, &canonical);
+        assert!(canonical.join("pyproject.toml").is_file());
+        assert!(canonical.join(".venv").is_dir());
+        assert!(!legacy.exists(), "moved, not duplicated");
+        assert!(engine_directory_installed(&canonical));
+        // A canonical folder that already exists is never overwritten by a
+        // leftover legacy copy.
+        let legacy_again = scratch.path().join("legacy2");
+        fs::create_dir_all(&legacy_again).unwrap();
+        fs::write(legacy_again.join("pyproject.toml"), b"old").unwrap();
+        adopt_legacy_engine(&legacy_again, &canonical);
+        assert_eq!(
+            fs::read_to_string(canonical.join("pyproject.toml")).unwrap(),
+            "[project]\n"
+        );
+        assert!(legacy_again.join("pyproject.toml").is_file());
+    }
+
+    #[test]
+    fn uv_bootstrapped_into_home_local_bin_is_found_without_restart() {
+        let scratch = or_scratch::Scratch::new("or-web-uv-lookup");
+        let home = scratch.path().join("home");
+        let local_bin = home.join(".local/bin");
+        fs::create_dir_all(&local_bin).unwrap();
+        let uv = local_bin.join("uv");
+        fs::write(&uv, b"#!/bin/sh\n").unwrap();
+        // `uv`'s installer puts the binary in `$HOME/.local/bin`; a PATH that
+        // never gained that folder (the app was started before the bootstrap and
+        // did not restart) still finds it through the home fallback.
+        assert_eq!(
+            find_program_in(
+                "uv",
+                Some(std::ffi::OsStr::new("/usr/bin:/bin")),
+                Some(&home)
+            ),
+            Some(uv.clone())
+        );
+        // And the same answer after a bootstrap that only wrote the file: the
+        // lookup reads the filesystem each time, so no restart is needed.
+        assert_eq!(
+            find_program_in("uv", Some(std::ffi::OsStr::new("")), Some(&home)),
+            Some(uv)
+        );
+    }
+
+    #[test]
+    fn a_program_on_path_wins_over_the_home_fallback() {
+        let scratch = or_scratch::Scratch::new("or-web-uv-path-wins");
+        let home = scratch.path().join("home");
+        let bin = scratch.path().join("bin");
+        fs::create_dir_all(home.join(".local/bin")).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(home.join(".local/bin/uv"), b"home").unwrap();
+        fs::write(bin.join("uv"), b"path").unwrap();
+        let path = bin.as_os_str();
+        assert_eq!(
+            find_program_in("uv", Some(path), Some(&home)),
+            Some(bin.join("uv"))
+        );
+        // Nothing on PATH and nothing in the home folders → nothing found.
+        assert_eq!(
+            find_program_in(
+                "uv",
+                Some(std::ffi::OsStr::new("")),
+                Some(&scratch.path().join("empty"))
+            ),
+            None
+        );
     }
 }

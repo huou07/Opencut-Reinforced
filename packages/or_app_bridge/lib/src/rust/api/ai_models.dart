@@ -9,7 +9,7 @@ import 'dart:convert';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `failure`, `manifest_for`, `model_view`
+// These functions are ignored because they are not marked as `pub`: `failure`, `is_direct_file_url`, `manifest_for`, `model_view`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
 /// Every optional local AI model the app can install from a file, with status.
@@ -35,6 +35,16 @@ Future<AiModelActionResult> installAiModel({
 /// Removes one installed model from the managed model store.
 Future<AiModelActionResult> removeAiModel({required String modelId}) =>
     RustLib.instance.api.crateApiAiModelsRemoveAiModel(modelId: modelId);
+
+/// Downloads one model whose catalog `source` is a direct file URL, verifies it
+/// and installs it into the managed store.
+///
+/// The download goes to a temporary file and then through [`install_ai_model`],
+/// which is the same size + SHA-256 verification and atomic install the
+/// "Install from file…" path uses. A model whose `source` is not a file URL (the
+/// beat model's project page) is refused with a pointer to the file flow.
+Future<AiModelActionResult> downloadAiModel({required String modelId}) =>
+    RustLib.instance.api.crateApiAiModelsDownloadAiModel(modelId: modelId);
 
 class AiModelActionResult {
   final bool ok;

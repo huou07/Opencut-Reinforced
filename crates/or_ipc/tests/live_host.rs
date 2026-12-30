@@ -101,6 +101,7 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
                     progress: Some(JobProgress {
                         completed: 3,
                         total: 9,
+                        fps: None,
                     }),
                     detail: None,
                     failure_code: None,

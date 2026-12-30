@@ -23,6 +23,7 @@ class HostPlatform {
     required this.environment,
     required this.executablePath,
     this.isWeb = false,
+    this.flatpakInfoPresent,
   });
 
   /// The host the app is actually running on.
@@ -60,6 +61,35 @@ class HostPlatform {
   /// Whether this is a browser driving a host elsewhere.
   final bool isWeb;
   final Map<String, String> environment;
+
+  /// Whether the `/.flatpak-info` mount is present; null means "read the real
+  /// root" (a test describing a sandboxed host can declare it without one).
+  final bool? flatpakInfoPresent;
+
+  /// Whether the running process is inside a Flatpak sandbox.
+  ///
+  /// Flatpak sets `FLATPAK_ID` and mounts `/.flatpak-info`. Either fact is
+  /// enough: some launchers clear the variable while the mount stays, and
+  /// `flatpak run --env` can add the variable without changing the sandbox.
+  bool get isFlatpakSandbox => flatpakSandboxEvidence(
+    environment['FLATPAK_ID'],
+    flatpakInfoPresent ?? _flatpakInfoMounted(),
+  );
+
+  bool _flatpakInfoMounted() {
+    if (isWeb || !isLinux) return false;
+    try {
+      return File('/.flatpak-info').existsSync();
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// Pure form of [isFlatpakSandbox] so tests can feed both facts.
+  static bool flatpakSandboxEvidence(
+    String? flatpakId,
+    bool flatpakInfoPresent,
+  ) => (flatpakId != null && flatpakId.trim().isNotEmpty) || flatpakInfoPresent;
 
   /// The running application binary, used to find the runtime staged beside it.
   final String executablePath;
