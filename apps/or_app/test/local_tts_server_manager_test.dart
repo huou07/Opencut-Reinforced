@@ -37,89 +37,71 @@ void main() {
     expect(directory.path, p.join(support.path, 'tts', 'vieneu'));
   });
 
-  test(
-    'a simulated Windows host keeps engine data under the support folder',
-    () async {
-      const windows = HostPlatform(
-        isWindows: true,
-        isMacOS: false,
-        isLinux: false,
-        environment: {
-          'USERPROFILE': r'C:\Users\ana',
-          'LOCALAPPDATA': r'C:\Users\ana\AppData\Local',
-        },
-        executablePath: r'C:\or\or_app.exe',
-      );
-      final support = await Directory.systemTemp.createTemp('or-tts-win-');
-      addTearDown(() => support.delete(recursive: true));
-      final manager = LocalTtsServerManager(
-        platform: windows,
-        supportDirectory: () async => support,
-      );
-      addTearDown(manager.dispose);
+  test('a simulated Windows host keeps engine data under the support folder', () async {
+    const windows = HostPlatform(
+      isWindows: true,
+      isMacOS: false,
+      isLinux: false,
+      environment: {
+        'USERPROFILE': r'C:\Users\ana',
+        'LOCALAPPDATA': r'C:\Users\ana\AppData\Local',
+      },
+      executablePath: r'C:\or\or_app.exe',
+    );
+    final support = await Directory.systemTemp.createTemp('or-tts-win-');
+    addTearDown(() => support.delete(recursive: true));
+    final manager = LocalTtsServerManager(
+      platform: windows,
+      supportDirectory: () async => support,
+    );
+    addTearDown(manager.dispose);
 
-      final directory = await manager.engineDirectory('vieneu');
-      expect(directory.path, windows.join(support.path, 'tts', 'vieneu'));
-      // The shared canonical root is the application support folder (Rust's
-      // `app_support_root`), not the app-data folder the older build used.
-      expect(directory.path, isNot(startsWith(windows.appDataDirectory)));
-    },
-  );
+    final directory = await manager.engineDirectory('vieneu');
+    expect(directory.path, windows.join(support.path, 'tts', 'vieneu'));
+    // The shared canonical root is the application support folder (Rust's
+    // `app_support_root`), not the app-data folder the older build used.
+    expect(directory.path, isNot(startsWith(windows.appDataDirectory)));
+  });
 
-  test(
-    'a legacy engine folder is migrated into the shared support root',
-    () async {
-      final root = await Directory.systemTemp.createTemp('or-tts-migrate-');
-      addTearDown(() => root.delete(recursive: true));
-      final support = Directory(
-        p.join(root.path, 'share', 'io.github.huou07.or_app'),
-      );
-      final dataHome = Directory(
-        p.join(root.path, 'share', 'opencut-reinforced'),
-      );
-      await support.create(recursive: true);
-      final legacy = Directory(p.join(dataHome.path, 'tts', 'vieneu'));
-      await legacy.create(recursive: true);
-      await File(p.join(legacy.path, 'pyproject.toml'))
-          .writeAsString('[project]\n');
-      await Directory(p.join(legacy.path, '.venv')).create();
+  test('a legacy engine folder is migrated into the shared support root', () async {
+    final root = await Directory.systemTemp.createTemp('or-tts-migrate-');
+    addTearDown(() => root.delete(recursive: true));
+    final support = Directory(p.join(root.path, 'share', 'io.github.huou07.or_app'));
+    final dataHome = Directory(p.join(root.path, 'share', 'opencut-reinforced'));
+    await support.create(recursive: true);
+    final legacy = Directory(p.join(dataHome.path, 'tts', 'vieneu'));
+    await legacy.create(recursive: true);
+    await File(p.join(legacy.path, 'pyproject.toml')).writeAsString('[project]\n');
+    await Directory(p.join(legacy.path, '.venv')).create();
 
-      final host = HostPlatform(
-        isWindows: false,
-        isMacOS: false,
-        isLinux: true,
-        environment: {
-          'HOME': root.path,
-          'XDG_DATA_HOME': p.join(root.path, 'share'),
-          'PATH': '/usr/bin:/bin',
-        },
-        executablePath: '/opt/opencut-reinforced/or_app',
-      );
-      final manager = LocalTtsServerManager(
-        platform: host,
-        supportDirectory: () async => support,
-      );
-      addTearDown(manager.dispose);
+    final host = HostPlatform(
+      isWindows: false,
+      isMacOS: false,
+      isLinux: true,
+      environment: {
+        'HOME': root.path,
+        'XDG_DATA_HOME': p.join(root.path, 'share'),
+        'PATH': '/usr/bin:/bin',
+      },
+      executablePath: '/opt/opencut-reinforced/or_app',
+    );
+    final manager = LocalTtsServerManager(
+      platform: host,
+      supportDirectory: () async => support,
+    );
+    addTearDown(manager.dispose);
 
-      final canonical = await manager.engineDirectory('vieneu');
-      expect(canonical.path, p.join(support.path, 'tts', 'vieneu'));
-      expect(
-        File(p.join(canonical.path, 'pyproject.toml')).existsSync(),
-        isTrue,
-      );
-      expect(Directory(p.join(canonical.path, '.venv')).existsSync(), isTrue);
-      expect(legacy.existsSync(), isFalse, reason: 'moved, not duplicated');
-      final engine = localTtsEngines.firstWhere(
-        (engine) => engine.id == 'vieneu',
-      );
-      expect(await manager.isInstalled(engine), isTrue);
-    },
-  );
+    final canonical = await manager.engineDirectory('vieneu');
+    expect(canonical.path, p.join(support.path, 'tts', 'vieneu'));
+    expect(File(p.join(canonical.path, 'pyproject.toml')).existsSync(), isTrue);
+    expect(Directory(p.join(canonical.path, '.venv')).existsSync(), isTrue);
+    expect(legacy.existsSync(), isFalse, reason: 'moved, not duplicated');
+    final engine = localTtsEngines.firstWhere((engine) => engine.id == 'vieneu');
+    expect(await manager.isInstalled(engine), isTrue);
+  });
 
   test('the engine archive URL follows the repository ref', () {
-    final vieneu = localTtsEngines.firstWhere(
-      (engine) => engine.id == 'vieneu',
-    );
+    final vieneu = localTtsEngines.firstWhere((engine) => engine.id == 'vieneu');
     expect(vieneu.repositoryRef, 'main');
     expect(
       ttsEngineArchiveUrl(vieneu.repository, vieneu.repositoryRef),
@@ -133,27 +115,21 @@ void main() {
     expect(ttsEngineArchiveUrl('', 'main'), isNull);
   });
 
-  test(
-    'a source tree without its uv virtual environment is not installed',
-    () async {
-      final support = await Directory.systemTemp.createTemp('or-tts-half-');
-      addTearDown(() => support.delete(recursive: true));
-      final manager = LocalTtsServerManager(
-        supportDirectory: () async => support,
-      );
-      addTearDown(manager.dispose);
-      final engine = localTtsEngines.firstWhere(
-        (engine) => engine.id == 'vieneu',
-      );
-      final directory = await manager.engineDirectory('vieneu');
-      await directory.create(recursive: true);
-      await File(p.join(directory.path, 'pyproject.toml'))
-          .writeAsString('[project]\n');
-      expect(await manager.isInstalled(engine), isFalse);
-      await Directory(p.join(directory.path, '.venv')).create();
-      expect(await manager.isInstalled(engine), isTrue);
-    },
-  );
+  test('a source tree without its uv virtual environment is not installed', () async {
+    final support = await Directory.systemTemp.createTemp('or-tts-half-');
+    addTearDown(() => support.delete(recursive: true));
+    final manager = LocalTtsServerManager(
+      supportDirectory: () async => support,
+    );
+    addTearDown(manager.dispose);
+    final engine = localTtsEngines.firstWhere((engine) => engine.id == 'vieneu');
+    final directory = await manager.engineDirectory('vieneu');
+    await directory.create(recursive: true);
+    await File(p.join(directory.path, 'pyproject.toml')).writeAsString('[project]\n');
+    expect(await manager.isInstalled(engine), isFalse);
+    await Directory(p.join(directory.path, '.venv')).create();
+    expect(await manager.isInstalled(engine), isTrue);
+  });
 
   test('selecting an engine reports the new selection', () {
     final manager = LocalTtsServerManager(
@@ -212,8 +188,7 @@ void main() {
     addTearDown(() => home.deleteSync(recursive: true));
     final localBin = Directory(p.join(home.path, '.local', 'bin'))
       ..createSync(recursive: true);
-    final uv = File(p.join(localBin.path, 'uv'))
-      ..writeAsStringSync('#!/bin/sh\n');
+    final uv = File(p.join(localBin.path, 'uv'))..writeAsStringSync('#!/bin/sh\n');
     // The uv installer writes into `$HOME/.local/bin`; a desktop launch's PATH
     // (typically /usr/bin:/bin) does not include it, so the lookup must fall
     // back to the per-user bin folder — and read the filesystem again, so the
@@ -226,25 +201,19 @@ void main() {
       executablePath: '/opt/opencut-reinforced/or_app',
     );
     expect(host.findExecutable('uv'), uv.path);
-    expect(
-      host.searchDirectories,
-      contains(p.join(home.path, '.local', 'bin')),
-    );
+    expect(host.searchDirectories, contains(p.join(home.path, '.local', 'bin')));
   });
 
-  test(
-    'the shared app-support folder is where Rust keeps TTS engines',
-    () async {
-      // Dart and the Rust web host both keep `tts/<id>` under the application
-      // support folder: `$XDG_DATA_HOME/io.github.huou07.or_app/tts/<id>` on Linux.
-      final support = Directory.systemTemp.createTempSync('or-tts-shared-');
-      addTearDown(() => support.deleteSync(recursive: true));
-      final manager = LocalTtsServerManager(
-        supportDirectory: () async => support,
-      );
-      addTearDown(manager.dispose);
-      final directory = await manager.engineDirectory('vieneu');
-      expect(directory.path, p.join(support.path, 'tts', 'vieneu'));
-    },
-  );
+  test('the shared app-support folder is where Rust keeps TTS engines', () async {
+    // Dart and the Rust web host both keep `tts/<id>` under the application
+    // support folder: `$XDG_DATA_HOME/io.github.huou07.or_app/tts/<id>` on Linux.
+    final support = Directory.systemTemp.createTempSync('or-tts-shared-');
+    addTearDown(() => support.deleteSync(recursive: true));
+    final manager = LocalTtsServerManager(
+      supportDirectory: () async => support,
+    );
+    addTearDown(manager.dispose);
+    final directory = await manager.engineDirectory('vieneu');
+    expect(directory.path, p.join(support.path, 'tts', 'vieneu'));
+  });
 }

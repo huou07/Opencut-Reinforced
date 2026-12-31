@@ -37,7 +37,7 @@ Future<File> downloadAiModelFile(
     throw const AiModelDownloadException(
       'MODEL_NOT_DOWNLOADABLE',
       'This model has no direct download link in the catalog. Download it and '
-          'use Install from file…',
+      'use Install from file…',
     );
   }
   if (model.sizeBytes <= 0 || model.sha256.isEmpty) {
