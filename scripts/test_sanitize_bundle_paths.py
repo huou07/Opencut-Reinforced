@@ -56,6 +56,47 @@ class SanitizeBundlePathsTest(unittest.TestCase):
         self.assertNotIn(b"/home/builder/", binary.read_bytes())
         self.assertIn(b"/build/xxxxxx/.cargo/registry", binary.read_bytes())
 
+    def test_macho_header_and_load_commands_stay_untouched_while_strings_are_stripped(
+        self,
+    ) -> None:
+        # A minimal thin 64-bit little-endian Mach-O header: 32 bytes with
+        # ncmds=0, sizeofcmds=0, so the payload starts at byte 32.
+        import struct
+
+        header = struct.pack(
+            "<IiiIIII",
+            0xFEEDFACF,
+            0x0100000C,
+            0,
+            6,
+            0,
+            0,
+            0,
+        ) + struct.pack("<I", 0)
+        self.assertEqual(len(header), 32)
+        binary = self.bundle / "lib" / "libprobe.dylib"
+        binary.write_bytes(
+            header + b"/Users/meomeo/dev/prefix\x00/opt/homebrew/lib\x00Library/Caches/x\x00"
+        )
+        result = run(str(self.bundle), "/Users/meomeo")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = binary.read_bytes()
+        self.assertEqual(data[:32], header, "header bytes must be untouched")
+        body = data[32:]
+        for token in (b"/Users/meomeo", b"/opt/homebrew", b"Library/Caches"):
+            self.assertNotIn(token, body)
+        self.assertEqual(len(data), 32 + len(body))
+
+    def test_every_macho_replacement_keeps_the_byte_length(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("sanitize_bundle_paths", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+        for pattern, replacement in module.MACHO_FORBIDDEN:
+            self.assertEqual(len(pattern), len(replacement), (pattern, replacement))
+
     def test_same_byte_length_is_kept(self) -> None:
         binary = self.bundle / "or"
         original = b"x/home/builder/y"

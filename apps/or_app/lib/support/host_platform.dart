@@ -143,13 +143,50 @@ class HostPlatform {
           : join(home, 'AppData', 'Local', 'Opencut Reinforced');
     }
     if (isMacOS) {
+      // One macOS data root for every surface: the bundle-id folder that
+      // `getApplicationSupportDirectory()` answers to and the Rust
+      // `or_os_adapter_mac_arm` adapter resolves (`io.github.huou07.orApp`).
+      // `OR_DATA_ROOT` names the folder itself for an isolated test run.
+      final override = environment['OR_DATA_ROOT'];
+      if (override != null && override.isNotEmpty) return override;
       if (home.isEmpty) return '';
-      return join(home, 'Library', 'Application Support', 'Opencut Reinforced');
+      return join(
+        home,
+        'Library',
+        'Application Support',
+        'io.github.huou07.orApp',
+      );
     }
     final data = environment['XDG_DATA_HOME'];
     final root = data != null && data.isNotEmpty
         ? data
         : (home.isEmpty ? '' : join(home, '.local', 'share'));
+    return root.isEmpty ? '' : join(root, 'opencut-reinforced');
+  }
+
+  /// The one cache folder the app owns, distinct from a build cache.
+  ///
+  /// macOS uses `~/Library/Caches/Opencut-Reinforced` (`OR_CACHE_ROOT` names the
+  /// folder itself); Linux keeps `$XDG_CACHE_HOME/opencut-reinforced`.
+  String get appCacheDirectory {
+    final home = homeDirectory;
+    if (isMacOS) {
+      final override = environment['OR_CACHE_ROOT'];
+      if (override != null && override.isNotEmpty) return override;
+      if (home.isEmpty) return '';
+      return join(home, 'Library', 'Caches', 'Opencut-Reinforced');
+    }
+    if (isWindows) {
+      final local = environment['LOCALAPPDATA'];
+      final root = local != null && local.isNotEmpty
+          ? local
+          : (home.isEmpty ? '' : join(home, 'AppData', 'Local'));
+      return root.isEmpty ? '' : join(root, 'Opencut Reinforced', 'Cache');
+    }
+    final data = environment['XDG_CACHE_HOME'];
+    final root = data != null && data.isNotEmpty
+        ? data
+        : (home.isEmpty ? '' : join(home, '.cache'));
     return root.isEmpty ? '' : join(root, 'opencut-reinforced');
   }
 

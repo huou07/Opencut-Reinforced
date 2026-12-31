@@ -49,22 +49,27 @@ pub fn install_host() -> bool {
 /// on free) and makes freed arena tops return to the OS. Setting
 /// `M_MMAP_THRESHOLD` explicitly also disables glibc's dynamic adjustment.
 fn tune_glibc_allocator() {
-    use std::sync::OnceLock;
-    static TUNED: OnceLock<()> = OnceLock::new();
-    TUNED.get_or_init(|| {
-        // SAFETY: `mallopt` takes two integers; both values are the documented
-        // glibc constants for the trim and mmap thresholds. No pointer or
-        // lifetime contract is involved.
-        unsafe extern "C" {
-            fn mallopt(param: i32, value: i32) -> i32;
-        }
-        const M_TRIM_THRESHOLD: i32 = -1;
-        const M_MMAP_THRESHOLD: i32 = -3;
-        unsafe {
-            let _ = mallopt(M_MMAP_THRESHOLD, 128 * 1024);
-            let _ = mallopt(M_TRIM_THRESHOLD, 128 * 1024);
-        }
-    });
+    // glibc-only: the crate is compiled by other-target test bins that link it
+    // as a dev-dependency, where `mallopt` does not exist.
+    #[cfg(target_os = "linux")]
+    {
+        use std::sync::OnceLock;
+        static TUNED: OnceLock<()> = OnceLock::new();
+        TUNED.get_or_init(|| {
+            unsafe extern "C" {
+                fn mallopt(param: i32, value: i32) -> i32;
+            }
+            const M_TRIM_THRESHOLD: i32 = -1;
+            const M_MMAP_THRESHOLD: i32 = -3;
+            // SAFETY: `mallopt` takes two integers; both values are the documented
+            // glibc constants for the trim and mmap thresholds. No pointer or
+            // lifetime contract is involved.
+            unsafe {
+                let _ = mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+                let _ = mallopt(M_TRIM_THRESHOLD, 128 * 1024);
+            }
+        });
+    }
 }
 
 const IDENTITY: RuntimeIdentity = RuntimeIdentity {
@@ -208,13 +213,17 @@ impl PlatformAdapter for DebX86Adapter {
     }
 
     fn release_freed_heap(&self) {
-        // SAFETY: `malloc_trim` takes a single `size_t` padding argument and has
-        // no pointer or lifetime contract; 0 releases everything releasable.
-        unsafe extern "C" {
-            fn malloc_trim(pad: usize) -> i32;
-        }
-        unsafe {
-            let _ = malloc_trim(0);
+        #[cfg(target_os = "linux")]
+        {
+            unsafe extern "C" {
+                fn malloc_trim(pad: usize) -> i32;
+            }
+            // SAFETY: `malloc_trim` takes a single `size_t` padding argument and
+            // has no pointer or lifetime contract; 0 releases everything
+            // releasable.
+            unsafe {
+                let _ = malloc_trim(0);
+            }
         }
     }
 }
@@ -375,6 +384,9 @@ mod tests {
             adapter.packaged_library_dir(Path::new("/opt/or/or_app")),
             Some(PathBuf::from("/opt/or/lib"))
         );
+        // `/proc/self/maps` exists on Linux only; the crate is compiled by other
+        // targets' test bins as a dev-dependency, where this read has no source.
+        #[cfg(target_os = "linux")]
         assert!(
             adapter
                 .loaded_library_path("libc.so")

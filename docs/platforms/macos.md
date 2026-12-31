@@ -12,23 +12,57 @@ published image is arm64 only.
 
 ## What is macOS-specific
 
-- **Backends.** Metal through `wgpu` for compositing; VideoToolbox for H.264
-  encoding. The vendored FFmpeg build carries no `h264_videotoolbox` *decoder*, so
-  decode is software.
+- **Backends.** Metal through `wgpu` for compositing; VideoToolbox for H.264,
+  HEVC (8-bit NV12, 10-bit P010LE) and ProRes encoding (`h264_videotoolbox`,
+  `hevc_videotoolbox`, `prores_videotoolbox`). ProRes 422 profiles (proxy, lt,
+  standard, hq) choose `prores_videotoolbox` when a probe open with the profile
+  option (`p210le`) succeeds and fall back to the LGPL software `prores` encoder
+  otherwise; the 4:4:4 profiles (4444/4444xq) always use the software `prores`
+  encoder because VideoToolbox ProRes does not carry the alpha channel 4444 is
+  chosen for. The LGPL bundle carries no `libx264`: H.264 has no software
+  fallback on macOS, so an export above the 4096 px H.264 ceiling or a failed
+  VideoToolbox open points at WebM (VP9) or HEVC. The vendored FFmpeg build
+  carries no `h264_videotoolbox` *decoder*, so decode is software.
 - **Bundle.** The bundle carries the matching FFmpeg shared libraries, the pinned
-  Whisper runtime, the `or` CLI and the agent workspace. The Developer Preview is
+  Whisper runtime (built with `GGML_METAL=ON`, `GGML_METAL_EMBED_LIBRARY=ON`; the
+  build refuses a `whisper-cli` that links no MetalKit or embeds no Metal shader
+  source), the `or` CLI, the `or-whisper-provider` adapter, the web editor under
+  `Contents/Resources/web`, and the agent workspace. The Developer Preview is
   unsandboxed because the assistant starts a local harness process (ADR 0009); the
   IPC runtime directory and socket stay owner-only.
-- **Signing.** Ad-hoc signed, not notarised. A quarantined copy needs one explicit
-  Open; the build refuses to package a `whisper-cli` whose deployment target is
-  newer than macOS 13.0.
+- **Signing.** Ad-hoc signed **inside-out** (helpers/dylibs → frameworks →
+  PlugIns → `.app`), not notarised; `codesign --deep` is not used and
+  `spctl -a` answers `rejected` for an ad-hoc bundle by design. Before signing,
+  every Mach-O in the bundle gets its `LC_RPATH` normalised to the bundle layout
+  with `install_name_tool` (no `/opt/homebrew`, `/usr/local`, `/Users/…`, no
+  build-prefix path) and builder-path strings are rewritten to same-length
+  `/build/…` markers by `sanitize_bundle_paths.py`. A quarantined copy needs one
+  explicit Open; the build refuses to package a `whisper-cli` whose deployment
+  target is newer than macOS 13.0. Building `GGML_METAL_EMBED_LIBRARY` needs the
+  Xcode `MetalToolchain` component (`xcodebuild -downloadComponent MetalToolchain`).
 - **Microphone.** The permission must be *requested*, not merely read: reading
   `authorizationStatus` alone creates no TCC entry, so the app never appears in
   Privacy & Security → Microphone. `NSMicrophoneUsageDescription` and
   `com.apple.security.device.audio-input` in both entitlement sets keep a return to
   the sandbox workable.
 - **Storage.** A local `.orproj` file chosen by the user; bounded folder import
-  follows no symlinks.
+  follows no symlinks, skips `.DS_Store`/`._*` and refuses names that differ only
+  by case (APFS is case-insensitive). One data root:
+  `~/Library/Application Support/io.github.huou07.orApp` (TTS engines under
+  `tts/<id>`, models under `Models`, assistant state); cache root
+  `~/Library/Caches/Opencut-Reinforced` (separate from the FFmpeg build cache
+  `~/Library/Caches/OpencutReinforced`). `OR_DATA_ROOT` / `OR_CACHE_ROOT` name
+  the folder itself for an isolated test run. The old
+  `~/Library/Application Support/Opencut Reinforced` folder is copied once into
+  the canonical root (copy only, legacy kept) by the application startup entry
+  (`main.dart` → `run_startup_migration`), never by the `or` CLI: a read-only
+  verb such as `or version` or `or health` does not touch the data folder.
+- **System voice.** The desktop shell uses `say` on macOS; the Web host
+  (`or_web::tts`) also uses `say -o … --data-format=LEI16@48000` instead of
+  `espeak-ng`, so no `sudo apt install` hint can appear on a Mac.
+- **Adapter.** `crates/or_os_adapter_mac_arm` is the static host adapter for
+  `aarch64-apple-darwin` (identity `mac-arm`, VideoToolbox candidates,
+  `Bgra` viewer order, dyld image lookup, single data/cache root).
 
 ## Known macOS limits
 

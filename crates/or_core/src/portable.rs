@@ -1516,11 +1516,9 @@ fn source_digest_cache() -> &'static Mutex<HashMap<String, SourceDigestEntry>> {
 }
 
 fn source_digest_cache_file() -> Option<PathBuf> {
-    let paths = or_platform::host().paths();
-    paths.cache_home.map(|root| {
-        root.join("opencut-reinforced")
-            .join("bundle-source-digests.json")
-    })
+    or_platform::host()
+        .app_cache_root()
+        .map(|root| root.join("bundle-source-digests.json"))
 }
 
 fn load_source_digest_cache() -> HashMap<String, SourceDigestEntry> {

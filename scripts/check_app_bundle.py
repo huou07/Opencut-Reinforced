@@ -64,18 +64,39 @@ def kernel_files(bundle: Path) -> list[Path]:
     return sorted(path for path in bundle.rglob("kernel_blob.bin") if path.is_file())
 
 
-def find_test_entrypoint(bundle: Path) -> list[str]:
-    """Return one diagnostic per test-harness marker found in a kernel."""
+def aot_snapshot_files(bundle: Path) -> list[Path]:
+    """A release Flutter build's AOT snapshot carries the Dart program.
+
+    A release bundle has no `kernel_blob.bin`; the compiled Dart code lives in
+    `App.framework/Versions/A/App` (macOS), `lib/libapp.so` (Linux) or
+    `data/app.so` (Windows). The same test-harness markers remain as strings, so
+    the guard classifies a release bundle without a kernel too.
+    """
+    candidates = [
+        bundle / "Contents/Frameworks/App.framework/Versions/A/App",
+        bundle / "lib/libapp.so",
+        bundle / "data/app.so",
+    ]
+    return [path for path in candidates if path.is_file()]
+
+
+def find_test_entrypoint_in(paths: list[Path]) -> list[str]:
     problems: list[str] = []
-    for kernel in kernel_files(bundle):
-        contents = kernel.read_bytes()
+    for path in paths:
+        contents = path.read_bytes()
         for marker in FORBIDDEN_MARKERS:
             if marker in contents:
                 problems.append(
-                    f"{kernel}: contains {marker.decode('utf-8')!r}; "
+                    f"{path}: contains {marker.decode('utf-8')!r}; "
                     "this is an integration-test build, not the application"
                 )
     return problems
+
+
+def find_test_entrypoint(bundle: Path) -> list[str]:
+    """Return one diagnostic per test-harness marker found in a kernel or the
+    release AOT snapshot."""
+    return find_test_entrypoint_in(kernel_files(bundle))
 
 
 def is_elf(path: Path) -> bool:
@@ -129,13 +150,23 @@ def verify(bundle: Path, platform: str) -> None:
         raise BundleError(f"bundle has no {LAUNCHERS[platform]} launcher: {launcher}")
 
     kernels = kernel_files(bundle)
+    snapshot = aot_snapshot_files(bundle)
     if not kernels:
-        raise BundleError(
-            f"no kernel_blob.bin under {bundle}: the guard cannot tell which "
-            "entrypoint this bundle carries, so it must not be packaged"
-        )
-
-    problems = find_test_entrypoint(bundle)
+        # A release build has no Dart kernel; its AOT snapshot is the only
+        # place the entrypoint can be read. A bundle with neither cannot be
+        # classified and must not be packaged.
+        if not snapshot:
+            raise BundleError(
+                f"no kernel_blob.bin (or release AOT snapshot) under {bundle}: the "
+                "guard cannot tell which entrypoint this bundle carries, so it "
+                "must not be packaged"
+            )
+        problems = find_test_entrypoint_in(snapshot)
+    else:
+        problems = find_test_entrypoint(bundle)
+    if platform == "macos":
+        for path in sorted(bundle.rglob("libdartjni.so")):
+            problems.append(f"{path}: Android JNI asset in a macOS bundle")
     if platform == "linux":
         problems.extend(linux_payload_problems(bundle))
     if problems:
@@ -152,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     except BundleError as error:
         print(f"APP BUNDLE INVALID: {error}", file=sys.stderr)
         return 1
-    kernels = kernel_files(args.bundle)
+    kernels = kernel_files(args.bundle) or aot_snapshot_files(args.bundle)
     sizes = ", ".join(f"{kernel.name} {kernel.stat().st_size} bytes" for kernel in kernels)
     print(f"APP BUNDLE OK: {args.platform} {args.bundle} ({sizes})")
     return 0

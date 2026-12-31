@@ -17967,6 +17967,9 @@ mod desktop {
         #[test]
         #[ignore = "benchmark; run explicitly with OR_BENCH_* set"]
         fn export_media_benchmark() {
+            // The export path asks the installed OS adapter for the host's
+            // encoder candidates; this test binary has not installed one yet.
+            crate::platform::install_active_platform();
             fn env_number(name: &str, fallback: u32) -> u32 {
                 std::env::var(name)
                     .ok()
@@ -18035,6 +18038,8 @@ mod desktop {
                 let export_profile = match profile.as_str() {
                     "webm" => ExportProfile::WebmVp9Opus,
                     "mkv" => ExportProfile::MatroskaFfv1PcmS16le,
+                    "hevc" => ExportProfile::Mp4H265Aac,
+                    "prores" => ExportProfile::ProresMovPcmS16le,
                     "wav" => ExportProfile::WavPcmS16le,
                     "png" => ExportProfile::PngSequence,
                     _ => ExportProfile::Mp4H264Aac,
@@ -18061,16 +18066,37 @@ mod desktop {
                 }) else {
                     return;
                 };
-                let mut writer = or_media::FfmpegExportWriter::create_with_profile_and_quality(
-                    &destination,
-                    media_profile,
-                    quality,
-                    width,
-                    height,
-                    rate.numerator(),
-                    rate.denominator(),
-                )
-                .expect("writer opens");
+                let mut writer = if profile == "hevc" {
+                    or_media::FfmpegExportWriter::create_with_options(
+                        &destination,
+                        or_media::ExportWriterOptions {
+                            profile: media_profile,
+                            quality,
+                            performance: or_core::PerformanceProfile::Automatic,
+                            preferred_h264_encoder: None,
+                            width,
+                            height,
+                            frame_rate_numerator: rate.numerator(),
+                            frame_rate_denominator: rate.denominator(),
+                            settings: or_core::ExportSettings {
+                                video_bit_depth: 10,
+                                ..or_core::ExportSettings::default()
+                            },
+                        },
+                    )
+                    .expect("writer opens")
+                } else {
+                    or_media::FfmpegExportWriter::create_with_profile_and_quality(
+                        &destination,
+                        media_profile,
+                        quality,
+                        width,
+                        height,
+                        rate.numerator(),
+                        rate.denominator(),
+                    )
+                    .expect("writer opens")
+                };
                 let accepted_nv12 = writer.accepts_nv12();
                 let luma = vec![16_u8; width as usize * height as usize];
                 let chroma = vec![128_u8; width as usize * height as usize / 2];
@@ -18211,6 +18237,7 @@ mod desktop {
             let extension = match profile.as_str() {
                 "webm" => "webm",
                 "mkv" => "mkv",
+                "prores" => "mov",
                 _ => "mp4",
             };
             let destination = directory.join(format!("bench.{extension}"));
@@ -18218,7 +18245,22 @@ mod desktop {
             let export_profile = match profile.as_str() {
                 "webm" => ExportProfile::WebmVp9Opus,
                 "mkv" => ExportProfile::MatroskaFfv1PcmS16le,
+                "hevc" => ExportProfile::Mp4H265Aac,
+                "prores" => ExportProfile::ProresMovPcmS16le,
                 _ => ExportProfile::Mp4H264Aac,
+            };
+            // The full-path HEVC row is the 10-bit lane the product offers for
+            // 5K/8K (VideoToolbox Main 10 from P010LE); ProRes is 422 HQ.
+            let bench_settings = match profile.as_str() {
+                "hevc" => or_core::ExportSettings {
+                    video_bit_depth: 10,
+                    ..or_core::ExportSettings::default()
+                },
+                "prores" => or_core::ExportSettings {
+                    prores_profile: Some("hq".to_owned()),
+                    ..or_core::ExportSettings::default()
+                },
+                _ => or_core::ExportSettings::default(),
             };
 
             if std::env::var("OR_BENCH_MODE").is_ok_and(|value| value == "decode") {
@@ -18305,7 +18347,7 @@ mod desktop {
                     export_profile,
                     quality,
                     or_core::ExportPerformance::default(),
-                    or_core::ExportSettings::default(),
+                    bench_settings,
                     (width, height),
                     frames,
                     rate,
@@ -18585,6 +18627,7 @@ mod desktop {
         #[test]
         #[ignore = "plays the real project; run with the lane's helper"]
         fn preview_playback_benchmark() {
+            crate::platform::install_active_platform();
             let project_path = std::env::var("OR_PROJECT_BENCH")
                 .unwrap_or_else(|_| "/tmp/or-bench/project.orproj".to_owned());
             if !std::path::Path::new(&project_path).exists() {

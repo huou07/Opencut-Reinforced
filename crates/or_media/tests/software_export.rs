@@ -15,7 +15,9 @@ struct TestDirectory(PathBuf);
 fn install_test_host() {
     #[cfg(unix)]
     {
-        let _ = or_os_adapter_deb_x86::install_host();
+        if !or_os_adapter_mac_arm::install_host_on_macos() {
+            let _ = or_os_adapter_deb_x86::install_host();
+        }
     }
 }
 

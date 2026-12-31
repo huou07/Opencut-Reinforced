@@ -37,7 +37,63 @@ private func viewerFfi() -> ViewerFfi? {
   return nil
 }
 
+/// A small ring of IOSurface-backed CVPixelBuffers reused across frames.
+///
+/// Allocating a fresh pixel buffer (and its IOSurface) every frame was the old
+/// path and put steady pressure on the 16 GB Air: the texture is replaced up to
+/// 30-60 times a second. A ring of three buffers means a buffer handed to
+/// Flutter is not written again until three frames later, while the engine's
+/// own retain keeps the currently displayed one alive. The ring is cleared when
+/// the picture size changes, never mid-frame.
+private final class ViewerPixelBufferPool {
+  private static let ringSize = 3
+  private var buffers: [CVPixelBuffer] = []
+  private var width = 0
+  private var height = 0
+  private var next = 0
+
+  /// Returns a locked, writable buffer of `width` x `height` BGRA, or nil when
+  /// CoreVideo refuses the allocation.
+  func nextBuffer(width: Int, height: Int) -> CVPixelBuffer? {
+    if width != self.width || height != self.height {
+      buffers.removeAll(keepingCapacity: true)
+      next = 0
+      self.width = width
+      self.height = height
+    }
+    if buffers.count < Self.ringSize {
+      let attributes = [
+        kCVPixelBufferMetalCompatibilityKey as String: true,
+        kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+      ] as CFDictionary
+      var created: CVPixelBuffer?
+      let status = CVPixelBufferCreate(
+        kCFAllocatorDefault,
+        width,
+        height,
+        kCVPixelFormatType_32BGRA,
+        attributes,
+        &created
+      )
+      guard status == kCVReturnSuccess, let created else { return nil }
+      buffers.append(created)
+    }
+    let buffer = buffers[next]
+    next = (next + 1) % Self.ringSize
+    return buffer
+  }
+
+  func clear() {
+    buffers.removeAll(keepingCapacity: false)
+    width = 0
+    height = 0
+    next = 0
+  }
+}
+
 private final class OrViewerTexture: NSObject, FlutterTexture {
+  private let pool = ViewerPixelBufferPool()
+
   func copyPixelBuffer() -> Unmanaged<CVPixelBuffer>? {
     guard let ffi = viewerFfi() else { return nil }
     let framePointer = UnsafeMutablePointer<OrViewerPixelBuffer>.allocate(capacity: 1)
@@ -55,27 +111,18 @@ private final class OrViewerTexture: NSObject, FlutterTexture {
       return nil
     }
 
-    let attributes = [
-      kCVPixelBufferMetalCompatibilityKey as String: true,
-      kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
-    ] as CFDictionary
-    var pixelBuffer: CVPixelBuffer?
-    let status = CVPixelBufferCreate(
-      kCFAllocatorDefault,
-      frame.width,
-      frame.height,
-      kCVPixelFormatType_32BGRA,
-      attributes,
-      &pixelBuffer
-    )
-    guard status == kCVReturnSuccess, let pixelBuffer else {
+    guard let pixelBuffer = pool.nextBuffer(width: frame.width, height: frame.height) else {
       return nil
     }
     guard CVPixelBufferLockBaseAddress(pixelBuffer, []) == kCVReturnSuccess else { return nil }
     defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
     guard let destination = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
     let sourceBytesPerRow = frame.width * 4
+    // Metal/VideoToolbox IOSurfaces pad the stride (64-byte alignment on Apple
+    // Silicon): the row copy uses the destination buffer's own bytesPerRow, not
+    // `width * 4`, and leaves the padding untouched.
     let destinationBytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+    guard destinationBytesPerRow >= sourceBytesPerRow else { return nil }
     for row in 0..<frame.height {
       destination.advanced(by: row * destinationBytesPerRow).copyMemory(
         from: UnsafeRawPointer(pixels.advanced(by: row * sourceBytesPerRow)),

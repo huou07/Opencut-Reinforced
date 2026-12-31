@@ -132,27 +132,24 @@ jobs:
           cargo test -p or_app_bridge --lib -- --test-threads=1
           cargo test -p or_media --lib
 
-      - name: Build pinned local transcription runtime
+      - name: Build pinned local transcription runtime (Metal)
         shell: bash
         run: |
           set -euo pipefail
           source="$RUNNER_TEMP/whisper.cpp-1.9.4"
           git clone --depth 1 --branch v1.9.4 https://github.com/ggml-org/whisper.cpp.git "$source"
           test "$(git -C "$source" rev-parse HEAD)" = 927cfce34f31707e17f2bff35c349632fb9e2c3a
-          cmake -S "$source" -B "$source/build" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DGGML_STATIC=ON \
-            -DWHISPER_BUILD_TESTS=OFF \
-            -DWHISPER_BUILD_EXAMPLES=ON \
-            -DWHISPER_BUILD_SERVER=OFF \
-            -DGGML_NATIVE=OFF
-          cmake --build "$source/build" --config Release --target whisper-cli -j 2
+          # GGML_METAL_EMBED_LIBRARY compiles the Metal kernels with `xcrun metal`;
+          # the hosted macOS runner ships the Metal Toolchain component only once
+          # it is downloaded.
+          if ! xcrun metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          mkdir -p "$RUNNER_TEMP/whisper-build"
+          bash scripts/build_macos_whisper_cli.sh "$source" "$RUNNER_TEMP/whisper-build/whisper-cli"
+          "$RUNNER_TEMP/whisper-build/whisper-cli" --version
           cargo build --locked --release -p or_whisper_provider
-          "$source/build/bin/whisper-cli" --version
-          echo "OR_WHISPER_CLI_PATH=$source/build/bin/whisper-cli" >> "$GITHUB_ENV"
+          echo "OR_WHISPER_CLI_PATH=$RUNNER_TEMP/whisper-build/whisper-cli" >> "$GITHUB_ENV"
           echo "OR_WHISPER_PROVIDER_PATH=$GITHUB_WORKSPACE/target/release/or-whisper-provider" >> "$GITHUB_ENV"
           echo "OR_WHISPER_LICENSE_PATH=$source/LICENSE" >> "$GITHUB_ENV"
 

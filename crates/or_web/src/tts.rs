@@ -47,8 +47,35 @@ pub(crate) fn voices() -> Response {
         }
     }
     let mut espeak_error: Option<String> = None;
-    if let Some(program) = espeak_program() {
-        match Command::new(&program).arg("--voices").output() {
+    match system_voice_program() {
+        Some(SystemVoice::Say(program)) => {
+            match Command::new(&program).args(["-v", "?"]).output() {
+                Ok(output) if output.status.success() => {
+                    for (name, locale) in parse_say_voices(&String::from_utf8_lossy(&output.stdout))
+                    {
+                        if !seen.insert(name.clone()) {
+                            continue;
+                        }
+                        voices.push(serde_json::json!({
+                            "name": name,
+                            "locale": locale,
+                        }));
+                    }
+                }
+                Ok(output) => {
+                    espeak_error = Some(format!(
+                        "{} could not list voices: {}",
+                        program.display(),
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ));
+                }
+                Err(error) => {
+                    espeak_error = Some(format!("{} could not start: {error}", program.display()));
+                }
+            }
+        }
+        Some(SystemVoice::Espeak(program)) => match Command::new(&program).arg("--voices").output()
+        {
             Ok(output) if output.status.success() => {
                 for line in String::from_utf8_lossy(&output.stdout).lines() {
                     let columns: Vec<&str> = line.split_whitespace().collect();
@@ -78,9 +105,10 @@ pub(crate) fn voices() -> Response {
             Err(error) => {
                 espeak_error = Some(format!("{} could not start: {error}", program.display()));
             }
+        },
+        None => {
+            espeak_error = Some(system_voice_unavailable_message().to_owned());
         }
-    } else {
-        espeak_error = Some(espeak_unavailable_message().to_owned());
     }
     if voices.is_empty() {
         return Response::error(
@@ -166,10 +194,14 @@ pub(crate) fn synthesize(request: &Request) -> Response {
         None => None,
     };
     let espeak = if local_voice.is_none() {
-        match espeak_program() {
+        match system_voice_program() {
             Some(program) => Some(program),
             None => {
-                return Response::error(503, "WEB_TTS_UNAVAILABLE", espeak_unavailable_message());
+                return Response::error(
+                    503,
+                    "WEB_TTS_UNAVAILABLE",
+                    system_voice_unavailable_message(),
+                );
             }
         }
     } else {
@@ -215,7 +247,7 @@ pub(crate) fn synthesize(request: &Request) -> Response {
                     &format!("the narration file could not be written: {error}"),
                 );
             }
-        } else if let Some(program) = espeak.as_deref()
+        } else if let Some(program) = espeak.as_ref()
             && let Err(message) = speak(program, voice, rate as u32, text, &file)
         {
             return Response::error(503, "WEB_TTS_FAILED", &message);
@@ -304,8 +336,12 @@ pub(crate) fn preview(request: &Request) -> Response {
             body: bytes,
         };
     }
-    let Some(program) = espeak_program() else {
-        return Response::error(503, "WEB_TTS_UNAVAILABLE", espeak_unavailable_message());
+    let Some(program) = system_voice_program() else {
+        return Response::error(
+            503,
+            "WEB_TTS_UNAVAILABLE",
+            system_voice_unavailable_message(),
+        );
     };
     let Some(root) = app_data_root() else {
         return Response::error(
@@ -702,25 +738,99 @@ fn read_chunked(
     Ok(())
 }
 
-fn speak(program: &Path, voice: &str, rate: u32, text: &str, output: &Path) -> Result<(), String> {
+/// The system speech synthesizer on this host: `say` on macOS, `espeak-ng` on
+/// the freedesktop hosts (and Windows, where it is only a fallback).
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum SystemVoice {
+    Espeak(PathBuf),
+    Say(PathBuf),
+}
+
+impl SystemVoice {
+    fn program(&self) -> &Path {
+        match self {
+            Self::Espeak(path) | Self::Say(path) => path,
+        }
+    }
+}
+
+/// Parses `say -v ?` output: `Name   lang_REGION  # comment`.
+fn parse_say_voices(output: &str) -> Vec<(String, String)> {
+    let mut voices = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in output.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let without_comment = line.split('#').next().unwrap_or(line).trim();
+        let columns: Vec<&str> = without_comment.split_whitespace().collect();
+        // Names may contain spaces ("Samantha", "Siri Female"): the locale is the
+        // last column that still looks like `ll_RR` / `ll-RR`.
+        let Some((locale, name_columns)) = columns.split_last() else {
+            continue;
+        };
+        if columns.len() < 2 || !locale.contains('_') && !locale.contains('-') || locale.len() < 4 {
+            continue;
+        }
+        let name = name_columns.join(" ");
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        voices.push((name, locale.replace('-', "_")));
+    }
+    voices
+}
+
+fn speak(
+    program: &SystemVoice,
+    voice: &str,
+    rate: u32,
+    text: &str,
+    output: &Path,
+) -> Result<(), String> {
     let spoken = if text.starts_with('-') {
         format!(" {text}")
     } else {
         text.to_owned()
     };
-    let mut child = Command::new(program)
-        .arg("-v")
-        .arg(voice)
-        .arg("-s")
-        .arg(rate.to_string())
-        .arg("-w")
-        .arg(output)
-        .arg(spoken)
+    let mut command = Command::new(program.program());
+    match program {
+        SystemVoice::Espeak(_) => {
+            command
+                .arg("-v")
+                .arg(voice)
+                .arg("-s")
+                .arg(rate.to_string())
+                .arg("-w")
+                .arg(output)
+                .arg(spoken);
+        }
+        SystemVoice::Say(_) => {
+            // `say` takes the voice by name; its default voice is used when the
+            // browser sent an espeak language id (`en-us`) that no macOS voice
+            // is called.
+            let trimmed = voice.trim();
+            if !trimmed.is_empty() && trimmed != "default" && !trimmed.contains('-') {
+                command.arg("-v").arg(trimmed);
+            } else if trimmed == "en-us" || trimmed == "en_us" {
+                command.arg("-v").arg("en_US");
+            }
+            command
+                .arg("-r")
+                .arg(rate.to_string())
+                .arg("-o")
+                .arg(output)
+                .arg("--data-format=LEI16@48000")
+                .arg(spoken);
+        }
+    }
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("{} could not start: {error}", program.display()))?;
+        .map_err(|error| format!("{} could not start: {error}", program.program().display()))?;
     let started = Instant::now();
     loop {
         match child.try_wait() {
@@ -735,7 +845,7 @@ fn speak(program: &Path, voice: &str, rate: u32, text: &str, output: &Path) -> R
                 let detail = stderr.trim();
                 return Err(format!(
                     "{} failed to speak: {}",
-                    program.display(),
+                    program.program().display(),
                     if detail.is_empty() {
                         "exit without a message"
                     } else {
@@ -748,7 +858,7 @@ fn speak(program: &Path, voice: &str, rate: u32, text: &str, output: &Path) -> R
                 let _ = child.wait();
                 return Err(format!(
                     "{} did not finish speaking within 120 seconds",
-                    program.display()
+                    program.program().display()
                 ));
             }
             Ok(None) => thread::sleep(Duration::from_millis(25)),
@@ -756,47 +866,60 @@ fn speak(program: &Path, voice: &str, rate: u32, text: &str, output: &Path) -> R
                 let _ = child.kill();
                 return Err(format!(
                     "{} could not be waited for: {error}",
-                    program.display()
+                    program.program().display()
                 ));
             }
         }
     }
 }
 
-/// The sentence a surface gets when the system voice (espeak-ng) is missing.
+/// The sentence a surface gets when no system voice program is available.
 ///
 /// Inside the Flatpak a `sudo apt install espeak-ng` hint is useless (no apt in
 /// the sandbox); the message points at the local speech engine (VieNeu) that
-/// installs from the voiceover dialog instead (2026-12-30 audit).
-fn espeak_unavailable_message() -> &'static str {
-    if or_platform::is_flatpak_sandbox() {
+/// installs from the voiceover dialog instead (2026-12-30 audit). macOS ships
+/// `/usr/bin/say`; a missing one is a broken host, never an `apt` hint.
+fn system_voice_unavailable_message() -> &'static str {
+    if or_platform::host().identity().os == or_platform::OsFamily::MacOs {
+        "The macOS system voice (say) is unavailable. Choose the local speech engine (VieNeu) instead."
+    } else if or_platform::is_flatpak_sandbox() {
         "The system voice is unavailable in this Flatpak. Choose the local speech engine (VieNeu) instead."
     } else {
         "espeak-ng is not installed on the host; install it to use installed narration."
     }
 }
 
-fn espeak_program() -> Option<PathBuf> {
+fn system_voice_program() -> Option<SystemVoice> {
+    let adapter = or_platform::host();
+    if adapter.identity().os == or_platform::OsFamily::MacOs {
+        // macOS always has `/usr/bin/say`; the adapter's search dirs include
+        // `/usr/bin`, and an explicit override exists for a test lane.
+        if let Some(path) = env::var_os("OR_SAY_PATH").filter(|value| !value.is_empty()) {
+            let path = PathBuf::from(path);
+            if path.is_file() {
+                return Some(SystemVoice::Say(path));
+            }
+        }
+        return adapter.find_program("say").map(SystemVoice::Say);
+    }
     if let Some(path) = env::var_os("OR_ESPEAK_PATH").filter(|value| !value.is_empty()) {
         let path = PathBuf::from(path);
         if path.is_file() {
-            return Some(path);
+            return Some(SystemVoice::Espeak(path));
         }
     }
-    let adapter = or_platform::host();
     for name in ["espeak-ng", "espeak"] {
         if let Some(path) = adapter.find_program(name) {
-            return Some(path);
+            return Some(SystemVoice::Espeak(path));
         }
     }
     None
 }
 
 fn app_data_root() -> Option<PathBuf> {
-    or_platform::host()
-        .paths()
-        .data_home
-        .map(|root| root.join("opencut-reinforced"))
+    // macOS uses the one bundle-id root (`io.github.huou07.orApp`, honouring
+    // `OR_DATA_ROOT`); Linux keeps the existing `opencut-reinforced` folder.
+    or_platform::host().app_data_root()
 }
 
 /// The duration of the 16-bit PCM WAV written by espeak or the local server.
@@ -2126,6 +2249,65 @@ mod tests {
             "custom"
         );
         assert_eq!(local_engine_id(&serde_json::json!({})), "vieneu");
+    }
+
+    #[test]
+    fn say_voice_listing_parses_names_with_spaces_and_locales() {
+        let listing = "\nSamantha                en_US    # Most people recognize me by my voice.\n\
+Siri Female             vi_VN    # Vietnamese\n\
+Eddy (English (UK))     en-GB    # no comment\n\
+bad line without locale\n";
+        let voices = parse_say_voices(listing);
+        assert!(
+            voices.contains(&("Samantha".to_owned(), "en_US".to_owned())),
+            "{voices:?}"
+        );
+        assert!(
+            voices.contains(&("Siri Female".to_owned(), "vi_VN".to_owned())),
+            "{voices:?}"
+        );
+        assert!(
+            voices.contains(&("Eddy (English (UK))".to_owned(), "en_GB".to_owned())),
+            "{voices:?}"
+        );
+    }
+
+    #[test]
+    fn the_system_voice_is_say_on_macos_and_espeak_elsewhere() {
+        let is_macos = or_platform::host().identity().os == or_platform::OsFamily::MacOs;
+        let voice = system_voice_program();
+        if is_macos {
+            let voice = voice.expect("macOS always ships /usr/bin/say");
+            assert!(matches!(voice, SystemVoice::Say(_)), "{voice:?}");
+            assert!(system_voice_unavailable_message().contains("say"));
+        } else if let Some(voice) = voice {
+            assert!(matches!(voice, SystemVoice::Espeak(_)), "{voice:?}");
+        }
+    }
+
+    #[test]
+    fn the_macos_say_engine_writes_a_48khz_pcm_wav() {
+        if or_platform::host().identity().os != or_platform::OsFamily::MacOs {
+            return;
+        }
+        let Some(voice) = system_voice_program() else {
+            return;
+        };
+        let scratch = or_scratch::Scratch::new("or-web-say");
+        let output = scratch.join("say.wav");
+        speak(&voice, "en-us", 180, "hello from the test", &output).expect("say writes a WAV");
+        let bytes = std::fs::read(&output).expect("the WAV exists");
+        assert!(bytes.starts_with(b"RIFF"));
+        let duration = wav_duration_ms_bytes(&bytes).expect("a readable WAV header");
+        assert!(duration > 0, "duration {duration}");
+        // --data-format=LEI16@48000: `say` writes a JUNK chunk before `fmt `,
+        // so locate the fmt chunk rather than assuming a fixed offset.
+        let fmt = bytes
+            .windows(4)
+            .position(|window| window == b"fmt ")
+            .expect("a fmt chunk");
+        let sample_rate = u32::from_le_bytes(bytes[fmt + 12..fmt + 16].try_into().unwrap());
+        assert_eq!(sample_rate, 48_000);
     }
 
     #[test]

@@ -150,9 +150,40 @@ class UpdateInstaller {
           'Move the app there yourself, then reopen it.',
         );
       }
+      // A copy from a downloaded image can inherit `com.apple.quarantine`; the
+      // ad-hoc signature is valid but not notarized, so a quarantined copy would
+      // make macOS warn that the app cannot be verified when the user opens it.
+      // Strip the attribute when present, then prove the signature the copy
+      // carries is intact before calling the update installed.
+      final quarantine = await _run('xattr', [
+        '-p',
+        'com.apple.quarantine',
+        destination.path,
+      ]);
+      if (quarantine.exitCode == 0) {
+        await _run('xattr', ['-dr', 'com.apple.quarantine', destination.path]);
+      }
+      final verify = await _run('codesign', [
+        '--verify',
+        '--deep',
+        '--strict',
+        destination.path,
+      ]);
+      if (verify.exitCode != 0) {
+        throw const GithubReleaseException(
+          'The new version was copied but its signature could not be verified. '
+          'Right-click the app in Applications, choose Open, then Open again; '
+          'and allow it again in System Settings -> Privacy & Security if macOS '
+          'asks.',
+        );
+      }
       _relaunchPath = destination.path;
       return UpdateInstallResult(
-        message: 'Version installed. Restart to finish.',
+        message:
+            'Version installed. Restart to finish. The update is signed '
+            'locally (ad-hoc), so macOS may ask once to open it (right-click '
+            'the app in Applications, choose Open) and may ask again for '
+            'Microphone or folder access.',
         installed: true,
         restartRequired: true,
       );

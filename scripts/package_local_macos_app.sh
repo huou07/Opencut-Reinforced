@@ -335,17 +335,183 @@ for path in sorted(bundle.rglob("*")):
             )
 PY
 
-codesign --force --deep --sign - --timestamp=none --preserve-metadata=entitlements "$app"
-codesign --verify --deep --strict "$app"
+# --- Mach-O rpath normalisation for every binary in the bundle -----------------
+#
+# Every Mach-O the bundle ships (helpers in Contents/MacOS, the bridge binary and
+# plugin binaries inside framework Versions/A, and every framework/dylib) must
+# resolve its neighbours through the bundle layout only. A binary built on this
+# machine can carry the build prefix's LC_RPATH (from ~/.cargo/config.toml) or an
+# absolute install name; both are rewritten with `install_name_tool` (never by
+# editing bytes, which would break the Mach-O header / load commands).
+macho_files() {
+  local bundle="$1"
+  find "$bundle" -type f \( -name '*.dylib' -o -name '*.so' \) -print
+  # Main executables and helper binaries: anything with execute bit that is a
+  # Mach-O file (libraries listed above). Directories that do not exist in a
+  # given build are skipped.
+  local directory
+  for directory in "$bundle/Contents/MacOS" "$bundle/Contents/Frameworks" "$bundle/Contents/PlugIns"; do
+    [[ -d "$directory" ]] || continue
+    find "$directory" -type f -perm -u+x -print 2>/dev/null
+  done
+}
+
+is_macho() {
+  file -b "$1" 2>/dev/null | grep -q 'Mach-O'
+}
+
+normalize_macho_rpaths() {
+  local binary="$1"
+  local allowed="$2"
+  local wanted="$3"
+  is_macho "$binary" || return 0
+  # Collect existing LC_RPATH entries.
+  local rpaths
+  rpaths="$(otool -l "$binary" 2>/dev/null | awk '/LC_RPATH/{getline; getline; sub(/^ *path */,""); sub(/ \(offset.*/,""); print}')"
+  local rpath
+  while IFS= read -r rpath; do
+    [[ -n "$rpath" ]] || continue
+    case "$rpath" in
+      @loader_path|@loader_path/../Frameworks|@executable_path|@executable_path/../Frameworks|@loader_path/../Resources|@executable_path/../Resources) ;;
+      *) install_name_tool -delete_rpath "$rpath" "$binary" 2>/dev/null || true ;;
+    esac
+  done <<< "$rpaths"
+  # Add the layout rpath when this binary carries an @rpath dependency.
+  if otool -L "$binary" | awk 'NR > 1 {print $1}' | grep -c '^@rpath/' >/dev/null; then
+    if ! otool -l "$binary" | grep -Fq "path $wanted "; then
+      install_name_tool -add_rpath "$wanted" "$binary" 2>/dev/null || true
+    fi
+  fi
+  # An absolute install name that points inside the old prefix becomes @rpath.
+  # (Wrong absolute ids cannot be repaired by deleting; such a binary is
+  # rejected by the verification below.)
+  local id
+  id="$(otool -D "$binary" 2>/dev/null | sed -n '2p')"
+  case "$id" in
+    "$ffmpeg_prefix"/*|/opt/homebrew/*|/usr/local/*)
+      install_name_tool -id "@rpath/$(basename "$id")" "$binary" || true ;;
+  esac
+  [[ -n "$allowed" ]] || true
+}
+
+# A dylib sits in Frameworks, beside the bridge: @loader_path is enough.
+while IFS= read -r file; do
+  is_macho "$file" || continue
+  case "$file" in
+    */Contents/MacOS/*)          normalize_macho_rpaths "$file" "" "@loader_path/../Frameworks" ;;
+    */Contents/Frameworks/*)     normalize_macho_rpaths "$file" "" "@loader_path" ;;
+    *)                           normalize_macho_rpaths "$file" "" "@loader_path" ;;
+  esac
+done <<< "$(macho_files "$app" | sort -u)"
+
+# Builder paths (checkout, cargo registry, prefix) must not survive in any
+# Mach-O string region; the sanitiser rewrites them to same-length /build/...
+# markers after the load commands, before signing seals the bytes.
+python3 "$repo_root/scripts/sanitize_bundle_paths.py" "$app" "${HOME:-}" >/dev/null
+
+# --- Ad-hoc signing, inside-out -------------------------------------------------
+#
+# Apple Silicon requires every arm64 Mach-O to carry a valid code signature;
+# rewriting load commands with install_name_tool strips the old signature, so
+# signing happens here, after every rewrite, leaf first:
+#   1. dylibs, framework versioned binaries, and helper executables
+#   2. .framework bundles
+#   3. PlugIns / nested bundles
+#   4. the .app bundle itself (keeps its non-sandbox entitlements)
+# `--deep` is deliberately not used: it signs in an undocumented order and cannot
+# express this sequence.
+sign_adhoc() {
+  local target="$1"
+  shift
+  codesign --force --sign - --timestamp=none "$@" "$target"
+}
+
+signing_errors=0
+# The bundle's entitlements live in the main executable's signature. Capture
+# them before any leaf is rewritten/signed, then re-apply them to `or_app` and
+# to the outer bundle (a re-sign without --entitlements drops audio-input,
+# bookmarks and network entitlements; the sandbox key is asserted absent below).
+entitlements_before="$(mktemp "${TMPDIR:-/tmp}/or-entitlements.XXXXXX")"
+if codesign --display --entitlements - --xml "$helpers/or_app" >"$entitlements_before" 2>/dev/null \
+   && grep -q '<plist' "$entitlements_before"; then
+  :
+else
+  : > "$entitlements_before"
+fi
+# 1. Leaves: Mach-O files that are not framework/app bundles.
+while IFS= read -r file; do
+  is_macho "$file" || continue
+  if [[ "$file" == "$helpers/or_app" && -s "$entitlements_before" ]]; then
+    sign_adhoc "$file" --entitlements "$entitlements_before" || signing_errors=$((signing_errors + 1))
+  else
+    sign_adhoc "$file" || signing_errors=$((signing_errors + 1))
+  fi
+done <<< "$(macho_files "$app" | sort -u)"
+
+# 2. Framework bundles (binary first, then the bundle directory).
+if [[ -d "$frameworks" ]]; then
+  for framework in "$frameworks"/*.framework; do
+    [[ -d "$framework" ]] || continue
+    # Any Mach-O directly in Versions/A that is not a dylib (the framework binary).
+    for binary in "$framework"/Versions/*/*; do
+      if [[ -f "$binary" && ! -L "$binary" ]] && is_macho "$binary"; then
+        # The bundle's own seal is what codesign produces for the directory.
+        :
+      fi
+    done
+    sign_adhoc "$framework" || signing_errors=$((signing_errors + 1))
+  done
+fi
+
+# 3. Nested bundles (PlugIns, .appex, helper .app).
+if [[ -d "$app/Contents/PlugIns" ]]; then
+  for plugin in "$app"/Contents/PlugIns/*; do
+    [[ -e "$plugin" ]] || continue
+    case "$plugin" in
+      *.framework|*.app|*.appex|*.xpc|*.bundle|*.plugin)
+        sign_adhoc "$plugin" || signing_errors=$((signing_errors + 1)) ;;
+      *)
+        if [[ -f "$plugin" ]] && is_macho "$plugin"; then
+          sign_adhoc "$plugin" || signing_errors=$((signing_errors + 1))
+        fi ;;
+    esac
+  done
+fi
+[[ "$signing_errors" -eq 0 ]] || fail "codesign reported $signing_errors failure(s) while signing $app"
+
+# 4. The outer bundle, keeping the release entitlements (not sandboxed).
+if [[ -s "$entitlements_before" ]]; then
+  codesign --force --sign - --timestamp=none --entitlements "$entitlements_before" "$app"
+else
+  codesign --force --sign - --timestamp=none "$app"
+fi
+
+codesign --verify --deep --strict --verbose=2 "$app"
+# spctl returns "rejected" for an ad-hoc signed, non-notarized bundle; log it as
+# information rather than a failure (Gatekeeper's first-open flow handles it).
+if command -v spctl >/dev/null 2>&1; then
+  spctl -a -vv "$app" 2>&1 | sed 's/^/spctl: /' || true
+fi
 # The Developer Preview runs unsandboxed: the in-editor assistant starts the
 # local DeepSeek Harness and its `or mcp` bridge, which App Sandbox cannot
 # grant (see docs/adr/0009-assistant-panel-and-harness-boundary.md). A stale
 # sandbox entitlement would still be a signing regression, so assert its
 # absence rather than its presence.
 sandbox_entitlement="$(codesign --display --entitlements - --xml "$app" 2>/dev/null | \
-  python3 -c 'import plistlib, sys; print(plistlib.loads(sys.stdin.buffer.read()).get("com.apple.security.app-sandbox", False))')"
+  python3 -c 'import plistlib, sys
+raw = sys.stdin.buffer.read()
+print(plistlib.loads(raw).get("com.apple.security.app-sandbox", False) if raw.strip() else False)' || echo False)"
 [[ "$sandbox_entitlement" != True ]] || fail "The app is still sandboxed, so the local assistant host cannot start: $app"
+if [[ -s "$entitlements_before" ]]; then
+  for entitlement in com.apple.security.device.audio-input com.apple.security.network.client com.apple.security.network.server; do
+    if ! codesign --display --entitlements - --xml "$app" 2>/dev/null | grep -q "$entitlement"; then
+      fail "The app lost the $entitlement entitlement during signing"
+    fi
+  done
+fi
+rm -f "$entitlements_before"
 
+# --- Bundle verification ----------------------------------------------------------
 check_relocated() {
   local binary="$1"
   if otool -L "$binary" | grep -Fq "$ffmpeg_prefix"; then
@@ -356,34 +522,104 @@ check_relocated() {
   fi
 }
 
-check_relocated "$bridge"
-check_relocated "$helpers/ffmpeg"
-check_relocated "$helpers/ffprobe"
-for library in "$runtime_dir"/*.dylib "$frameworks"/*.dylib; do
-  [[ -f "$library" && ! -L "$library" ]] || continue
-  check_relocated "$library"
-done
-
 check_bundled_dependencies() {
   local binary dependency
-  for binary in "$bridge" "$helpers/ffmpeg" "$helpers/ffprobe" \
-    "$runtime_dir"/*.dylib "$frameworks"/*.dylib; do
-    [[ -f "$binary" && ! -L "$binary" ]] || continue
+  while IFS= read -r binary; do
+    is_macho "$binary" || continue
     while IFS= read -r dependency; do
       case "$dependency" in
-        @*|/usr/lib/*|/System/Library/*) ;;
+        @rpath/*|@loader_path/*|@executable_path/*|/usr/lib/*|/System/Library/*) ;;
         *) fail "Non-system absolute runtime dependency remains in $binary: $dependency" ;;
       esac
     done < <(otool -L "$binary" | awk 'NR > 1 {print $1}')
-  done
+    # Every LC_RPATH must stay inside the bundle layout.
+    local rpath
+    while IFS= read -r rpath; do
+      [[ -n "$rpath" ]] || continue
+      case "$rpath" in
+        @loader_path|@loader_path/../Frameworks|@executable_path|@executable_path/../Frameworks|@loader_path/../Resources|@executable_path/../Resources) ;;
+        *) fail "External LC_RPATH remains in $binary: $rpath" ;;
+      esac
+    done < <(otool -l "$binary" 2>/dev/null | awk '/LC_RPATH/{getline; getline; sub(/^ *path */,""); sub(/ \(offset.*/,""); print}')
+    if otool -L "$binary" | grep -Fq "$ffmpeg_prefix"; then
+      fail "Absolute FFmpeg cache reference remains in dependencies: $binary"
+    fi
+    if otool -l "$binary" | grep -Fq "$ffmpeg_prefix"; then
+      fail "Absolute FFmpeg cache reference remains in run paths: $binary"
+    fi
+  done <<< "$(macho_files "$app" | sort -u)"
 }
 
 check_bundled_dependencies
 
+# Architecture, deployment target, forbidden paths/names, and stray builder
+# home strings across every Mach-O in the bundle.
+python3 - "$app" "${OR_MACOS_DEPLOYMENT_TARGET:-13.0}" <<'PY2'
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+bundle = Path(sys.argv[1])
+target = tuple(int(part) for part in sys.argv[2].split(".")[:2])
+forbidden_tokens = (b"/opt/homebrew", b"/usr/local", b"/Users/", b"Library/Caches", b"/home/")
+problems = []
+
+
+def macho_paths(root: Path):
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            with path.open("rb") as handle:
+                magic = handle.read(4)
+        except OSError:
+            continue
+        # Mach-O thin (arm64/x86_64) or fat magic.
+        if magic in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce") or magic in (
+            b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"
+        ):
+            yield path
+
+
+for path in macho_paths(bundle):
+    relative = path.relative_to(bundle)
+    if path.name in ("libdartjni.so",):
+        problems.append(f"{relative}: Android JNI asset in a macOS bundle")
+    archs = subprocess.run(["lipo", "-archs", str(path)], capture_output=True, text=True).stdout.split()
+    if archs != ["arm64"]:
+        problems.append(f"{relative}: architectures {archs}, expected ['arm64'] only")
+    output = subprocess.run(["otool", "-l", str(path)], capture_output=True, text=True).stdout
+    minimums = re.findall(r"LC_BUILD_VERSION.*?\n.*?minos\s+([0-9.]+)", output, re.S)
+    minimums += re.findall(r"LC_VERSION_MIN_MACOSX.*?\n.*?version\s+([0-9.]+)", output, re.S)
+    for minimum in minimums:
+        actual = tuple(int(part) for part in minimum.split(".")[:2])
+        if actual > target:
+            problems.append(f"{relative}: requires macOS {minimum}, expected {sys.argv[2]} or earlier")
+    dependencies = subprocess.run(["otool", "-L", str(path)], capture_output=True, text=True).stdout
+    for line in dependencies.splitlines()[1:]:
+        token = line.strip().split(" ")[0]
+        for bad in (b"/opt/homebrew", b"/usr/local", b"/Users/", b"Library/Caches"):
+            if bad.decode() in token:
+                problems.append(f"{relative}: dependency names a builder path: {token}")
+    data = path.read_bytes()
+    for token in forbidden_tokens:
+        if token in data:
+            problems.append(f"{relative}: contains forbidden string {token.decode()!r}")
+
+if problems:
+    raise SystemExit("BUNDLE VERIFICATION FAILED:\n" + "\n".join(problems))
+print(f"bundle Mach-O checks passed: {len(list(macho_paths(bundle)))} Mach-O files, arm64 only, minos <= {sys.argv[2]}")
+PY2
+
 encoders="$(env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH \
   -u DYLD_FRAMEWORK_PATH -u DYLD_ROOT_PATH \
   "$helpers/ffmpeg" -hide_banner -encoders)"
-printf '%s\n' "$encoders" | grep -Fq h264_videotoolbox || fail "Bundled FFmpeg has no VideoToolbox H.264 encoder"
+for encoder in h264_videotoolbox hevc_videotoolbox prores_videotoolbox prores; do
+  if ! printf '%s\n' "$encoders" | awk -v e="$encoder" '$2 == e {found = 1} END {exit !found}'; then
+    fail "Bundled FFmpeg has no $encoder encoder"
+  fi
+done
 printf '%s\n' "$encoders" | grep -Eq '[[:space:]]aac[[:space:]]' || fail "Bundled FFmpeg has no AAC encoder"
 muxers="$(env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH \
   -u DYLD_FRAMEWORK_PATH -u DYLD_ROOT_PATH \

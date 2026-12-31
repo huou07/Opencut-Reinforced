@@ -1138,6 +1138,11 @@ mod tests {
 
     #[test]
     fn converts_to_mp4_and_preserves_timing_and_duration() {
+        // The MP4 conversion picks the host's H.264 encoder (VideoToolbox on
+        // macOS, libx264 on Linux); install the adapter this target's test
+        // binaries link so a macOS build is not looking for a libx264 it does
+        // not carry.
+        crate::install_test_host();
         let dir = std::env::temp_dir().join(format!("or-gif-convert-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();

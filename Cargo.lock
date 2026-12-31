@@ -2203,6 +2203,7 @@ dependencies = [
  "or_media",
  "or_motion",
  "or_os_adapter_deb_x86",
+ "or_os_adapter_mac_arm",
  "or_platform",
  "or_render",
  "or_runtime",
@@ -2270,6 +2271,7 @@ version = "0.1.33"
 dependencies = [
  "or_core",
  "or_os_adapter_deb_x86",
+ "or_os_adapter_mac_arm",
  "or_platform",
  "or_scratch",
  "serde",
@@ -2285,6 +2287,7 @@ dependencies = [
  "ffmpeg-the-third",
  "or_core",
  "or_os_adapter_deb_x86",
+ "or_os_adapter_mac_arm",
  "or_platform",
  "or_runtime",
  "or_scratch",
@@ -2310,6 +2313,14 @@ dependencies = [
 
 [[package]]
 name = "or_os_adapter_deb_x86"
+version = "0.1.33"
+dependencies = [
+ "or_platform",
+ "or_scratch",
+]
+
+[[package]]
+name = "or_os_adapter_mac_arm"
 version = "0.1.33"
 dependencies = [
  "or_platform",
@@ -2356,6 +2367,7 @@ version = "0.1.33"
 dependencies = [
  "or_core",
  "or_os_adapter_deb_x86",
+ "or_os_adapter_mac_arm",
  "or_platform",
  "or_scratch",
  "serde",

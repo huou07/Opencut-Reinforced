@@ -13,7 +13,7 @@ Adapter crates: `crates/or_platform` (contract), `crates/or_os_adapter_deb_x86`
 | Host id | Status | Meaning |
 |---|---|---|
 | `deb-x86` | **verified-on-host** | Debian x86_64, local `main`; tests/gates run here |
-| `macos` | **unverified-on-host** | No macOS host in this session; do not claim as tested |
+| `mac-arm` | **verified-on-host (CLI) / 3 UX checks manual** | Apple Silicon (MacBook Air M5, macOS 27.2.1) via `ssh mac`, Bước 1–3: adapter crate tests, `or_ipc` (`<104`-byte socket under a long `TMPDIR`), `or_tools`, `or_media` (VT H.264, HEVC 10-bit `P010LE`, ProRes, VP9, FFV1 exports), `or_web` (`say` 48 kHz WAV, `uv`/`say` lookup), `.dmg` clean-CLI test (headless web API, Whisper Metal device `Apple M5`, fake-`HOME` migration, GUI-session launch via `open --env`), cross-OS `.orproj` v21/v22 both directions, export rows 600 f 1080p: MP4 254/256, HEVC 10-bit 232, ProRes 312, WebM 97, FFV1 202 fps. Remaining manual UX: Gatekeeper first-open from a browser download, TCC Microphone re-consent, Retina colour/audio device switch |
 | `windows` | **unverified-on-host** | No Windows host in this session; do not claim as tested |
 
 ### MachineProfile verification matrix (2026-12-26)
@@ -38,8 +38,8 @@ hardcoded to host name), `os-specific` (adapter implements), `unsupported-by-os`
 
 | Capability / seam | `deb-x86` | `macos` | `windows` | Verified on host | Owner / entrypoint |
 |---|---|---|---|---|---|
-| Runtime identity + arch | os-specific (`deb-x86`, Linux/x86_64) | os-specific (placeholder) | os-specific (placeholder) | deb-x86 | `or_os_adapter_deb_x86::identity`, `or_app_bridge::platform` |
-| App paths (home/cache/config/data/runtime) | os-specific (XDG env + fallbacks; IPC temp baseline `/tmp`) | os-specific (`HOME/Library/...`) | os-specific (`APPDATA`/`LOCALAPPDATA`) | deb-x86 | `or_platform::PlatformAdapter::paths` (`AppPaths.runtime_temp_dir`); `media_artifact_config`, `transcription`, `or_web`, `or_ipc` |
+| Runtime identity + arch | os-specific (`deb-x86`, Linux/x86_64) | os-specific (`mac-arm`, macOS/aarch64, `dmg`) | os-specific (placeholder) | deb-x86, mac-arm | `or_os_adapter_deb_x86::identity`, `or_os_adapter_mac_arm::identity`, `or_app_bridge::platform` |
+| App paths (home/cache/config/data/runtime) | os-specific (XDG env + fallbacks; IPC temp baseline `/tmp`) | os-specific: one root `~/Library/Application Support/io.github.huou07.orApp`, cache `~/Library/Caches/Opencut-Reinforced`, `TMPDIR` runtime, `OR_DATA_ROOT`/`OR_CACHE_ROOT` overrides, legacy `Opencut Reinforced/*` copy-only migration, no XDG | os-specific (`APPDATA`/`LOCALAPPDATA`) | deb-x86, mac-arm | `or_platform::PlatformAdapter::paths` / `app_data_root` / `app_cache_root` / `socket_runtime_base`; `or_os_adapter_mac_arm::migrate`; `or_ipc` short runtime dir |
 | Atomic replace + parent durability | os-specific (`rename` + dir fsync) | os-specific (POSIX) | os-specific (`MoveFileExW` + busy retry) | deb-x86 | `or_core::project_storage` calls `host().replace_file`/`sync_parent`; legacy Windows branch isolated as `awaiting-mac-win-host` |
 | Private staging dir (`0700`) | os-specific | os-specific | os-specific (ACL) | deb-x86 | `or_media::export_destination` → `host().create_private_dir`; adapter `posix::create_private_dir` |
 | Private file / secret material (`0600`) | os-specific | os-specific (Keychain available via UI) | os-specific (DPAPI available via UI) | deb-x86 | `or_ipc` descriptor/socket → `host().open_private_file`/`restrict_private_file`; adapter `posix` modes |

@@ -116,8 +116,45 @@ Future<List<String>> enumerateMediaFolderPaths(
   return paths;
 }
 
+/// Finder / AppleDouble metadata a macOS folder carries that a scan must skip.
+///
+/// On a case-insensitive APFS volume `.DS_Store` and `.ds_store` are one file,
+/// so the comparison is case-insensitive.
+bool isHostMetadataMediaName(String name) {
+  final lower = name.toLowerCase();
+  return lower == '.ds_store' ||
+      lower == '.spotlight-v100' ||
+      lower == '.trashes' ||
+      lower == '.fseventsd' ||
+      lower == '.temporaryitems' ||
+      lower.startsWith('._') ||
+      lower.startsWith('.~');
+}
+
+/// Names that collide when folded case-insensitively (APFS default), sorted.
+///
+/// A `Clip.mp4` / `clip.mp4` pair cannot both exist in one macOS folder; the
+/// import refuses the ambiguous pair instead of silently overwriting one.
+List<String> apfsCaseCollisions(Iterable<String> names) {
+  final folded = <String, Set<String>>{};
+  for (final name in names) {
+    if (isHostMetadataMediaName(name)) continue;
+    folded.putIfAbsent(name.toLowerCase(), () => <String>{}).add(name);
+  }
+  final offensions = <String>[];
+  folded.forEach((_, variants) {
+    if (variants.length > 1) {
+      final sorted = variants.toList()..sort();
+      offensions.add('${sorted[0]} / ${sorted[1]}');
+    }
+  });
+  offensions.sort();
+  return offensions;
+}
+
 Future<List<String>> enumerateMediaFolderSources(Directory directory) async {
   final sources = <String>[];
+  final mediaNames = <String>[];
   try {
     await for (final entity in directory.list(
       recursive: true,
@@ -127,10 +164,12 @@ Future<List<String>> enumerateMediaFolderSources(Directory directory) async {
       final name = entity.uri.pathSegments.isEmpty
           ? entity.path
           : entity.uri.pathSegments.last;
+      if (isHostMetadataMediaName(name)) continue;
       final extension = name.contains('.')
           ? name.split('.').last.toLowerCase()
           : '';
       if (!_folderMediaExtensions.contains(extension)) continue;
+      mediaNames.add(name);
       sources.add(entity.absolute.path);
       if (sources.length > _maxMediaFolderSources) {
         throw const ProjectSafStorageException(
@@ -143,6 +182,14 @@ Future<List<String>> enumerateMediaFolderSources(Directory directory) async {
   } on FileSystemException {
     throw const ProjectSafStorageException(
       'The selected media folder could not be read.',
+    );
+  }
+  final collisions = apfsCaseCollisions(mediaNames);
+  if (collisions.isNotEmpty) {
+    throw ProjectSafStorageException(
+      'This folder has media names that differ only by upper/lower case '
+      '(${collisions.take(3).join(', ')}), which macOS treats as one file. '
+      'Rename them so each name is unique, then import again.',
     );
   }
   sources.sort((left, right) {

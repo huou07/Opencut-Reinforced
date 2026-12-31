@@ -16,7 +16,6 @@ crates/or_app_bridge/src/api/views.rs 2 0 legitimate-leaf
 crates/or_app_bridge/src/lib.rs 2 0 legitimate-leaf
 crates/or_app_bridge/src/preview.rs 1 0 legitimate-leaf
 crates/or_cli/tests/commands.rs 0 1 tool-script-linux
-crates/or_ipc/src/server.rs 7 0 awaiting-mac-win-host
 crates/or_media/tests/software_decode.rs 2 0 awaiting-mac-win-host
 crates/or_media/tests/software_export.rs 3 0 awaiting-mac-win-host
 flatpak/launcher.sh 0 3 tool-script-linux

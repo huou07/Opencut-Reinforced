@@ -553,6 +553,43 @@ pub trait PlatformAdapter: Send + Sync + 'static {
     fn replace_failure_is_destination_busy(&self, _error: &io::Error) -> bool {
         false
     }
+
+    /// The one app-owned **data** folder for this host.
+    ///
+    /// Linux keeps `data_home/opencut-reinforced`; macOS is
+    /// `data_home/io.github.huou07.orApp` (the folder `path_provider`'s
+    /// `getApplicationSupportDirectory()` answers to), and either honours the
+    /// test override `OR_DATA_ROOT`, which names the folder itself rather than
+    /// its parent. Shared crates ask this question instead of concatenating an
+    /// app-name literal, so a second root cannot grow beside the first.
+    fn app_data_root(&self) -> Option<PathBuf> {
+        self.paths()
+            .data_home
+            .map(|root| root.join("opencut-reinforced"))
+    }
+
+    /// The one **cache** folder the app owns (`OR_CACHE_ROOT` names it itself).
+    /// Distinct from a build cache: the app may clear this at will.
+    fn app_cache_root(&self) -> Option<PathBuf> {
+        self.paths()
+            .cache_home
+            .map(|root| root.join("opencut-reinforced"))
+    }
+
+    /// The directory a Unix-socket endpoint should be created under.
+    ///
+    /// Darwin's `sun_path` is 104 bytes and `TMPDIR` is a `/var/folders/.../T`
+    /// path, so macOS shortens the per-endpoint directory name; the default
+    /// keeps the Linux baseline (`runtime_temp_dir`).
+    fn socket_runtime_base(&self) -> Option<PathBuf> {
+        self.paths().runtime_temp_dir
+    }
+
+    /// Whether a file-system name is ignored by a folder scan on this host
+    /// because the OS writes it as metadata (`.DS_Store`, AppleDouble `._*`).
+    fn is_host_metadata_name(&self, _name: &str) -> bool {
+        false
+    }
 }
 
 /// Whether a single filename is safe on the strictest desktop target (Windows),

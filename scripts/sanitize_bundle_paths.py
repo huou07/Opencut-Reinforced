@@ -104,6 +104,66 @@ def replacement_for(home: bytes) -> bytes:
     )
 
 
+# Mach-O magic numbers (thin 32/64 big/little endian, fat).
+MACHO_MAGICS = (
+    b"\xcf\xfa\xed\xfe",
+    b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf",
+    b"\xfe\xed\xfa\xce",
+    b"\xca\xfe\xba\xbe",
+    b"\xbe\xba\xfe\xca",
+)
+# Builder strings that must not survive in a macOS payload either. The
+# replacements are the same byte length: a Mach-O string table keeps offsets.
+MACHO_FORBIDDEN = (
+    (b"/opt/homebrew", b"/build/hmbrew"),
+    (b"/usr/local", b"/build/loc"),
+    (b"Library/Caches", b"Library/Cachxx"),
+)
+
+
+def is_macho_file(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4) in MACHO_MAGICS
+    except OSError:
+        return False
+
+
+def macho_payload_start(data: bytes) -> int:
+    """Byte offset where Mach-O data (not the header/load commands) begins.
+
+    Only the region after the header and load commands is rewritten by the raw
+    string pass; load commands (LC_RPATH, LC_LOAD_DYLIB) are owned by
+    `install_name_tool`, and editing their bytes would corrupt the header.
+    """
+    import struct
+
+    if len(data) < 32:
+        return len(data)
+    magic = data[:4]
+    if magic == b"\xcf\xfa\xed\xfe":  # 64-bit little endian
+        ncmds, sizeofcmds = struct.unpack_from("<II", data, 16)
+        return min(len(data), 32 + sizeofcmds)
+    if magic == b"\xce\xfa\xed\xfe":  # 32-bit little endian
+        ncmds, sizeofcmds = struct.unpack_from("<II", data, 16)
+        return min(len(data), 28 + sizeofcmds)
+    if magic == b"\xfe\xed\xfa\xcf":  # 64-bit big endian
+        ncmds, sizeofcmds = struct.unpack_from(">II", data, 16)
+        return min(len(data), 32 + sizeofcmds)
+    if magic == b"\xfe\xed\xfa\xce":  # 32-bit big endian
+        ncmds, sizeofcmds = struct.unpack_from(">II", data, 16)
+        return min(len(data), 28 + sizeofcmds)
+    if magic in (b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"):  # fat
+        endian = ">" if magic == b"\xca\xfe\xba\xbe" else "<"
+        count = struct.unpack_from(endian + "I", data, 4)[0]
+        # The fat header lists each arch's offset/size; any raw string replace
+        # is same-length, so skipping the fat header plus a conservative slice
+        # header cannot shift offsets.
+        return min(len(data), 8 + count * 20 + 64)
+    return len(data)
+
+
 def sanitize_text_prefixes(root: Path, homes: list[bytes]) -> int:
     changed = 0
     for path in root.rglob("*"):
@@ -114,9 +174,26 @@ def sanitize_text_prefixes(root: Path, homes: list[bytes]) -> int:
         except OSError:
             continue
         original = data
-        for home in homes:
-            if home in data:
-                data = data.replace(home, replacement_for(home))
+        if is_macho_file(path):
+            # Header/load commands are left to install_name_tool; only the
+            # string-bearing region after them is rewritten (same byte length).
+            head_len = macho_payload_start(data)
+            head, body = data[:head_len], data[head_len:]
+            for home in homes:
+                if home in body:
+                    body = body.replace(home, replacement_for(home))
+            for pattern, replacement in MACHO_FORBIDDEN:
+                if len(replacement) != len(pattern):
+                    raise ValueError(
+                        f"sanitiser replacement length mismatch: {pattern!r} -> {replacement!r}"
+                    )
+                if pattern in body:
+                    body = body.replace(pattern, replacement)
+            data = head + body
+        else:
+            for home in homes:
+                if home in data:
+                    data = data.replace(home, replacement_for(home))
         if data != original:
             path.write_bytes(data)
             changed += 1

@@ -64,8 +64,29 @@ void main() {
     expect(mac.pathDirectories, ['/usr/bin', '/bin']);
     expect(
       mac.appDataDirectory,
-      '/Users/ana/Library/Application Support/Opencut Reinforced',
+      '/Users/ana/Library/Application Support/io.github.huou07.orApp',
     );
+    expect(
+      mac.appCacheDirectory,
+      '/Users/ana/Library/Caches/Opencut-Reinforced',
+    );
+
+    // `OR_DATA_ROOT` / `OR_CACHE_ROOT` name the folder itself for an isolated
+    // test run (no bundle-id suffix appended).
+    const overridden = HostPlatform(
+      isWindows: false,
+      isMacOS: true,
+      isLinux: false,
+      environment: {
+        'HOME': '/Users/ana',
+        'OR_DATA_ROOT': '/private/tmp/or-test-data',
+        'OR_CACHE_ROOT': '/private/tmp/or-test-cache',
+      },
+      executablePath:
+          '/Applications/Opencut Reinforced.app/Contents/MacOS/or_app',
+    );
+    expect(overridden.appDataDirectory, '/private/tmp/or-test-data');
+    expect(overridden.appCacheDirectory, '/private/tmp/or-test-cache');
 
     const linux = HostPlatform(
       isWindows: false,

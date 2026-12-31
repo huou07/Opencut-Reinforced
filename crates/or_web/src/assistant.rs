@@ -3525,8 +3525,15 @@ fn workspace_for(target: Option<&AssistantTarget>) -> PathBuf {
 /// The Flutter application-support folder shared by the installed agent
 /// workspace and the app's non-secret preferences (the narration voice).
 pub fn app_support_root() -> Option<PathBuf> {
-    or_platform::host()
-        .paths()
+    let host = or_platform::host();
+    // macOS keeps every preference under the one bundle-id data root
+    // (`~/Library/Application Support/io.github.huou07.orApp`, or `OR_DATA_ROOT`),
+    // the same folder Flutter's `getApplicationSupportDirectory()` returns.
+    // Linux keeps the CMake app id `io.github.huou07.or_app` it has always used.
+    if host.identity().os == or_platform::OsFamily::MacOs {
+        return host.app_data_root();
+    }
+    host.paths()
         .data_home
         .map(|root| root.join("io.github.huou07.or_app"))
 }
@@ -4135,10 +4142,7 @@ fn redact_secrets(text: &str) -> String {
 }
 
 fn app_data_root() -> Option<PathBuf> {
-    or_platform::host()
-        .paths()
-        .data_home
-        .map(|root| root.join("opencut-reinforced"))
+    or_platform::host().app_data_root()
 }
 
 #[cfg(test)]

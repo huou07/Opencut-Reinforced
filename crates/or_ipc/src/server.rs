@@ -464,7 +464,19 @@ fn sweep_dead_runtime_directories() {
         };
         #[cfg(unix)]
         let alive = if socket.exists() {
+            // A real socket that refuses a connection is only dead when the
+            // directory is past the grace window: a server mid-restart (or a
+            // sibling test that has just bound and is about to accept) has a
+            // socket that can refuse for a moment, and deleting its directory
+            // then fails a live session. A plain file named `s` (a stale
+            // leftover, never a socket) is dead at once.
+            use std::os::unix::fs::FileTypeExt;
+            let is_socket = socket
+                .symlink_metadata()
+                .map(|metadata| metadata.file_type().is_socket())
+                .unwrap_or(false);
             endpoint_still_answers(&socket)
+                || (is_socket && younger_than(&path, SWEEP_EMPTY_DIRECTORY_GRACE))
         } else {
             // No socket at all: a server that has made its directory and not yet
             // bound, or one that died in between. Only the second is collectable,
@@ -482,29 +494,49 @@ fn sweep_dead_runtime_directories() {
 #[cfg(unix)]
 fn create_runtime_directory() -> Result<PathBuf, IpcProtocolError> {
     let id = Uuid::new_v4();
-    #[cfg(target_os = "macos")]
-    let path = {
-        let temp_dir = std::env::var_os("TMPDIR").map(PathBuf::from);
-        let fallback = std::env::temp_dir();
-        macos_runtime_directory(temp_dir.as_deref(), &fallback, id)
-    };
-    #[cfg(not(target_os = "macos"))]
-    let path = runtime_temp_dir().join(format!("or-ipc-{id}"));
-
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut builder = fs::DirBuilder::new();
-        builder
-            .mode(0o700)
-            .create(&path)
-            .map_err(IpcProtocolError::Io)?;
-    }
-    #[cfg(not(target_os = "macos"))]
+    // The adapter names the base (macOS: the per-user `TMPDIR`, on a short
+    // Darwin `sun_path`; Linux: the `/tmp` baseline). The socket path must sit
+    // below `sockaddr_un.sun_path` (104 bytes incl. NUL), so a long temp base
+    // shortens the per-endpoint directory name instead of failing at bind.
+    let base = socket_runtime_base();
+    let path = short_runtime_directory(base.as_path(), &id.simple().to_string());
     or_platform::host()
         .create_private_dir(&path)
         .map_err(IpcProtocolError::Io)?;
     Ok(path)
+}
+
+/// The base a Unix-socket runtime directory is created under.
+fn socket_runtime_base() -> PathBuf {
+    or_platform::host()
+        .socket_runtime_base()
+        .unwrap_or_else(|| std::env::temp_dir())
+}
+
+/// A per-endpoint directory whose `s` socket stays below Darwin's 104-byte
+/// `sun_path` bound.
+///
+/// Linux's `/tmp/or-ipc-<uuid>` already fits, so it keeps that name; macOS's
+/// `/var/folders/.../T` is long enough that the suffix is trimmed from 32 hex
+/// characters down to 8 before the path fits. If even the 8-character form
+/// cannot fit (a deeply nested `TMPDIR`), the untrimmed `or-ipc-<uuid>` name is
+/// returned and `bind` reports the length; nothing is truncated silently.
+fn short_runtime_directory(base: &Path, suffix: &str) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+
+    let standard = base.join(format!("or-ipc-{suffix}"));
+    if standard.join("s").as_os_str().as_bytes().len() < 104 {
+        return standard;
+    }
+    let mut suffix_len = suffix.len().min(32);
+    while suffix_len >= 8 {
+        let candidate = base.join(format!("o{}", &suffix[..suffix_len]));
+        if candidate.join("s").as_os_str().as_bytes().len() < 104 {
+            return candidate;
+        }
+        suffix_len -= 1;
+    }
+    standard
 }
 
 #[cfg(windows)]
@@ -518,24 +550,6 @@ fn create_runtime_directory() -> Result<PathBuf, IpcProtocolError> {
 #[cfg(not(any(unix, windows)))]
 fn create_runtime_directory() -> Result<PathBuf, IpcProtocolError> {
     Err(IpcProtocolError::UnsupportedPlatform)
-}
-
-#[cfg(target_os = "macos")]
-fn macos_runtime_directory(temp_dir: Option<&Path>, fallback: &Path, id: Uuid) -> PathBuf {
-    use std::os::unix::ffi::OsStrExt;
-
-    let base = temp_dir
-        .filter(|path| path.is_absolute())
-        .unwrap_or(fallback);
-    let suffix = id.simple().to_string();
-    let mut suffix_len = suffix.len();
-    loop {
-        let runtime_dir = base.join(format!("o{}", &suffix[..suffix_len]));
-        if runtime_dir.join("s").as_os_str().as_bytes().len() < 104 || suffix_len == 8 {
-            return runtime_dir;
-        }
-        suffix_len -= 1;
-    }
 }
 
 fn write_descriptor(
@@ -595,20 +609,26 @@ fn serve(
             drop(stream);
             break;
         }
-        stream
+        let prepared = stream
             .set_nonblocking(false)
-            .map_err(IpcProtocolError::Io)?;
-        // A client that connects and then says nothing must not park a thread
-        // forever: the read deadline is what makes "one thread per connection"
-        // a bounded offer rather than an unbounded one. It is applied before the
-        // handshake, because the unauthenticated frame is the cheap one to send
-        // and therefore the one a hostile local process would withhold.
-        stream
-            .set_read_timeout(Some(HANDSHAKE_READ_TIMEOUT))
-            .map_err(IpcProtocolError::Io)?;
-        stream
-            .set_write_timeout(Some(HANDSHAKE_WRITE_TIMEOUT))
-            .map_err(IpcProtocolError::Io)?;
+            // A client that connects and then says nothing must not park a thread
+            // forever: the read deadline is what makes "one thread per connection"
+            // a bounded offer rather than an unbounded one. It is applied before the
+            // handshake, because the unauthenticated frame is the cheap one to send
+            // and therefore the one a hostile local process would withhold.
+            .and_then(|()| stream.set_read_timeout(Some(HANDSHAKE_READ_TIMEOUT)))
+            .and_then(|()| stream.set_write_timeout(Some(HANDSHAKE_WRITE_TIMEOUT)));
+        if let Err(error) = prepared {
+            // macOS returns EINVAL when the peer closed the connection before the
+            // socket options are applied (a liveness probe does exactly that:
+            // connect, then drop). One dead connection must not end the accept
+            // loop and tear down every other client's endpoint; drop it and keep
+            // draining. Any other error is still the loop's to report.
+            if error.kind() == std::io::ErrorKind::InvalidInput {
+                continue;
+            }
+            return Err(IpcProtocolError::Io(error));
+        }
         // The read deadline covers the request frame only. A motion render takes
         // its time *after* the frame is in hand, and that work touches the
         // socket only when the response is written — under the write deadline
@@ -1317,22 +1337,13 @@ mod tests {
         (directory, session)
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn macos_runtime_directory_uses_tmpdir_for_a_bindable_socket_path() {
+    fn runtime_directory_uses_a_bindable_socket_path_on_linux_and_macos() {
         use std::os::unix::net::UnixListener;
 
-        let temp_dir = std::env::var_os("TMPDIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        let fallback = temp_dir
-            .join("sandbox")
-            .join("Containers")
-            .join("io.github.huou07.orApp")
-            .join("Data")
-            .join("tmp");
-        let runtime_dir = macos_runtime_directory(Some(&temp_dir), &fallback, Uuid::new_v4());
-        assert_eq!(runtime_dir.parent(), Some(temp_dir.as_path()));
+        let base = socket_runtime_base();
+        let runtime_dir = short_runtime_directory(&base, &Uuid::new_v4().simple().to_string());
+        assert_eq!(runtime_dir.parent(), Some(base.as_path()));
         fs::create_dir(&runtime_dir).unwrap();
 
         let socket_path = runtime_dir.join("s");
@@ -1342,9 +1353,8 @@ mod tests {
         cleanup_result.unwrap();
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn macos_runtime_directory_shortens_container_tmpdir_name_to_fit_socket_limit() {
+    fn runtime_directory_shortens_a_long_container_tmpdir_name_to_fit_socket_limit() {
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::net::UnixListener;
 
@@ -1352,21 +1362,16 @@ mod tests {
         let container_tmp = Path::new("/tmp")
             .join(format!("or-ipc-container-{}", id.simple()))
             .join("x".repeat(32));
-        let fallback = Path::new("/var/folders/example/T");
         fs::create_dir_all(&container_tmp).unwrap();
-        let runtime_dir = macos_runtime_directory(Some(&container_tmp), fallback, id);
+        let runtime_dir = short_runtime_directory(&container_tmp, &id.simple().to_string());
         assert_eq!(runtime_dir.parent(), Some(container_tmp.as_path()));
         assert!(runtime_dir.file_name().unwrap().to_str().unwrap().len() < 33);
         assert!(runtime_dir.join("s").as_os_str().as_bytes().len() < 104);
         fs::create_dir(&runtime_dir).unwrap();
-
-        let socket_path = runtime_dir.join("s");
-        let bind_result = UnixListener::bind(&socket_path).map(drop);
-        let cleanup_result = fs::remove_dir_all(&runtime_dir);
-        let container_cleanup_result = fs::remove_dir_all(container_tmp.parent().unwrap());
-        bind_result.unwrap();
-        cleanup_result.unwrap();
-        container_cleanup_result.unwrap();
+        let bind = UnixListener::bind(runtime_dir.join("s")).map(drop);
+        let cleanup = fs::remove_dir_all(&container_tmp);
+        bind.unwrap();
+        cleanup.unwrap();
     }
 
     fn framed_request(protocol_version: u32, auth_token: &str, request: IpcRequest) -> Vec<u8> {

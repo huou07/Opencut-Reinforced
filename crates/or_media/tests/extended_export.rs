@@ -7,10 +7,36 @@ use or_core::{ExportQuality, ExportSettings};
 use or_media::{ExportWriterOptions, FfmpegExportProfile, FfmpegExportWriter, WavPcmExportWriter};
 use std::path::{Path, PathBuf};
 
+/// Whether this FFmpeg build carries a named encoder. Several assertions in this
+/// file pin encoders the macOS LGPL bundle does not include (a software H.264,
+/// 24-bit PCM, FLAC); on a build without them the lane skips with a reason
+/// instead of failing a healthy package.
+fn has_encoder(name: &str) -> bool {
+    ffmpeg_the_third::codec::encoder::find_by_name(name).is_some()
+}
+
+fn skip_unless_encoders(test: &str, names: &[&str]) -> bool {
+    let missing: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|name| !has_encoder(name))
+        .collect();
+    if missing.is_empty() {
+        return false;
+    }
+    eprintln!(
+        "skipping {test}: this FFmpeg build does not carry {} (LGPL macOS bundle)",
+        missing.join(", ")
+    );
+    true
+}
+
 fn dir(name: &str) -> PathBuf {
     #[cfg(unix)]
     {
-        let _ = or_os_adapter_deb_x86::install_host();
+        if !or_os_adapter_mac_arm::install_host_on_macos() {
+            let _ = or_os_adapter_deb_x86::install_host();
+        }
     }
     let path = std::env::temp_dir().join(format!("or-ext-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
@@ -188,6 +214,12 @@ fn audio_settings_reach_the_container_and_no_audio_writes_no_track() {
 
 #[test]
 fn wav_stem_settings_hit_96k_24bit_and_192k_32bit_float() {
+    if skip_unless_encoders(
+        "wav_stem_settings_hit_96k_24bit_and_192k_32bit_float",
+        &["pcm_s24le", "pcm_f32le"],
+    ) {
+        return;
+    }
     let d = dir("wav-settings");
     for (name, rate, depth, expected_codec, expected_rate, expected_bits) in [
         ("wav96-24", 96_000u32, "24", "pcm_s24le", "96000", 24u64),
@@ -225,6 +257,26 @@ fn wav_stem_settings_hit_96k_24bit_and_192k_32bit_float() {
 
 #[test]
 fn hevc_5k_8k_10bit_and_prores_and_vp9_high_resolution() {
+    let hevc = if has_encoder("hevc_nvenc") || has_encoder("hevc_vaapi") {
+        Some("hevc_vaapi")
+    } else if has_encoder("hevc_videotoolbox") {
+        Some("hevc_videotoolbox")
+    } else if has_encoder("libx265") {
+        Some("libx265")
+    } else {
+        None
+    };
+    if hevc.is_none()
+        || skip_unless_encoders(
+            "hevc_5k_8k_10bit_and_prores_and_vp9_high_resolution",
+            &["prores", "libvpx-vp9"],
+        )
+    {
+        eprintln!(
+            "skipping hevc_5k_8k_10bit_and_prores_and_vp9_high_resolution: no HEVC encoder in this build"
+        );
+        return;
+    }
     // 5K 10-bit HEVC with audio.
     let mut s = ExportSettings::default();
     s.video_bit_depth = 10;
@@ -318,6 +370,14 @@ fn hevc_5k_8k_10bit_and_prores_and_vp9_high_resolution() {
 
 #[test]
 fn h264_hardware_resolution_guard_falls_back_to_software() {
+    // Above the 4096 hardware ceiling H.264 needs a software fallback; a build
+    // with only VideoToolbox H.264 (the macOS LGPL bundle) has none to switch to.
+    if skip_unless_encoders(
+        "h264_hardware_resolution_guard_falls_back_to_software",
+        &["libx264"],
+    ) {
+        return;
+    }
     let (path, encoder) = write_video(
         "h264-5k-guard",
         "mp4",
@@ -344,6 +404,12 @@ fn h264_hardware_resolution_guard_falls_back_to_software() {
 
 #[test]
 fn prores_profile_and_mkv_flac_24bit_are_honoured() {
+    if skip_unless_encoders(
+        "prores_profile_and_mkv_flac_24bit_are_honoured",
+        &["prores", "pcm_s24le", "flac"],
+    ) {
+        return;
+    }
     let mut s = ExportSettings::default();
     s.prores_profile = Some("4444".into());
     s.audio_codec = Some("pcm".into());

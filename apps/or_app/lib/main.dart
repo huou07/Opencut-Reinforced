@@ -82,6 +82,13 @@ Future<void> _startHeadlessWeb() async {
     stderr.writeln('or_app --headless-web: Rust bridge failed: $error');
     exit(1);
   }
+  // One-time macOS data-root migration: the app process owns it (never a
+  // read-only CLI verb); skipped when OR_DATA_ROOT names an isolated folder.
+  try {
+    rust.runStartupMigration();
+  } catch (error) {
+    debugPrint('Startup migration failed: $error');
+  }
   final envHost = Platform.environment['OR_WEB_BIND']?.trim() ?? '';
   final host = envHost.isEmpty ? '127.0.0.1' : envHost;
   final port =
@@ -149,6 +156,13 @@ Future<void> _startApp() async {
     // docs/architecture/remote-web-shares-the-window.md).
     if (!kIsWeb) {
       await rust.RustLib.init(externalLibrary: bundledMacosRustLibrary());
+      // One-time macOS data-root migration: only the application startup runs
+      // it, never the `or` CLI. Skipped when OR_DATA_ROOT is set.
+      try {
+        rust.runStartupMigration();
+      } catch (error) {
+        debugPrint('Startup migration failed: $error');
+      }
     }
   } catch (error, stack) {
     // `debugPrint`, not `stderr`: a browser has no stdio stream, and writing to one

@@ -91,6 +91,36 @@ class AppBundleGuardCase(unittest.TestCase):
             self.assertEqual(completed.returncode, 1)
             self.assertIn("no kernel_blob.bin", completed.stderr)
 
+    def test_a_release_macos_bundle_without_kernel_is_checked_by_its_aot_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = make_bundle(Path(directory), "macos", PRODUCT_KERNEL)
+            (bundle / "Contents/Frameworks/App.framework/Resources/flutter_assets/kernel_blob.bin").unlink()
+            snapshot = bundle / "Contents/Frameworks/App.framework/Versions/A/App"
+            snapshot.parent.mkdir(parents=True)
+            snapshot.write_bytes(PRODUCT_KERNEL)
+            completed = run("macos", bundle)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn("APP BUNDLE OK", completed.stdout)
+
+    def test_a_release_macos_bundle_with_a_test_aot_snapshot_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = make_bundle(Path(directory), "macos", PRODUCT_KERNEL)
+            (bundle / "Contents/Frameworks/App.framework/Resources/flutter_assets/kernel_blob.bin").unlink()
+            snapshot = bundle / "Contents/Frameworks/App.framework/Versions/A/App"
+            snapshot.parent.mkdir(parents=True)
+            snapshot.write_bytes(TEST_KERNEL)
+            completed = run("macos", bundle)
+            self.assertEqual(completed.returncode, 1, completed.stdout)
+            self.assertIn("integration-test build", completed.stderr)
+
+    def test_a_macos_bundle_with_the_android_jni_asset_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = make_bundle(Path(directory), "macos", PRODUCT_KERNEL)
+            (bundle / "Contents/Frameworks/libdartjni.so").write_bytes(b"not really")
+            completed = run("macos", bundle)
+            self.assertEqual(completed.returncode, 1, completed.stdout)
+            self.assertIn("libdartjni.so", completed.stderr)
+
     def test_a_missing_launcher_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             bundle = make_bundle(Path(directory), "linux", PRODUCT_KERNEL)

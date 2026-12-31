@@ -2,7 +2,8 @@
 //!
 //! The concrete adapter is selected at compile time by target (no dynamic
 //! plugin, no `Box<dyn>` on frame paths). Debian x86_64 uses
-//! `or_os_adapter_deb_x86::DebX86Adapter`; other targets keep the legacy
+//! `or_os_adapter_deb_x86::DebX86Adapter`; macOS Apple Silicon uses
+//! `or_os_adapter_mac_arm::MacArmAdapter`; other targets keep the legacy
 //! conventions until their adapter lands (recorded as unverified-on-host in
 //! docs/reference/platform-capabilities.md).
 
@@ -13,12 +14,54 @@ pub type ActivePlatform = or_os_adapter_deb_x86::DebX86Adapter;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub const PLATFORM: ActivePlatform = or_os_adapter_deb_x86::DebX86Adapter::new();
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub type ActivePlatform = or_os_adapter_mac_arm::MacArmAdapter;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const PLATFORM: ActivePlatform = or_os_adapter_mac_arm::MacArmAdapter::new();
+
 /// Installs the statically selected adapter for shared-crate seams. Called once
 /// from the composition root; idempotent.
 pub fn install_active_platform() {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         or_os_adapter_deb_x86::install_host();
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        or_os_adapter_mac_arm::install_host();
+    }
+}
+
+/// Runs the one-time macOS data-root migration (legacy `Opencut Reinforced`
+/// copied into `io.github.huou07.orApp`) once per process.
+///
+/// Called by the APPLICATION startup (the desktop `main()` and the
+/// `--headless-web` entry), never by a shared API helper: the `or` CLI and its
+/// read-only verbs (`or version`, `or --help`, `or health`, …) must not copy a
+/// user's model folder or write a migration marker.
+/// `migrate_legacy_data_root` is a no-op when `OR_DATA_ROOT` names an isolated
+/// test root or when the legacy folder does not exist, and the marker it
+/// writes makes every later launch a no-op.
+pub fn run_startup_migration() {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        static MIGRATED: std::sync::Once = std::sync::Once::new();
+        MIGRATED.call_once(|| {
+            let report = or_os_adapter_mac_arm::migrate_legacy_data_root();
+            if !report.errors.is_empty() {
+                eprintln!(
+                    "OR_MIGRATION partial: {} copied, {} skipped, errors: {}",
+                    report.copied_files,
+                    report.skipped_existing,
+                    report.errors.join("; ")
+                );
+            }
+        });
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    {
+        // Only the macOS data-root migration exists; other hosts have no
+        // legacy folder to move.
     }
 }
 
@@ -71,16 +114,23 @@ pub fn ensure_machine_profile_with_encoders() -> &'static or_platform::MachinePr
     })
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+/// Targets with a compiled adapter installed at the composition root. Every
+/// helper below asks the installed adapter (`or_platform::host()`) instead of
+/// hard-coding one OS; a target without an adapter keeps the legacy branch.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub fn media_artifact_cache_root() -> Option<PathBuf> {
-    use or_platform::PlatformAdapter as _;
-    PLATFORM
-        .paths()
-        .cache_home
-        .map(|root| root.join("opencut-reinforced").join("media-artifacts"))
+    or_platform::host()
+        .app_cache_root()
+        .map(|root| root.join("media-artifacts"))
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+)))]
 pub fn media_artifact_cache_root() -> Option<PathBuf> {
     use crate::api::media_artifact_config::{CachePlatform, configured_media_artifact_cache_root};
     let env = |name: &str| {
@@ -105,16 +155,18 @@ pub fn media_artifact_cache_root() -> Option<PathBuf> {
     )
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub fn transcription_data_root() -> Option<PathBuf> {
-    use or_platform::PlatformAdapter as _;
-    PLATFORM
-        .paths()
-        .data_home
-        .map(|root| root.join("opencut-reinforced"))
+    or_platform::host().app_data_root()
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+)))]
 pub fn transcription_data_root() -> Option<PathBuf> {
     use std::env;
     #[cfg(target_os = "macos")]
@@ -146,13 +198,18 @@ pub fn transcription_data_root() -> Option<PathBuf> {
     None
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
-    use or_platform::PlatformAdapter as _;
-    PLATFORM.create_private_dir(path)
+    or_platform::host().create_private_dir(path)
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+)))]
 pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
     let builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
@@ -165,13 +222,18 @@ pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
     builder.create(path)
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 pub fn helper_binary_name(base: &str) -> String {
-    use or_platform::PlatformAdapter as _;
-    PLATFORM.helper_binary_name(base)
+    or_platform::host().helper_binary_name(base)
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+)))]
 pub fn helper_binary_name(base: &str) -> String {
     if cfg!(windows) {
         format!("{base}.exe")
@@ -181,21 +243,79 @@ pub fn helper_binary_name(base: &str) -> String {
 }
 
 pub(crate) fn viewer_pixel_order() -> or_runtime::ViewerPixelOrder {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     {
         use or_platform::{PixelOrder, PlatformAdapter as _};
-        match PLATFORM.capabilities().viewer_pixel_order {
+        match or_platform::host().capabilities().viewer_pixel_order {
             PixelOrder::Rgba => or_runtime::ViewerPixelOrder::Rgba,
             PixelOrder::Bgra => or_runtime::ViewerPixelOrder::Bgra,
         }
     }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )))]
     {
         if cfg!(target_os = "linux") {
             or_runtime::ViewerPixelOrder::Rgba
         } else {
             or_runtime::ViewerPixelOrder::Bgra
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+mod mac_tests {
+    use super::*;
+    use or_platform::PlatformAdapter as _;
+
+    #[test]
+    fn this_target_selects_the_mac_arm_adapter_statically() {
+        assert_eq!(PLATFORM.identity().adapter_id, "mac-arm");
+        // The shared-crate seams read `host()`; install the host adapter directly
+        // so the test does not trigger the startup data-root migration.
+        let _ = or_platform::install_host(&PLATFORM);
+        assert_eq!(viewer_pixel_order(), or_runtime::ViewerPixelOrder::Bgra);
+        assert_eq!(or_platform::host().identity().adapter_id, "mac-arm");
+    }
+
+    #[test]
+    fn the_startup_profile_defers_encoder_probing_until_a_surface_asks() {
+        let hardware_only = ensure_machine_profile();
+        assert!(
+            hardware_only.encoders.is_empty(),
+            "ensure_machine_profile must not carry probed encoder lanes"
+        );
+        assert!(hardware_only.threads.preview_decode >= 1);
+        assert_eq!(hardware_only.render.backend, "metal");
+        let with_encoders = ensure_machine_profile_with_encoders();
+        assert!(
+            with_encoders
+                .encoders
+                .iter()
+                .any(|selection| selection.codec == "h264" && selection.bit_depth == 8),
+            "the H.264 8-bit lane is always planned"
+        );
+    }
+
+    #[test]
+    fn the_data_and_cache_roots_are_one_folder_each_on_macos() {
+        let _ = or_platform::install_host(&PLATFORM);
+        let data = transcription_data_root().expect("the macOS data root resolves from HOME");
+        assert!(
+            data.ends_with("io.github.huou07.orApp") || std::env::var_os("OR_DATA_ROOT").is_some(),
+            "{}",
+            data.display()
+        );
+        let cache = media_artifact_cache_root().expect("the macOS cache root resolves from HOME");
+        assert!(
+            cache.ends_with("media-artifacts") || std::env::var_os("OR_CACHE_ROOT").is_some(),
+            "{}",
+            cache.display()
+        );
     }
 }
 

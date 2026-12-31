@@ -2,6 +2,7 @@
 members = [
     "crates/or_platform",
     "crates/or_os_adapter_deb_x86",
+    "crates/or_os_adapter_mac_arm",
     "crates/or_core",
     "crates/or_cli",
     "crates/or_tools",

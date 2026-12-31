@@ -16,6 +16,14 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 Future<void> setFileExecutable({required String path}) =>
     RustLib.instance.api.crateApiSetFileExecutable(path: path);
 
+/// Runs the application's one-time startup migration (macOS: the legacy
+/// `Opencut Reinforced` data folder is copied into the bundle-id root once).
+///
+/// Called by the application's Dart entrypoints (`main.dart`) after the bridge
+/// loads, never by the `or` CLI, so a read-only CLI verb cannot move data.
+Future<void> runStartupMigration() =>
+    RustLib.instance.api.crateApiRunStartupMigration();
+
 Future<AppInfo> appInfo() => RustLib.instance.api.crateApiAppInfo();
 
 Future<HealthStatus> health() => RustLib.instance.api.crateApiHealth();

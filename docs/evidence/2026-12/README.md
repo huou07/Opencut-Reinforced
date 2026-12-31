@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-31
+
+| Receipt | Read it when | File |
+|---|---|---|
+| macOS Apple Silicon (`or_os_adapter_mac_arm`) — `.dmg` clean-CLI test, export rows and cross-OS `.orproj` (Bước 1–3) | you are shipping or changing the macOS arm64 adapter, its `.app`/`.dmg` packaging/inside-out ad-hoc signing, Whisper Metal, the migration, the VideoToolbox encoder set, or checking the measured export/preview rows and the cross-OS `.orproj` v21/v22 round trip | `docs/evidence/2026-12-31/macos-arm-dmg-clean-cli-test.md` |
 
 ## 2026-12-30
 

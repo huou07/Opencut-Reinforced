@@ -262,10 +262,13 @@ fn approved_license(license: &str) -> bool {
 }
 
 /// The libavutil this process actually mapped, so a licence refusal names the
-/// file instead of only the verdict. Linux only; other targets report unknown.
+/// file instead of only the verdict.
+///
+/// The loaded path is `libavutil.so.62` on Linux and `libavutil.60.dylib` on
+/// macOS; asking for `libavutil` finds either.
 fn loaded_avutil_path() -> Option<String> {
     or_platform::host()
-        .loader_hints(Some("libavutil.so"))
+        .loader_hints(Some("libavutil"))
         .loaded_library_path
 }
 
@@ -297,6 +300,22 @@ pub fn video_frame_decodes(source: &or_core::MediaSourceRef) -> Result<(), Strin
     Ok(())
 }
 
+/// Installs the host adapter for this target in a test binary.
+///
+/// The encoder probe table is a process-wide `OnceLock`; whichever test reaches
+/// it first fixes the candidate list for the whole binary. Every test that
+/// probes encoders calls this first so a macOS test run probes VideoToolbox, not
+/// the Linux `libx264` list.
+#[cfg(test)]
+pub(crate) fn install_test_host() {
+    #[cfg(unix)]
+    {
+        if !or_os_adapter_mac_arm::install_host_on_macos() {
+            let _ = or_os_adapter_deb_x86::install_host();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -306,5 +325,14 @@ mod tests {
             "the linked FFmpeg runtime must report an approved licence: {:?}",
             ffmpeg_the_third::util::license()
         );
+    }
+
+    #[test]
+    fn the_loaded_avutil_needle_finds_the_dylib_or_so_name() {
+        // The loaded path is `libavutil.so.*` on Linux and `libavutil.*.dylib`
+        // on macOS; the lookup must not depend on the Linux suffix.
+        if let Some(path) = super::loaded_avutil_path() {
+            assert!(path.contains("libavutil"), "{path}");
+        }
     }
 }
