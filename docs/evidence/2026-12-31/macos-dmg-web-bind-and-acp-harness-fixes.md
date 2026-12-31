@@ -90,8 +90,10 @@ account state, not the app.
 
 ## Rebuild
 
-`dist/Opencut-Reinforced-0.1.33-arm64.dmg` on `ssh mac`:
-88,564,274 bytes, SHA-256 `51444e36ab510c607fac8fde0705e2cb985de3a56137280047f0d48c33bbd94b`;
+`dist/Opencut-Reinforced-0.1.33-arm64.dmg` on `ssh mac`, rebuilt from commit
+`b41c26d6`: 89,202,480 bytes, SHA-256
+`ff261a12480701310f2d254eda2a2c327556ee3a92ed6ed66610a5de0e517b28` (the
+pre-commit fix build was 88,564,274 B / `51444e36…`; UDZO is not byte-stable);
 `codesign --verify --deep --strict` valid, `check_app_bundle.py --platform macos`
 PASS, `otool` checks 22 Mach-O arm64 / minos <= 13.0 / no builder paths.
 Linux gates: `check-repo.sh`, `cargo check --workspace --all-targets`,
