@@ -25,6 +25,7 @@ import 'production/editor_settings_factory.dart';
 import 'project/export_capability.dart';
 import 'screens/workspace_panel.dart';
 import 'library/catalogue_bytes.dart';
+import 'assistant/agent_workspace.dart';
 import 'assistant/assistant_controller.dart';
 import 'shell/app_shell.dart';
 import 'shell/session_restore.dart';
@@ -88,6 +89,15 @@ Future<void> _startHeadlessWeb() async {
     rust.runStartupMigration();
   } catch (error) {
     debugPrint('Startup migration failed: $error');
+  }
+  // The headless host runs no Dart AssistantController, so install the agent
+  // workspace here: the Assistant connects to the Rust service directly and
+  // needs AGENTS.md / tools/or / project.json under the application-support
+  // folder (not $HOME) before the harness starts.
+  try {
+    await installAgentWorkspaceInAppSupport();
+  } catch (error) {
+    debugPrint('Could not install the agent workspace: $error');
   }
   final envHost = Platform.environment['OR_WEB_BIND']?.trim() ?? '';
   final host = envHost.isEmpty ? '127.0.0.1' : envHost;

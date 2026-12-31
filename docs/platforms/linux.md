@@ -18,6 +18,13 @@ Layering and the adapter contract are in
   defaults, and its optional-tool search includes `~/.local/bin` and
   `~/.cargo/bin` (like the macOS adapter) so tools installed per-user are found
   when the app is launched from the desktop without a shell PATH.
+- **Data roots and overrides.** `HostPlatform.appSupportDirectory` and Rust
+  `app_support_root()` both resolve `$XDG_DATA_HOME/io.github.huou07.or_app` (or
+  `OR_DATA_ROOT` when set); `appDataDirectory` / `app_data_root()` stay
+  `opencut-reinforced` for speech-runtime/Models compatibility. `OR_CACHE_ROOT`
+  overrides the cache root; Dart stores default through
+  `defaultSupportDirectory()` (no direct `getApplicationSupportDirectory()`
+  call sites).
 - **Web surface bind policy (shared).** `or_web::resolve_web_bind_addresses`
   accepts only loopback or an address of a **named VPN interface on this host**
   (the Linux relay `wg*`/`tun*`); wildcards, LAN and public addresses are

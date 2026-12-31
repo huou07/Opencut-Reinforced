@@ -154,6 +154,10 @@ class AssistantController extends ChangeNotifier {
   _clientFactory;
   final bool _hostBacked;
 
+  /// The in-flight agent-workspace install (single-flight, see
+  /// `_ensureAgentWorkspace`).
+  Future<void>? _agentWorkspaceInstall;
+
   /// Whether this controller drives the host-owned Rust assistant service
   /// (desktop production and every browser) rather than a test-injected
   /// local client.
@@ -1252,8 +1256,16 @@ class AssistantController extends ChangeNotifier {
   /// A failure is not fatal: the panel falls back to the project folder so the
   /// assistant still works when application support is unavailable (for example
   /// in a widget test).
-  Future<void> _ensureAgentWorkspace() async {
-    if (_agentWorkspacePath.isNotEmpty) return;
+  Future<void> _ensureAgentWorkspace() {
+    if (_agentWorkspacePath.isNotEmpty) return Future<void>.value();
+    // Single-flight: the host-backed startup starts the install without
+    // awaiting it, and a connect that arrives before it finishes must wait for
+    // the SAME install rather than starting a second one (two installers
+    // writing the same 87 files can interleave).
+    return _agentWorkspaceInstall ??= _installAgentWorkspace();
+  }
+
+  Future<void> _installAgentWorkspace() async {
     try {
       final support = await _supportDirectory();
       final bundle = await loadAgentWorkspaceBundle();
@@ -1269,6 +1281,8 @@ class AssistantController extends ChangeNotifier {
     } catch (_) {
       _agentWorkspace = null;
       _agentWorkspacePath = '';
+    } finally {
+      _agentWorkspaceInstall = null;
     }
   }
 
@@ -1587,6 +1601,11 @@ class AssistantController extends ChangeNotifier {
     _notify();
     try {
       await initialize();
+      // The host resolves the harness working directory from the installed
+      // agent workspace; a connect that arrives while the startup install is
+      // still running must wait for it (single-flight) or the harness would
+      // start in $HOME with no tools/or.
+      await _ensureAgentWorkspace();
       final client = _clientFactory(
         onUpdate: _onUpdate,
         onPermissionRequest: _onPermissionRequest,

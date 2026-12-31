@@ -274,3 +274,27 @@ String _shellQuote(String value) {
   if (!value.contains(RegExp(r'''[\s'"$`\\!*?()&|;<>]'''))) return value;
   return "'${value.replaceAll("'", "'\\''")}'";
 }
+
+/// Installs (or refreshes) the bundled agent workspace under the host's
+/// application-support folder (`HostPlatform.appSupportDirectory`, which
+/// follows `OR_DATA_ROOT` and is the same tree the Rust bridge's
+/// `app_support_root()` resolves).
+///
+/// Used by the `--headless-web` startup: it runs no Dart controller, so without
+/// this the host-backed Assistant would fall back to `$HOME` with no
+/// `AGENTS.md` and no `tools/or`. The Rust side writes `tools/or`,
+/// `or-cli.json` and `project.json` on connect once the workspace exists.
+Future<AgentWorkspace> installAgentWorkspaceInAppSupport({
+  Future<Directory> Function()? supportDirectory,
+}) async {
+  final support = supportDirectory != null
+      ? await supportDirectory()
+      : await defaultSupportDirectory();
+  final bundle = await loadAgentWorkspaceBundle();
+  return AgentWorkspace.install(
+    directory: Directory(
+      '${support.path}${Platform.pathSeparator}$agentWorkspaceDirectoryName',
+    ),
+    bundle: bundle,
+  );
+}

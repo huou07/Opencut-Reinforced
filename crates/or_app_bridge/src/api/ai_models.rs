@@ -321,8 +321,20 @@ pub fn download_ai_model(model_id: String) -> AiModelActionResult {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_nanos())
         .unwrap_or(0);
-    let temporary = std::env::temp_dir().join(format!(
-        "or-ai-model-{model_id}-{}-{stamp}.download",
+    // Stage the download beside the managed model folder, not in the OS temp
+    // directory: a matting model can be ~180 MB, `/tmp` is a small tmpfs on many
+    // Linux hosts, and the model has to land on the model volume anyway. The
+    // verified install copies it into a staging file inside `root`; this
+    // download buffer is removed on every path below (success or error).
+    if let Err(error) = std::fs::create_dir_all(&root) {
+        return failure(
+            &model_id,
+            "MODEL_STORE_UNAVAILABLE",
+            &format!("the model folder could not be created: {error}"),
+        );
+    }
+    let temporary = root.join(format!(
+        ".or-ai-model-{model_id}-{}-{stamp}.download",
         std::process::id()
     ));
     let downloaded = crate::api::web_surface::runtime_setup::curl_to_file(

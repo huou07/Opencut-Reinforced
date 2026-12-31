@@ -218,25 +218,28 @@ void main() {
     );
   });
 
-  test('a Flatpak host without espeak-ng points at the local engine, not apt', () async {
-    final service = VoiceoverService(
-      platform: const _NoEspeakFlatpakHost(
-        environment: {'HOME': '/home/user', 'PATH': '/app/bin:/usr/bin'},
-      ),
-    );
-    await expectLater(
-      service.listVoices(),
-      throwsA(
-        isA<VoiceoverException>().having(
-          (error) => error.message,
-          'message',
-          allOf(
-            contains('VieNeu'),
-            isNot(contains('sudo apt')),
-            isNot(contains('espeak-ng on Linux')),
+  test(
+    'a Flatpak host without espeak-ng points at the local engine, not apt',
+    () async {
+      final service = VoiceoverService(
+        platform: const _NoEspeakFlatpakHost(
+          environment: {'HOME': '/home/user', 'PATH': '/app/bin:/usr/bin'},
+        ),
+      );
+      await expectLater(
+        service.listVoices(),
+        throwsA(
+          isA<VoiceoverException>().having(
+            (error) => error.message,
+            'message',
+            allOf(
+              contains('VieNeu'),
+              isNot(contains('sudo apt')),
+              isNot(contains('espeak-ng on Linux')),
+            ),
           ),
         ),
-      ),
-    );
-  });
+      );
+    },
+  );
 }

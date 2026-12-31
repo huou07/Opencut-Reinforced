@@ -1379,8 +1379,16 @@ fn fetch_engine_archive(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_nanos())
         .unwrap_or(0);
-    let archive =
-        std::env::temp_dir().join(format!("or-engine-{}-{stamp}.tar.gz", std::process::id()));
+    // Download and unpack beside the engine directory (its parent, on the same
+    // volume as the installed tree), not in the OS temp directory: the archive
+    // can be large (a model-heavy speech engine), `/tmp` is a small tmpfs on
+    // many Linux hosts, and a cross-filesystem `rename` of the unpacked tree
+    // into the engine directory would fail with EXDEV. Both the archive and the
+    // staging folder are removed in this function on every return.
+    let work_root = directory.parent().unwrap_or(directory);
+    fs::create_dir_all(work_root)
+        .map_err(|error| format!("the engine work folder could not be created: {error}"))?;
+    let archive = work_root.join(format!("or-engine-{}-{stamp}.tar.gz", std::process::id()));
     let result = (|| -> Result<(), String> {
         append_log(log, &format!("downloading {url}"));
         let download_args = vec![
@@ -1399,7 +1407,7 @@ fn fetch_engine_archive(
             log,
             "engine source download",
         )?;
-        unpack_engine_archive(&tar, &archive, directory, log, &std::env::temp_dir())
+        unpack_engine_archive(&tar, &archive, directory, log, work_root)
     })();
     let _ = fs::remove_file(&archive);
     result

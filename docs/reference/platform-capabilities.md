@@ -1,6 +1,6 @@
 # Platform Capabilities
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-31
 
 Purpose: the OS adapter contract, what is verified on the Debian x86_64 host, and
 what remains explicitly unverified. Normative decision:
@@ -16,7 +16,7 @@ and the no-machine-specific-hacks / four-label rules live in
 | Host id | Status | Meaning |
 |---|---|---|
 | `deb-x86` | **verified-on-host** | Debian x86_64, local `main`; tests/gates run here |
-| `mac-arm` | **verified-on-host (CLI) / 3 UX checks manual** | Apple Silicon (MacBook Air M5, macOS 27.2.1) via `ssh mac`, Bước 1–3: adapter crate tests, `or_ipc` (`<104`-byte socket under a long `TMPDIR`), `or_tools`, `or_media` (VT H.264, HEVC 10-bit `P010LE`, ProRes, VP9, FFV1 exports), `or_web` (`say` 48 kHz WAV, `uv`/`say` lookup), `.dmg` clean-CLI test (headless web API, Whisper Metal device `Apple M5`, fake-`HOME` migration, GUI-session launch via `open --env`), cross-OS `.orproj` v21/v22 both directions, export rows 600 f 1080p: MP4 254/256, HEVC 10-bit 232, ProRes 312, WebM 97, FFV1 202 fps. Remaining manual UX: Gatekeeper first-open from a browser download, TCC Microphone re-consent, Retina colour/audio device switch |
+| `mac-arm` | **verified-on-host (CLI + package) / manual UX left** | Apple Silicon (MacBook Air M5, macOS 27.2.1) via `ssh mac`: adapter tests (incl. migration merge, VPN filter, optional-tool dirs), `or_ipc` (`<104`-byte socket under a long `TMPDIR`), `or_web` (bind policy, harness adapter note, `say` 48 kHz WAV, `uv` lookup, ACP round trip under Finder PATH), `or_app_bridge --test web_surface` 14/14 with the rebuilt FFmpeg (tiff/exr decoders), `.dmg` clean-CLI audit (quarantine, ad-hoc inside-out `codesign`, Mach-O scan arm64/minos 13/bundle paths, runtime constants survive sanitiser, `check_app_bundle`), headless web API + `lsof` loopback-only + `OR_WEB_BIND` refusal, `agent-workspace` installed in host-backed and `--headless-web` modes + `tools/or` back-call over IPC, Whisper Metal (`MTL0 (Apple M5)`), AI model `u2netp` atomic install, VideoToolbox H.264/HEVC 10-bit/ProRes HQ + VP9/FFV1, cross-OS `.orproj` v21/v22; export 600 f: MP4 254/256, HEVC 10-bit 232, ProRes 312, WebM 97, FFV1 202 fps. Manual only: Gatekeeper first-open from a browser download, TCC Microphone re-consent, Retina colour/Bluetooth device switch; provider-account state of `dsh` (405) and the user's opencode DB are outside OR |
 | `windows` | **unverified-on-host** | No Windows host in this session; do not claim as tested |
 
 ### MachineProfile verification matrix (2026-12-26)

@@ -12,6 +12,27 @@ published image is arm64 only. Layering and the adapter contract are in
 [architecture/os-adapter-layering.md](../architecture/os-adapter-layering.md);
 the adapter crate is `crates/or_os_adapter_mac_arm` (`adapter_id = mac-arm`).
 
+- **Legacy data migration.** `~/Library/Application Support/Opencut Reinforced`
+  is copied once into the bundle-id root by the app startup (`main.dart` →
+  `runStartupMigration`), never by `or version`/`or health`/`or --help`. An
+  existing canonical `Models/` or `tts/` folder **merges** recursively (missing
+  files copied, existing canonical files win, `.DS_Store`/`._*` skipped, legacy
+  kept, marker `.or-macos-data-migration.v1` makes later launches a no-op).
+  `OR_DATA_ROOT` skips the migration for an isolated run.
+- **Agent workspace.** Host-backed Assistant installs `agent-workspace`
+  (`AGENTS.md`, `docs/`, `.agents/`, `.or-workspace.json`) under
+  `HostPlatform.appSupportDirectory` at startup and on `--headless-web`; Rust
+  writes `tools/or`, `or-cli.json` and `project.json` on connect and runs the
+  harness with it as cwd (no `$HOME` fallback on a fresh machine).
+- **Known limits.** The `dsh` prompt can return the provider account state
+  (e.g. HTTP 405 when the org is paused); `opencode acp` fails with its own
+  "Database is not empty and has no session table" if the user's opencode state
+  DB is incompatible (reproduced outside OR); `codex` CLI alone is reported as
+  "`codex` CLI installed, `codex-acp` missing". The manual checklist (Gatekeeper
+  first open from a browser download, TCC Microphone re-consent, Retina/Display
+  P3, Bluetooth 44.1↔48 kHz device switch while playing) is not covered by CLI
+  tests.
+
 ## What is macOS-specific
 
 - **Backends.** Metal through `wgpu` for compositing; VideoToolbox for H.264,

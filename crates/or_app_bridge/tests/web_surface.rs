@@ -15,16 +15,70 @@ use or_app_bridge::api::project::{ProjectHostHandle, create_project};
 use or_scratch::Scratch;
 
 static WEB_SURFACE_LOCK: Mutex<()> = Mutex::new(());
+/// How many test guards are currently active, so the isolated data root is
+/// removed exactly when the last test releases its guard.
+static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// These tests share one process-wide server by product design, so they cannot
 /// run concurrently and each starts from a stopped workspace.
-fn web_surface_test_guard() -> MutexGuard<'static, ()> {
+///
+/// Every test also runs against an isolated app-support and cache root under
+/// the OS temp directory (`OR_DATA_ROOT` / `OR_CACHE_ROOT`, which the shared
+/// contract honours on every host). `create_project` records a recent project
+/// under the app-support root and the bridge caches media artifacts; without
+/// this the test would write into the developer's real
+/// `~/Library/Application Support/io.github.huou07.orApp` (or its Linux twin)
+/// `recent-projects.v1.json` on every `cargo test` run.
+fn isolated_data_root() -> &'static std::path::Path {
+    static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let root = std::env::temp_dir().join(format!(
+            "or-web-surface-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let data = root.join("data");
+        let cache = root.join("cache");
+        let _ = std::fs::create_dir_all(&data);
+        let _ = std::fs::create_dir_all(&cache);
+        // SAFETY: every test in this file holds WEB_SURFACE_LOCK while it runs,
+        // and the values are set once per process before any test uses them.
+        unsafe {
+            std::env::set_var("OR_DATA_ROOT", &data);
+            std::env::set_var("OR_CACHE_ROOT", &cache);
+        }
+        root
+    })
+}
+
+fn web_surface_test_guard() -> WebSurfaceGuard {
     let guard = WEB_SURFACE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _ = isolated_data_root();
+    ACTIVE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     or_app_bridge::api::web_surface::reset_web_surface_for_tests()
         .expect("the test surface resets");
-    guard
+    WebSurfaceGuard { _lock: guard }
+}
+
+/// The serialised test guard; removes the isolated data root when the last
+/// test releases it so a test run leaves nothing under the OS temp directory.
+struct WebSurfaceGuard {
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl Drop for WebSurfaceGuard {
+    fn drop(&mut self) {
+        // Incremented on acquire; decremented here. The lock is dropped after
+        // this Drop body, so the decrement is serialised with the next acquire.
+        if ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            let _ = std::fs::remove_dir_all(isolated_data_root());
+        }
+    }
 }
 
 struct Fixture {

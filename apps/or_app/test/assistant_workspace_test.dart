@@ -2,8 +2,92 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/assistant/acp_client.dart';
 import 'package:or_app/assistant/assistant_controller.dart';
+import 'package:or_app/assistant/assistant_models.dart';
 import 'package:or_app/assistant/assistant_settings.dart';
+
+/// A host-backed client that records whether the agent workspace was already
+/// installed when the host session started.
+class _WorkspaceProbeClient implements AssistantClient {
+  _WorkspaceProbeClient(this.workspaceAgentsAtStart);
+
+  final bool Function() workspaceAgentsAtStart;
+
+  @override
+  String? sessionId = 'session-1';
+  @override
+  List<Map<String, Object?>> configOptions = const [];
+  @override
+  Map<String, Object?>? agentInfo;
+  @override
+  bool get isRunning => true;
+  @override
+  String get label => 'Probe harness';
+  @override
+  String get workspace => '';
+  @override
+  String get remoteWorkspaceMode => 'agent';
+  @override
+  String get remoteWorkspacePath => '';
+  @override
+  String get remoteHarnessPath => '';
+  @override
+  String get remoteOverlayProfile => '';
+  @override
+  Future<void> start({
+    required String executable,
+    required List<String> arguments,
+    required String workingDirectory,
+    required String cwd,
+    required List<Map<String, Object?>> mcpServers,
+  }) async {
+    workspaceAgentsAtStart();
+  }
+
+  @override
+  Future<void> newSession({
+    required String cwd,
+    required List<Map<String, Object?>> mcpServers,
+  }) async {}
+  @override
+  Future<void> closeSession() async {}
+  @override
+  Future<void> setConfigOption(String configId, String value) async {}
+  @override
+  Future<AssistantTokenUsage?> prompt(String text) async => null;
+  @override
+  void cancel() {}
+  @override
+  Future<void> dispose() async {}
+  @override
+  Future<List<AssistantSessionSummary>> listSessions() async =>
+      const <AssistantSessionSummary>[];
+  @override
+  Future<void> selectSession(String sessionId) async {}
+  @override
+  Future<void> renameSession(String sessionId, String name) async {}
+  @override
+  Future<void> deleteSession(String sessionId) async {}
+  @override
+  Future<List<Map<String, Object?>>> sessionHistory(String sessionId) async =>
+      const [];
+  @override
+  Future<Map<String, Object?>> remoteStatus() async => const {};
+  @override
+  void configureRemoteHarness({String? kind, String? path}) {}
+  @override
+  Future<void> changeWorkspace({
+    required String mode,
+    required String path,
+  }) async {}
+  @override
+  Future<void> answerPermissionEvent({
+    required String sessionId,
+    required Object requestId,
+    required String? optionId,
+  }) async {}
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -75,6 +159,41 @@ void main() {
       expect(marker['descriptor_path'], '/tmp/demo-host.or-session');
     },
   );
+
+  test('a connect that arrives while the startup workspace install is in flight waits for it', () async {
+    final support = await Directory.systemTemp.createTemp('or-assistant-race-');
+    addTearDown(() => support.delete(recursive: true));
+    final workspace = Directory(
+      '${support.path}${Platform.pathSeparator}agent-workspace',
+    );
+    var workspaceReadyAtStart = false;
+    final controller = AssistantController(
+      supportDirectory: () async => support,
+      useHostAssistant: true,
+      clientFactory:
+          ({
+            required onUpdate,
+            required onPermissionRequest,
+            required onExit,
+          }) => _WorkspaceProbeClient(() {
+            workspaceReadyAtStart = File(
+              '${workspace.path}${Platform.pathSeparator}AGENTS.md',
+            ).existsSync();
+            return workspaceReadyAtStart;
+          }),
+    );
+    addTearDown(controller.dispose);
+    // Connect immediately: initialize() and the background install start
+    // together, and the connect path must await the same install.
+    final connecting = controller.connect();
+    await connecting;
+    expect(
+      workspaceReadyAtStart,
+      isTrue,
+      reason:
+          'the workspace (AGENTS.md) must exist before the host session starts',
+    );
+  });
 
   test('the agent workspace is the default session folder', () async {
     final (controller, support) = await controllerWithSupport();
