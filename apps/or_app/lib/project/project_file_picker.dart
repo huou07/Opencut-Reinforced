@@ -116,10 +116,13 @@ Future<List<String>> enumerateMediaFolderPaths(
   return paths;
 }
 
-/// Finder / AppleDouble metadata a macOS folder carries that a scan must skip.
+/// OS metadata a folder carries that a scan must skip: Finder/AppleDouble on
+/// macOS, Explorer/Recycle Bin on Windows (`Thumbs.db`, `desktop.ini`,
+/// `$RECYCLE.BIN`, `System Volume Information`), matching the Rust adapter's
+/// `is_host_metadata_name`.
 ///
-/// On a case-insensitive APFS volume `.DS_Store` and `.ds_store` are one file,
-/// so the comparison is case-insensitive.
+/// On case-insensitive volumes (APFS, NTFS) `.DS_Store`/`.ds_store` are one
+/// file, so the comparison is case-insensitive.
 bool isHostMetadataMediaName(String name) {
   final lower = name.toLowerCase();
   return lower == '.ds_store' ||
@@ -127,8 +130,14 @@ bool isHostMetadataMediaName(String name) {
       lower == '.trashes' ||
       lower == '.fseventsd' ||
       lower == '.temporaryitems' ||
+      lower == 'thumbs.db' ||
+      lower == 'ehthumbs.db' ||
+      lower == 'desktop.ini' ||
+      lower == '\$recycle.bin' ||
+      lower == 'system volume information' ||
       lower.startsWith('._') ||
-      lower.startsWith('.~');
+      lower.startsWith('.~') ||
+      lower.startsWith('thumbs.db:');
 }
 
 /// Names that collide when folded case-insensitively (APFS default), sorted.

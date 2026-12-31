@@ -1088,7 +1088,9 @@ fn is_again(error: ffmpeg::Error) -> bool {
     };
     #[cfg(windows)]
     {
-        errno == 11
+        // FFmpeg reports the POSIX errno; `AVERROR(EAGAIN)` is the standard
+        // form (Rust's `io::Error` maps raw 11 to ERROR_BAD_FORMAT here).
+        ffmpeg::sys::AVERROR(libc::EAGAIN) == ffmpeg::sys::AVERROR(errno)
     }
     #[cfg(not(windows))]
     {
@@ -1143,6 +1145,17 @@ mod tests {
         // binaries link so a macOS build is not looking for a libx264 it does
         // not carry.
         crate::install_test_host();
+        // A host whose only H.264 encoder is Media Foundation (the Windows
+        // LGPL bundle) refuses a 64x32 canvas: its MFT floor is 48x48. That is
+        // the encoder's real limit, not a GIF-conversion defect; skip with the
+        // reason instead of reporting one.
+        let h264_candidates = crate::encoder::probed_h264_encoders();
+        if !h264_candidates.is_empty() && h264_candidates.iter().all(|name| *name == "h264_mf") {
+            println!(
+                "or-gif-convert skipped: this host's only H.264 lane is h264_mf (canvas floor 48x48 > 64x32)"
+            );
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("or-gif-convert-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();

@@ -692,6 +692,11 @@ mod tests {
             opens_8bit,
             opens_10bit,
             max_dimension: max,
+            hardware: encoder.contains("_videotoolbox")
+                || encoder.contains("_vaapi")
+                || encoder.contains("_nvenc")
+                || encoder.contains("_qsv")
+                || encoder.contains("_amf"),
         }
     }
 

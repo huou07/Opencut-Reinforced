@@ -8,7 +8,11 @@
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::process::{Child, Command};
 use std::sync::OnceLock;
+
+#[cfg(windows)]
+pub mod windows_acl;
 
 /// Hardware/OS facts measured once at startup and frozen for the process.
 ///
@@ -113,6 +117,14 @@ pub struct EncoderProbeEntry {
     pub opens_8bit: bool,
     pub opens_10bit: bool,
     pub max_dimension: u32,
+    /// Whether this entry really runs on a hardware encoder on this host.
+    ///
+    /// `present`/`opens_*` alone cannot answer it: Media Foundation carries a
+    /// software MFT on every Windows install, so `h264_mf` can open while
+    /// encoding on the CPU. The probe fills this from the encoder's own
+    /// hardware flag / vendor path (never from the name alone), and the
+    /// planner reports a hardware lane only when this is true.
+    pub hardware: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -391,6 +403,26 @@ pub enum PrivateFileMode {
     Truncate,
 }
 
+/// The native speech synthesizer an OS ships for system-voice narration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SystemVoiceKind {
+    /// macOS `say` (writes WAV via `-o … --data-format`).
+    Say,
+    /// freedesktop `espeak-ng`/`espeak` (writes WAV via `-w`).
+    Espeak,
+    /// Windows SAPI 5 / OneCore through Windows PowerShell `System.Speech`
+    /// (`SpeechSynthesizer.SetOutputToWaveFile`), text fed on UTF-8 stdin so
+    /// non-ASCII scripts never travel through a command line / OEM code page.
+    Sapi,
+}
+
+/// A system-voice program the host adapter found (or knows the OS ships).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SystemVoiceProgram {
+    pub kind: SystemVoiceKind,
+    pub program: std::path::PathBuf,
+}
+
 /// Static identity of one compiled adapter. Never a runtime probe.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RuntimeIdentity {
@@ -542,10 +574,91 @@ pub trait PlatformAdapter: Send + Sync + 'static {
         if let Some(path) = std::env::var_os("PATH") {
             directories.extend(std::env::split_paths(&path));
         }
-        directories
-            .into_iter()
-            .map(|directory| directory.join(name))
-            .find(|candidate| candidate.is_file())
+        find_in_directories(&directories, name)
+    }
+
+    /// Applies the host's process-creation rules to a child command before it
+    /// is spawned (Windows: `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` and a
+    /// Job Object with `KILL_ON_JOB_CLOSE`). The default leaves the command as
+    /// it is; shared crates call [`spawn_child`](Self::spawn_child) instead of
+    /// `Command::spawn` and never write a `#[cfg(windows)]` of their own.
+    fn configure_child_process(&self, _command: &mut Command) {}
+
+    /// Spawns a helper/harness child under the host's process-creation rules.
+    fn spawn_child(&self, command: &mut Command) -> io::Result<Child> {
+        self.configure_child_process(command);
+        command.spawn()
+    }
+
+    /// The invocation that runs a generated script file (the companion tool
+    /// runner): POSIX `/bin/sh <script>`; Windows `cmd.exe /d /s /c call
+    /// "<script>"` under the UTF-8 code page.
+    fn run_script_command(&self, script: &Path) -> (PathBuf, Vec<String>) {
+        (
+            PathBuf::from("/bin/sh"),
+            vec![script.to_string_lossy().into_owned()],
+        )
+    }
+
+    /// A cheap file-identity pair `(inode, changed_ns)` a content digest uses
+    /// to notice an in-place rewrite on a filesystem that keeps ctime/inode
+    /// (Unix). Windows NTFS has no such cheap change counter through `std`;
+    /// the default answers `(0, 0)` and the digest relies on size+mtime there.
+    fn file_change_identity(&self, _metadata: &std::fs::Metadata) -> (u64, i128) {
+        (0, 0)
+    }
+
+    /// The host's command-interpreter invocation for a user-typed shell
+    /// command (the narration dialog's *custom* local engine command).
+    ///
+    /// Default: POSIX `/bin/sh -lc <command>`. Windows: `cmd.exe /d /s /c` with
+    /// the UTF-8 code page so a command whose path has Vietnamese diacritics
+    /// runs intact.
+    fn shell_command(&self, command: &str) -> (PathBuf, Vec<String>) {
+        (
+            PathBuf::from("/bin/sh"),
+            vec!["-lc".to_owned(), command.to_owned()],
+        )
+    }
+
+    /// The native system speech synthesizer on this host, when the OS ships one
+    /// the adapter knows how to drive without a `#[cfg]` in `or_web`.
+    fn system_voice_program(&self) -> Option<SystemVoiceProgram> {
+        None
+    }
+
+    /// The agent-workspace `tools/or` launcher this host needs: the launcher
+    /// file name and its bytes. POSIX writes an executable `#!/bin/sh` script;
+    /// Windows writes a UTF-8 `.cmd` with `chcp 65001` and `%%` escaping so a
+    /// user folder with spaces, `&`, `(`, `)` or Vietnamese diacritics works.
+    fn workspace_cli_launcher(&self, or_cli: &Path) -> (String, Vec<u8>) {
+        let quoted = shell_single_quote(&or_cli.to_string_lossy());
+        (
+            "or".to_owned(),
+            format!(
+                "#!/bin/sh\n# Generated by Opencut Reinforced; rewritten on every assistant connection.\ntarget={quoted}\nif [ ! -x \"$target\" ]; then\n  printf 'tools/or: the or CLI is missing at %s\\n' \"$target\" >&2\n  exit 127\nfi\nexec \"$target\" \"$@\"\n"
+            )
+            .into_bytes(),
+        )
+    }
+
+    /// Recreates a symbolic link at `link` pointing at `target` (copying an
+    /// engine tree). The default is an unprivileged symlink on Unix and
+    /// unsupported elsewhere: Windows needs `SeCreateSymbolicLinkPrivilege`
+    /// (or Developer Mode), so a caller copies the file instead.
+    fn recreate_symlink(&self, _target: &Path, _link: &Path) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "symbolic links are not created by this host adapter",
+        ))
+    }
+
+    /// Spawns a process that must outlive the app (the self-updater installer).
+    /// On Windows the child is NOT placed in the host job object, so closing the
+    /// app to let Setup replace its files cannot kill Setup itself; the default
+    /// is the same as [`spawn_child`](Self::spawn_child).
+    fn spawn_detached(&self, command: &mut Command) -> io::Result<Child> {
+        command.spawn()
     }
 
     /// Whether a failed atomic replace reports a destination held open by
@@ -615,6 +728,77 @@ pub trait PlatformAdapter: Send + Sync + 'static {
     fn is_host_metadata_name(&self, _name: &str) -> bool {
         false
     }
+}
+
+/// Executable suffixes a bare program name may carry on this host.
+///
+/// ASCII only, in the order `PATHEXT` lists them by default (case-insensitive
+/// on NTFS). An empty suffix comes first so a POSIX-style file name still
+/// resolves on Unix.
+const WINDOWS_EXECUTABLE_SUFFIXES: &[&str] = &["", ".exe", ".cmd", ".bat", ".com"];
+
+/// Finds `name` in `directories`, trying the host's executable suffixes.
+///
+/// Unix: the bare name. Windows: every suffix in [`WINDOWS_EXECUTABLE_SUFFIXES`]
+/// (plus the `PATHEXT` entries when the variable is set), so `uv`, `uv.exe` and
+/// an npm `.cmd` shim all resolve. Never consulted for a runtime link
+/// dependency — only for optional tools and harnesses.
+pub fn find_in_directories(directories: &[PathBuf], name: &str) -> Option<PathBuf> {
+    if cfg!(windows) {
+        let from_pathext: Vec<String> = std::env::var_os("PATHEXT")
+            .map(|value| {
+                value
+                    .to_string_lossy()
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_ascii_lowercase)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let has_explicit_suffix = Path::new(name).extension().is_some_and(|ext| {
+            matches!(
+                ext.to_string_lossy().to_ascii_lowercase().as_str(),
+                "exe" | "cmd" | "bat" | "com"
+            )
+        });
+        for directory in directories {
+            let direct = directory.join(name);
+            if has_explicit_suffix {
+                if direct.is_file() {
+                    return Some(direct);
+                }
+                continue;
+            }
+            let mut candidates: Vec<String> = WINDOWS_EXECUTABLE_SUFFIXES
+                .iter()
+                .map(|suffix| format!("{name}{suffix}"))
+                .collect();
+            for suffix in &from_pathext {
+                let candidate = format!("{name}{suffix}");
+                if !candidates.contains(&candidate) {
+                    candidates.push(candidate);
+                }
+            }
+            for candidate in candidates {
+                let path = directory.join(candidate);
+                if path.is_file() {
+                    return Some(path);
+                }
+            }
+        }
+        return None;
+    }
+    directories
+        .iter()
+        .map(|directory| directory.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Quotes one POSIX-shell word the way `sh` reads it: `'…'` with every embedded
+/// `'` written as `'\''`.
+fn shell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 /// A non-empty, absolute path from an environment variable; relative values
@@ -771,6 +955,27 @@ impl PlatformAdapter for PortableFallback {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
         };
+        if cfg!(windows) {
+            // Windows: USERPROFILE is the home, LOCALAPPDATA the data/cache
+            // base, TEMP the runtime base. XDG_* is a freedesktop convention a
+            // Windows launcher never sets and honoring it would split the one
+            // data root into a second folder.
+            let home = env_path("USERPROFILE").or_else(|| env_path("HOME"));
+            let local = env_path("LOCALAPPDATA")
+                .or_else(|| env_path("USERPROFILE").map(|home| home.join("AppData").join("Local")));
+            let runtime = env_path("TEMP")
+                .or_else(|| env_path("TMP"))
+                .or_else(|| local.clone())
+                .or_else(|| Some(std::env::temp_dir()));
+            return AppPaths {
+                config_home: env_path("APPDATA").or_else(|| local.clone()),
+                data_home: local.clone(),
+                cache_home: local,
+                runtime_dir: runtime.clone(),
+                runtime_temp_dir: runtime,
+                home,
+            };
+        }
         let home = env_path("HOME").or_else(|| env_path("USERPROFILE"));
         AppPaths {
             cache_home: env_path("XDG_CACHE_HOME")
@@ -808,11 +1013,28 @@ impl PlatformAdapter for PortableFallback {
     }
 
     fn replace_file(&self, source: &Path, destination: &Path) -> io::Result<()> {
-        std::fs::rename(source, destination)
+        #[cfg(windows)]
+        {
+            return windows_acl::replace_file(source, destination);
+        }
+        #[cfg(not(windows))]
+        {
+            std::fs::rename(source, destination)
+        }
     }
 
     fn sync_parent(&self, parent: &Path) -> io::Result<()> {
-        File::open(parent)?.sync_all()
+        // Windows: the atomic replace used MOVEFILE_WRITE_THROUGH; opening a
+        // directory as a File to fsync it is not a Windows operation.
+        #[cfg(windows)]
+        {
+            let _ = parent;
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            File::open(parent)?.sync_all()
+        }
     }
 
     fn set_executable(&self, _path: &Path) -> io::Result<()> {
@@ -842,7 +1064,11 @@ impl PlatformAdapter for PortableFallback {
     }
 
     fn helper_binary_name(&self, base: &str) -> String {
-        base.to_owned()
+        if cfg!(windows) {
+            format!("{base}.exe")
+        } else {
+            base.to_owned()
+        }
     }
 
     fn dynamic_library_search_paths(&self) -> Vec<PathBuf> {
@@ -863,6 +1089,21 @@ impl PlatformAdapter for PortableFallback {
 
     fn system_font_directories(&self) -> Vec<PathBuf> {
         Vec::new()
+    }
+
+    fn recreate_symlink(&self, target: &Path, link: &Path) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (target, link);
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "symbolic links are not created by this host adapter",
+            ))
+        }
     }
 }
 
@@ -943,7 +1184,17 @@ impl PlatformAdapter for MockPlatformAdapter {
     }
 
     fn sync_parent(&self, parent: &Path) -> io::Result<()> {
-        File::open(parent)?.sync_all()
+        // Windows: the atomic replace used MOVEFILE_WRITE_THROUGH; opening a
+        // directory as a File to fsync it is not a Windows operation.
+        #[cfg(windows)]
+        {
+            let _ = parent;
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            File::open(parent)?.sync_all()
+        }
     }
 
     fn set_executable(&self, _path: &Path) -> io::Result<()> {
@@ -969,7 +1220,11 @@ impl PlatformAdapter for MockPlatformAdapter {
     }
 
     fn helper_binary_name(&self, base: &str) -> String {
-        base.to_owned()
+        if cfg!(windows) {
+            format!("{base}.exe")
+        } else {
+            base.to_owned()
+        }
     }
 
     fn dynamic_library_search_paths(&self) -> Vec<PathBuf> {
@@ -1068,6 +1323,17 @@ mod tests {
 
     #[test]
     fn app_roots_default_to_the_documented_folders_from_data_and_cache_home() {
+        // The contract honours OR_DATA_ROOT/OR_CACHE_ROOT on every host; a lane
+        // that exports one (an isolated Windows test run) must see the override,
+        // not the data_home-derived default.
+        let data_override = std::env::var_os("OR_DATA_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        let cache_override = std::env::var_os("OR_CACHE_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
         let adapter = MockPlatformAdapter {
             paths: AppPaths {
                 data_home: Some(PathBuf::from("/mock/data")),
@@ -1078,15 +1344,25 @@ mod tests {
         };
         assert_eq!(
             adapter.app_data_root(),
-            Some(PathBuf::from("/mock/data/opencut-reinforced"))
+            Some(
+                data_override
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("/mock/data").join("opencut-reinforced"))
+            )
         );
         assert_eq!(
             adapter.app_cache_root(),
-            Some(PathBuf::from("/mock/cache/opencut-reinforced"))
+            Some(
+                cache_override
+                    .unwrap_or_else(|| PathBuf::from("/mock/cache").join("opencut-reinforced"))
+            )
         );
         assert_eq!(
             adapter.app_support_root(),
-            Some(PathBuf::from("/mock/data/io.github.huou07.or_app"))
+            Some(
+                data_override
+                    .unwrap_or_else(|| PathBuf::from("/mock/data").join("io.github.huou07.or_app"))
+            )
         );
     }
 
@@ -1116,7 +1392,10 @@ mod tests {
         let published = dir.join("published");
         adapter.replace_file(&file, &published).unwrap();
         assert_eq!(std::fs::read(&published).unwrap(), b"two");
-        assert_eq!(adapter.helper_binary_name("ffmpeg"), "ffmpeg");
+        assert_eq!(
+            adapter.helper_binary_name("ffmpeg"),
+            format!("ffmpeg{}", std::env::consts::EXE_SUFFIX)
+        );
         assert_eq!(adapter.encoder_candidates(EncoderFamily::H264), &["mock"]);
     }
 }

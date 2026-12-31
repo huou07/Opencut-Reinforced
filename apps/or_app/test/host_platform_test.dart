@@ -37,15 +37,61 @@ void main() {
     );
     expect(
       host.appDataDirectory,
-      host.join(r'C:\Users\ana\AppData\Local', 'Opencut Reinforced'),
+      host.join(r'C:\Users\ana\AppData\Local', 'io.github.huou07.orApp'),
+    );
+    expect(
+      host.appSupportDirectory,
+      host.join(r'C:\Users\ana\AppData\Local', 'io.github.huou07.orApp'),
+    );
+    expect(
+      host.appCacheDirectory,
+      host.join(r'C:\Users\ana\AppData\Local', 'Opencut-Reinforced'),
     );
     expect(
       host.speechRuntimeDirectory,
       host.join(
         r'C:\Users\ana\AppData\Local',
-        'Opencut Reinforced',
+        'io.github.huou07.orApp',
         'speech-runtime',
       ),
+    );
+  });
+
+  test('a Windows host honours OR_DATA_ROOT and OR_CACHE_ROOT and names with diacritics', () {
+    const user = r'C:\Users\Nguyễn Văn A & (test)';
+    const local = '$user\\AppData\\Local';
+    const host = HostPlatform(
+      isWindows: true,
+      isMacOS: false,
+      isLinux: false,
+      environment: {
+        'USERPROFILE': user,
+        'LOCALAPPDATA': local,
+        'APPDATA': '$user\\AppData\\Roaming',
+        'OR_DATA_ROOT': r'C:\Temp\or-test-data',
+        'OR_CACHE_ROOT': r'C:\Temp\or-test-cache',
+      },
+      executablePath: '$user\\AppData\\Local\\Programs\\Opencut Reinforced\\or_app.exe',
+    );
+    expect(host.homeDirectory, user);
+    expect(host.appDataDirectory, r'C:\Temp\or-test-data');
+    expect(host.appSupportDirectory, r'C:\Temp\or-test-data');
+    expect(host.appCacheDirectory, r'C:\Temp\or-test-cache');
+
+    const defaulted = HostPlatform(
+      isWindows: true,
+      isMacOS: false,
+      isLinux: false,
+      environment: {'USERPROFILE': user, 'LOCALAPPDATA': local},
+      executablePath: r'C:\Program Files\Opencut Reinforced\or_app.exe',
+    );
+    expect(
+      defaulted.appSupportDirectory,
+      defaulted.join(local, 'io.github.huou07.orApp'),
+    );
+    expect(
+      defaulted.appCacheDirectory,
+      defaulted.join(local, 'Opencut-Reinforced'),
     );
   });
 

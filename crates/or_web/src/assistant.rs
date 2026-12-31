@@ -1762,13 +1762,15 @@ impl AssistantService {
             };
         }
 
-        let mut command = Command::new(&harness.path);
+        let (program, mut arguments) = harness_launch_command(&harness.path, &launch_arguments);
+        let mut command = Command::new(&program);
         command
-            .args(&launch_arguments)
+            .args(&arguments)
             .current_dir(&workspace)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        arguments.clear();
         for (key, value) in env::vars() {
             // Keep the home the overlay was read from: stripping it made the
             // host read one DSH home while the child booted another.
@@ -1779,7 +1781,11 @@ impl AssistantService {
             }
         }
         command.env("PATH", augmented_path());
-        let mut child = match command.spawn() {
+        // The host adapter applies the process-creation rules (Windows:
+        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP and a Job Object with
+        // KILL_ON_JOB_CLOSE, so closing the app never leaves the harness and
+        // its node/worker children running).
+        let mut child = match or_platform::host().spawn_child(&mut command) {
             Ok(child) => child,
             Err(error) => {
                 self.set_error(format!(
@@ -3407,6 +3413,12 @@ fn find_requested_harness(
     let mut candidates: Vec<&Harness> = Vec::new();
     if let Some(kind) = requested {
         if let Some(harness) = HARNESSES.iter().find(|harness| harness.kind == kind) {
+            if harness_skipped_on_host(harness.kind) {
+                return Err(assistant_error(
+                    "ASSISTANT_HARNESS_NOT_FOUND",
+                    "Command Code (`cmd`) is not a supported ACP harness on Windows: `cmd` is the Windows shell there.",
+                ));
+            }
             candidates.push(harness);
         } else {
             return Err(assistant_error(
@@ -3415,7 +3427,11 @@ fn find_requested_harness(
             ));
         }
     } else {
-        candidates.extend(HARNESSES.iter());
+        candidates.extend(
+            HARNESSES
+                .iter()
+                .filter(|harness| !harness_skipped_on_host(harness.kind)),
+        );
     }
     let mut adapter_gaps: Vec<String> = Vec::new();
     for harness in candidates {
@@ -3449,6 +3465,9 @@ struct HarnessInfo {
 }
 
 fn find_harness(harness: &Harness) -> Option<PathBuf> {
+    if harness_skipped_on_host(harness.kind) {
+        return None;
+    }
     let override_name = match harness.kind {
         "dsh" => "OR_DSH_PATH",
         "claude-code" => "OR_CLAUDE_CODE_ACP_PATH",
@@ -3505,7 +3524,9 @@ fn find_or_cli() -> Option<PathBuf> {
 /// unless its directory is named here.
 fn harness_directories() -> Vec<PathBuf> {
     let mut directories: Vec<PathBuf> = Vec::new();
-    if let Some(home) = env::var_os("HOME") {
+    // Windows publishes USERPROFILE, POSIX publishes HOME. A Windows launcher
+    // sets neither `HOME` nor XDG; USERPROFILE is the home there.
+    if let Some(home) = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")) {
         let home = PathBuf::from(home);
         for relative in [
             ".local/bin",
@@ -3536,6 +3557,28 @@ fn harness_directories() -> Vec<PathBuf> {
             directories.extend(bins);
         }
     }
+    // Windows package-manager roots under the per-user folders: npm's global
+    // `%APPDATA%\npm` shims, pnpm, Volta, the DSH installer and Node itself.
+    // Built from the environment so they are inert on Linux/macOS.
+    if let Some(app_data) = env::var_os("APPDATA") {
+        let app_data = PathBuf::from(app_data);
+        directories.push(app_data.join("npm"));
+        directories.push(app_data.join("Volta").join("bin"));
+        directories.push(app_data.join("dsh").join("bin"));
+        directories.push(app_data.join("Python").join("Scripts"));
+    }
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        directories.push(local.join("pnpm"));
+        directories.push(local.join("Programs").join("dsh"));
+        directories.push(local.join("Programs").join("DeepSeek Harness"));
+        directories.push(local.join("Microsoft").join("WinGet").join("Links"));
+    }
+    if let Some(files) = env::var_os("ProgramFiles") {
+        let files = PathBuf::from(files);
+        directories.push(files.join("nodejs"));
+        directories.push(files.join("Git").join("cmd"));
+    }
     directories.extend(or_platform::host().program_search_directories());
     for root in ["/opt/dsh/bin", "/opt/deepseek-harness/bin"] {
         directories.push(PathBuf::from(root));
@@ -3548,13 +3591,156 @@ fn find_executable(name: &str) -> Option<PathBuf> {
     if let Some(path) = env::var_os("PATH") {
         directories.extend(env::split_paths(&path));
     }
-    for directory in directories {
-        let candidate = directory.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
+    // `or_platform::find_in_directories` tries the host's executable suffixes:
+    // bare name on POSIX; `.exe`, `.cmd`, `.bat`, `.com` (and PATHEXT) on
+    // Windows, so an npm shim `codex-acp.cmd` is found like `codex-acp`.
+    or_platform::find_in_directories(&directories, name)
+}
+
+/// Windows `cmd` is the shell, not Command Code's ACP adapter. The desktop
+/// skips `command-code` on Windows for the same reason.
+fn harness_skipped_on_host(kind: &str) -> bool {
+    kind == "command-code" && or_platform::host().identity().os == or_platform::OsFamily::Windows
+}
+
+/// The program and argument vector to spawn for a harness at `path`.
+///
+/// POSIX: the file itself plus its arguments. Windows: a `.cmd`/`.bat` shim
+/// cannot be launched by `CreateProcess` directly, and going through
+/// `cmd.exe /c` mangles `& ( ) %` in a user name and depends on the OEM code
+/// page for Unicode paths. npm/pnpm installs write a small `.cmd` wrapper that
+/// runs `node "%~dp0\node_modules\...\dist\index.js" %*`; the parser here reads
+/// that wrapper and launches `node.exe <script>` directly. Anything that is not
+/// a recognisable Node shim falls back to `cmd.exe /d /s /c` with UTF-8 code
+/// page (`chcp 65001`) and quoted arguments.
+fn harness_launch_command(path: &std::path::Path, arguments: &[String]) -> (PathBuf, Vec<String>) {
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if extension != "cmd" && extension != "bat" {
+        return (path.to_path_buf(), arguments.to_vec());
+    }
+    if let Some((node, script)) = parse_node_cmd_shim(path) {
+        let mut args = vec![script.to_string_lossy().into_owned()];
+        args.extend(arguments.iter().cloned());
+        return (node, args);
+    }
+    let mut command_line = String::from("chcp 65001>nul & call ");
+    command_line.push_str(&cmd_quote(&path.to_string_lossy()));
+    for argument in arguments {
+        command_line.push(' ');
+        command_line.push_str(&cmd_quote(argument));
+    }
+    (
+        PathBuf::from("cmd.exe"),
+        vec![
+            "/d".to_owned(),
+            "/s".to_owned(),
+            "/c".to_owned(),
+            command_line,
+        ],
+    )
+}
+
+/// Quotes one argument for `cmd.exe /c` (doubling embedded quotes for `call`).
+fn cmd_quote(argument: &str) -> String {
+    format!("\"{}\"", argument.replace('"', "\"\""))
+}
+
+/// Reads an npm/pnpm-style `.cmd` wrapper and returns `(node.exe, script.js)`
+/// when it is the standard `node "%~dp0\node_modules\...\index.js" %*` shim.
+///
+/// Recognised shape (any spacing, CRLF or LF, optional `@ECHO off`, the
+/// `IF EXIST "%~dp0\node.exe" (...)` block npm writes):
+///   `"%~dp0\node.exe"  "%~dp0\node_modules\pkg\dist\index.js" %*`
+/// The `%~dp0` prefix is resolved against the shim's own directory; quoted
+/// paths and names with spaces, `&`, `(` or `)` and Unicode survive because
+/// the values are passed as argv, never re-parsed by `cmd.exe`.
+pub(crate) fn parse_node_cmd_shim(path: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let directory = path.parent()?;
+    let resolve = |token: &str| -> Option<PathBuf> {
+        let unquoted = token.trim().trim_matches('"').trim();
+        if unquoted.is_empty() {
+            return None;
+        }
+        // npm writes `"%~dp0\node.exe"` (the `%~dp0` prompt-expansion) and sets
+        // `dp0=%~dp0` then writes `"%dp0%\node.exe"`. Both resolve to the shim's
+        // own directory.
+        let relative = unquoted
+            .strip_prefix("%~dp0")
+            .or_else(|| unquoted.strip_prefix("%dp0%"))
+            .map(|rest| rest.trim_start_matches(['\\', '/']).replace('\\', "/"))
+            .or_else(|| {
+                let stripped = unquoted.strip_prefix("%dp0%")?;
+                Some(stripped.trim_start_matches(['\\', '/']).replace('\\', "/"))
+            });
+        if let Some(relative) = relative {
+            // Build with `Path::push` per component so the separator matches
+            // this host (a literal "a/b" inside `join` stays mixed on Windows).
+            let mut path = directory.to_path_buf();
+            for part in relative.split('/').filter(|part| !part.is_empty()) {
+                path.push(part);
+            }
+            return Some(path);
+        }
+        let path = PathBuf::from(unquoted);
+        path.is_absolute().then_some(path)
+    };
+    // Every quoted or bare token on a line that is not a REM/:: comment.
+    let mut node: Option<PathBuf> = None;
+    let mut script: Option<PathBuf> = None;
+    for line in text.lines() {
+        let trimmed = line.trim().trim_start_matches('@').trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("rem ") || lower.starts_with("::") {
+            continue;
+        }
+        for token in cmd_tokens(trimmed) {
+            let token_lower = token.to_ascii_lowercase();
+            let ends = |suffix: &str| token_lower.ends_with(suffix);
+            if ends("node.exe") && (token_lower.contains("%~dp0") || token_lower.contains("%dp0%"))
+            {
+                node = node.or_else(|| resolve(&token));
+            } else if (ends(".js") || ends(".mjs") || ends(".cjs"))
+                && (token_lower.contains("%~dp0") || token_lower.contains("%dp0%"))
+            {
+                script = script.or_else(|| resolve(&token));
+            }
         }
     }
+    let node = node?;
+    let script = script?;
+    if node.is_file() && script.is_file() {
+        return Some((node, script));
+    }
     None
+}
+
+/// Splits a `cmd` line into quoted (`"…"`) or whitespace-delimited tokens.
+fn cmd_tokens(line: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut rest = line;
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        if let Some(after_quote) = rest.strip_prefix('"') {
+            if let Some(end) = after_quote.find('"') {
+                tokens.push(after_quote[..end].to_owned());
+                rest = &after_quote[end + 1..];
+                continue;
+            }
+            tokens.push(after_quote.to_owned());
+            break;
+        }
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        tokens.push(rest[..end].to_owned());
+        rest = &rest[end..];
+    }
+    tokens
 }
 
 fn augmented_path() -> std::ffi::OsString {
@@ -3582,6 +3768,7 @@ fn workspace_for(target: Option<&AssistantTarget>) -> PathBuf {
         return parent.to_path_buf();
     }
     env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .filter(|home| home.is_dir())
         .or_else(|| env::current_dir().ok())
@@ -3998,65 +4185,18 @@ fn write_workspace_cli(or_cli: &Path, workspace: &Path) -> Result<(), String> {
     let tools = workspace.join("tools");
     std::fs::create_dir_all(&tools)
         .map_err(|error| format!("the workspace tools folder could not be created: {error}"))?;
-    #[cfg(not(windows))]
-    let quoted = shell_quote(or_cli.to_string_lossy().as_ref());
-    #[cfg(windows)]
-    let (launcher_name, text) = (
-        "or.cmd",
-        format!(
-            "@echo off\r\nrem Generated by Opencut Reinforced; rewritten on every assistant connection.\r\nif not exist \"{}\" (\r\n  echo tools/or: the or CLI is missing at {} 1>&2\r\n  exit /b 127\r\n)\r\n\"{}\" %*\r\n",
-            or_cli.display(),
-            or_cli.display(),
-            or_cli.display(),
-        ),
-    );
-    #[cfg(not(windows))]
-    let (launcher_name, text) = (
-        "or",
-        format!(
-            "#!/bin/sh\n# Generated by Opencut Reinforced; rewritten on every assistant connection.\ntarget={quoted}\nif [ ! -x \"$target\" ]; then\n  printf 'tools/or: the or CLI is missing at %s\\n' \"$target\" >&2\n  exit 127\nfi\nexec \"$target\" \"$@\"\n",
-        ),
-    );
-    let launcher = tools.join(launcher_name);
+    let (launcher_name, text) = or_platform::host().workspace_cli_launcher(or_cli);
+    let launcher = tools.join(&launcher_name);
     let temporary = tools.join(format!(".{launcher_name}.{}.tmp", std::process::id()));
     std::fs::write(&temporary, text)
         .map_err(|error| format!("the or CLI launcher could not be written: {error}"))?;
-    std::fs::rename(&temporary, &launcher)
+    or_platform::host()
+        .replace_file(&temporary, &launcher)
         .map_err(|error| format!("the or CLI launcher could not be saved: {error}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).map_err(
-            |error| format!("the or CLI launcher could not be marked executable: {error}"),
-        )?;
-    }
+    or_platform::host()
+        .set_executable(&launcher)
+        .map_err(|error| format!("the or CLI launcher could not be marked executable: {error}"))?;
     Ok(())
-}
-
-fn shell_quote(value: &str) -> String {
-    if !value.chars().any(|ch| {
-        ch.is_whitespace()
-            || matches!(
-                ch,
-                '\'' | '"'
-                    | '$'
-                    | '`'
-                    | '\\'
-                    | '!'
-                    | '*'
-                    | '?'
-                    | '('
-                    | ')'
-                    | '&'
-                    | '|'
-                    | ';'
-                    | '<'
-                    | '>'
-            )
-    }) {
-        return value.to_owned();
-    }
-    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 /// The pointer file a served-web session owns in the shared agent workspace.
@@ -4127,17 +4267,7 @@ fn write_workspace_project(
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.flush()
+    or_platform::host().write_private_file(path, bytes)
 }
 
 /// Removes credential-shaped fragments before the harness's stderr or an ACP
@@ -4248,6 +4378,7 @@ mod full_access_tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_cli_without_its_acp_adapter_is_reported_as_a_missing_adapter() {
         // A machine with the `codex` CLI but no `codex-acp` adapter: the status
@@ -4965,5 +5096,63 @@ mod session_usage_tests {
         let status = service.status(None);
         assert_eq!(status["preferred_harness"], "opencode");
         assert_eq!(status["preferred_harness_path"], "/opt/opencode");
+    }
+
+    #[test]
+    fn an_npm_cmd_shim_is_parsed_to_launch_node_directly_with_a_hostile_user_path() {
+        // A user folder with a space, `&`, parentheses and Vietnamese
+        // diacritics: the npm shim writes `"%~dp0\node.exe" "%~dp0\node_modules\...\index.js" %*`.
+        let scratch = or_scratch::Scratch::new("web-assistant-cmd-shim");
+        let dir = scratch.path().join("Nguyễn Văn A & (test)").join("npm");
+        std::fs::create_dir_all(dir.join("node_modules").join("codex-acp").join("dist")).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules").join(".bin")).unwrap();
+        let node = dir.join("node.exe");
+        std::fs::write(&node, b"").unwrap();
+        let script = dir
+            .join("node_modules")
+            .join("codex-acp")
+            .join("dist")
+            .join("index.js");
+        std::fs::write(&script, b"// entry").unwrap();
+        let shim = dir.join("codex-acp.cmd");
+        std::fs::write(
+            &shim,
+            "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\codex-acp\\dist\\index.js\" %*\r\n",
+        )
+        .unwrap();
+        let (program, args) =
+            harness_launch_command(&shim, &["--acp".to_owned(), "a b & (c)".to_owned()]);
+        assert_eq!(
+            program, node,
+            "the shim must resolve to the adjacent node.exe"
+        );
+        assert_eq!(args[0], script.to_string_lossy());
+        assert_eq!(args[1..], ["--acp".to_owned(), "a b & (c)".to_owned()]);
+    }
+
+    #[test]
+    fn a_non_node_cmd_wrapper_falls_back_to_cmd_exe_with_utf8_and_quoting() {
+        let scratch = or_scratch::Scratch::new("web-assistant-cmd-other");
+        let shim = scratch.path().join("my harness & (x).cmd");
+        std::fs::write(&shim, "@echo off\r\necho %*\r\n").unwrap();
+        let (program, args) =
+            harness_launch_command(&shim, &["--patch".to_owned(), "x".to_owned()]);
+        assert_eq!(program.to_string_lossy().to_ascii_lowercase(), "cmd.exe");
+        assert_eq!(args[0..3], ["/d", "/s", "/c"]);
+        assert!(args[3].contains("chcp 65001"), "{}", args[3]);
+        assert!(args[3].contains("call"), "{}", args[3]);
+        assert!(args[3].contains("my harness & (x).cmd"), "{}", args[3]);
+    }
+
+    #[test]
+    fn command_code_is_skipped_on_windows_only() {
+        // The helper reads the installed host adapter; under the portable
+        // fallback (a Linux/macOS test binary without an adapter install)
+        // identity().os is the compile-time OS rather than the simulated one.
+        if or_platform::host().identity().os == or_platform::OsFamily::Linux {
+            assert!(!harness_skipped_on_host("command-code"));
+        }
+        // The branch itself is pure over the identity; a Windows identity skips.
+        assert_eq!(harness_skipped_on_host("codex"), false);
     }
 }

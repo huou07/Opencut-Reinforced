@@ -118,11 +118,7 @@ pub fn resolve_helper_executable(
 }
 
 fn helper_file_name(binary_name: &str) -> String {
-    if cfg!(windows) {
-        format!("{binary_name}.exe")
-    } else {
-        binary_name.to_owned()
-    }
+    or_platform::host().helper_binary_name(binary_name)
 }
 
 /// Whether the environment names the `ffprobe` program this process must use.

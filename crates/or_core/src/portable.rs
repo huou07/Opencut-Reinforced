@@ -1491,16 +1491,7 @@ fn source_stamp_key(metadata: &std::fs::Metadata) -> SourceDigestEntry {
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    #[cfg(unix)]
-    let (inode, changed_ns) = {
-        use std::os::unix::fs::MetadataExt;
-        (
-            metadata.ino(),
-            i128::from(metadata.ctime()) * 1_000_000_000 + i128::from(metadata.ctime_nsec()),
-        )
-    };
-    #[cfg(not(unix))]
-    let (inode, changed_ns) = (0, 0);
+    let (inode, changed_ns) = or_platform::host().file_change_identity(&metadata);
     SourceDigestEntry {
         len: metadata.len(),
         modified_ns,

@@ -507,6 +507,7 @@ fn create_runtime_directory() -> Result<PathBuf, IpcProtocolError> {
 }
 
 /// The base a Unix-socket runtime directory is created under.
+#[cfg(unix)]
 fn socket_runtime_base() -> PathBuf {
     or_platform::host()
         .socket_runtime_base()
@@ -521,6 +522,7 @@ fn socket_runtime_base() -> PathBuf {
 /// characters down to 8 before the path fits. If even the 8-character form
 /// cannot fit (a deeply nested `TMPDIR`), the untrimmed `or-ipc-<uuid>` name is
 /// returned and `bind` reports the length; nothing is truncated silently.
+#[cfg(unix)]
 fn short_runtime_directory(base: &Path, suffix: &str) -> PathBuf {
     use std::os::unix::ffi::OsStrExt;
 
@@ -1337,6 +1339,7 @@ mod tests {
         (directory, session)
     }
 
+    #[cfg(unix)]
     #[test]
     fn runtime_directory_uses_a_bindable_socket_path_on_linux_and_macos() {
         use std::os::unix::net::UnixListener;
@@ -1353,6 +1356,7 @@ mod tests {
         cleanup_result.unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn runtime_directory_shortens_a_long_container_tmpdir_name_to_fit_socket_limit() {
         use std::os::unix::ffi::OsStrExt;

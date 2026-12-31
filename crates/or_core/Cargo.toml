@@ -23,8 +23,10 @@ url = { version = "2.5.8", default-features = false, features = ["std"] }
 # be "wherever, and never remove it". `or_scratch` removes itself on the way out.
 or_scratch = { path = "../or_scratch" }
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dev-dependencies]
+# The publish-predicate test follows the installed adapter (Windows codes 5/32
+# live in the adapter, not in or_core), so the Windows test binary installs it.
+or_os_adapter_winx86 = { path = "../or_os_adapter_winx86" }
 
 [lints]
 workspace = true

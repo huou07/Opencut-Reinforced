@@ -1319,6 +1319,12 @@ impl WebProjectActions for SurfaceProjectActions {
                     continue;
                 }
                 let path = entry.path();
+                // Skip host metadata (`Thumbs.db`, `desktop.ini`, `.DS_Store`,
+                // `._*`, `$RECYCLE.BIN`, …) through the installed adapter: a
+                // folder import on Windows or macOS must not offer them.
+                if or_platform::host().is_host_metadata_name(&entry.file_name().to_string_lossy()) {
+                    continue;
+                }
                 if file_type.is_dir() {
                     stack.push(path);
                 } else if file_type.is_file() {

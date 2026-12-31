@@ -74,6 +74,20 @@ pub(crate) fn voices() -> Response {
                 }
             }
         }
+        Some(SystemVoice::Sapi(program)) => match sapi_list_voices(&program) {
+            Ok(list) => {
+                for (name, locale) in list {
+                    if !seen.insert(name.clone()) {
+                        continue;
+                    }
+                    voices.push(serde_json::json!({
+                        "name": name,
+                        "locale": locale,
+                    }));
+                }
+            }
+            Err(error) => espeak_error = Some(error),
+        },
         Some(SystemVoice::Espeak(program)) => match Command::new(&program).arg("--voices").output()
         {
             Ok(output) if output.status.success() => {
@@ -744,14 +758,183 @@ fn read_chunked(
 enum SystemVoice {
     Espeak(PathBuf),
     Say(PathBuf),
+    /// Windows SAPI 5 / OneCore through Windows PowerShell's `System.Speech`
+    /// (the program is `powershell.exe`). The text is written to the child's
+    /// UTF-8 stdin, never to the command line.
+    Sapi(PathBuf),
 }
 
 impl SystemVoice {
     fn program(&self) -> &Path {
         match self {
-            Self::Espeak(path) | Self::Say(path) => path,
+            Self::Espeak(path) | Self::Say(path) | Self::Sapi(path) => path,
         }
     }
+}
+
+/// The Windows SAPI voice-listing script: one `Name<TAB>Locale<TAB>Gender` line
+/// per installed voice, UTF-8 on stdout. Pure text so the parse is tested
+/// without Windows.
+pub(crate) const SAPI_LIST_VOICES_SCRIPT: &str = concat!(
+    "$ErrorActionPreference='Stop'; ",
+    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; ",
+    "Add-Type -AssemblyName System.Speech; ",
+    "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; ",
+    "foreach($v in $s.GetInstalledVoices()){ ",
+    "$i=$v.VoiceInfo; ",
+    "if($v.Enabled){ [Console]::Out.WriteLine(($i.Name + \"`t\" + $i.Culture.Name + \"`t\" + $i.Gender)) } }; ",
+    "$s.Dispose()"
+);
+
+/// The Windows SAPI synthesis script: reads the utterance from UTF-8 stdin,
+/// takes the voice/rate/output path from environment variables (so a path with
+/// spaces or Vietnamese diacritics never goes through a command line), and
+/// writes a 48 kHz PCM WAV (`SetOutputToWaveFile` uses the synthesizer's
+/// default 22.05 kHz? no: SAPI 5 writes `SpeechAudioFormatInfo` 48 kHz 16-bit
+/// mono when given it).
+pub(crate) const SAPI_SPEAK_SCRIPT: &str = concat!(
+    "$ErrorActionPreference='Stop'; ",
+    "[Console]::InputEncoding=[Text.Encoding]::UTF8; ",
+    "$text=[Console]::In.ReadToEnd(); ",
+    "Add-Type -AssemblyName System.Speech; ",
+    "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; ",
+    "$v=$env:OR_SAPI_VOICE; if($v -and $v -ne 'default'){ try { $s.SelectVoice($v) } catch { Write-Error ('voice not found: ' + $v); exit 3 } }; ",
+    "$r=[int]$env:OR_SAPI_RATE; if($r -lt -10){$r=-10}; if($r -gt 10){$r=10}; $s.Rate=$r; ",
+    "$fmt=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono); ",
+    "$s.SetOutputToWaveFile($env:OR_SAPI_OUTPUT,$fmt); ",
+    "$s.Speak($text); ",
+    "$s.Dispose()"
+);
+
+/// Parses the `Name<TAB>Locale<TAB>Gender` lines of [`SAPI_LIST_VOICES_SCRIPT`].
+fn parse_sapi_voices(output: &str) -> Vec<(String, String)> {
+    let mut voices = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in output.lines() {
+        let mut columns = line.split('\t');
+        let Some(name) = columns
+            .next()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        // A SAPI line is `Name<TAB>Locale<TAB>Gender`; a line without a
+        // locale column is not a voice row.
+        let Some(locale) = columns
+            .next()
+            .map(str::trim)
+            .filter(|locale| locale.contains('-') || locale.contains('_'))
+        else {
+            continue;
+        };
+        let locale = locale.replace('-', "_");
+        if !seen.insert(name.to_owned()) {
+            continue;
+        }
+        voices.push((name.to_owned(), locale));
+    }
+    voices
+}
+
+/// The SAPI `Rate` (-10..=10) closest to the espeak-style words-per-minute
+/// `rate` the narration dialog sends (175 wpm is SAPI's normal middle).
+fn sapi_rate_from_wpm(rate: u32) -> i32 {
+    let delta = (rate as i64 - 175) / 12;
+    delta.clamp(-10, 10) as i32
+}
+
+/// The hidden PowerShell invocation for a SAPI script: no profile, non-
+/// interactive, no window. The script itself is passed as `-Command` text
+/// (ASCII), never user data.
+fn sapi_command(program: &Path, script: &str) -> Command {
+    let mut command = Command::new(program);
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        script,
+    ]);
+    command
+}
+
+/// Waits for a child to exit within `timeout` and returns its captured output.
+///
+/// Kills the child on timeout (through `host().kill_process_tree`) so a hung
+/// powershell/voice helper is never left behind.
+fn wait_with_timeout(mut child: Child, timeout: Duration) -> Result<std::process::Output, String> {
+    let pid = child.id();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let stdout_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut handle) = stdout {
+            let _ = handle.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut handle) = stderr {
+            let _ = handle.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= timeout => {
+                or_platform::host().kill_process_tree(pid).ok();
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!(
+                    "the helper did not finish within {} seconds",
+                    timeout.as_secs()
+                ));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(25)),
+            Err(error) => {
+                let _ = child.kill();
+                return Err(format!("the helper could not be waited for: {error}"));
+            }
+        }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn sapi_list_voices(program: &Path) -> Result<Vec<(String, String)>, String> {
+    let mut command = sapi_command(program, SAPI_LIST_VOICES_SCRIPT);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = or_platform::host()
+        .spawn_child(&mut command)
+        .map_err(|error| format!("SAPI could not start: {error}"))?;
+    let output = wait_with_timeout(child, SPEECH_TIMEOUT)?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(format!(
+            "SAPI could not list voices: {}",
+            if detail.is_empty() {
+                "exit without a message".to_owned()
+            } else {
+                detail
+            }
+        ));
+    }
+    Ok(parse_sapi_voices(&String::from_utf8_lossy(&output.stdout)))
 }
 
 /// Parses `say -v ?` output: `Name   lang_REGION  # comment`.
@@ -794,8 +977,24 @@ fn speak(
     } else {
         text.to_owned()
     };
-    let mut command = Command::new(program.program());
+    let mut command = if let SystemVoice::Sapi(powershell) = program {
+        let mut command = sapi_command(powershell, SAPI_SPEAK_SCRIPT);
+        command.env("OR_SAPI_VOICE", voice.trim());
+        command.env("OR_SAPI_RATE", sapi_rate_from_wpm(rate).to_string());
+        command.env("OR_SAPI_OUTPUT", output);
+        command
+    } else {
+        Command::new(program.program())
+    };
+    let stdin = if matches!(program, SystemVoice::Sapi(_)) {
+        // The utterance travels on stdin as UTF-8, so Vietnamese diacritics and
+        // any other script survive regardless of the console code page.
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
     match program {
+        SystemVoice::Sapi(_) => {}
         SystemVoice::Espeak(_) => {
             command
                 .arg("-v")
@@ -804,7 +1003,7 @@ fn speak(
                 .arg(rate.to_string())
                 .arg("-w")
                 .arg(output)
-                .arg(spoken);
+                .arg(&spoken);
         }
         SystemVoice::Say(_) => {
             // `say` takes the voice by name; its default voice is used when the
@@ -822,15 +1021,22 @@ fn speak(
                 .arg("-o")
                 .arg(output)
                 .arg("--data-format=LEI16@48000")
-                .arg(spoken);
+                .arg(&spoken);
         }
     }
-    let mut child = command
-        .stdin(Stdio::null())
+    command
+        .stdin(stdin)
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let mut child = or_platform::host()
+        .spawn_child(&mut command)
         .map_err(|error| format!("{} could not start: {error}", program.program().display()))?;
+    if let SystemVoice::Sapi(_) = program
+        && let Some(mut input) = child.stdin.take()
+    {
+        let _ = input.write_all(spoken.as_bytes());
+        // dropping the handle closes the pipe, ending `[Console]::In.ReadToEnd()`.
+    }
     let started = Instant::now();
     loop {
         match child.try_wait() {
@@ -882,6 +1088,8 @@ fn speak(
 fn system_voice_unavailable_message() -> &'static str {
     if or_platform::host().identity().os == or_platform::OsFamily::MacOs {
         "The macOS system voice (say) is unavailable. Choose the local speech engine (VieNeu) instead."
+    } else if or_platform::host().identity().os == or_platform::OsFamily::Windows {
+        "The Windows system voice (SAPI) is unavailable, or no SAPI voice is installed on this Windows image. Choose the local speech engine (VieNeu) instead."
     } else if or_platform::is_flatpak_sandbox() {
         "The system voice is unavailable in this Flatpak. Choose the local speech engine (VieNeu) instead."
     } else {
@@ -891,6 +1099,16 @@ fn system_voice_unavailable_message() -> &'static str {
 
 fn system_voice_program() -> Option<SystemVoice> {
     let adapter = or_platform::host();
+    // The OS adapter answers first when it knows the platform synthesizer
+    // (macOS `say`, Windows SAPI through PowerShell). Linux keeps the espeak
+    // discovery below.
+    if let Some(found) = adapter.system_voice_program() {
+        return Some(match found.kind {
+            or_platform::SystemVoiceKind::Say => SystemVoice::Say(found.program),
+            or_platform::SystemVoiceKind::Espeak => SystemVoice::Espeak(found.program),
+            or_platform::SystemVoiceKind::Sapi => SystemVoice::Sapi(found.program),
+        });
+    }
     if adapter.identity().os == or_platform::OsFamily::MacOs {
         // macOS always has `/usr/bin/say`; the adapter's search dirs include
         // `/usr/bin`, and an explicit override exists for a test lane.
@@ -1051,7 +1269,10 @@ fn find_program(name: &str) -> Option<PathBuf> {
     find_program_in(
         name,
         env::var_os("PATH").as_deref(),
-        env::var_os("HOME").map(PathBuf::from).as_deref(),
+        env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .as_deref(),
     )
 }
 
@@ -1067,23 +1288,20 @@ fn find_program_in(
     path: Option<&std::ffi::OsStr>,
     home: Option<&Path>,
 ) -> Option<PathBuf> {
+    let mut directories: Vec<PathBuf> = Vec::new();
     if let Some(paths) = path {
-        for directory in env::split_paths(paths) {
-            let candidate = directory.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
+        directories.extend(env::split_paths(paths));
     }
     if let Some(home) = home {
-        for directory in [home.join(".local/bin"), home.join(".cargo/bin")] {
-            let candidate = directory.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
+        directories.push(home.join(".local/bin"));
+        directories.push(home.join(".cargo/bin"));
     }
-    None
+    // The adapter's standard optional-tool folders (Windows: `%LOCALAPPDATA%\Programs`,
+    // `%APPDATA%\npm`, `%SystemRoot%\System32`; macOS: Homebrew; Linux: `/usr/local/bin`).
+    directories.extend(or_platform::host().program_search_directories());
+    // PATHEXT-aware: `uv` resolves `uv.exe`/`uv.cmd` on Windows and the bare
+    // name on POSIX. Never used for a runtime link dependency.
+    or_platform::find_in_directories(&directories, name)
 }
 
 /// The source archive URL for an engine's repository at `repository_ref`.
@@ -1173,10 +1391,12 @@ fn copy_engine_tree(source: &Path, target: &Path) -> std::io::Result<()> {
             copy_engine_tree(&from, &to)?;
         } else if kind.is_symlink() {
             if let Ok(link) = fs::read_link(&from) {
-                #[cfg(unix)]
-                let _ = std::os::unix::fs::symlink(&link, &to);
-                #[cfg(not(unix))]
-                let _ = (link, &to);
+                // The host adapter creates the symlink where the OS allows it
+                // unprivileged (Unix); on Windows (no SeCreateSymbolicLinkPrivilege
+                // by default) the link target is copied instead.
+                if or_platform::host().recreate_symlink(&link, &to).is_err() && link.is_file() {
+                    let _ = fs::copy(&link, &to);
+                }
             }
         } else {
             fs::copy(&from, &to)?;
@@ -1771,17 +1991,7 @@ pub(crate) fn local_engine_start(request: &Request) -> Response {
         }
     };
     let (program, program_arguments) = if spec.id == "custom" {
-        if cfg!(windows) {
-            (
-                PathBuf::from("cmd.exe"),
-                vec!["/c".to_owned(), command.clone()],
-            )
-        } else {
-            (
-                PathBuf::from("/bin/sh"),
-                vec!["-lc".to_owned(), command.clone()],
-            )
-        }
+        or_platform::host().shell_command(&command)
     } else {
         let uv = match ensure_uv(&directory, &mut log_file) {
             Ok(uv) => uv,
@@ -1812,25 +2022,8 @@ pub(crate) fn local_engine_start(request: &Request) -> Response {
             );
         }
     };
-    #[cfg(unix)]
-    let (mut command, group) = match find_program("setsid") {
-        Some(setsid) => {
-            let mut command = Command::new(setsid);
-            command.arg(&program).args(&program_arguments);
-            (command, true)
-        }
-        None => {
-            let mut command = Command::new(&program);
-            command.args(&program_arguments);
-            (command, false)
-        }
-    };
-    #[cfg(not(unix))]
-    let (mut command, group) = {
-        let mut command = Command::new(&program);
-        command.args(&program_arguments);
-        (command, false)
-    };
+    let mut command = Command::new(&program);
+    command.args(&program_arguments);
     command
         .current_dir(&directory)
         .stdin(Stdio::null())
@@ -1845,7 +2038,7 @@ pub(crate) fn local_engine_start(request: &Request) -> Response {
             .env("HOST", "127.0.0.1")
             .env("PORT", "8000");
     }
-    let child = match command.spawn() {
+    let child = match or_platform::host().spawn_child(&mut command) {
         Ok(child) => child,
         Err(error) => {
             let message = format!("the local speech server could not start: {error}");
@@ -1859,19 +2052,9 @@ pub(crate) fn local_engine_start(request: &Request) -> Response {
         state.child = Some(child);
         state.engine = spec.id.to_owned();
         state.error = None;
-        state.group = group;
+        state.group = false;
     }
     local_engines()
-}
-
-#[cfg(unix)]
-fn signal_engine_group(pid: u32, signal: &str) {
-    if let Some(kill) = find_program("kill") {
-        let _ = Command::new(kill)
-            .arg(format!("-{signal}"))
-            .arg(format!("-{pid}"))
-            .status();
-    }
 }
 
 pub(crate) fn local_engine_stop(request: &Request) -> Response {
@@ -1884,7 +2067,7 @@ pub(crate) fn local_engine_stop(request: &Request) -> Response {
             "no local speech engine has that id",
         );
     };
-    let (mut child, group) = {
+    let mut child = {
         let mut state = local_engine_manager().lock().unwrap();
         reap_engine_child(&mut state);
         if state.child.is_none() || state.engine != spec.id {
@@ -1894,36 +2077,25 @@ pub(crate) fn local_engine_stop(request: &Request) -> Response {
                 "no local speech server started by this host is running for that engine",
             );
         }
-        (state.child.take().unwrap(), state.group)
+        state.child.take().unwrap()
     };
     let pid = child.id();
-    #[cfg(unix)]
-    {
-        if group {
-            signal_engine_group(pid, "TERM");
-        } else {
-            let _ = child.kill();
-        }
-        let deadline = Instant::now() + Duration::from_secs(4);
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                _ if Instant::now() >= deadline => {
-                    if group {
-                        signal_engine_group(pid, "KILL");
-                    }
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break;
-                }
-                _ => thread::sleep(Duration::from_millis(100)),
+    // Ask politely first, then kill the whole process tree through the adapter
+    // (Unix: process group; Windows: Job Object) so a local engine's Python
+    // children never outlive the stop request.
+    or_platform::host().terminate_process(pid);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            _ if Instant::now() >= deadline => {
+                or_platform::host().kill_process_tree(pid).ok();
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
             }
+            _ => thread::sleep(Duration::from_millis(100)),
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = child.kill();
-        let _ = child.wait();
     }
     {
         let mut state = local_engine_manager().lock().unwrap();
@@ -2434,5 +2606,35 @@ bad line without locale\n";
             ),
             None
         );
+    }
+
+    #[test]
+    fn sapi_voice_lines_parse_and_empty_list_is_reported() {
+        let parsed = parse_sapi_voices(
+            "Microsoft Zira Desktop\ten-US\tFemale\r\nMicrosoft David Desktop\ten-US\tMale\r\n",
+        );
+        assert_eq!(
+            parsed,
+            vec![
+                ("Microsoft Zira Desktop".to_owned(), "en_US".to_owned()),
+                ("Microsoft David Desktop".to_owned(), "en_US".to_owned()),
+            ]
+        );
+        assert!(parse_sapi_voices("").is_empty());
+        assert!(parse_sapi_voices("\r\n---\r\n").is_empty());
+        // A gapped/reduced Windows image with zero voices.
+        assert_eq!(sapi_rate_from_wpm(175), 0);
+        assert_eq!(sapi_rate_from_wpm(90), -7);
+        assert_eq!(sapi_rate_from_wpm(400), 10);
+    }
+
+    #[test]
+    fn the_sapi_script_reads_utf8_stdin_and_writes_48khz_wav() {
+        assert!(SAPI_SPEAK_SCRIPT.contains("InputEncoding"));
+        assert!(SAPI_SPEAK_SCRIPT.contains("ReadToEnd"));
+        assert!(SAPI_SPEAK_SCRIPT.contains("48000"));
+        assert!(SAPI_SPEAK_SCRIPT.contains("OR_SAPI_VOICE"));
+        assert!(SAPI_SPEAK_SCRIPT.contains("OR_SAPI_OUTPUT"));
+        assert!(!SAPI_SPEAK_SCRIPT.contains("Speak(\""));
     }
 }

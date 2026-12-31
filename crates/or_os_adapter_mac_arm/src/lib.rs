@@ -205,6 +205,31 @@ impl PlatformAdapter for MacArmAdapter {
         probe::system_font_directories(self.paths().home.as_deref())
     }
 
+    fn system_voice_program(&self) -> Option<or_platform::SystemVoiceProgram> {
+        // macOS always ships `/usr/bin/say`; the adapter's search dirs include
+        // `/usr/bin`, and `OR_SAY_PATH` exists for a test lane.
+        let program = std::env::var_os("OR_SAY_PATH")
+            .map(PathBuf::from)
+            .filter(|path| path.is_file())
+            .or_else(|| self.find_program("say"))?;
+        Some(or_platform::SystemVoiceProgram {
+            kind: or_platform::SystemVoiceKind::Say,
+            program,
+        })
+    }
+
+    fn file_change_identity(&self, metadata: &std::fs::Metadata) -> (u64, i128) {
+        use std::os::unix::fs::MetadataExt;
+        (
+            metadata.ino(),
+            i128::from(metadata.ctime()) * 1_000_000_000 + i128::from(metadata.ctime_nsec()),
+        )
+    }
+
+    fn recreate_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()> {
+        std::os::unix::fs::symlink(target, link)
+    }
+
     fn vpn_ipv4_addresses(&self) -> Vec<std::net::IpAddr> {
         probe::vpn_ipv4_addresses()
     }

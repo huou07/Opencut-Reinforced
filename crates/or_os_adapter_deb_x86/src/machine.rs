@@ -871,6 +871,7 @@ mod tests {
             opens_8bit: eight,
             opens_10bit: ten,
             max_dimension: max,
+            hardware: true,
         }
     }
 
@@ -904,6 +905,7 @@ mod tests {
             opens_8bit: eight,
             opens_10bit: ten,
             max_dimension: 0,
+            hardware: false,
         }
     }
 

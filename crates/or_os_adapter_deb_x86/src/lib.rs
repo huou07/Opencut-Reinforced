@@ -200,6 +200,18 @@ impl PlatformAdapter for DebX86Adapter {
         )
     }
 
+    fn file_change_identity(&self, metadata: &std::fs::Metadata) -> (u64, i128) {
+        use std::os::unix::fs::MetadataExt;
+        (
+            metadata.ino(),
+            i128::from(metadata.ctime()) * 1_000_000_000 + i128::from(metadata.ctime_nsec()),
+        )
+    }
+
+    fn recreate_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()> {
+        std::os::unix::fs::symlink(target, link)
+    }
+
     fn system_font_directories(&self) -> Vec<PathBuf> {
         probe::system_font_directories(self.paths().home.as_deref())
     }

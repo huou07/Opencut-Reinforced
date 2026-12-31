@@ -613,53 +613,20 @@ fn launch(
     .map_err(|error| format!("{}: {error}", script.display()))?;
     let _ = or_platform::host().set_executable(&script);
 
-    let mut process = match platform() {
-        Platform::Windows => {
-            let mut process = Command::new("cmd.exe");
-            process.arg("/C").arg(&script);
-            // A companion outlives the `or` that started it: the CLI exits at once and the
-            // app keeps its own event loop, which is exactly why the run is written to a
-            // record and reaped by a thread. On Windows that promise was not kept — the
-            // child inherited the launcher's console, so when the launcher went away
-            // Windows sent CTRL_CLOSE_EVENT to everything attached to it, and a renderer
-            // holding a GPU context died at frame one or two with no exit code at all.
-            //
-            // DETACHED_PROCESS gives the child no console to lose. CREATE_NEW_PROCESS_GROUP
-            // stops it receiving the launcher's CTRL_C_EVENT, so a stray interrupt in the
-            // terminal cannot reach a job somebody asked for.
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                // CREATE_NO_WINDOW, NOT DETACHED_PROCESS, and the difference is a whole
-                // feature: a detached child has no standard handles, so cmd.exe cannot
-                // redirect the run's own output and EVERY log held only its header —
-                // measured on this host with the same script and the same binary,
-                // `"ffmpeg" "-version" >> run.log`: detached wrote 18 bytes, a plain
-                // process 2 283, and CREATE_NO_WINDOW 2 295.
-                //
-                // CREATE_NO_WINDOW still answers what DETACHED_PROCESS was for: the child
-                // gets a console of its OWN with no window, so the launcher's console
-                // closing cannot reach it with CTRL_CLOSE_EVENT. CREATE_NEW_PROCESS_GROUP
-                // still keeps a stray CTRL_C_EVENT from the terminal away from a job
-                // somebody asked for.
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-                process.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-            }
-            process
-        }
-        _ => {
-            let mut process = Command::new("/bin/sh");
-            process.arg(&script);
-            process
-        }
-    };
-    let child = process
+    let (program, arguments) = or_platform::host().run_script_command(&script);
+    let mut process = Command::new(&program);
+    process.args(&arguments);
+    let mut process = process;
+    process
         .current_dir(&directory)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+        .stderr(Stdio::null());
+    // A companion outlives the `or` that started it: `spawn_detached` applies
+    // the host's no-window rules (Windows CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+    // WITHOUT the kill-on-close Job Object that would end it when the launcher exits.
+    let child = or_platform::host()
+        .spawn_detached(&mut process)
         .map_err(|error| format!("{command}: {error}"))?;
     let pid = child.id();
     // The process belongs to whoever asked for it, not to this call: the app

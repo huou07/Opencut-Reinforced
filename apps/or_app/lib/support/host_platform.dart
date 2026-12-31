@@ -136,13 +136,17 @@ class HostPlatform {
   String get appDataDirectory {
     final home = homeDirectory;
     if (isWindows) {
+      // One Windows data root, the same folder the Rust `or_os_adapter_winx86`
+      // resolves: `%LOCALAPPDATA%\io.github.huou07.orApp` (never `%APPDATA%`
+      // Roaming, where a 574 MB model would sync with OneDrive). `OR_DATA_ROOT`
+      // names the folder itself for an isolated run.
+      final override = environment['OR_DATA_ROOT'];
+      if (override != null && override.isNotEmpty) return override;
       final local = environment['LOCALAPPDATA'];
-      if (local != null && local.isNotEmpty) {
-        return join(local, 'Opencut Reinforced');
-      }
-      return home.isEmpty
-          ? ''
-          : join(home, 'AppData', 'Local', 'Opencut Reinforced');
+      final root = local != null && local.isNotEmpty
+          ? local
+          : (home.isEmpty ? '' : join(home, 'AppData', 'Local'));
+      return root.isEmpty ? '' : join(root, 'io.github.huou07.orApp');
     }
     if (isMacOS) {
       // One macOS data root for every surface: the bundle-id folder that
@@ -177,12 +181,14 @@ class HostPlatform {
   /// - `OR_DATA_ROOT` names the folder itself on every host (an isolated run
   ///   never touches the real data root).
   ///
-  /// Windows keeps an empty answer here so callers fall back to Flutter's own
-  /// application-support lookup for that host.
+  /// Windows resolves the same single `%LOCALAPPDATA%\io.github.huou07.orApp`
+  /// folder as `appDataDirectory` (no fallback to `path_provider`, whose answer
+  /// is `%APPDATA%\<company>\<app>` — a second root).
   String get appSupportDirectory {
     final override = environment['OR_DATA_ROOT'];
     if (override != null && override.isNotEmpty) return override;
     if (isMacOS) return appDataDirectory;
+    if (isWindows) return appDataDirectory;
     if (isLinux) {
       final data = environment['XDG_DATA_HOME'];
       final root = data != null && data.isNotEmpty
@@ -208,11 +214,13 @@ class HostPlatform {
       return join(home, 'Library', 'Caches', 'Opencut-Reinforced');
     }
     if (isWindows) {
+      final override = environment['OR_CACHE_ROOT'];
+      if (override != null && override.isNotEmpty) return override;
       final local = environment['LOCALAPPDATA'];
       final root = local != null && local.isNotEmpty
           ? local
           : (home.isEmpty ? '' : join(home, 'AppData', 'Local'));
-      return root.isEmpty ? '' : join(root, 'Opencut Reinforced', 'Cache');
+      return root.isEmpty ? '' : join(root, 'Opencut-Reinforced');
     }
     final data = environment['XDG_CACHE_HOME'];
     final root = data != null && data.isNotEmpty

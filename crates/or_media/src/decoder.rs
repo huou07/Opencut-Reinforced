@@ -3059,8 +3059,9 @@ fn is_again(error: FfmpegError) -> bool {
 
     #[cfg(windows)]
     {
-        // FFmpeg stores POSIX errno, while std::io expects a Win32 error code.
-        errno == 11
+        // FFmpeg stores POSIX errno, while std::io expects a Win32 error code
+        // (raw 11 would map to ERROR_BAD_FORMAT). Compare via `AVERROR(EAGAIN)`.
+        ffmpeg::sys::AVERROR(libc::EAGAIN) == ffmpeg::sys::AVERROR(errno)
     }
     #[cfg(not(windows))]
     {

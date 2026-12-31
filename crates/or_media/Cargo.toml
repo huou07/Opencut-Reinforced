@@ -36,5 +36,13 @@ or_scratch = { path = "../or_scratch" }
 or_os_adapter_deb_x86 = { path = "../or_os_adapter_deb_x86" }
 or_os_adapter_mac_arm = { path = "../or_os_adapter_mac_arm" }
 
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dev-dependencies]
+or_os_adapter_winx86 = { path = "../or_os_adapter_winx86" }
+
+[target.'cfg(windows)'.dependencies]
+# FFmpeg reports POSIX errno values (AVERROR(EAGAIN)); the Windows CRT's
+# EAGAIN constant comes from libc so the shared crates name it instead of 11.
+libc = "0.2"
+
 [lints]
 workspace = true

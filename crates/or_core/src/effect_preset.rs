@@ -492,18 +492,10 @@ fn write_atomically(destination: &Path, contents: &str) -> std::io::Result<()> {
     replace_file(&temporary, destination)
 }
 
-#[cfg(unix)]
 fn replace_file(temporary: &Path, destination: &Path) -> std::io::Result<()> {
-    std::fs::rename(temporary, destination)
-}
-
-#[cfg(not(unix))]
-fn replace_file(temporary: &Path, destination: &Path) -> std::io::Result<()> {
-    // Windows refuses a rename onto an existing file, so the destination goes
-    // first. The window between the two is the price of not linking a Win32 call
-    // for one rename; the temporary file still holds the new contents.
-    let _ = std::fs::remove_file(destination);
-    std::fs::rename(temporary, destination)
+    // The host adapter owns the atomic replace (POSIX `rename(2)`; Windows
+    // `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` with the busy-retry).
+    or_platform::host().replace_file(temporary, destination)
 }
 
 #[cfg(test)]

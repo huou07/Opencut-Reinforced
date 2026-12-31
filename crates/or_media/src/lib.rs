@@ -48,6 +48,22 @@ pub fn ensure_machine_profile(
     })
 }
 
+/// Whether this process may use a hardware video decoder (D3D11VA/VAAPI/
+/// VideoToolbox) when one is probed.
+///
+/// Decoding stays on the software FFmpeg decoder when `OR_DISABLE_HW_DECODE=1`
+/// is set: a machine whose driver answers the hardware decode probe but then
+/// produces corrupt frames can be put on the CPU path without reinstalling.
+/// The flag is read at call time (never cached) so a test can set it per case.
+pub fn hardware_decode_enabled() -> bool {
+    !matches!(
+        std::env::var("OR_DISABLE_HW_DECODE")
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref(),
+        Ok("1" | "true" | "yes" | "on")
+    )
+}
+
 /// The software encoder that backs `codec` at `bit_depth` when a hardware lane
 /// fails at runtime.
 ///
@@ -314,10 +330,31 @@ pub(crate) fn install_test_host() {
             let _ = or_os_adapter_deb_x86::install_host();
         }
     }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        let _ = or_os_adapter_winx86::install_host_on_windows();
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hardware_decode_can_be_disabled_by_the_environment_flag() {
+        // SAFETY: this test binary's only reader of the variable is this
+        // function, and the two cases run back-to-back on one thread.
+        let previous = std::env::var_os("OR_DISABLE_HW_DECODE");
+        unsafe { std::env::remove_var("OR_DISABLE_HW_DECODE") };
+        assert!(super::hardware_decode_enabled());
+        unsafe { std::env::set_var("OR_DISABLE_HW_DECODE", "1") };
+        assert!(!super::hardware_decode_enabled());
+        unsafe { std::env::set_var("OR_DISABLE_HW_DECODE", "0") };
+        assert!(super::hardware_decode_enabled());
+        match previous {
+            Some(value) => unsafe { std::env::set_var("OR_DISABLE_HW_DECODE", value) },
+            None => unsafe { std::env::remove_var("OR_DISABLE_HW_DECODE") },
+        }
+    }
+
     #[test]
     fn the_linked_ffmpeg_runtime_is_an_approved_build() {
         assert!(

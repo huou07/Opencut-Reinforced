@@ -251,26 +251,19 @@ fn copy_tree(
             )
         })?;
         if metadata.file_type().is_symlink() {
-            #[cfg(unix)]
-            {
-                let link = fs::read_link(&from).map_err(|error| {
-                    frame_error(
-                        "SPEECH_RUNTIME_INSTALL_FAILED",
-                        format!("a speech runtime link could not be read: {error}"),
-                    )
-                })?;
-                if fs::symlink_metadata(&to).is_ok() {
-                    let _ = fs::remove_file(&to);
-                }
-                std::os::unix::fs::symlink(&link, &to).map_err(|error| {
-                    frame_error(
-                        "SPEECH_RUNTIME_INSTALL_FAILED",
-                        format!("a speech runtime link could not be written: {error}"),
-                    )
-                })?;
+            let link = fs::read_link(&from).map_err(|error| {
+                frame_error(
+                    "SPEECH_RUNTIME_INSTALL_FAILED",
+                    format!("a speech runtime link could not be read: {error}"),
+                )
+            })?;
+            if fs::symlink_metadata(&to).is_ok() {
+                let _ = fs::remove_file(&to);
             }
-            #[cfg(not(unix))]
-            {
+            // The adapter creates a symlink where the OS allows it unprivileged
+            // (Unix); Windows (no SeCreateSymbolicLinkPrivilege by default) copies
+            // the link target instead.
+            if or_platform::host().recreate_symlink(&link, &to).is_err() {
                 let resolved = fs::canonicalize(&from).map_err(|error| {
                     frame_error(
                         "SPEECH_RUNTIME_INSTALL_FAILED",

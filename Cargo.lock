@@ -2204,6 +2204,7 @@ dependencies = [
  "or_motion",
  "or_os_adapter_deb_x86",
  "or_os_adapter_mac_arm",
+ "or_os_adapter_winx86",
  "or_platform",
  "or_render",
  "or_runtime",
@@ -2253,6 +2254,7 @@ version = "0.1.33"
 dependencies = [
  "base64",
  "flate2",
+ "or_os_adapter_winx86",
  "or_platform",
  "or_scratch",
  "rusqlite",
@@ -2262,7 +2264,6 @@ dependencies = [
  "subtitler",
  "url",
  "uuid",
- "windows-sys",
 ]
 
 [[package]]
@@ -2285,9 +2286,11 @@ name = "or_media"
 version = "0.1.0"
 dependencies = [
  "ffmpeg-the-third",
+ "libc",
  "or_core",
  "or_os_adapter_deb_x86",
  "or_os_adapter_mac_arm",
+ "or_os_adapter_winx86",
  "or_platform",
  "or_runtime",
  "or_scratch",
@@ -2325,6 +2328,15 @@ version = "0.1.33"
 dependencies = [
  "or_platform",
  "or_scratch",
+]
+
+[[package]]
+name = "or_os_adapter_winx86"
+version = "0.1.33"
+dependencies = [
+ "or_platform",
+ "or_scratch",
+ "windows-sys",
 ]
 
 [[package]]

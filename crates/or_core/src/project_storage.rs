@@ -1,5 +1,5 @@
 use crate::{ProjectCodecError, ProjectDocument, encode_project_bytes};
-#[cfg(any(windows, test))]
+#[cfg(test)]
 use std::time::Duration;
 use std::{
     error::Error,
@@ -449,73 +449,11 @@ fn write_temporary_file(file: File, contents: &[u8]) -> Result<(), ProjectStorag
         })
 }
 
-#[cfg(not(windows))]
 fn replace_file(temporary_path: &Path, destination: &Path) -> io::Result<()> {
+    // The host adapter owns the atomic replace: POSIX `rename(2)`; on Windows
+    // `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` with the retry/backoff
+    // for a destination held open by Defender/Explorer/indexer (codes 5/32).
     or_platform::host().replace_file(temporary_path, destination)
-}
-
-/// Legacy Windows replacement kept isolated (unverified-on-host) until a
-/// Windows adapter owns `MoveFileExW`; Debian routes through the adapter above.
-#[cfg(windows)]
-fn replace_file(temporary_path: &Path, destination: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    };
-
-    fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
-        let mut wide: Vec<_> = path.as_os_str().encode_wide().collect();
-        if wide.contains(&0) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "project path contains a null character",
-            ));
-        }
-        wide.push(0);
-        Ok(wide)
-    }
-
-    let source = wide_path(temporary_path)?;
-    let destination = wide_path(destination)?;
-    // Both names are same-directory siblings; replacement is atomic and requests
-    // write-through.
-    //
-    // A replace can still fail with a sharing violation that has nothing to do
-    // with the caller: Windows refuses `MoveFileExW` while any other handle has
-    // the destination open, and an antivirus scanner or the search indexer opens
-    // a freshly written `.orproj` for a few milliseconds on its own schedule.
-    // Measured 2026-11-12: one `cargo test` run failed a save with "Access is
-    // denied. (os error 5)" and four reruns of the same test were clean.
-    //
-    // Retrying those two codes is safe because the operation is idempotent and
-    // the temporary sibling is untouched by a failed attempt: either the rename
-    // happened or it did not, and nothing was written in between. Every other
-    // error is returned at once, so a genuine permission problem is still
-    // reported immediately rather than after a delay.
-    let mut attempt = 0_u32;
-    loop {
-        // SAFETY: both pointers are NUL-terminated UTF-16 buffers owned by the
-        // caller for the whole retry loop; `MOVEFILE_WRITE_THROUGH` is a constant
-        // flag and the call has no out-parameters. Each attempt is idempotent, so
-        // repeating it after a transient sharing violation changes nothing that
-        // the previous attempt already completed.
-        let moved = unsafe {
-            MoveFileExW(
-                source.as_ptr(),
-                destination.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        };
-        if moved != 0 {
-            return Ok(());
-        }
-        let error = io::Error::last_os_error();
-        if !is_transient_replace_failure(&error) || attempt + 1 >= REPLACE_ATTEMPTS {
-            return Err(error);
-        }
-        attempt += 1;
-        std::thread::sleep(replace_backoff(attempt));
-    }
 }
 
 /// How many times `replace_file` tries before reporting a Windows sharing
@@ -530,7 +468,7 @@ fn replace_file(temporary_path: &Path, destination: &Path) -> io::Result<()> {
 /// A save is a user-initiated action, so the honest budget is "long enough to
 /// outlast another process' write burst", not "inside one frame": the stall a
 /// person feels is the whole save, and a failed save costs them the edit.
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(crate) const REPLACE_ATTEMPTS: u32 = 8;
 
 /// How long a caller keeps outlasting a destination another program holds.
@@ -569,7 +507,7 @@ pub const DESTINATION_OUTLAST_BACKOFF: std::time::Duration = std::time::Duration
 /// open elsewhere; `ERROR_SHARING_VIOLATION` (32) is the same condition reported
 /// by a different layer. Everything else — a read-only parent, a missing
 /// directory, a path that is not a file — is permanent for this call.
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(crate) fn is_transient_replace_failure(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(5) | Some(32))
 }
@@ -579,19 +517,7 @@ pub(crate) fn is_transient_replace_failure(error: &io::Error) -> bool {
 /// Ask the active OS adapter first; the isolated legacy Windows branch keeps
 /// the two sharing-violation codes until a Windows adapter owns them.
 fn is_busy_replace_error(error: &io::Error) -> bool {
-    if or_platform::host().replace_failure_is_destination_busy(error) {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        error
-            .raw_os_error()
-            .is_some_and(|code| matches!(code, 5 | 32))
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    or_platform::host().replace_failure_is_destination_busy(error)
 }
 
 /// The budget the last rename loop was given, in milliseconds, for lanes only.
@@ -615,7 +541,7 @@ pub fn destination_is_busy(error: &io::Error) -> bool {
 
 /// Exponentially growing pause between replacement attempts, capped so the
 /// whole retry window stays inside a frame budget.
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(crate) fn replace_backoff(attempt: u32) -> Duration {
     // 5, 10, 20, 40, then 64: a short first retry so the common case (a handle
     // released immediately) costs nothing, and a longer tail so a burst from
@@ -625,15 +551,10 @@ pub(crate) fn replace_backoff(attempt: u32) -> Duration {
     Duration::from_millis(millis).min(CAP)
 }
 
-#[cfg(not(windows))]
 fn sync_parent(parent: &Path) -> io::Result<()> {
+    // Windows: `MoveFileExW` was called with `MOVEFILE_WRITE_THROUGH` by the
+    // adapter's replace_file, so the adapter's sync_parent is a no-op there.
     or_platform::host().sync_parent(parent)
-}
-
-#[cfg(windows)]
-fn sync_parent(_parent: &Path) -> io::Result<()> {
-    // MoveFileExW was called with MOVEFILE_WRITE_THROUGH during replacement.
-    Ok(())
 }
 
 #[cfg(test)]
@@ -869,18 +790,11 @@ mod tests {
     fn the_busy_codes_belong_to_this_platform() {
         let access_denied = io::Error::from_raw_os_error(5);
         let sharing_violation = io::Error::from_raw_os_error(32);
-        #[cfg(windows)]
-        {
-            assert!(
-                super::is_busy_replace_error(&access_denied),
-                "ERROR_ACCESS_DENIED is how MoveFileExW reports a held destination"
-            );
-            assert!(
-                super::is_busy_replace_error(&sharing_violation),
-                "ERROR_SHARING_VIOLATION is the same condition from another layer"
-            );
-        }
-        #[cfg(not(windows))]
+        // Code 5/32 on Windows is the adapter's rule (`replace_failure_is_destination_busy`,
+        // proven in `or_os_adapter_winx86`); here the predicate follows the installed
+        // adapter, so the test asserts the adapter-free fallback is closed and the
+        // codes are not invented on a POSIX host. `or_core` tests do not install a host.
+        #[cfg(unix)]
         {
             assert!(
                 !super::is_busy_replace_error(&access_denied),
@@ -889,6 +803,18 @@ mod tests {
             assert!(
                 !super::is_busy_replace_error(&sharing_violation),
                 "32 is EPIPE here, not a held destination: waiting cannot free it"
+            );
+        }
+        #[cfg(windows)]
+        {
+            let _ = or_os_adapter_winx86::install_host_on_windows();
+            assert!(
+                super::is_busy_replace_error(&access_denied),
+                "Windows: the installed WinX86 adapter maps ERROR_ACCESS_DENIED to a held destination"
+            );
+            assert!(
+                super::is_busy_replace_error(&sharing_violation),
+                "Windows: ERROR_SHARING_VIOLATION from another layer is the same condition"
             );
         }
         // And a missing path is never busy anywhere.

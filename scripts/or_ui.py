@@ -360,17 +360,21 @@ def speech_state(kind: str) -> str | None:
 def app_data_directory() -> Path | None:
     """The per-user folder the app keeps its stores in, per `HostPlatform`.
 
-    Mirrors `apps/or_app/lib/support/host_platform.dart:83` rather than guessing: the
+    Mirrors `apps/or_app/lib/support/host_platform.dart`'s `appDataDirectory` rule,
+    including the one `OR_DATA_ROOT` override, rather than guessing: the
     harness and the app must agree about where a downloaded model lives, or a
     precondition would answer about a folder nobody reads.
     """
+    override = os.environ.get("OR_DATA_ROOT")
+    if override:
+        return Path(override)
     home = Path.home()
     if sys.platform == "darwin":
-        return home / "Library" / "Application Support" / "Opencut Reinforced"
+        return home / "Library" / "Application Support" / "io.github.huou07.orApp"
     if sys.platform.startswith("win"):
         local = os.environ.get("LOCALAPPDATA")
         root = Path(local) if local else home / "AppData" / "Local"
-        return root / "Opencut Reinforced"
+        return root / "io.github.huou07.orApp"
     data = os.environ.get("XDG_DATA_HOME")
     root = Path(data) if data else home / ".local" / "share"
     return root / "opencut-reinforced"

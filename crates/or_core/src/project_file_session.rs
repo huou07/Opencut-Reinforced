@@ -208,9 +208,7 @@ struct StatusCache {
 struct FileStamp {
     len: u64,
     modified_ns: u128,
-    #[cfg(unix)]
     inode: u64,
-    #[cfg(unix)]
     changed_ns: i128,
 }
 
@@ -222,20 +220,11 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    #[cfg(unix)]
-    let (inode, changed_ns) = {
-        use std::os::unix::fs::MetadataExt;
-        (
-            metadata.ino(),
-            i128::from(metadata.ctime()) * 1_000_000_000 + i128::from(metadata.ctime_nsec()),
-        )
-    };
+    let (inode, changed_ns) = or_platform::host().file_change_identity(&metadata);
     Some(FileStamp {
         len: metadata.len(),
         modified_ns,
-        #[cfg(unix)]
         inode,
-        #[cfg(unix)]
         changed_ns,
     })
 }
