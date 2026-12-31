@@ -336,12 +336,15 @@ fn the_machine_profile_route_matches_the_native_profile() {
         "the HTTP route must carry the same fields and values as the native bridge"
     );
     // The adapter id is the installed host adapter's (`deb-x86` on Linux,
-    // `mac-arm` on Apple Silicon); the route must report the same identity the
-    // native bridge does, not a hardcoded one.
+    // `mac-arm` on Apple Silicon, `win-x86` on Windows x64); the route must
+    // report the same identity the native bridge does, not a hardcoded one.
     assert!(
         remote["adapter_id"]
             .as_str()
-            .is_some_and(|id| id == "deb-x86" || id == "mac-arm" || id == "portable-fallback"),
+            .is_some_and(|id| id == "deb-x86"
+                || id == "mac-arm"
+                || id == "win-x86"
+                || id == "portable-fallback"),
         "the route reports the installed host adapter id: {}",
         remote["adapter_id"]
     );
@@ -492,7 +495,7 @@ fn a_browser_gif_upload_converts_and_imports_on_a_real_socket() {
         .expect("the host path")
         .to_owned();
     assert!(
-        source.contains("/media/"),
+        source.contains("/media/") || source.contains("\\media\\"),
         "an upload belongs in the project's own media folder: {source}"
     );
 

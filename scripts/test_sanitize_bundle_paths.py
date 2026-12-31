@@ -13,6 +13,7 @@ compiler and `patchelf` and skips cleanly without them.
 """
 from __future__ import annotations
 
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -112,6 +113,50 @@ class SanitizeBundlePathsTest(unittest.TestCase):
         result = run(str(self.bundle))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(b"/Users/alice/", binary.read_bytes())
+
+    def test_windows_builder_home_is_stripped_from_utf8_and_utf16le_while_runtime_constants_survive(self) -> None:
+        # A field of UTF-8 panic-location / PDB strings and a wide (UTF-16LE)
+        # table, as an MSVC PE carries: C:\Users\builder\... with both
+        # separator styles and the \\?\ prefix, plus runtime constants the
+        # package legitimately contains.
+        utf8_text = (
+            r"src\main.rs at C:\Users\builder\or\crates\a\b.rs failed; "
+            r"alt C:/Users/builder/or/scripts/x.py; "
+            r"extended \\?\C:\Users\builder\AppData\Local\x; "
+            r"runtime C:\Program Files\nodejs\node.exe %LOCALAPPDATA%\io.github.huou07.orApp "
+            r"C:\Windows\System32\cmd.exe"
+        ).encode()
+        wide_text = (
+            r"C:\Users\builder\or\crates\x\y.rs|C:/Users/builder/or/z|"
+            r"C:\Program Files\Opencut Reinforced\or.exe|C:\Windows\System32"
+        ).encode("utf-16le")
+        binary = self.bundle / "or_app.exe"
+        header = b"MZ" + b"\0" * 58 + b"\x80\0\0\0" + b"\0" * 64 + b"PE\0\0"
+        binary.write_bytes(header + utf8_text + b"\0\0" + wide_text + b"\0\0")
+        original_len = len(binary.read_bytes())
+        result = run(str(self.bundle))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = binary.read_bytes()
+        self.assertEqual(len(data), original_len, "same byte length keeps PE offsets valid")
+        self.assertNotIn(b"Users\\builder", data)
+        self.assertNotIn(b"Users/builder", data)
+        self.assertNotIn("Users\\builder".encode("utf-16le"), data)
+        self.assertIn(b"C:\\Program Files\\nodejs", data)
+        self.assertIn(b"%LOCALAPPDATA%\\io.github.huou07.orApp", data)
+        self.assertIn(b"C:\\Windows\\System32\\cmd.exe", data)
+        self.assertIn(r"C:\Program Files\Opencut Reinforced\or.exe".encode("utf-16le"), data)
+        self.assertIn(r"C:\Windows\System32".encode("utf-16le"), data)
+
+    def test_a_pe_file_is_recognised_by_its_mz_and_pe_headers(self) -> None:
+        script = importlib.util.spec_from_file_location("sanitize_bundle_paths", SCRIPT)
+        module = importlib.util.module_from_spec(script)
+        script.loader.exec_module(module)
+        pe = self.bundle / "x.dll"
+        pe.write_bytes(b"MZ" + b"\0" * 58 + b"\x80\0\0\0" + b"\0" * 64 + b"PE\0\0" + b"\0" * 10)
+        not_pe = self.bundle / "y.dll"
+        not_pe.write_bytes(b"MZnotpe" + b"\0" * 100)
+        self.assertTrue(module.is_pe_file(pe))
+        self.assertFalse(module.is_pe_file(not_pe))
 
     def test_an_absolute_elf_runpath_is_rewritten_to_the_install_layout(self) -> None:
         if shutil.which("cc") is None or shutil.which("patchelf") is None:

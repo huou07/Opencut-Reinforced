@@ -141,6 +141,72 @@ def linux_payload_problems(bundle: Path) -> list[str]:
     return problems
 
 
+# Windows release payload requirements. A release bundle is the AOT snapshot
+# `data/app.so` (never a debug `kernel_blob.bin`), the app-local DLLs (Flutter
+# engine, Rust bridge, FFmpeg family, whisper Vulkan backends, VC++ runtime)
+# and the `or` CLI; no host-JDK asset, no GPL/OpenH264 H.264 encoder and no
+# builder-checkout path in any PE string.
+WINDOWS_REQUIRED_FILES = (
+    "or_app.exe",
+    "or.exe",
+    "flutter_windows.dll",
+    "or_app_bridge.dll",
+    "data/app.so",
+    "data/icudtl.dat",
+    "data/web/index.html",
+    "data/web/main.dart.js",
+    "vcruntime140.dll",
+    "msvcp140.dll",
+)
+WINDOWS_REQUIRED_HELPERS = (
+    "ffmpeg.exe",
+    "ffprobe.exe",
+    "whisper-cli.exe",
+    "or-whisper-provider.exe",
+)
+WINDOWS_FORBIDDEN_NAMES = ("libjvm.dll", "jvm.dll", "libdartjni.dll", "libx264.dll", "libopenh264.dll")
+# A Windows builder home path in a packaged PE (UTF-8 or UTF-16LE): no
+# shipping binary may name `C:\Users\<builder>...`; the sanitiser rewrites it
+# to a same-length `C:\build\…` marker. Runtime constants (`C:\Windows`,
+# `C:\Program Files`, `%LOCALAPPDATA%`) never match.
+WINDOWS_BUILDER_PATTERNS = (
+    b"C:\\Users\\",
+    b"C:/Users/",
+    "C:\\Users\\".encode("utf-16le"),
+    "C:/Users/".encode("utf-16le"),
+)
+
+
+def windows_payload_problems(bundle: Path, builder_home: str | None = None) -> list[str]:
+    problems: list[str] = []
+    for relative in WINDOWS_REQUIRED_FILES:
+        if not (bundle / relative).is_file():
+            problems.append(f"{relative}: required Windows release file is missing")
+    for helper in WINDOWS_REQUIRED_HELPERS:
+        if not (bundle / helper).is_file():
+            problems.append(f"{helper}: required helper executable is missing")
+    for path in sorted(bundle.rglob("*")):
+        if not path.is_file():
+            continue
+        lower = path.name.lower()
+        if lower in WINDOWS_FORBIDDEN_NAMES:
+            problems.append(f"{path}: forbidden library {path.name} (JDK/GPL/OpenH264) in the Windows bundle")
+        if lower.endswith(".pdb"):
+            problems.append(f"{path}: debug symbols (.pdb) must not ship in the Windows bundle")
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        for pattern in WINDOWS_BUILDER_PATTERNS:
+            if pattern in data:
+                problems.append(f"{path}: contains a builder path fragment {pattern.decode('ascii', 'replace')!r}")
+                break
+        if builder_home:
+            if builder_home.encode() in data or builder_home.encode("utf-16le") in data:
+                problems.append(f"{path}: contains the builder home {builder_home!r}")
+    return problems
+
+
 def verify(bundle: Path, platform: str) -> None:
     if not bundle.is_dir():
         raise BundleError(f"bundle directory does not exist: {bundle}")
@@ -169,6 +235,10 @@ def verify(bundle: Path, platform: str) -> None:
             problems.append(f"{path}: Android JNI asset in a macOS bundle")
     if platform == "linux":
         problems.extend(linux_payload_problems(bundle))
+    if platform == "windows":
+        problems.extend(windows_payload_problems(bundle))
+        if (bundle / "data" / "flutter_assets" / "kernel_blob.bin").is_file():
+            problems.append(f"{bundle}: debug kernel_blob.bin present; package a release AOT build (data/app.so)")
     if problems:
         raise BundleError("\n".join(problems))
 

@@ -483,6 +483,49 @@ jobs:
             "$temp/ffmpeg-codecs-install" \
             "$temp/desktop-export-codecs"
 
+      - name: Build oneVPL (static), SVT-AV1 (static) and install AMF headers
+        shell: msys2 {0}
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          pacman -S --noconfirm --needed mingw-w64-clang-x86_64-amf-headers
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          OR_BUILD_ROOT="$temp" bash scripts/build_windows_gpu_codecs.sh
+
+      - name: Install Vulkan SDK and build whisper-cli.exe with the Vulkan backend
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          $vsdk = Join-Path $env:RUNNER_TEMP 'vulkan_sdk.exe'
+          if (-not (Test-Path $vsdk)) {
+            Invoke-WebRequest -Uri 'https://sdk.lunarg.com/sdk/download/latest/windows/vulkan_sdk.exe' -OutFile $vsdk -UseBasicParsing
+          }
+          $root = 'C:\VulkanSDK\1.4.370.0'
+          if (-not (Test-Path (Join-Path $root 'Bin\glslc.exe'))) {
+            $p = Start-Process -FilePath $vsdk -ArgumentList "--root=$root", '--accept-licenses', '--default-answer', '--confirm-command', 'install' -PassThru -Wait -NoNewWindow
+            if ($p.ExitCode -ne 0) { throw "Vulkan SDK install failed: $($p.ExitCode)" }
+          }
+          "VULKAN_SDK=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $whisper = Join-Path $env:RUNNER_TEMP 'whisper.cpp-1.9.4'
+          if (-not (Test-Path $whisper)) {
+            $zip = Join-Path $env:RUNNER_TEMP 'whisper-1.9.4.zip'
+            Invoke-WebRequest -Uri 'https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.4.zip' -OutFile $zip -UseBasicParsing
+            if ((Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant() -ne '873e67727d51213d3a14a6700c7415900a6645b78c4e6edad9328eea90e53572') { throw 'whisper.cpp source hash mismatch' }
+            Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'whisper-vulkan'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $outWin = $out
+
+      - name: Build whisper-cli.exe with the Vulkan backend (MSVC)
+        shell: msys2 {0}
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          bash scripts/build_windows_whisper_cli.sh "$temp/whisper.cpp-1.9.4" "$temp/whisper-vulkan"
+          echo "OR_WHISPER_CLI_PATH=$(cygpath -w "$temp/whisper-vulkan/whisper-cli.exe")" >> "$GITHUB_ENV"
+
       - name: Build pinned static zlib for Windows FFmpeg helpers
         shell: pwsh
         run: ./scripts/build_windows_zlib.ps1 -BuildRoot $env:RUNNER_TEMP

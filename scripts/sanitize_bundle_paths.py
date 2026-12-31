@@ -97,6 +97,90 @@ def discover_builder_homes(root: Path, explicit: list[str]) -> list[bytes]:
     return homes
 
 
+# Windows builder home paths, as they appear in Rust panic locations, PDB
+# paths, `env!("CARGO_MANIFEST_DIR")` strings and Flutter tool output:
+#   C:\Users\<name>...   C:/Users/<name>...   \\?\C:\Users\<name>...
+# (one or two separators between the components). Both UTF-8 and UTF-16LE
+# (MSVC/CER/PE wide string tables) are scanned. Only the builder home
+# (`<drive>:\Users\<name>`) is rewritten, same byte length as the original;
+# runtime constants such as `C:\Program Files` or `%LOCALAPPDATA%` paths are
+# never a match and therefore survive — the same rule the Mach-O pass uses for
+# `/opt/homebrew/bin` and `Library/Caches`.
+WINDOWS_BUILDER_HOME = re.compile(
+    rb"(?:\\\\\?\\)?(?:[A-Za-z]:[\\/]{1,2})Users[\\/]{1,2}([A-Za-z0-9._ -]+?)(?=[\\/])"
+)
+
+
+def windows_home_replacements(homes: list[bytes]) -> list[tuple[bytes, bytes]]:
+    """(original, same-length replacement) pairs for UTF-8 and UTF-16LE."""
+    pairs: list[tuple[bytes, bytes]] = []
+    for home in homes:
+        marker = replacement_for(home)
+        if (home, marker) not in pairs:
+            pairs.append((home, marker))
+    return pairs
+
+
+def windows_homes_in(data: bytes) -> list[bytes]:
+    """Windows builder-home prefixes (`C:\\Users\\<name>`) found in one file."""
+    found: list[bytes] = []
+    for match in WINDOWS_BUILDER_HOME.finditer(data):
+        found.append(match.group(0))
+    # UTF-16LE forms of the same pattern: build a regex from the ASCII pieces
+    # with a NUL between characters, for the common `C:\Users\<name>` shape.
+    text = data.decode("utf-16le", errors="ignore")
+    for match in re.finditer(
+        r"(?:\\\\\?\\)?[A-Za-z]:[\\/]{1,2}Users[\\/]{1,2}([A-Za-z0-9._ -]+?)(?=[\\/])",
+        text,
+    ):
+        found.append(match.group(0).encode("utf-16le"))
+    return found
+
+
+def is_pe_file(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(64)
+    except OSError:
+        return False
+    if len(head) < 64 or head[:2] != b"MZ":
+        return False
+    import struct
+
+    offset = struct.unpack_from("<I", head, 0x3C)[0]
+    try:
+        with path.open("rb") as handle:
+            handle.seek(offset)
+            return handle.read(4) == b"PE\0\0"
+    except OSError:
+        return False
+
+
+def discover_windows_builder_homes(root: Path, explicit: list[str]) -> list[bytes]:
+    """Windows builder homes to strip: explicit `C:\\Users\\<name>` plus any
+    `C:\\Users\\<name>` found in the payload's PE/UTF-8/UTF-16 strings."""
+    homes: list[bytes] = []
+    for value in explicit:
+        if not value:
+            continue
+        encoded = value.encode()
+        if b"Users" in encoded and encoded not in homes:
+            homes.append(encoded)
+    for path in root.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if not (b"Users" in data or "Users".encode("utf-16le") in data):
+            continue
+        for home in windows_homes_in(data):
+            if home not in homes:
+                homes.append(home)
+    return homes
+
+
 def replacement_for(home: bytes) -> bytes:
     # Keep the same byte length so ELF string offsets stay valid.
     return (b"/build/" + b"x" * max(0, len(home) - 7))[: len(home)].ljust(
@@ -168,7 +252,10 @@ def macho_payload_start(data: bytes) -> int:
     return len(data)
 
 
-def sanitize_text_prefixes(root: Path, homes: list[bytes]) -> int:
+def sanitize_text_prefixes(
+    root: Path, homes: list[bytes], windows_homes: list[bytes] | None = None
+) -> int:
+    windows_homes = windows_homes or []
     changed = 0
     for path in root.rglob("*"):
         if path.is_symlink() or not path.is_file():
@@ -190,6 +277,9 @@ def sanitize_text_prefixes(root: Path, homes: list[bytes]) -> int:
             data = head + body
         else:
             for home in homes:
+                if home in data:
+                    data = data.replace(home, replacement_for(home))
+            for home in windows_homes:
                 if home in data:
                     data = data.replace(home, replacement_for(home))
         if data != original:
@@ -249,11 +339,17 @@ def main() -> int:
         print(f"sanitize_bundle_paths: not a directory: {root}", file=sys.stderr)
         return 1
     homes = discover_builder_homes(root, explicit)
-    changed = sanitize_text_prefixes(root, homes)
+    windows_homes = discover_windows_builder_homes(root, explicit)
+    changed = sanitize_text_prefixes(root, homes, windows_homes)
     runpaths = normalize_runpaths(root)
     print(
         f"sanitized builder path in {changed} file(s) under {root}"
         + (f" (homes: {', '.join(h.decode() for h in homes)})" if homes else "")
+        + (
+            f" (windows homes: {', '.join(h.decode('utf-16le', errors='replace') if b'\x00' in h else h.decode() for h in windows_homes)})"
+            if windows_homes
+            else ""
+        )
     )
     for relative, wanted in runpaths:
         print(f"normalised RUNPATH {relative} -> {wanted}")

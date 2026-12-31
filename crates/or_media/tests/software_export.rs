@@ -25,20 +25,6 @@ fn install_test_host() {
     }
 }
 
-/// Whether the only H.264 encoder this host can open is Media Foundation
-/// (`h264_mf`), whose MFT encode path crashes in the Bước 1 FFmpeg prefix;
-/// the full-writer H.264 test skips with a printed reason until Bước 2 ships
-/// the rebuilt LGPL prefix.
-fn h264_is_mf_only() -> bool {
-    install_test_host();
-    let opened: Vec<String> = or_media::probe_h264_encoders()
-        .into_iter()
-        .filter(|candidate| candidate.opens)
-        .map(|candidate| candidate.name)
-        .collect();
-    !opened.is_empty() && opened.iter().all(|name| name == "h264_mf")
-}
-
 impl TestDirectory {
     fn new() -> Self {
         install_test_host();
@@ -283,12 +269,6 @@ fn the_encoders_that_read_gpu_planes_accept_nv12_frames() {
 #[cfg(any(unix, windows))]
 #[test]
 fn writer_publishes_mp4_with_the_host_h264_encoder_and_aac_streams() {
-    if h264_is_mf_only() {
-        eprintln!(
-            "skipping writer_publishes_mp4_with_the_host_h264_encoder_and_aac_streams: the only H.264 lane is h264_mf (FFmpeg Media Foundation path, Bước 2 prefix pending)"
-        );
-        return;
-    }
     ffmpeg::init().unwrap();
     let directory = TestDirectory::new();
     let path = directory.mp4_file();

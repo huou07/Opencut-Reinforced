@@ -181,8 +181,109 @@ if (Test-Path $stagedCli -PathType Leaf) {
 
 $dumpbin = (Get-Command dumpbin.exe -ErrorAction Stop).Source
 & $dumpbin /dependents (Join-Path $runtimeDir 'ffmpeg-link-probe.exe')
-$helperDependencies = & $dumpbin /dependents (Join-Path $Bundle 'ffmpeg.exe') | Out-String
-if ($helperDependencies -match '(?i)zlib.*\.dll') { throw 'ffmpeg.exe unexpectedly depends on a zlib DLL' }
+
+# ---- App-local import gate + VC++ runtime --------------------------------
+# Every import of every staged PE must be either a Windows system DLL or a DLL
+# that travels in the app folder. A clean Windows install has no Visual C++
+# redistributable, so any VCRUNTIME140*.dll / MSVCP140*.dll imported by the
+# Flutter runner, the Rust bridge or a plugin is copied from the Visual Studio
+# redistributable folder into the bundle instead of being assumed installed.
+function Get-PeDependents([string]$Path) {
+  $lines = & $dumpbin /dependents $Path 2>$null
+  $names = @()
+  foreach ($line in $lines) {
+    if ($line -match '^\s+([A-Za-z0-9_.+-]+\.dll)\s*$') {
+      $name = $Matches[1]
+      if ($name -ine 'Dump') { $names += $name }
+    }
+  }
+  return $names
+}
+
+$appDirs = @($Bundle, $runtimeDir) | Select-Object -Unique
+$known = @{}
+foreach ($dir in $appDirs) {
+  Get-ChildItem -Path $dir -Filter '*.dll' -File -ErrorAction SilentlyContinue | ForEach-Object { $known[$_.Name.ToLowerInvariant()] = $_.FullName }
+}
+function Find-BundledDll([string]$Name) {
+  $key = $Name.ToLowerInvariant()
+  if ($known.ContainsKey($key)) { return $known[$key] }
+  return $null
+}
+$system32 = Join-Path $env:SystemRoot 'System32'
+function Test-SystemDll([string]$Name) {
+  $lower = $Name.ToLowerInvariant()
+  if ($lower -like 'api-ms-win-*' -or $lower -like 'ext-ms-win-*') { return $true }
+  return (Test-Path (Join-Path $system32 $Name)) -or (Test-Path (Join-Path $env:SystemRoot $Name))
+}
+
+# Visual Studio redistributable folder for the x64 CRT. vswhere gives the VS
+# install path; the redist sits under VC\Redist\MSVC\<ver>\x64\Microsoft.VC*.CRT.
+$crtCandidates = @()
+if ($env:VCToolsRedistDir) { $crtCandidates += $env:VCToolsRedistDir }
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (Test-Path $vswhere) {
+  $vsPath = & $vswhere -all -products * -property installationPath | Select-Object -First 1
+  if ($vsPath) { $crtCandidates += (Join-Path $vsPath 'VC\Redist\MSVC') }
+}
+function Find-CrtDll([string]$Name) {
+  foreach ($base in $crtCandidates) {
+    if (-not (Test-Path $base)) { continue }
+    $hits = @(Get-ChildItem -Path $base -Recurse -Filter $Name -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -match 'Microsoft\.VC[0-9]+\.CRT' })
+    if ($hits.Count -gt 0) { return $hits[0].FullName }
+  }
+  return $null
+}
+
+function Get-AppPeFiles([string]$Dir) {
+  $files = @()
+  $files += Get-ChildItem -Path $Dir -Filter '*.exe' -File -ErrorAction SilentlyContinue
+  $files += Get-ChildItem -Path $Dir -Filter '*.dll' -File -ErrorAction SilentlyContinue
+  return $files | Where-Object { $_.Name -notmatch '^unins\d+\.exe$' -and $_.Name -ne 'ffmpeg-link-probe.exe' }
+}
+$importQueue = New-Object System.Collections.Queue
+foreach ($dir in $appDirs) {
+  Get-AppPeFiles $dir | ForEach-Object { $importQueue.Enqueue($_.FullName) }
+}
+$checked = @{}
+$copiedCrt = @{}
+while ($importQueue.Count -gt 0) {
+  $pe = $importQueue.Dequeue()
+  if ($checked.ContainsKey($pe)) { continue }
+  $checked[$pe] = $true
+  if (-not (Test-Path $pe)) { continue }
+  foreach ($dep in (Get-PeDependents $pe)) {
+    if (Find-BundledDll $dep) { continue }
+    # A DLL the Visual C++ redistributable provides is ALWAYS copied app-local,
+    # even on this builder where System32 happens to have one: a clean Windows
+    # install has no VC++ redistributable, and an app-local copy wins the DLL
+    # search order when both exist.
+    $source = Find-CrtDll $dep
+    if ($null -ne $source) {
+      foreach ($dir in $appDirs) {
+        Copy-Item -Path $source -Destination (Join-Path $dir $dep) -Force
+        $known[$dep.ToLowerInvariant()] = (Join-Path $dir $dep)
+      }
+      $copiedCrt[$dep.ToLowerInvariant()] = $source
+      $importQueue.Enqueue($source)
+      continue
+    }
+    if (Test-SystemDll $dep) { continue }
+    throw "staged PE $pe imports $dep which is neither a Windows system DLL nor in the app folder, and no VC++ redistributable copy was found"
+  }
+}
+if ($copiedCrt.Count -gt 0) {
+  Write-Output ("APP_LOCAL_VC_RUNTIME=" + (($copiedCrt.Keys | Sort-Object) -join ','))
+}
+foreach ($dir in $appDirs) {
+  foreach ($file in (Get-AppPeFiles $dir)) {
+    foreach ($dep in (Get-PeDependents $file.FullName)) {
+      if (-not (Find-BundledDll $dep) -and -not (Test-SystemDll $dep)) {
+        throw "app-local import gate: $($file.Name) imports $dep which neither ships in the app folder nor is a Windows system DLL"
+      }
+    }
+  }
+}
 
 $originalPath = $env:PATH
 try {

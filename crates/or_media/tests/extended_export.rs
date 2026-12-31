@@ -31,31 +31,6 @@ fn skip_unless_encoders(test: &str, names: &[&str]) -> bool {
     true
 }
 
-/// Whether the only H.264 encoder this host can open is Media Foundation
-/// (`h264_mf`). Its MFT encode path crashes in the Bước 1 FFmpeg prefix;
-/// lanes that encode MP4 H.264 skip with a printed reason until Bước 2 ships
-/// the rebuilt LGPL prefix with the full vendor set.
-fn h264_is_mf_only() -> bool {
-    // Installing the host adapter is what switches the probe from the
-    // portable fallback list to this target's candidate list.
-    #[cfg(unix)]
-    {
-        if !or_os_adapter_mac_arm::install_host_on_macos() {
-            let _ = or_os_adapter_deb_x86::install_host();
-        }
-    }
-    #[cfg(all(windows, target_arch = "x86_64"))]
-    {
-        let _ = or_os_adapter_winx86::install_host_on_windows();
-    }
-    let opened: Vec<String> = or_media::probe_h264_encoders()
-        .into_iter()
-        .filter(|candidate| candidate.opens)
-        .map(|candidate| candidate.name)
-        .collect();
-    !opened.is_empty() && opened.iter().all(|name| name == "h264_mf")
-}
-
 fn dir(name: &str) -> PathBuf {
     #[cfg(unix)]
     {
@@ -173,12 +148,6 @@ fn write_video(
 
 #[test]
 fn audio_settings_reach_the_container_and_no_audio_writes_no_track() {
-    if h264_is_mf_only() {
-        eprintln!(
-            "skipping audio_settings_reach_the_container_and_no_audio_writes_no_track: the only H.264 lane is h264_mf (FFmpeg Media Foundation path, Bước 2 prefix pending)"
-        );
-        return;
-    }
     // AAC 320 kbps / 48 kHz / stereo.
     let mut s = ExportSettings::default();
     s.audio_codec = Some("aac".into());

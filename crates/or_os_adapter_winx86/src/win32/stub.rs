@@ -1,5 +1,6 @@
 //! Inert non-Windows stubs so the crate compiles in workspace-wide tests.
 use super::*;
+use std::net::Ipv4Addr;
 pub(super) fn create_private_dir(path: &Path) -> io::Result<()> {
     std::fs::create_dir(path)
 }
