@@ -19,6 +19,20 @@ and the no-machine-specific-hacks / four-label rules live in
 | `mac-arm` | **verified-on-host (CLI + package) / manual UX left** | Apple Silicon (MacBook Air M5, macOS 27.2.1) via `ssh mac`: adapter tests (incl. migration merge, VPN filter, optional-tool dirs), `or_ipc` (`<104`-byte socket under a long `TMPDIR`), `or_web` (bind policy, harness adapter note, `say` 48 kHz WAV, `uv` lookup, ACP round trip under Finder PATH), `or_app_bridge --test web_surface` 14/14 with the rebuilt FFmpeg (tiff/exr decoders), `.dmg` clean-CLI audit (quarantine, ad-hoc inside-out `codesign`, Mach-O scan arm64/minos 13/bundle paths, runtime constants survive sanitiser, `check_app_bundle`), headless web API + `lsof` loopback-only + `OR_WEB_BIND` refusal, `agent-workspace` installed in host-backed and `--headless-web` modes + `tools/or` back-call over IPC, Whisper Metal (`MTL0 (Apple M5)`), AI model `u2netp` atomic install, VideoToolbox H.264/HEVC 10-bit/ProRes HQ + VP9/FFV1, cross-OS `.orproj` v21/v22; export 600 f: MP4 254/256, HEVC 10-bit 232, ProRes 312, WebM 97, FFV1 202 fps. Manual only: Gatekeeper first-open from a browser download, TCC Microphone re-consent, Retina colour/Bluetooth device switch; provider-account state of `dsh` (405) and the user's opencode DB are outside OR |
 | `windows` | **unverified-on-host** | No Windows host in this session; do not claim as tested |
 
+### Verified local release 2026-12-31 (`0d8e0f63`)
+
+Both packages were rebuilt from the same commit and smoke-tested on a clean
+environment: Linux `.deb` `0.1.33+0d8e0f639a39` (installed over
+`0.1.33+490caa37ba5b`, `/opt/opencut-reinforced` backed up first) and macOS
+`.dmg` arm64 (`fbe075ee…`). Receipt:
+[evidence/2026-12/31/clean-machine-release-parity-0d8e0f63.md](../evidence/2026-12-31/clean-machine-release-parity-0d8e0f63.md).
+macOS FFmpeg prefix now carries the `tiff`/`exr` decoders (`web_surface`
+`a_tiff_and_an_exr_upload_become_library_media` passes on both hosts);
+`agent-workspace` is installed at startup in host-backed and `--headless-web`
+modes; `OR_WEB_BIND` LAN/wildcard is refused on both; `or_app_bridge --test
+web_surface` is isolated from real data; `or_core --test temp_paths` passes
+with no whitelist addition.
+
 ### MachineProfile verification matrix (2026-12-26)
 
 `MachineProfile` is built once at startup (`or_platform::machine_profile_or_init`), frozen for the process, and read by media/render/export plus the Settings **This machine** card (desktop FFI `machine_profile()`, Web `GET /api/machine/profile`, Dart `MachineProfileCache` one fetch per session). Pure planner: `crates/or_os_adapter_deb_x86/src/machine.rs`; live snapshots: same crate `probe::machine_snapshots`.
