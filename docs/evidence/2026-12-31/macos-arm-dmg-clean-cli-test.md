@@ -51,10 +51,12 @@ cross-OS `.orproj` round trip, export and preview measurements).
 
 ## 2. `.dmg`
 
-- `dist/Opencut-Reinforced-0.1.33-arm64.dmg` — **89,174,768 bytes**, SHA-256
-  `051e81e6653512e47dcde4ebe2a6665a73dcc79d0ebfc4fab590c1bfac293a5f`
-  (rebuilt 2026-12-31 after the migration/ProRes changes; the Bước 2 build was
-  88,581,970 B / `f424c6fa…`). `hdiutil verify` VALID.
+- `dist/Opencut-Reinforced-0.1.33-arm64.dmg` — **88,567,589 bytes**, SHA-256
+  `3e411a33ac132ec9419f4b0775288eb13d2bd8e904b2baba9359c29e3b35b723`,
+  rebuilt from the committed tree of code commit `0cd08b28` (the earlier Bước 2
+  build was 88,581,970 B / `f424c6fa…`, and the pre-commit Bước 3 build
+  89,174,768 B / `051e81e6…`; UDZO output is not byte-deterministic across
+  rebuilds). `hdiutil verify` VALID.
 - Bundle: `CFBundleIdentifier io.github.huou07.orApp` (asserted), helpers
   `or_app`, `or`, `ffmpeg`, `ffprobe`, `whisper-cli` (Metal embedded, `minos 13.0`,
   links MetalKit, 1541 `ggml_metal_kargs_` strings), `or-whisper-provider`;
