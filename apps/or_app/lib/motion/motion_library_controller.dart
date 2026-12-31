@@ -8,14 +8,13 @@ import 'package:or_app_bridge/or_app_bridge.dart';
 
 import '../support/rust_i64.dart';
 
-import 'package:path_provider/path_provider.dart';
-
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'motion_curves.dart';
 import 'motion_insert_log.dart';
 import 'motion_library_models.dart';
 import 'motion_starters.dart';
+import '../support/host_platform.dart';
 
 /// The bridge calls the library surface needs. A fake implements this in tests.
 abstract class MotionLibraryGateway {
@@ -365,7 +364,7 @@ class MotionLibraryController extends ChangeNotifier {
     this.rootLoader,
     this.insertLog,
   }) : _gateway = gateway ?? const RustMotionLibraryGateway(),
-       _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+       _supportDirectory = supportDirectory ?? defaultSupportDirectory;
 
   final MotionLibraryGateway _gateway;
   final Future<Directory> Function() _supportDirectory;

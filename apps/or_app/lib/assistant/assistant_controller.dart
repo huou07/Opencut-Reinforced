@@ -5,7 +5,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'acp_client.dart';
 import 'assistant_client_factory.dart';
@@ -114,7 +113,7 @@ class AssistantController extends ChangeNotifier {
        _sessionStore =
            sessionStore ??
            AssistantSessionStore(supportDirectory: supportDirectory),
-       _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
+       _supportDirectory = supportDirectory ?? defaultSupportDirectory,
        _clientFactory = clientFactory ?? _defaultClient,
        _hostBacked =
            useHostAssistant ??
@@ -1232,6 +1231,14 @@ class AssistantController extends ChangeNotifier {
       _settings = loaded;
       _settingsReady = true;
       _notify();
+      // The host-backed path still owns the agent workspace on disk: the
+      // harness runs with it as its working directory and reaches the live
+      // project through its `tools/or` launcher. Install/refresh it in the
+      // background (not awaited, so the settings-ready frame keeps its
+      // existing timing); a fresh machine would otherwise fall back to $HOME
+      // with no AGENTS.md and no `tools/or`. The Rust side writes
+      // `or-cli.json` and `tools/or` on connect when it finds this workspace.
+      unawaited(_ensureAgentWorkspace());
       return;
     }
     _settings = await _settingsStore.load();
@@ -1313,6 +1320,9 @@ class AssistantController extends ChangeNotifier {
         projectPath: projectPath,
         projectName: projectName,
       );
+      // Keep the installed workspace's `project.json` and `tools/or` in step
+      // with the project the window is editing, as the non-host path does.
+      await _writeWorkspaceRuntimeFiles();
       _notify();
       return;
     }

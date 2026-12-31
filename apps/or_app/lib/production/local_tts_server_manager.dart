@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../support/host_platform.dart';
 import 'local_tts_service.dart';
@@ -207,7 +206,7 @@ class LocalTtsServerManager extends ChangeNotifier {
     final custom = _supportDirectory;
     final support = custom != null
         ? await custom()
-        : await getApplicationSupportDirectory();
+        : await defaultSupportDirectory();
     final canonical = Directory(_host.join(support.path, 'tts', id));
     await _migrateLegacyEngine(id, canonical);
     return canonical;

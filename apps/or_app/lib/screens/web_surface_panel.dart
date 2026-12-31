@@ -258,8 +258,8 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
           const Text(
             'Serves this project to a browser on another machine. It is the same '
             'project, the same Rust core and the same edits: the page is a second '
-            'view, not a second editor. It listens on 127.0.0.1 (this Mac) and on '
-            'named VPN interfaces only; it is never opened to the LAN or the '
+            'view, not a second editor. It listens on 127.0.0.1 (this machine) and '
+            'on named VPN interfaces only; it is never opened to the LAN or the '
             'internet, and there is no sign-in.',
             style: TextStyle(
               color: OrColors.textSecondary,
@@ -277,7 +277,7 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
             child: SwitchListTile(
               key: const ValueKey('settings-web-surface-toggle'),
               contentPadding: EdgeInsets.zero,
-              title: const Text('Serve to this Mac and VPN'),
+              title: const Text('Serve to this machine and VPN'),
               subtitle: Text(
                 _state.running
                     ? 'Listening on port ${_state.port}.'

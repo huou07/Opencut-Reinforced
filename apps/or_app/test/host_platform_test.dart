@@ -87,6 +87,12 @@ void main() {
     );
     expect(overridden.appDataDirectory, '/private/tmp/or-test-data');
     expect(overridden.appCacheDirectory, '/private/tmp/or-test-cache');
+    expect(overridden.appSupportDirectory, '/private/tmp/or-test-data');
+    // macOS: the application-support root is the same bundle-id data root.
+    expect(
+      mac.appSupportDirectory,
+      '/Users/ana/Library/Application Support/io.github.huou07.orApp',
+    );
 
     const linux = HostPlatform(
       isWindows: false,
@@ -94,6 +100,28 @@ void main() {
       isLinux: true,
       environment: {'HOME': '/home/ana', 'XDG_DATA_HOME': '/home/ana/.data'},
       executablePath: '/usr/bin/or_app',
+    );
+    // Linux: the application-support root is the CMake application id folder
+    // the Rust bridge's `app_support_root()` resolves (the same tree the UI
+    // stores its settings in); `appDataDirectory` stays the speech-runtime /
+    // models root.
+    expect(
+      linux.appSupportDirectory,
+      '/home/ana/.data/io.github.huou07.or_app',
+    );
+    expect(
+      const HostPlatform(
+        isWindows: false,
+        isMacOS: false,
+        isLinux: true,
+        environment: {
+          'HOME': '/home/ana',
+          'XDG_DATA_HOME': '/home/ana/.data',
+          'OR_DATA_ROOT': '/tmp/isolated-root',
+        },
+        executablePath: '/usr/bin/or_app',
+      ).appSupportDirectory,
+      '/tmp/isolated-root',
     );
     expect(
       linux.speechRuntimeDirectory,

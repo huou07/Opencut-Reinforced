@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
-import 'package:path_provider/path_provider.dart';
 
 import '../support/atomic_file.dart';
 import '../support/host_platform.dart';
@@ -275,7 +274,7 @@ class AssistantSettings {
 /// change — which is why [update] is the write to use.
 class AssistantSettingsStore {
   AssistantSettingsStore({Future<Directory> Function()? supportDirectory})
-    : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+    : _supportDirectory = supportDirectory ?? defaultSupportDirectory;
 
   final Future<Directory> Function() _supportDirectory;
   AssistantSettings _lastLoaded = const AssistantSettings();

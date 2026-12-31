@@ -198,6 +198,40 @@ fn wildcard_binds_are_always_refused_and_the_auto_literal_means_unset() {
     assert!(resolve_web_bind_addresses("0.0.0.0").is_err());
     assert!(resolve_web_bind_addresses("::").is_err());
     assert!(resolve_web_bind_addresses("127.0.0.1,0.0.0.0").is_err());
+    // Any address that is neither loopback nor an address of a named VPN
+    // interface on THIS host is refused, even when typed explicitly: LAN,
+    // public, link-local and range addresses are all outside the policy.
+    let vpn = or_web::vpn_ipv4_addresses();
+    for address in [
+        "192.168.1.7",
+        "10.0.0.5",
+        "172.16.4.2",
+        "8.8.8.8",
+        "169.254.1.1",
+        "127.0.0.1,192.168.1.7",
+    ] {
+        assert!(
+            !vpn.iter()
+                .any(|ip| address.split(',').any(|part| part.trim() == ip.to_string())),
+            "the test address {address} must not be a live VPN address on this host"
+        );
+        assert!(
+            resolve_web_bind_addresses(address).is_err(),
+            "{address} must be refused by the bind policy"
+        );
+    }
+    // Loopback IPv6 is permitted.
+    assert_eq!(
+        resolve_web_bind_addresses("::1").unwrap(),
+        vec![std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)]
+    );
+    // A named VPN interface address of this host is the only non-loopback bind.
+    for address in &vpn {
+        assert_eq!(
+            resolve_web_bind_addresses(&address.to_string()).unwrap(),
+            vec![*address]
+        );
+    }
     let auto = resolve_web_bind_addresses("auto").expect("auto resolves");
     assert!(auto.contains(&std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
     for address in auto {

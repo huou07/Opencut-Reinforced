@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
-
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import '../support/wav_duration.dart';
@@ -154,7 +152,7 @@ class VoiceoverService {
   /// The app's durable folder for generated narration. Project media references
   /// these files, so this must not be a cache the system may delete.
   Future<Directory> outputDirectory() async {
-    final support = await getApplicationSupportDirectory();
+    final support = await defaultSupportDirectory();
     final stamp = DateTime.now().millisecondsSinceEpoch;
     return Directory('${support.path}/voiceover/$stamp');
   }

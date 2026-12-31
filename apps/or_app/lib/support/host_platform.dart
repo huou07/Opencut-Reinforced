@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:path_provider/path_provider.dart'
+    show getApplicationSupportDirectory;
 
 /// The one platform seam.
 ///
@@ -162,6 +164,35 @@ class HostPlatform {
         ? data
         : (home.isEmpty ? '' : join(home, '.local', 'share'));
     return root.isEmpty ? '' : join(root, 'opencut-reinforced');
+  }
+
+  /// The one application-support folder the UI's state lives in.
+  ///
+  /// The same folder the Rust bridge's `app_support_root()` resolves, so the
+  /// desktop UI, the embedded web surface and the assistant all read and write
+  /// one tree:
+  /// - macOS: `~/Library/Application Support/io.github.huou07.orApp`;
+  /// - Linux: `$XDG_DATA_HOME/io.github.huou07.or_app` (the id the GTK runner
+  ///   publishes through `APPLICATION_ID`, which `path_provider` uses too);
+  /// - `OR_DATA_ROOT` names the folder itself on every host (an isolated run
+  ///   never touches the real data root).
+  ///
+  /// Windows keeps an empty answer here so callers fall back to Flutter's own
+  /// application-support lookup for that host.
+  String get appSupportDirectory {
+    final override = environment['OR_DATA_ROOT'];
+    if (override != null && override.isNotEmpty) return override;
+    if (isMacOS) return appDataDirectory;
+    if (isLinux) {
+      final data = environment['XDG_DATA_HOME'];
+      final root = data != null && data.isNotEmpty
+          ? data
+          : (homeDirectory.isEmpty
+                ? ''
+                : join(homeDirectory, '.local', 'share'));
+      return root.isEmpty ? '' : join(root, 'io.github.huou07.or_app');
+    }
+    return '';
   }
 
   /// The one cache folder the app owns, distinct from a build cache.
@@ -405,4 +436,20 @@ class HostPlatform {
     final dot = name.lastIndexOf('.');
     return dot > 0;
   }
+}
+
+/// The default application-support directory a store uses when the caller did
+/// not inject one.
+///
+/// Every screen and service used to default to Flutter's
+/// `getApplicationSupportDirectory()` directly, which reads the platform's own
+/// notion of the app id (the GTK `APPLICATION_ID` for a registered GApplication,
+/// the executable name for a plain window or a headless run) and cannot see
+/// `OR_DATA_ROOT`. Going through [HostPlatform.appSupportDirectory] keeps one
+/// root for the UI and the Rust bridge on every host, honours `OR_DATA_ROOT`
+/// for an isolated run, and leaves Windows on Flutter's lookup.
+Future<Directory> defaultSupportDirectory() async {
+  final directory = HostPlatform.current().appSupportDirectory;
+  if (directory.isNotEmpty) return Directory(directory);
+  return getApplicationSupportDirectory();
 }

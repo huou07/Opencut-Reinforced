@@ -120,12 +120,22 @@ pub(crate) fn vpn_ipv4_addresses() -> Vec<std::net::IpAddr> {
     addresses
 }
 
-pub(crate) fn program_search_directories() -> Vec<PathBuf> {
-    vec![
+/// Directories searched for a bare **optional tool** name (`uv`, `espeak-ng`,
+/// a shell, a companion, an ACP harness). These are user-facing tools a person
+/// may have installed in a per-user installer folder (`~/.local/bin` for `uv`
+/// and `pip --user`, `~/.cargo/bin`); they are never runtime link
+/// dependencies, which the bundle resolves through `$ORIGIN` alone.
+pub(crate) fn program_search_directories(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut directories = vec![
         PathBuf::from("/usr/local/bin"),
         PathBuf::from("/usr/bin"),
         PathBuf::from("/bin"),
-    ]
+    ];
+    if let Some(home) = home {
+        directories.push(home.join(".local/bin"));
+        directories.push(home.join(".cargo/bin"));
+    }
+    directories
 }
 
 /// Reads the raw Linux snapshots the pure machine planner parses.
@@ -184,7 +194,8 @@ pub(crate) fn machine_snapshots() -> (or_platform::SysfsSnapshot, or_platform::E
             vars.insert(key.to_owned(), value);
         }
     }
-    let xdg_open_present = program_search_directories()
+    let home_dir = vars.get("HOME").map(PathBuf::from);
+    let xdg_open_present = program_search_directories(home_dir.as_deref())
         .into_iter()
         .any(|directory| directory.join("xdg-open").is_file());
     let portal_available = vars

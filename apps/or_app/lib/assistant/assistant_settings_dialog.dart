@@ -111,14 +111,26 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
         final status = await widget.controller.detectRemoteAssistant();
         final raw = status['harnesses'];
         final found = <String>[];
+        final missingAdapters = <String>[];
         if (raw is List) {
           for (final item in raw) {
-            if (item is! Map || item['available'] != true) continue;
+            if (item is! Map) continue;
             final label = item['label'] ?? item['kind'] ?? 'harness';
-            final path = item['path'];
-            found.add(
-              path is String && path.isNotEmpty ? '$label at $path' : '$label',
-            );
+            if (item['available'] == true) {
+              final path = item['path'];
+              found.add(
+                path is String && path.isNotEmpty
+                    ? '$label at $path'
+                    : '$label',
+              );
+            } else if (item['missing_adapter'] == true) {
+              final adapter = item['adapter_command'];
+              final cli = item['base_command'];
+              missingAdapters.add(
+                '$cli is installed but the ACP adapter `$adapter` is missing '
+                '(for example: npm install -g $adapter)',
+              );
+            }
           }
         }
         if (!mounted) return;
@@ -128,10 +140,15 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
           _detection = sandboxed
               ? 'The Assistant cannot start an ACP harness inside the Flatpak '
                     'sandbox. Use the .deb build for the Assistant.'
-              : found.isEmpty
+              : found.isEmpty && missingAdapters.isEmpty
               ? 'The host found no ACP harness. Install one where the host '
                     'runs, or choose a custom command there.'
-              : 'The host can start: ${found.join('; ')}.';
+              : [
+                  if (found.isNotEmpty)
+                    'The host can start: ${found.join('; ')}.',
+                  if (missingAdapters.isNotEmpty)
+                    'Missing ACP adapter: ${missingAdapters.join('; ')}.',
+                ].join(' ');
         });
       } catch (error) {
         if (!mounted) return;

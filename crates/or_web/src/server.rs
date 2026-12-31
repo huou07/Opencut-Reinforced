@@ -92,15 +92,31 @@ pub fn default_web_bind_addresses() -> Vec<IpAddr> {
     addresses
 }
 
+/// Whether `address` is a permitted bind target on this host.
+///
+/// Permitted: loopback (`127.0.0.0/8`, `::1`), an unspecified-for-binding
+/// loopback alias, or an IPv4 address currently assigned to a named VPN/tunnel
+/// interface of this host (the adapter's `vpn_ipv4_addresses()` — `wg*`,
+/// `tun*`, `tailscale*`, `zt*`, `ipsec*` on Linux; explicitly named ones on
+/// macOS, never system `utun*`). Anything else — a LAN address, a public
+/// address, a Docker bridge or a link-local address — is refused, because the
+/// embedded surface, the Assistant host API and the shell API must never be
+/// reachable straight from the LAN or the internet. The rule is about the
+/// address the OS actually assigned to a VPN interface, not a hardcoded IP
+/// range or interface name.
+fn bind_address_is_permitted(address: IpAddr, vpn_interfaces: &[IpAddr]) -> bool {
+    address.is_loopback() || vpn_interfaces.contains(&address)
+}
+
 /// Resolves `WebServerConfig::host` into concrete bind addresses.
 ///
 /// `auto` selects loopback plus active VPN interfaces (or `OR_WEB_BIND` when
-/// set; a literal `auto` in that variable means the same as unset). A wildcard
-/// (`0.0.0.0`, `::`) is ALWAYS refused: the shell, the Assistant API and the
-/// Web Remote must never be reachable straight from the LAN or the internet.
-/// Remote access is loopback plus the host's explicitly named VPN interfaces
-/// (the Linux `wg*`/`tun*` relay), or an address the operator names in
-/// `OR_WEB_BIND`.
+/// set; a literal `auto` in that variable means the same as unset). Every
+/// listed address must be a [permitted](bind_address_is_permitted) target: a
+/// wildcard (`0.0.0.0`, `::`) and any address that is not loopback or an
+/// address of a named VPN interface on this host is refused, including one
+/// typed into `OR_WEB_BIND`. Remote access is loopback plus the host's named
+/// VPN interfaces (the Linux `wg*`/`tun*` relay) or an explicit VPN address.
 pub fn resolve_web_bind_addresses(host: &str) -> Result<Vec<IpAddr>, WebServerError> {
     let raw = host.trim();
     let env_bind = std::env::var("OR_WEB_BIND")
@@ -128,6 +144,7 @@ pub fn resolve_web_bind_addresses(host: &str) -> Result<Vec<IpAddr>, WebServerEr
     if entries.is_empty() {
         return Err(WebServerError::InvalidAddress(host.to_owned()));
     }
+    let vpn_interfaces = vpn_ipv4_addresses();
     let mut addresses = Vec::new();
     for entry in entries {
         let address: IpAddr = entry
@@ -136,6 +153,11 @@ pub fn resolve_web_bind_addresses(host: &str) -> Result<Vec<IpAddr>, WebServerEr
         if address.is_unspecified() {
             return Err(WebServerError::InvalidAddress(format!(
                 "{address} (a wildcard bind is refused: the web surface, assistant and shell API must never be exposed on the LAN; use 127.0.0.1, 'auto' for loopback plus named VPN interfaces, or an explicit VPN address)"
+            )));
+        }
+        if !bind_address_is_permitted(address, &vpn_interfaces) {
+            return Err(WebServerError::InvalidAddress(format!(
+                "{address} (refused: only loopback and this host's named VPN interface addresses may be bound; the web surface, assistant and shell API are never opened to the LAN or the internet)"
             )));
         }
         if !addresses.contains(&address) {

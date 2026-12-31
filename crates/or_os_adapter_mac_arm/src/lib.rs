@@ -223,6 +223,11 @@ impl PlatformAdapter for MacArmAdapter {
         paths::app_data_root_from(&self.paths(), custom)
     }
 
+    fn app_support_root(&self) -> Option<PathBuf> {
+        // macOS has one root for both: the bundle-id data root (or OR_DATA_ROOT).
+        self.app_data_root()
+    }
+
     fn app_cache_root(&self) -> Option<PathBuf> {
         let env = |key: &str| std::env::var_os(key);
         let custom = env("OR_CACHE_ROOT")

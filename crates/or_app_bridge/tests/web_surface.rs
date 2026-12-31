@@ -281,7 +281,17 @@ fn the_machine_profile_route_matches_the_native_profile() {
         remote, native,
         "the HTTP route must carry the same fields and values as the native bridge"
     );
-    assert_eq!(remote["adapter_id"], "deb-x86");
+    // The adapter id is the installed host adapter's (`deb-x86` on Linux,
+    // `mac-arm` on Apple Silicon); the route must report the same identity the
+    // native bridge does, not a hardcoded one.
+    assert!(
+        remote["adapter_id"]
+            .as_str()
+            .is_some_and(|id| id == "deb-x86" || id == "mac-arm" || id == "portable-fallback"),
+        "the route reports the installed host adapter id: {}",
+        remote["adapter_id"]
+    );
+    assert_eq!(remote["adapter_id"], native["adapter_id"]);
     assert!(remote["cpu_model"].as_str().is_some());
     assert!(remote["encoders"].as_array().is_some());
 }
@@ -633,13 +643,17 @@ fn closing_the_desktop_project_clears_the_borrowed_web_session() {
         fixture.scratch.path().display()
     ));
     let _ = std::fs::remove_dir_all(&support);
-    let support_root = support.join("io.github.huou07.or_app");
+    // `OR_DATA_ROOT` names the app-support folder itself on every host (the
+    // Linux XDG id folder and the macOS bundle-id folder both collapse to it
+    // under the shared contract), so the canonical `tabs.json` this test writes
+    // is the one the surface reads on either OS.
+    let support_root = support.clone();
     std::fs::create_dir_all(&support_root).expect("support root");
-    let previous_data_home = std::env::var_os("XDG_DATA_HOME");
+    let previous_data_home = std::env::var_os("OR_DATA_ROOT");
     // SAFETY: this test is serialised by `WEB_SURFACE_LOCK`; the env var is set
     // for the duration of this single test.
     unsafe {
-        std::env::set_var("XDG_DATA_HOME", &support);
+        std::env::set_var("OR_DATA_ROOT", &support);
     }
     let tabs_path = support_root.join("tabs.json");
     let session = fixture.handle.summary().expect("the project describes");
@@ -689,8 +703,8 @@ fn closing_the_desktop_project_clears_the_borrowed_web_session() {
     // Restore the environment and the default sync state.
     unsafe {
         match previous_data_home {
-            Some(value) => std::env::set_var("XDG_DATA_HOME", value),
-            None => std::env::remove_var("XDG_DATA_HOME"),
+            Some(value) => std::env::set_var("OR_DATA_ROOT", value),
+            None => std::env::remove_var("OR_DATA_ROOT"),
         }
     }
     or_app_bridge::api::web_surface::set_canonical_workspace_sync_for_tests(false);

@@ -6,7 +6,10 @@ Purpose: the OS adapter contract, what is verified on the Debian x86_64 host, an
 what remains explicitly unverified. Normative decision:
 [ADR 0029](../adr/0029-static-os-adapter-seams.md).
 Adapter crates: `crates/or_platform` (contract), `crates/or_os_adapter_deb_x86`
-(first implementation), composition root `crates/or_app_bridge/src/platform.rs`.
+(Linux x86_64), `crates/or_os_adapter_mac_arm` (macOS Apple Silicon),
+composition root `crates/or_app_bridge/src/platform.rs`. Ownership, invariants
+and the no-machine-specific-hacks / four-label rules live in
+[architecture/os-adapter-layering.md](../architecture/os-adapter-layering.md).
 
 ## Verification status
 

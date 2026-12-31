@@ -1,11 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
-
 import '../support/atomic_file.dart';
 
 import 'voiceover_service.dart';
+import '../support/host_platform.dart';
 
 /// The narration preferences shared by the app and the installed agent tools.
 ///
@@ -218,7 +217,7 @@ class NarrationSettingsStore {
     Future<Directory> Function()? supportDirectory,
     this.loader,
     this.saver,
-  }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+  }) : _supportDirectory = supportDirectory ?? defaultSupportDirectory;
 
   final Future<Directory> Function() _supportDirectory;
   final Future<NarrationSettings> Function()? loader;

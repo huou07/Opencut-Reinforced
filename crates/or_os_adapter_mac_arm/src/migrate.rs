@@ -69,12 +69,16 @@ pub fn migrate_data_root(legacy: &Path, canonical: &Path) -> io::Result<Migratio
             continue;
         }
         let destination = canonical.join(entry);
-        if destination.exists() {
-            report.skipped_existing += 1;
-            continue;
-        }
+        // A canonical folder that already exists (created by an earlier app
+        // version or by path_provider) must be MERGED, not skipped: the files
+        // that are already there win, and only the missing ones are copied in
+        // from the legacy tree. Only a file destination that already exists is
+        // counted as skipped at the top level.
         match copy_entry(&source, &destination) {
-            Ok(copied) => report.copied_files += copied,
+            Ok(counts) => {
+                report.copied_files += counts.copied;
+                report.skipped_existing += counts.skipped;
+            }
             Err(error) => report.errors.push(format!("{}: {error}", source.display())),
         }
     }
@@ -89,18 +93,57 @@ pub fn migrate_data_root(legacy: &Path, canonical: &Path) -> io::Result<Migratio
     Ok(report)
 }
 
-fn copy_entry(source: &Path, destination: &Path) -> io::Result<usize> {
+#[derive(Clone, Copy, Debug, Default)]
+struct CopyCounts {
+    copied: usize,
+    skipped: usize,
+}
+
+/// Copies `source` into `destination`, merging directories recursively.
+///
+/// Invariants:
+/// - a canonical file that already exists is never overwritten (its content
+///   wins and it is counted in `skipped`);
+/// - a directory that already exists in canonical is descended into, so the
+///   missing files below it are still copied;
+/// - host metadata files (`.DS_Store`, `._*`) and symlinks are never followed
+///   out of the legacy tree (a symlink is recreated as a link);
+/// - the legacy tree itself is never modified or removed.
+fn copy_entry(source: &Path, destination: &Path) -> io::Result<CopyCounts> {
     let metadata = fs::symlink_metadata(source)?;
     if metadata.file_type().is_symlink() {
+        if destination.symlink_metadata().is_ok() {
+            return Ok(CopyCounts {
+                copied: 0,
+                skipped: 1,
+            });
+        }
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
         // Never follow a link out of the legacy tree: copy the link itself.
         let target = fs::read_link(source)?;
         #[cfg(unix)]
         std::os::unix::fs::symlink(&target, destination)?;
-        return Ok(1);
+        return Ok(CopyCounts {
+            copied: 1,
+            skipped: 0,
+        });
     }
     if metadata.is_dir() {
-        fs::create_dir_all(destination)?;
-        let mut copied = 0;
+        // An existing canonical directory is merged, never skipped. A canonical
+        // file occupying the directory's name is left alone (do not clobber).
+        match fs::symlink_metadata(destination) {
+            Ok(existing) if !existing.is_dir() => {
+                return Ok(CopyCounts {
+                    copied: 0,
+                    skipped: 1,
+                });
+            }
+            Ok(_) => {}
+            Err(_) => fs::create_dir_all(destination)?,
+        }
+        let mut counts = CopyCounts::default();
         for entry in fs::read_dir(source)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -110,22 +153,29 @@ fn copy_entry(source: &Path, destination: &Path) -> io::Result<usize> {
             if crate::fs_guard::is_host_metadata_name(name) {
                 continue;
             }
-            let child_destination = destination.join(name);
-            if child_destination.exists() {
-                continue;
-            }
-            copied += copy_entry(&entry.path(), &child_destination)?;
+            let child = copy_entry(&entry.path(), &destination.join(name))?;
+            counts.copied += child.copied;
+            counts.skipped += child.skipped;
         }
-        return Ok(copied);
+        return Ok(counts);
     }
     if metadata.is_file() {
+        if destination.symlink_metadata().is_ok() {
+            return Ok(CopyCounts {
+                copied: 0,
+                skipped: 1,
+            });
+        }
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)?;
         }
         fs::copy(source, destination)?;
-        return Ok(1);
+        return Ok(CopyCounts {
+            copied: 1,
+            skipped: 0,
+        });
     }
-    Ok(0)
+    Ok(CopyCounts::default())
 }
 
 /// Runs the default migration for the live `HOME`, returning the report.
@@ -234,6 +284,75 @@ mod tests {
             b"new"
         );
         assert!(canonical.join(MIGRATION_MARKER).is_file());
+    }
+
+    #[test]
+    fn an_existing_canonical_models_folder_is_merged_so_missing_legacy_files_are_copied() {
+        let scratch = scratch();
+        let support = scratch.path().join("Application Support");
+        let legacy = legacy_data_root(&support);
+        let canonical = canonical_data_root(&support);
+        // Both trees have Models/; canonical has a.bin only, legacy has a.bin + b.bin.
+        fs::create_dir_all(legacy.join("Models")).unwrap();
+        fs::write(legacy.join("Models/a.bin"), b"legacy-a").unwrap();
+        fs::write(legacy.join("Models/b.bin"), b"legacy-b").unwrap();
+        fs::write(legacy.join("Models/.DS_Store"), b"junk").unwrap();
+        fs::create_dir_all(canonical.join("Models")).unwrap();
+        fs::write(canonical.join("Models/a.bin"), b"canonical-a").unwrap();
+        // A legacy file that is a directory in canonical must not be clobbered,
+        // and a canonical file where legacy has a directory must not be replaced either.
+        fs::create_dir_all(legacy.join("tts/vieneu")).unwrap();
+        fs::write(legacy.join("tts/vieneu/voice.bin"), b"voice").unwrap();
+
+        let report = migrate_data_root(&legacy, &canonical).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(canonical.join("Models/a.bin").is_file());
+        assert!(canonical.join("Models/b.bin").is_file());
+        assert_eq!(
+            fs::read(canonical.join("Models/a.bin")).unwrap(),
+            b"canonical-a",
+            "the canonical file must win"
+        );
+        assert_eq!(
+            fs::read(canonical.join("Models/b.bin")).unwrap(),
+            b"legacy-b"
+        );
+        assert!(canonical.join("tts/vieneu/voice.bin").is_file());
+        assert!(!canonical.join("Models/.DS_Store").exists());
+        assert_eq!(
+            report.skipped_existing, 1,
+            "only the existing a.bin was skipped"
+        );
+        assert!(report.copied_files >= 2);
+        assert!(canonical.join(MIGRATION_MARKER).is_file());
+        // Legacy stays untouched with all its files.
+        assert!(legacy.join("Models/b.bin").is_file());
+        assert!(legacy.join("Models/.DS_Store").is_file());
+        // A second run is a no-op through the marker.
+        let second = migrate_data_root(&legacy, &canonical).unwrap();
+        assert!(second.already_migrated);
+        assert_eq!(second.copied_files, 0);
+    }
+
+    #[test]
+    fn an_existing_canonical_file_in_place_of_a_legacy_directory_is_not_clobbered() {
+        let scratch = scratch();
+        let support = scratch.path().join("Application Support");
+        let legacy = legacy_data_root(&support);
+        let canonical = canonical_data_root(&support);
+        fs::create_dir_all(legacy.join("Models")).unwrap();
+        fs::write(legacy.join("Models/ggml.bin"), b"model").unwrap();
+        fs::create_dir_all(&canonical).unwrap();
+        fs::write(canonical.join("Models"), b"canonical-file").unwrap();
+
+        let report = migrate_data_root(&legacy, &canonical).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(
+            fs::read(canonical.join("Models")).unwrap(),
+            b"canonical-file"
+        );
+        assert_eq!(report.copied_files, 0);
+        assert!(report.skipped_existing >= 1);
     }
 
     #[test]

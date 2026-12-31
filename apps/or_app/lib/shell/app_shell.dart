@@ -10,7 +10,6 @@ import '../design/or_colors.dart';
 import '../design/or_typography.dart';
 
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:or_viewer_texture/or_viewer_texture.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
@@ -1755,7 +1754,7 @@ class _AppShellState extends State<AppShell> {
   /// Loads the person's own creative directions beside the bundled ones.
   Future<void> _loadDirections() async {
     try {
-      final directory = await getApplicationSupportDirectory();
+      final directory = await defaultSupportDirectory();
       final store = CreativeDirectionStore.inDirectory(directory);
       final items = await store.load();
       if (!mounted) return;
@@ -2899,7 +2898,7 @@ class _AppShellState extends State<AppShell> {
       try {
         Directory volume;
         try {
-          volume = await getApplicationSupportDirectory();
+          volume = await defaultSupportDirectory();
         } catch (_) {
           volume = Directory.current;
         }
@@ -4717,7 +4716,7 @@ class _AppShellState extends State<AppShell> {
   Future<Directory> _soundLibraryDirectory() async {
     final override = widget.soundLibraryDirectory;
     if (override != null) return override();
-    final support = await getApplicationSupportDirectory();
+    final support = await defaultSupportDirectory();
     return Directory('${support.path}${Platform.pathSeparator}library-sounds');
   }
 
@@ -11561,8 +11560,7 @@ class _AppShellState extends State<AppShell> {
       Directory directory;
       try {
         final resolved =
-            await (widget.audioCleanupDirectory ??
-                getApplicationSupportDirectory)();
+            await (widget.audioCleanupDirectory ?? defaultSupportDirectory)();
         directory = Directory(
           '${resolved.path}${Platform.pathSeparator}audio-cleanup',
         );

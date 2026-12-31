@@ -252,6 +252,17 @@ fn wildcard_bind_is_refused_and_auto_avoids_lan_interfaces() {
 
 #[test]
 fn multiple_explicit_bind_addresses_share_one_port() {
+    // A second loopback alias (127.0.0.2) is routable on Linux but not on
+    // every host (macOS answers EADDRNOTAVAIL unless a loopback alias is
+    // configured). The policy accepts both; the bind only works where the OS
+    // grants the address, so a host that refuses it is skipped rather than
+    // reported as a failure of the bind-list rule.
+    if std::net::TcpListener::bind("127.0.0.2:0").is_err() {
+        eprintln!(
+            "skipping multiple_explicit_bind_addresses_share_one_port: 127.0.0.2 is not bindable here"
+        );
+        return;
+    }
     let fixture = Fixture::new("web-multi-bind");
     let server = WebServer::start(
         fixture.host.shared_handle(),

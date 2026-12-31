@@ -209,7 +209,7 @@ impl PlatformAdapter for DebX86Adapter {
     }
 
     fn program_search_directories(&self) -> Vec<PathBuf> {
-        probe::program_search_directories()
+        probe::program_search_directories(self.paths().home.as_deref())
     }
 
     fn release_freed_heap(&self) {
@@ -257,6 +257,24 @@ mod tests {
         assert_eq!(caps.ffmpeg_library_rpath_token, "$ORIGIN");
         assert_eq!(adapter.helper_binary_name("ffmpeg"), "ffmpeg");
         assert_eq!(adapter.helper_binary_name("ffprobe"), "ffprobe");
+    }
+
+    #[test]
+    fn optional_tool_directories_include_the_per_user_installer_folders() {
+        let directories = probe::program_search_directories(Some(Path::new("/home/tester")));
+        for expected in [
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin"),
+            PathBuf::from("/home/tester/.local/bin"),
+            PathBuf::from("/home/tester/.cargo/bin"),
+        ] {
+            assert!(
+                directories.contains(&expected),
+                "missing {}",
+                expected.display()
+            );
+        }
     }
 
     #[test]

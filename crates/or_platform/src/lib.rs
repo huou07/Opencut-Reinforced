@@ -563,6 +563,9 @@ pub trait PlatformAdapter: Send + Sync + 'static {
     /// its parent. Shared crates ask this question instead of concatenating an
     /// app-name literal, so a second root cannot grow beside the first.
     fn app_data_root(&self) -> Option<PathBuf> {
+        if let Some(root) = absolute_env_path("OR_DATA_ROOT") {
+            return Some(root);
+        }
         self.paths()
             .data_home
             .map(|root| root.join("opencut-reinforced"))
@@ -571,9 +574,31 @@ pub trait PlatformAdapter: Send + Sync + 'static {
     /// The one **cache** folder the app owns (`OR_CACHE_ROOT` names it itself).
     /// Distinct from a build cache: the app may clear this at will.
     fn app_cache_root(&self) -> Option<PathBuf> {
+        if let Some(root) = absolute_env_path("OR_CACHE_ROOT") {
+            return Some(root);
+        }
         self.paths()
             .cache_home
             .map(|root| root.join("opencut-reinforced"))
+    }
+
+    /// The one **application-support** folder the UI's state lives in: the
+    /// agent workspace, assistant sessions, editor settings, the local TTS
+    /// engine folder.
+    ///
+    /// Linux keeps the CMake application id `io.github.huou07.or_app` (what
+    /// `path_provider`'s `getApplicationSupportDirectory()` returns for a
+    /// registered GApplication); macOS is the bundle-id data root. Either
+    /// honours `OR_DATA_ROOT`, so an isolated run (or a `.local` bundle) never
+    /// writes beside a real install. Dart's `HostPlatform.appSupportDirectory`
+    /// follows the same rule.
+    fn app_support_root(&self) -> Option<PathBuf> {
+        if let Some(root) = absolute_env_path("OR_DATA_ROOT") {
+            return Some(root);
+        }
+        self.paths()
+            .data_home
+            .map(|root| root.join("io.github.huou07.or_app"))
     }
 
     /// The directory a Unix-socket endpoint should be created under.
@@ -590,6 +615,15 @@ pub trait PlatformAdapter: Send + Sync + 'static {
     fn is_host_metadata_name(&self, _name: &str) -> bool {
         false
     }
+}
+
+/// A non-empty, absolute path from an environment variable; relative values
+/// are ignored so an override never depends on the process working directory.
+fn absolute_env_path(key: &str) -> Option<PathBuf> {
+    std::env::var_os(key)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 /// Whether a single filename is safe on the strictest desktop target (Windows),
@@ -1030,6 +1064,30 @@ mod tests {
         assert!(!flatpak_sandbox_evidence(None, false));
         assert!(!flatpak_sandbox_evidence(Some(""), false));
         assert!(!flatpak_sandbox_evidence(Some("  "), false));
+    }
+
+    #[test]
+    fn app_roots_default_to_the_documented_folders_from_data_and_cache_home() {
+        let adapter = MockPlatformAdapter {
+            paths: AppPaths {
+                data_home: Some(PathBuf::from("/mock/data")),
+                cache_home: Some(PathBuf::from("/mock/cache")),
+                ..AppPaths::default()
+            },
+            ..MockPlatformAdapter::default()
+        };
+        assert_eq!(
+            adapter.app_data_root(),
+            Some(PathBuf::from("/mock/data/opencut-reinforced"))
+        );
+        assert_eq!(
+            adapter.app_cache_root(),
+            Some(PathBuf::from("/mock/cache/opencut-reinforced"))
+        );
+        assert_eq!(
+            adapter.app_support_root(),
+            Some(PathBuf::from("/mock/data/io.github.huou07.or_app"))
+        );
     }
 
     #[test]

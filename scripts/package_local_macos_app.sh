@@ -658,7 +658,7 @@ env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH \
 probe_decoders="$(env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH \
   -u DYLD_FRAMEWORK_PATH -u DYLD_ROOT_PATH \
   "$helpers/ffprobe" -hide_banner -decoders)"
-for codec in png mjpeg webp; do
+for codec in png mjpeg webp tiff exr; do
   if ! printf '%s\n' "$probe_decoders" | awk -v codec="$codec" \
     '$1 ~ /^V/ && $2 == codec {found = 1} END {exit !found}'; then
     fail "Bundled FFmpeg cannot probe the required $codec still-image codec"

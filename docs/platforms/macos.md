@@ -8,7 +8,9 @@ microphone permission model and the host traps that have invalidated measurement
 before. Commands are in [operations/local-lab.md](../operations/local-lab.md).
 
 Target: Apple Silicon, macOS 13 or newer. Intel Macs are not a target; the
-published image is arm64 only.
+published image is arm64 only. Layering and the adapter contract are in
+[architecture/os-adapter-layering.md](../architecture/os-adapter-layering.md);
+the adapter crate is `crates/or_os_adapter_mac_arm` (`adapter_id = mac-arm`).
 
 ## What is macOS-specific
 

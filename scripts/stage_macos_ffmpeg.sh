@@ -154,7 +154,7 @@ configure_args=(
   --enable-demuxer=matroska,mov,wav,mp3,ogg,flac,aiff,avi,image2,image2pipe,png_pipe,jpeg_pipe,webp_pipe
   --enable-muxer=matroska --enable-muxer=mov --enable-muxer=mp4 --enable-muxer=webm --enable-muxer=image2
   --enable-muxer=image2pipe --enable-muxer=wav
-  --enable-decoder=ffv1,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_s24be,pcm_s16be,h264,hevc,av1,vp8,vp9,prores,aac,mp3,mp3float,opus,vorbis,flac,alac,ac3,eac3,mpeg4,png,mjpeg,webp
+  --enable-decoder=ffv1,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_s24be,pcm_s16be,h264,hevc,av1,vp8,vp9,prores,aac,mp3,mp3float,opus,vorbis,flac,alac,ac3,eac3,mpeg4,png,mjpeg,webp,tiff,exr
   --enable-parser=h264,hevc,av1,vp8,vp9,vorbis,flac,ac3,mpegaudio,aac,mp3
   --enable-encoder=ffv1,pcm_s16le,png,mpeg4,aac
   --enable-ffmpeg --enable-ffprobe --enable-avfilter --enable-zlib

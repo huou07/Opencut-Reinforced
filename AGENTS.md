@@ -36,7 +36,7 @@ something you have already decided.
 | Docs/tools/routing | `docs/operations/docs-maintenance.md` | `bash scripts/check-repo.sh` |
 | UI/UX change | design index → feature doc → ui-harness | `or_ui.py`, `flutter test --no-pub` |
 | Platform work | platforms index → one OS page | platform page commands |
-| Cross-platform / OS adapter | `docs/reference/platform-capabilities.md` + ADR 0029 | `scripts/check-crate.sh or_platform` / `or_os_adapter_deb_x86`, `python3 scripts/check_os_boundary.py` |
+| Cross-platform / OS adapter | `docs/architecture/os-adapter-layering.md` → `docs/reference/platform-capabilities.md` + ADR 0029 | `scripts/check-crate.sh or_platform` / `or_os_adapter_deb_x86` / `or_os_adapter_mac_arm`, `python3 scripts/check_os_boundary.py` |
 | Release/package | reference release + platform page | acceptance gate |
 
 One rule: when you add, move or rename documentation, follow

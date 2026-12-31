@@ -3281,19 +3281,75 @@ impl Core {
     }
 }
 
+/// The plain CLI a harness kind is distributed as, when the ACP adapter OR
+/// launches is a separate package (mirrors the Dart table). Some CLIs speak
+/// their own protocol (Codex, Claude Code) and need an `-acp` adapter beside
+/// them; naming the CLI lets a machine that has only the CLI say "the adapter
+/// is missing" instead of "not found", which reads as "nothing is installed".
+fn harness_base_command(harness: &Harness) -> &'static str {
+    match harness.kind {
+        "dsh" => "dsh",
+        "command-code" => "cmd",
+        "claude-code" => "claude",
+        "codex" => "codex",
+        "opencode" => "opencode",
+        "antigravity" => "agy",
+        "pi" => "pi",
+        _ => "",
+    }
+}
+
 fn harnesses() -> Vec<Value> {
     HARNESSES
         .iter()
         .map(|harness| {
             let path = find_harness(harness);
+            let available = path.is_some();
+            let base = harness_base_command(harness);
+            // Only meaningful when the ACP adapter itself was not found.
+            let cli_path = if !available && base != harness.command {
+                find_executable(base)
+            } else {
+                None
+            };
+            let missing_adapter = cli_path.is_some();
+            let note = if missing_adapter {
+                Some(format!(
+                    "The {base} CLI is installed but the ACP adapter `{}` is missing; install it (for example `npm install -g {}`) to use {} in the Assistant.",
+                    harness.command, harness.command, harness.label
+                ))
+            } else {
+                None
+            };
             json!({
                 "kind": harness.kind,
                 "label": harness.label,
-                "available": path.is_some(),
+                "available": available,
                 "path": path.map(|path| path.to_string_lossy().into_owned()),
+                "adapter_command": harness.command,
+                "base_command": base,
+                "cli_path": cli_path.map(|path| path.to_string_lossy().into_owned()),
+                "missing_adapter": missing_adapter,
+                "note": note,
             })
         })
         .collect()
+}
+
+/// Says whether the requested harness is missing its ACP adapter over a plain
+/// CLI that IS installed, so the refusal names the real gap.
+fn missing_adapter_note(harness: &Harness) -> Option<String> {
+    let base = harness_base_command(harness);
+    if base.is_empty() || base == harness.command {
+        return None;
+    }
+    let cli = find_executable(base)?;
+    Some(format!(
+        "The `{base}` CLI is installed at {}, but the ACP adapter `{}` is not. Install the adapter (for example `npm install -g {}`) and connect again.",
+        cli.display(),
+        harness.command,
+        harness.command
+    ))
 }
 
 /// Refuses to start an ACP harness inside the Flatpak sandbox.
@@ -3361,6 +3417,7 @@ fn find_requested_harness(
     } else {
         candidates.extend(HARNESSES.iter());
     }
+    let mut adapter_gaps: Vec<String> = Vec::new();
     for harness in candidates {
         if let Some(path) = find_harness(harness) {
             return Ok(HarnessInfo {
@@ -3369,6 +3426,15 @@ fn find_requested_harness(
                 path,
             });
         }
+        if let Some(note) = missing_adapter_note(harness) {
+            adapter_gaps.push(note);
+        }
+    }
+    if !adapter_gaps.is_empty() {
+        return Err(assistant_error(
+            "ASSISTANT_HARNESS_ADAPTER_MISSING",
+            &adapter_gaps.join(" "),
+        ));
     }
     Err(assistant_error(
         "ASSISTANT_HARNESS_NOT_FOUND",
@@ -3525,17 +3591,11 @@ fn workspace_for(target: Option<&AssistantTarget>) -> PathBuf {
 /// The Flutter application-support folder shared by the installed agent
 /// workspace and the app's non-secret preferences (the narration voice).
 pub fn app_support_root() -> Option<PathBuf> {
-    let host = or_platform::host();
-    // macOS keeps every preference under the one bundle-id data root
-    // (`~/Library/Application Support/io.github.huou07.orApp`, or `OR_DATA_ROOT`),
-    // the same folder Flutter's `getApplicationSupportDirectory()` returns.
-    // Linux keeps the CMake app id `io.github.huou07.or_app` it has always used.
-    if host.identity().os == or_platform::OsFamily::MacOs {
-        return host.app_data_root();
-    }
-    host.paths()
-        .data_home
-        .map(|root| root.join("io.github.huou07.or_app"))
+    // One rule from the adapter: macOS = the bundle-id data root; Linux = the
+    // CMake application id `io.github.huou07.or_app`; either honours
+    // `OR_DATA_ROOT`. Dart's `HostPlatform.appSupportDirectory` follows the
+    // same rule so the UI, the web surface and the assistant share one tree.
+    or_platform::host().app_support_root()
 }
 
 /// The workspace the desktop installer writes, usable by Web as well once it
@@ -4186,6 +4246,92 @@ mod full_access_tests {
             or_platform::is_flatpak_sandbox(),
             "the status carries the same sandbox fact the refusal uses"
         );
+    }
+
+    #[test]
+    fn a_cli_without_its_acp_adapter_is_reported_as_a_missing_adapter() {
+        // A machine with the `codex` CLI but no `codex-acp` adapter: the status
+        // names the gap and the connect refusal says which adapter is missing,
+        // instead of reporting "no harness found" as if the CLI were absent.
+        static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lock = ENV.lock().unwrap_or_else(|poison| poison.into_inner());
+        let scratch = std::env::temp_dir().join(format!(
+            "or-harness-adapter-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let bin = scratch.join("home/.local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let cli = bin.join("codex");
+        std::fs::write(&cli, "#!/bin/sh\nexit 0\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // Keep the host's own /opt/homebrew or ~/.local/bin out of the lookup
+        // by pointing HOME at the scratch dir and PATH at the bare minimum.
+        let saved_home = std::env::var_os("HOME");
+        let saved_path = std::env::var_os("PATH");
+        // SAFETY: serialised by ENV; restored below.
+        unsafe {
+            std::env::set_var("HOME", scratch.join("home"));
+            std::env::set_var("PATH", "/usr/bin:/bin");
+        }
+        let rows = harnesses();
+        let codex = rows
+            .iter()
+            .find(|row| row["kind"] == "codex")
+            .expect("codex row");
+        let available = codex["available"].as_bool().unwrap();
+        let missing = codex["missing_adapter"].as_bool().unwrap_or(false);
+        let cli_path = codex["cli_path"].as_str().map(str::to_owned);
+        let note = codex["note"].as_str().map(str::to_owned);
+        let refusal = find_requested_harness(Some("codex"), "");
+        // SAFETY: serialised by ENV; restore the saved environment.
+        unsafe {
+            match saved_home {
+                Some(v) => std::env::set_var("HOME", v),
+                None => std::env::remove_var("HOME"),
+            }
+            match saved_path {
+                Some(v) => std::env::set_var("PATH", v),
+                None => std::env::remove_var("PATH"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&scratch);
+        // If the host itself carries a codex-acp somewhere on an OS root
+        // (/opt/homebrew/bin is not reachable through HOME/PATH, but a
+        // system-wide /usr/local/bin install would be) the adapter is found
+        // and there is no gap to report.
+        if available {
+            assert!(refusal.is_ok(), "a system-wide codex-acp was found");
+            return;
+        }
+        assert!(
+            missing,
+            "missing_adapter must be true when the CLI is present: {codex}"
+        );
+        assert!(
+            cli_path
+                .as_deref()
+                .is_some_and(|path| path.ends_with("/.local/bin/codex")),
+            "cli_path should name the installed CLI: {codex}"
+        );
+        assert!(
+            note.as_deref()
+                .is_some_and(|text| text.contains("codex-acp")),
+            "the note should name the missing adapter: {codex}"
+        );
+        let error = match refusal {
+            Ok(_) => panic!("a system-wide codex-acp was found; the gap cannot be tested here"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, "ASSISTANT_HARNESS_ADAPTER_MISSING");
+        assert!(error.message.contains("codex-acp"), "{}", error.message);
+        assert!(error.message.contains("codex"), "{}", error.message);
     }
 
     #[test]

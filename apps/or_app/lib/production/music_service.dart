@@ -2,9 +2,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:path_provider/path_provider.dart';
-
 import 'music_prompt.dart';
+import '../support/host_platform.dart';
 
 /// One selectable background-music character.
 class MusicMood {
@@ -155,7 +154,7 @@ class MusicService {
   static const int sampleRate = 44100;
 
   Future<Directory> outputDirectory() async {
-    final support = await getApplicationSupportDirectory();
+    final support = await defaultSupportDirectory();
     return Directory(
       '${support.path}/music/${DateTime.now().millisecondsSinceEpoch}',
     );

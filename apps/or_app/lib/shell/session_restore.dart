@@ -3,11 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
-import 'package:path_provider/path_provider.dart';
 
 import '../project/project_gateway.dart';
 import '../support/rust_i64.dart';
 import 'project_tabs.dart';
+import '../support/host_platform.dart';
 
 /// One tab as the window remembers it between launches.
 ///
@@ -156,7 +156,7 @@ abstract interface class SessionStore {
 /// denominator — a Dart re-implementation would be a second place to get those wrong.
 class PersistentSessionStore implements SessionStore {
   PersistentSessionStore({Future<Directory> Function()? supportDirectory})
-    : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+    : _supportDirectory = supportDirectory ?? defaultSupportDirectory;
 
   final Future<Directory> Function() _supportDirectory;
 

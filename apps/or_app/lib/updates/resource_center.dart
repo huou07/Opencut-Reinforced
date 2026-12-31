@@ -701,7 +701,7 @@ class ResourceCenterService {
   Future<Directory> downloadDirectory() async {
     final downloads = await getDownloadsDirectory();
     if (downloads != null) return downloads;
-    return getApplicationSupportDirectory();
+    return defaultSupportDirectory();
   }
 
   /// The artifact this host installs for [release].

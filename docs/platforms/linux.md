@@ -6,6 +6,23 @@ Scope: what is specific to running and shipping Opencut Reinforced on Linux
 (Debian/Ubuntu amd64 as the release target) — toolchain, `.deb` and Flatpak
 packaging, the Vulkan/VAAPI backend, the headless GPU session model and the known
 environment gaps. Commands are in [operations/local-lab.md](../operations/local-lab.md).
+Layering and the adapter contract are in
+[architecture/os-adapter-layering.md](../architecture/os-adapter-layering.md).
+
+- **Adapter `or_os_adapter_deb_x86`.** Owns the XDG paths (`opencut-reinforced`
+  data/cache roots, `io.github.huou07.or_app` app-support root), `$ORIGIN`
+  rpath, VAAPI/NVENC candidates, `/dev/dri` hints, `ip -4` VPN discovery
+  (`wg*`/`tun*`/`tailscale*`/`zt*`), `$XDG_RUNTIME_DIR`/`/tmp` socket base,
+  `/proc`+`/sys` machine planner and glibc `malloc_trim`. It honours
+  `OR_DATA_ROOT`/`OR_CACHE_ROOT` (folder itself) through the shared contract
+  defaults, and its optional-tool search includes `~/.local/bin` and
+  `~/.cargo/bin` (like the macOS adapter) so tools installed per-user are found
+  when the app is launched from the desktop without a shell PATH.
+- **Web surface bind policy (shared).** `or_web::resolve_web_bind_addresses`
+  accepts only loopback or an address of a **named VPN interface on this host**
+  (the Linux relay `wg*`/`tun*`); wildcards, LAN and public addresses are
+  refused even through `OR_WEB_BIND`. Keep the WireGuard relay on a named
+  interface (`wg0`/`tun0`/`tailscale0`), never a hand-typed LAN address.
 
 ## What is Linux-specific
 

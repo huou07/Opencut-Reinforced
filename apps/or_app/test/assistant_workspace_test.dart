@@ -21,6 +21,61 @@ void main() {
     return (controller, support);
   }
 
+  test(
+    'host-backed mode also installs the agent workspace and its project marker',
+    () async {
+      final support = await Directory.systemTemp.createTemp(
+        'or-assistant-host-',
+      );
+      addTearDown(() => support.delete(recursive: true));
+      final controller = AssistantController(
+        supportDirectory: () async => support,
+        useHostAssistant: true,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      // The workspace install starts in the background on the host-backed
+      // load; give the file writes a moment to land.
+      final workspace = Directory(
+        '${support.path}${Platform.pathSeparator}agent-workspace',
+      );
+      for (var attempt = 0; attempt < 100; attempt++) {
+        if (File('${workspace.path}${Platform.pathSeparator}AGENTS.md')
+                .existsSync() &&
+            File('${workspace.path}${Platform.pathSeparator}.or-workspace.json')
+                .existsSync()) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(
+        File('${workspace.path}${Platform.pathSeparator}AGENTS.md')
+            .existsSync(),
+        isTrue,
+        reason: 'host-backed startup must install the agent workspace under app support',
+      );
+      expect(
+        File('${workspace.path}${Platform.pathSeparator}.or-workspace.json')
+            .existsSync(),
+        isTrue,
+      );
+      expect(controller.hostBacked, isTrue);
+
+      await controller.updateProject(
+        descriptorPath: '/tmp/demo-host.or-session',
+        projectPath: '/tmp/demo-host.orproj',
+        projectName: 'Host Demo',
+      );
+      final marker = jsonDecode(
+        File('${workspace.path}${Platform.pathSeparator}project.json')
+            .readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect(marker['project_name'], 'Host Demo');
+      expect(marker['project_path'], '/tmp/demo-host.orproj');
+      expect(marker['descriptor_path'], '/tmp/demo-host.or-session');
+    },
+  );
+
   test('the agent workspace is the default session folder', () async {
     final (controller, support) = await controllerWithSupport();
     await controller.initialize();

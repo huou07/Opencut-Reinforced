@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
-
 import '../support/host_platform.dart';
 
 /// Runs a companion tool's setup or removal command inside the app.
@@ -49,7 +47,7 @@ class CompanionSetup {
     final home =
         Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
     final base = home == null || home.isEmpty
-        ? '${(await getApplicationSupportDirectory()).path}/companions'
+        ? '${(await defaultSupportDirectory()).path}/companions'
         : '$home/.or/companions';
     final directory = Directory('$base/$id');
     if (!await directory.exists()) await directory.create(recursive: true);
@@ -197,7 +195,8 @@ class CompanionSetup {
       // `python3 -m pip install …` needs the pip module, which the GNOME
       // runtime's python3 does not carry.
       if (tokens.contains('pip')) {
-        final hasPip = host.findExecutable('pip') != null ||
+        final hasPip =
+            host.findExecutable('pip') != null ||
             host.findExecutable('pip3') != null;
         if (!hasPip) return 'pip';
       }

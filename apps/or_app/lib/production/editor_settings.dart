@@ -1,9 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
-
 import '../support/atomic_file.dart';
+import '../support/host_platform.dart';
 
 /// A change to the editor preferences, applied to the value the file holds.
 ///
@@ -189,7 +188,7 @@ class EditorSettingsStore {
     Future<Directory> Function()? supportDirectory,
     this.loader,
     this.saver,
-  }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+  }) : _supportDirectory = supportDirectory ?? defaultSupportDirectory;
 
   final Future<Directory> Function() _supportDirectory;
   final Future<EditorSettings> Function()? loader;
