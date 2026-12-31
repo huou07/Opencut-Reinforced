@@ -1,13 +1,13 @@
-# Clean-machine release parity — Linux `.deb` and macOS `.dmg` from `0d8e0f63`
+# Clean-machine release parity — Linux `.deb`/`.flatpak` and macOS `.dmg`
 
 Last reviewed: 2026-12-31
 
-Purpose: receipt for the release built from commit
-`0d8e0f639a398602547c36b99cb8349c9808fa55` on both hosts, the clean-machine
-checks run against those packages, and the `/opt/opencut-reinforced` backup
-taken before the upgrade.
+Purpose: receipt for the release built from the commit that contains this file
+(`COMMIT.txt` and `SHA256SUMS*.txt` beside the packages name the hash) on both
+hosts, the clean-machine checks run against those packages, and the
+`/opt/opencut-reinforced` backup taken before the upgrade.
 
-## 1. Cleanup closed in `019e1ac1` + `0d8e0f63`
+## 1. Cleanup closed before the release
 
 | Item | Change (label) | Evidence |
 |---|---|---|
@@ -19,18 +19,22 @@ taken before the upgrade.
 | mac FFmpeg lacked `tiff`/`exr` decoders | `[PACKAGING]` `stage_macos_ffmpeg.sh` adds `tiff,exr`; prefix rebuilt; `package_local_macos_app.sh` verifies `png mjpeg webp tiff exr` | mac `or_app_bridge --test web_surface` 14/14 including `a_tiff_and_an_exr_upload_become_library_media` |
 | Docs | `[DOCS]` `platform-capabilities.md`, `platforms/linux.md`, `platforms/macos.md` | — |
 
-## 2. Release packages (same commit `0d8e0f639a398602547c36b99cb8349c9808fa55`)
+## 2. Release packages (same build commit, `<short>` = its 12-hex prefix)
 
-| Artifact | Path | Bytes | SHA-256 |
-|---|---|---:|---|
-| Linux `.deb` | `dist/release-0.1.33/Opencut-Reinforced-0.1.33+0d8e0f639a39-linux-x64.deb` | 61,213,684 | `c9d16bbdb9a98413f774b977175c634c55f8457b2a1710437bca5d6523dad181` |
-| Linux `.flatpak` | `dist/release-0.1.33/Opencut-Reinforced-0.1.33+0d8e0f639a39-x86_64.flatpak` | 64,982,064 | `c09b0c24c3c841876cd5eb34d2d8c4f6538eeccd4ab8ddb13afb179db8a91965` |
-| macOS `.dmg` | `dist/Opencut-Reinforced-0.1.33-arm64.dmg` (on the Mac) | 88,692,050 | `fbe075ee7f45dddcce5c4f67d67877977c6ebf21b288c911a22719e5e57f9bab` |
+| Artifact | Path |
+|---|---|
+| Linux `.deb` | `dist/release-0.1.33/Opencut-Reinforced-0.1.33+<short>-linux-x64.deb` |
+| Linux `.flatpak` | `dist/release-0.1.33/Opencut-Reinforced-0.1.33+<short>-x86_64.flatpak` |
+| macOS `.dmg` | `dist/Opencut-Reinforced-0.1.33-arm64.dmg` (on the Mac, copied to `~/Downloads`) |
+
+Sizes and SHA-256 live in `dist/release-0.1.33/SHA256SUMS-<short>.txt` (Linux),
+`dist/SHA256SUMS.txt` and `dist/COMMIT.txt` (macOS), both naming the same
+commit.
 
 - Linux payload (`dpkg-deb -x`): `or_app or ffmpeg ffprobe whisper-cli
   or-whisper-provider data/web/{index.html,main.dart.js} lib/ licenses/`; no
   `/(home|Users)/` string in any ELF, no `libdartjni*`/`libjvm*`, RUNPATH only
-  `$ORIGIN`/`$ORIGIN/lib`, `ldd` no `not found`; `dpkg-deb -f` → `0.1.33+0d8e0f639a39 amd64`.
+  `$ORIGIN`/`$ORIGIN/lib`, `ldd` no `not found`; `dpkg-deb -f` → `0.1.33+<short> amd64`.
 - Flatpak OSTree ref `app/io.github.huou07.or_app/x86_64/master` carries
   `espeak-ng`, `or` wrapper, `or-whisper-provider`, `whisper-cli`,
   `data/web/index.html`, runtime `org.gnome.Platform/x86_64/49`.
@@ -64,7 +68,7 @@ taken before the upgrade.
   (`opt/` full copy of the previous `0.1.33+490caa37ba5b`, `symbols/` 43
   `objcopy --only-keep-debug` `.debug` files, `MANIFEST.txt`).
 - `apt-get install --reinstall --allow-downgrades` (the new `+0d8e…` hash sorts
-  before `+490…` under dpkg ordering) → `0.1.33+0d8e0f639a39 install ok installed`.
+  before `+490…` under dpkg ordering) → `0.1.33+<short> install ok installed`.
 - One `or_app --headless-web` restarted via `~/.local/bin/or-web-remote`
   (PID 3800345, `127.0.0.1:8737`; `ts-server` relays `10.8.0.1:8737`);
   `/api/health` 200 on both; `or version` `Opencut Reinforced 0.1.33`;
@@ -77,7 +81,7 @@ taken before the upgrade.
   `beat-this-small0` installed, `agent-workspace`/`assistant`/`tts`/`motion-library`
   and `~/Projects`/`~/backups` present.
 
-## 5. Gates run on `0d8e0f63`
+## 5. Gates run on the same commit
 
 - Linux: `scripts/check-repo.sh` PASS (2880 tracked files, 28 `cfg(target_os)`
   sites); `cargo check --locked --offline --workspace --all-targets` OK;

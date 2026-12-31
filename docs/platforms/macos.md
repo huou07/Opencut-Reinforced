@@ -24,15 +24,15 @@ the adapter crate is `crates/or_os_adapter_mac_arm` (`adapter_id = mac-arm`).
   `HostPlatform.appSupportDirectory` at startup and on `--headless-web`; Rust
   writes `tools/or`, `or-cli.json` and `project.json` on connect and runs the
   harness with it as cwd (no `$HOME` fallback on a fresh machine).
-- **Current local release (2026-12-31, `0d8e0f63`).** `.dmg` arm64
-  `Opencut-Reinforced-0.1.33-arm64.dmg` (same commit as the Linux `.deb`;
-  SHA-256 `fbe075ee…`), built with the FFmpeg prefix that now has `tiff`/`exr`
+- **Current local release (2026-12-31, same commit as the Linux `.deb`).**
+  `.dmg` arm64 `Opencut-Reinforced-0.1.33-arm64.dmg` (build commit in
+  `COMMIT.txt`, SHA-256 in `SHA256SUMS.txt`), built with the FFmpeg prefix that now has `tiff`/`exr`
   decoders. Clean-env smoke (extracted to `/tmp`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`,
   empty `OR_DATA_ROOT`/`OR_CACHE_ROOT`): migration merge, startup workspace,
   `pi` connect + `tools/or` back-call, loopback-only + bind refusal, `say`
   48 kHz WAV, Whisper Metal, `u2netp` atomic install, VideoToolbox H.264/HEVC
   10-bit/ProRes HQ + VP9/FFV1, cross-OS `.orproj`. Receipt:
-  [evidence/2026-12/31/clean-machine-release-parity-0d8e0f63.md](../evidence/2026-12-31/clean-machine-release-parity-0d8e0f63.md).
+  [evidence/2026-12/31/clean-machine-release-parity.md](../evidence/2026-12-31/clean-machine-release-parity.md).
 - **Known limits.** The `dsh` prompt can return the provider account state
   (e.g. HTTP 405 when the org is paused); `opencode acp` fails with its own
   "Database is not empty and has no session table" if the user's opencode state

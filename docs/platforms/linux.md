@@ -73,14 +73,14 @@ Layering and the adapter contract are in
   `GtkApplication` (single-instance/D-Bus registration intact on a desktop whose
   portal activates late). Measured: window 25.2 s → 0.2 s without
   `DBUS_SESSION_BUS_ADDRESS`; `--headless-web` stays ~1 s.
-- **Current local release (2026-12-31, `0d8e0f63`).** `.deb`
-  `0.1.33+0d8e0f639a39` (same commit as the macOS `.dmg`) and the `.flatpak`
+- **Current local release (2026-12-31, same commit as the macOS `.dmg`).**
+  `.deb` `0.1.33+<short>` and the `.flatpak`
   from the same bundle; installed and smoke-tested after backing up
   `/opt/opencut-reinforced`, one `or_app --headless-web` restarted on
   `127.0.0.1:8737` (`ts-server` `10.8.0.1:8737`), `agent-workspace` installed
   in host-backed and `--headless-web` modes, `OR_WEB_BIND` LAN/wildcard
   refused. Receipt:
-  [evidence/2026-12/31/clean-machine-release-parity-0d8e0f63.md](../evidence/2026-12-31/clean-machine-release-parity-0d8e0f63.md).
+  [evidence/2026-12/31/clean-machine-release-parity.md](../evidence/2026-12-31/clean-machine-release-parity.md).
 - **Flatpak (self-distributed, alongside the `.deb`).** The 2026-12-30 audit
   found a hand-built 0.1.29 Flatpak without the bundled Whisper engine and a
   CI-built `.deb` that never staged `data/web`; `package_linux_flatpak.sh` now
