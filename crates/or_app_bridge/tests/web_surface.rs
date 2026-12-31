@@ -691,10 +691,18 @@ fn closing_a_browser_owned_project_stops_its_ipc_server() {
 fn closing_the_desktop_project_clears_the_borrowed_web_session() {
     let _web = web_surface_test_guard();
     let mut fixture = Fixture::new("desktop-close-web-session");
+    // A flat directory name (not the scratch path, whose separators would make
+    // `remove_dir_all` leave empty `or-web-surface-sync-<pid>-/tmp` ancestors
+    // behind under the OS temp dir).
+    let scratch_name = fixture
+        .scratch
+        .path()
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let support = std::env::temp_dir().join(format!(
-        "or-web-surface-sync-{}-{}",
+        "or-web-surface-sync-{}-{scratch_name}",
         std::process::id(),
-        fixture.scratch.path().display()
     ));
     let _ = std::fs::remove_dir_all(&support);
     // `OR_DATA_ROOT` names the app-support folder itself on every host (the
