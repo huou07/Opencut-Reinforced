@@ -60,6 +60,24 @@ published image is arm64 only.
 - **System voice.** The desktop shell uses `say` on macOS; the Web host
   (`or_web::tts`) also uses `say -o … --data-format=LEI16@48000` instead of
   `espeak-ng`, so no `sudo apt install` hint can appear on a Mac.
+- **Web Remote / Assistant port.** The embedded surface, the Assistant host API
+  and the shell API are loopback-only by default (`127.0.0.1`); `auto` adds only
+  named VPN interfaces (`wg*`, `tun*`, `tailscale*`, `zt*`, `ipsec*`), never the
+  LAN (`en*`, `wl*`, `eth*`) and never macOS's system `utun*` tunnels (a Mac has
+  `utun0-3` for iCloud Private Relay/Handoff next to any user VPN). A wildcard
+  bind (`0.0.0.0`, `::`) is always refused, with no opt-in. Remote access is
+  either an explicit `OR_WEB_BIND` address the operator names, or the Linux
+  `wg*`/`tun*` relay the user turns on; the Settings panel lists only named VPN
+  interfaces as alternate addresses.
+- **Assistant harness discovery.** A Finder-launched app inherits
+  `/usr/bin:/bin:/usr/sbin:/sbin`; the host searches the adapter's optional-tool
+  directories (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, …) plus the
+  usual package-manager roots, and spawns the harness with that PATH so
+  `#!/usr/bin/env node` shims (pi-acp, codex-acp) find `node`. The bundle
+  sanitiser rewrites only the builder HOME in Mach-O strings; `/opt/homebrew/bin`,
+  `/usr/local/bin` and `Library/Caches` are shipping-code constants and must
+  survive (rewriting them broke harness detection and moved the cache root to
+  `Library/Cachxx`). Harness spawn failures report the harness's own stderr.
 - **Adapter.** `crates/or_os_adapter_mac_arm` is the static host adapter for
   `aarch64-apple-darwin` (identity `mac-arm`, VideoToolbox candidates,
   `Bgra` viewer order, dyld image lookup, single data/cache root).

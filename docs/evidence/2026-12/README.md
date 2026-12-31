@@ -10,6 +10,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | File |
 |---|---|---|
+| macOS `.dmg` 0.1.33 fixes — Web Remote bound beyond loopback, ACP harness not detected, prompt not sent | you are changing the macOS optional-tool search directories, the bundle Mach-O sanitiser, the Web Remote bind address rules (`utun*`, wildcard) or the Assistant ACP harness spawn PATH | `docs/evidence/2026-12-31/macos-dmg-web-bind-and-acp-harness-fixes.md` |
 | macOS Apple Silicon (`or_os_adapter_mac_arm`) — `.dmg` clean-CLI test, export rows and cross-OS `.orproj` (Bước 1–3) | you are shipping or changing the macOS arm64 adapter, its `.app`/`.dmg` packaging/inside-out ad-hoc signing, Whisper Metal, the migration, the VideoToolbox encoder set, or checking the measured export/preview rows and the cross-OS `.orproj` v21/v22 round trip | `docs/evidence/2026-12-31/macos-arm-dmg-clean-cli-test.md` |
 
 ## 2026-12-30

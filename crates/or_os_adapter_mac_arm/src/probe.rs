@@ -133,9 +133,17 @@ pub(crate) fn program_search_directories(home: Option<&Path>) -> Vec<PathBuf> {
 
 /// VPN interface IPv4 addresses from `ifconfig -a`.
 ///
-/// macOS has no `ip(8)`; `ifconfig` is `/sbin/ifconfig`. Only tunnel-style
-/// interfaces count, the same restriction the Linux adapter applies so the Web
-/// host can bind to a VPN without exposing the LAN.
+/// macOS has no `ip(8)`; `ifconfig` is `/sbin/ifconfig`. Only explicitly named
+/// VPN/tunnel interfaces count (`wg*`, `tun*`, `tailscale*`, `zt*`, `ipsec*`).
+///
+/// `utun*` is deliberately NOT accepted: every Mac has system `utun*`
+/// interfaces (iCloud Private Relay, Handoff, AirDrop and the like) next to any
+/// user VPN, and macOS gives them no name that says which is which. Treating
+/// `utun*` as a VPN made the web host bind to an interface the user never chose
+/// — on this Mac `utun4` carried a WireGuard address while `utun0-3` were system
+/// tunnels. Remote access belongs behind a relay the user turns on (an explicit
+/// `OR_WEB_BIND` address or a Linux `wg*`/`tun*` relay), so the default stays
+/// loopback on macOS.
 pub(crate) fn vpn_ipv4_addresses_in(text: &str) -> Vec<std::net::IpAddr> {
     use std::net::IpAddr;
     let mut addresses: Vec<IpAddr> = Vec::new();
@@ -152,7 +160,6 @@ pub(crate) fn vpn_ipv4_addresses_in(text: &str) -> Vec<std::net::IpAddr> {
         let is_vpn = name.starts_with("tailscale")
             || name.starts_with("tun")
             || name.starts_with("wg")
-            || name.starts_with("utun")
             || name.starts_with("zt")
             || name.starts_with("ipsec");
         if !is_vpn {
@@ -165,7 +172,20 @@ pub(crate) fn vpn_ipv4_addresses_in(text: &str) -> Vec<std::net::IpAddr> {
         let Some(ip) = tokens.get(1).and_then(|value| value.parse::<IpAddr>().ok()) else {
             continue;
         };
-        if !ip.is_loopback() && !ip.is_unspecified() && !addresses.contains(&ip) {
+        let not_routable = match ip {
+            IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_unspecified()
+                    || v4.is_multicast()
+                    || v4.is_link_local()
+                    || v4.is_broadcast()
+            }
+            IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || v6.is_multicast(),
+        };
+        if not_routable {
+            continue;
+        }
+        if !addresses.contains(&ip) {
             addresses.push(ip);
         }
     }
@@ -283,16 +303,23 @@ en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
 \tinet 192.168.1.20 netmask 0xffffff00 broadcast 192.168.1.255
 utun3: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1380
 \tinet 100.101.102.103 --> 100.101.102.103 netmask 0xffffffff
+utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1420
+\tinet 10.8.0.3 --> 10.8.0.3 netmask 0xffffffff
 tailscale0: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280
 \tinet 100.64.0.5 netmask 0xffffffff
+wg0: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1420
+\tinet 169.254.3.4 netmask 0xffffffff
+tun9: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500
+\tinet 10.9.9.9 netmask 0xffffffff
 ";
         let addresses = vpn_ipv4_addresses_in(output);
         assert_eq!(
             addresses,
             vec![
-                "100.101.102.103".parse::<std::net::IpAddr>().unwrap(),
+                "10.9.9.9".parse::<std::net::IpAddr>().unwrap(),
                 "100.64.0.5".parse::<std::net::IpAddr>().unwrap()
-            ]
+            ],
+            "utun* (system tunnels), link-local wg addresses and the LAN must not be selected"
         );
     }
 

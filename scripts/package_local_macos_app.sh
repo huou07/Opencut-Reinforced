@@ -562,7 +562,13 @@ from pathlib import Path
 
 bundle = Path(sys.argv[1])
 target = tuple(int(part) for part in sys.argv[2].split(".")[:2])
-forbidden_tokens = (b"/opt/homebrew", b"/usr/local", b"/Users/", b"Library/Caches", b"/home/")
+# A builder HOME path is what must not survive in a binary's string region
+# (`/Users/<name>`, `/home/<name>`). `/opt/homebrew/bin`, `/usr/local/bin` and
+# `Library/Caches` are legitimate constants in the shipping code (optional-tool
+# search directories of the macOS adapter, its cache root) and are allowed in
+# strings; they are still forbidden in load commands (dependencies/rpaths)
+# below.
+builder_home = re.compile(rb"/(?:Users|home)/[A-Za-z0-9._-]+")
 problems = []
 
 
@@ -603,9 +609,25 @@ for path in macho_paths(bundle):
             if bad.decode() in token:
                 problems.append(f"{relative}: dependency names a builder path: {token}")
     data = path.read_bytes()
-    for token in forbidden_tokens:
-        if token in data:
-            problems.append(f"{relative}: contains forbidden string {token.decode()!r}")
+    for match in sorted(set(builder_home.findall(data))):
+        if match in (b"/Users/Shared",):
+            continue
+        problems.append(f"{relative}: contains builder home string {match.decode()!r}")
+
+# The macOS adapter's own constants must survive the builder-home rewrite: a
+# rewritten `/opt/homebrew/bin` made the packaged app unable to find a harness
+# installed through Homebrew (codex-acp/pi-acp/opencode, and `node` for their
+# shebangs) when launched from Finder, and `Library/Cachxx` pointed the cache
+# root at a folder that does not exist.
+bridge = bundle / "Contents/Frameworks/or_app_bridge.framework/Versions/A/or_app_bridge"
+if bridge.is_file():
+    bridge_data = bridge.read_bytes()
+    for needed in (b"/opt/homebrew/bin", b"/usr/local/bin", b"Library/Caches"):
+        if needed not in bridge_data:
+            problems.append(
+                f"or_app_bridge lost its code constant {needed.decode()!r} "
+                "(a sanitiser rewrite of `/opt/homebrew`/`/usr/local`/`Library/Caches` breaks harness discovery and the cache root)"
+            )
 
 if problems:
     raise SystemExit("BUNDLE VERIFICATION FAILED:\n" + "\n".join(problems))

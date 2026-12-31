@@ -113,13 +113,17 @@ MACHO_MAGICS = (
     b"\xca\xfe\xba\xbe",
     b"\xbe\xba\xfe\xca",
 )
-# Builder strings that must not survive in a macOS payload either. The
-# replacements are the same byte length: a Mach-O string table keeps offsets.
-MACHO_FORBIDDEN = (
-    (b"/opt/homebrew", b"/build/hmbrew"),
-    (b"/usr/local", b"/build/loc"),
-    (b"Library/Caches", b"Library/Cachxx"),
-)
+# No other token is rewritten in a Mach-O binary. `/opt/homebrew/bin`,
+# `/usr/local/bin` and `Library/Caches` are LEGITIMATE strings in the shipping
+# code (the macOS adapter's optional-tool search directories and its
+# `~/Library/Caches` cache root, the default cache folder). Rewriting them as
+# if they were builder paths changed the adapter's own constants to
+# `/build/hmbrew/bin` and `Library/Cachxx`, so the packaged app could not find
+# a harness installed through Homebrew (codex/pi/opencode, `node` for their
+# shebangs) and looked for its cache in a folder that does not exist. Load
+# commands (`LC_RPATH`, `LC_LOAD_DYLIB`, `LC_ID_DYLIB`) are checked separately
+# with otool; only a builder HOME path (`/Users/<name>`, `/home/<name>`) is
+# stripped from the string region.
 
 
 def is_macho_file(path: Path) -> bool:
@@ -176,19 +180,13 @@ def sanitize_text_prefixes(root: Path, homes: list[bytes]) -> int:
         original = data
         if is_macho_file(path):
             # Header/load commands are left to install_name_tool; only the
-            # string-bearing region after them is rewritten (same byte length).
+            # string-bearing region after them has the builder HOME rewritten
+            # (same byte length). Other tokens are code constants and stay.
             head_len = macho_payload_start(data)
             head, body = data[:head_len], data[head_len:]
             for home in homes:
                 if home in body:
                     body = body.replace(home, replacement_for(home))
-            for pattern, replacement in MACHO_FORBIDDEN:
-                if len(replacement) != len(pattern):
-                    raise ValueError(
-                        f"sanitiser replacement length mismatch: {pattern!r} -> {replacement!r}"
-                    )
-                if pattern in body:
-                    body = body.replace(pattern, replacement)
             data = head + body
         else:
             for home in homes:

@@ -208,17 +208,16 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
         includeLoopback: false,
         includeLinkLocal: false,
       );
+      // Only named VPN interfaces are offered as alternate addresses: the
+      // server binds loopback plus those names (never `en*`/`wl*`/`eth*` LAN and
+      // never macOS's system `utun*` tunnels, which are not a user-chosen VPN).
       int priority(String name) {
         if (name.startsWith('wg') ||
             name.startsWith('tun') ||
-            name.startsWith('utun') ||
-            name.startsWith('tailscale')) {
+            name.startsWith('tailscale') ||
+            name.startsWith('zt') ||
+            name.startsWith('ipsec')) {
           return 0;
-        }
-        if (name.startsWith('en') ||
-            name.startsWith('wl') ||
-            name.startsWith('eth')) {
-          return 1;
         }
         return 9;
       }
@@ -259,8 +258,9 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
           const Text(
             'Serves this project to a browser on another machine. It is the same '
             'project, the same Rust core and the same edits: the page is a second '
-            'view, not a second editor. Listen on every interface so a VPN peer '
-            'can reach it; there is no sign-in.',
+            'view, not a second editor. It listens on 127.0.0.1 (this Mac) and on '
+            'named VPN interfaces only; it is never opened to the LAN or the '
+            'internet, and there is no sign-in.',
             style: TextStyle(
               color: OrColors.textSecondary,
               fontSize: OrType.metadataSize,
@@ -277,7 +277,7 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
             child: SwitchListTile(
               key: const ValueKey('settings-web-surface-toggle'),
               contentPadding: EdgeInsets.zero,
-              title: const Text('Serve to the network'),
+              title: const Text('Serve to this Mac and VPN'),
               subtitle: Text(
                 _state.running
                     ? 'Listening on port ${_state.port}.'
@@ -333,7 +333,7 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
           if (_addresses.isNotEmpty) ...[
             const SizedBox(height: OrSpacing.x2),
             const Text(
-              'Also reachable on',
+              'Also reachable on (VPN interface)',
               style: TextStyle(
                 color: OrColors.textMuted,
                 fontSize: OrType.tinySize,

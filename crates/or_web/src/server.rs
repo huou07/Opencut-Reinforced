@@ -45,8 +45,10 @@ pub fn workspace_generation() -> u64 {
 /// How the server is reached.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WebServerConfig {
-    /// The interface to bind. `0.0.0.0` reaches the host's LAN and VPN addresses;
-    /// `127.0.0.1` is host-only.
+    /// The interface to bind: `127.0.0.1`, `auto` (loopback plus named VPN
+    /// interfaces of this host), or an explicit address list from `OR_WEB_BIND`.
+    /// A wildcard (`0.0.0.0`, `::`) is always refused — the surface, assistant
+    /// and shell API must never be reachable straight from the LAN.
     pub host: String,
     /// The port to bind. `0` asks the operating system for a free one.
     pub port: u16,
@@ -93,21 +95,18 @@ pub fn default_web_bind_addresses() -> Vec<IpAddr> {
 /// Resolves `WebServerConfig::host` into concrete bind addresses.
 ///
 /// `auto` selects loopback plus active VPN interfaces (or `OR_WEB_BIND` when
-/// set). Wildcard addresses are refused unless
-/// `OR_WEB_ALLOW_INSECURE_LAN_BIND=1` is explicitly present.
+/// set; a literal `auto` in that variable means the same as unset). A wildcard
+/// (`0.0.0.0`, `::`) is ALWAYS refused: the shell, the Assistant API and the
+/// Web Remote must never be reachable straight from the LAN or the internet.
+/// Remote access is loopback plus the host's explicitly named VPN interfaces
+/// (the Linux `wg*`/`tun*` relay), or an address the operator names in
+/// `OR_WEB_BIND`.
 pub fn resolve_web_bind_addresses(host: &str) -> Result<Vec<IpAddr>, WebServerError> {
-    let allow_wildcard = std::env::var("OR_WEB_ALLOW_INSECURE_LAN_BIND")
-        .ok()
-        .is_some_and(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes"
-            )
-        });
     let raw = host.trim();
     let env_bind = std::env::var("OR_WEB_BIND")
         .ok()
-        .filter(|value| !value.trim().is_empty());
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"));
     let entries: Vec<String> = if raw.is_empty() || raw.eq_ignore_ascii_case("auto") {
         if let Some(env_bind) = env_bind {
             env_bind
@@ -134,9 +133,9 @@ pub fn resolve_web_bind_addresses(host: &str) -> Result<Vec<IpAddr>, WebServerEr
         let address: IpAddr = entry
             .parse()
             .map_err(|_| WebServerError::InvalidAddress(entry.clone()))?;
-        if address.is_unspecified() && !allow_wildcard {
+        if address.is_unspecified() {
             return Err(WebServerError::InvalidAddress(format!(
-                "{address} (wildcard bind refused; use 127.0.0.1, 'auto', a VPN IP list, or opt in with OR_WEB_ALLOW_INSECURE_LAN_BIND=1)"
+                "{address} (a wildcard bind is refused: the web surface, assistant and shell API must never be exposed on the LAN; use 127.0.0.1, 'auto' for loopback plus named VPN interfaces, or an explicit VPN address)"
             )));
         }
         if !addresses.contains(&address) {

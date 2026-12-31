@@ -75,27 +75,25 @@ class SanitizeBundlePathsTest(unittest.TestCase):
         ) + struct.pack("<I", 0)
         self.assertEqual(len(header), 32)
         binary = self.bundle / "lib" / "libprobe.dylib"
+        # `/opt/homebrew/bin` and `Library/Caches` are shipping-code constants
+        # (optional-tool search directories, the cache root): they must survive
+        # the builder-home rewrite, or the packaged app cannot find a harness
+        # and its cache folder changes to `Library/Cachxx`.
         binary.write_bytes(
-            header + b"/Users/meomeo/dev/prefix\x00/opt/homebrew/lib\x00Library/Caches/x\x00"
+            header
+            + b"/Users/meomeo/dev/prefix\x00/opt/homebrew/bin\x00/usr/local/bin\x00"
+            + b"Library/Caches/x\x00"
         )
         result = run(str(self.bundle), "/Users/meomeo")
         self.assertEqual(result.returncode, 0, result.stderr)
         data = binary.read_bytes()
         self.assertEqual(data[:32], header, "header bytes must be untouched")
         body = data[32:]
-        for token in (b"/Users/meomeo", b"/opt/homebrew", b"Library/Caches"):
-            self.assertNotIn(token, body)
+        self.assertNotIn(b"/Users/meomeo", body)
+        self.assertIn(b"/opt/homebrew/bin", body)
+        self.assertIn(b"/usr/local/bin", body)
+        self.assertIn(b"Library/Caches", body)
         self.assertEqual(len(data), 32 + len(body))
-
-    def test_every_macho_replacement_keeps_the_byte_length(self) -> None:
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location("sanitize_bundle_paths", SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        spec.loader.exec_module(module)
-        for pattern, replacement in module.MACHO_FORBIDDEN:
-            self.assertEqual(len(pattern), len(replacement), (pattern, replacement))
 
     def test_same_byte_length_is_kept(self) -> None:
         binary = self.bundle / "or"
