@@ -107,6 +107,13 @@ Future<List<String>> enumerateMediaFolderPaths(
       followLinks: false,
     )) {
       if (entity is! File) continue;
+      // A host metadata file (`.DS_Store`, `Thumbs.db`, `desktop.ini`,
+      // AppleDouble `._*`, …) is not a media candidate: a folder the person
+      // picked for relinking must not offer it to the matcher.
+      final name = entity.uri.pathSegments.isEmpty
+          ? entity.path
+          : entity.uri.pathSegments.last;
+      if (isHostMetadataMediaName(name)) continue;
       paths.add(entity.path);
       if (paths.length >= maxEntries) break;
     }

@@ -1303,6 +1303,12 @@ impl WebProjectActions for SurfaceProjectActions {
                 code: "MEDIA_FOLDER_UNREADABLE".to_owned(),
                 message: format!("the folder {} cannot be read: {error}", directory.display()),
             })?;
+            // The names in one directory, for the case-collision guard below.
+            // A folder a case-sensitive host copied onto NTFS/APFS can hold
+            // `Clip.mp4` and `clip.mp4`; both would land on one file, so the
+            // import refuses the ambiguous pair the way the desktop folder
+            // picker does (`enumerateMediaFolderSources`).
+            let mut directory_names: Vec<String> = Vec::new();
             for entry in entries {
                 let entry = entry.map_err(|error| FrameError {
                     code: "MEDIA_FOLDER_UNREADABLE".to_owned(),
@@ -1319,20 +1325,38 @@ impl WebProjectActions for SurfaceProjectActions {
                     continue;
                 }
                 let path = entry.path();
+                let name = entry.file_name().to_string_lossy().into_owned();
                 // Skip host metadata (`Thumbs.db`, `desktop.ini`, `.DS_Store`,
                 // `._*`, `$RECYCLE.BIN`, …) through the installed adapter: a
                 // folder import on Windows or macOS must not offer them.
-                if or_platform::host().is_host_metadata_name(&entry.file_name().to_string_lossy()) {
+                if or_platform::host().is_host_metadata_name(&name) {
                     continue;
                 }
                 if file_type.is_dir() {
+                    directory_names.push(name);
                     stack.push(path);
                 } else if file_type.is_file() {
+                    directory_names.push(name);
                     paths.push(path.to_string_lossy().into_owned());
                     if paths.len() >= LIMIT {
                         break;
                     }
                 }
+            }
+            let collisions = or_platform::host().find_case_collisions(&directory_names);
+            if !collisions.is_empty() {
+                let pairs: Vec<String> = collisions
+                    .iter()
+                    .take(3)
+                    .map(|(first, second)| format!("{first} / {second}"))
+                    .collect();
+                return Err(FrameError {
+                    code: "MEDIA_FOLDER_CASE_COLLISION".to_owned(),
+                    message: format!(
+                        "This folder has media names that differ only by upper/lower case ({}), which this filesystem treats as one file. Rename them so each name is unique, then import again.",
+                        pairs.join(", ")
+                    ),
+                });
             }
             if paths.len() >= LIMIT {
                 break;
@@ -4472,6 +4496,7 @@ mod tests {
     use or_media::{SnapshotQueue, SoftwareMediaDecoder};
     use or_runtime::{BudgetLimits, CancellationToken, RenderSnapshot, RuntimeBudgets};
     use or_web::PreviewPreset;
+    use or_web::WebProjectActions;
     use std::sync::Arc;
 
     /// The remote export progress carries the measured frames-per-second rate
@@ -4795,5 +4820,49 @@ mod tests {
         assert_eq!(unpremultiply(0, 0, 0, 0), (0, 0, 0));
         // 128 premultiplied by half alpha is 64; doubling it is back to 128.
         assert_eq!(unpremultiply(64, 32, 16, 128), (128, 64, 32));
+    }
+
+    /// The folder import the browser reaches (`POST /api/media/folder`) must
+    /// not offer host metadata files, and a case-insensitive host must refuse
+    /// a pair that collides when letter case is folded.
+    #[test]
+    fn the_web_folder_listing_skips_host_metadata() {
+        let scratch = or_scratch::Scratch::new("web-folder-listing");
+        let folder = scratch.path().join("media-folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Clip.mp4"), b"x").unwrap();
+        std::fs::write(folder.join("Thumbs.db"), b"x").unwrap();
+        std::fs::write(folder.join(".DS_Store"), b"x").unwrap();
+        std::fs::write(folder.join("._Clip.mp4"), b"x").unwrap();
+
+        // `create_project` installs the active platform (the same seam the
+        // packaged app uses), so `is_host_metadata_name` answers from the
+        // target adapter below.
+        let project_path = scratch.path().join("list-folder.orproj");
+        let handle = super::super::project::create_project(
+            project_path.to_string_lossy().into_owned(),
+            "Folder listing".to_owned(),
+        )
+        .expect("a new project");
+        let actions = super::SurfaceProjectActions { host: handle };
+        let listed = actions
+            .list_folder_paths(&folder.to_string_lossy())
+            .expect("the folder lists");
+        let paths: Vec<&str> = listed["paths"]
+            .as_array()
+            .expect("a paths array")
+            .iter()
+            .filter_map(|value| value.as_str())
+            .collect();
+        assert!(
+            paths.iter().any(|path| path.ends_with("Clip.mp4")),
+            "the real media file is listed: {paths:?}"
+        );
+        for noise in ["Thumbs.db", ".DS_Store", "._Clip.mp4"] {
+            assert!(
+                !paths.iter().any(|path| path.ends_with(noise)),
+                "host metadata {noise} must not be listed: {paths:?}"
+            );
+        }
     }
 }

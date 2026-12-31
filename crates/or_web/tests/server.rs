@@ -2917,8 +2917,12 @@ fn a_staged_upload_answers_the_host_path_without_importing() {
     let text = String::from_utf8_lossy(&reply.body);
     let written = root.join("take.webm");
     assert!(text.contains(r#""succeeded":true"#), "{text}");
-    assert!(
-        text.contains(written.to_string_lossy().as_ref()),
+    // Compare the JSON-decoded field: a raw substring test fails on Windows
+    // because the JSON text escapes each `\` in `C:\Users\…` as `\\`.
+    let decoded = reply.json();
+    assert_eq!(
+        decoded["source"].as_str(),
+        Some(written.to_string_lossy().as_ref()),
         "the staged path must be in the answer: {text}"
     );
     assert_eq!(std::fs::read(&written).unwrap(), bytes);

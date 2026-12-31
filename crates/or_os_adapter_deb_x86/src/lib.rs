@@ -5,11 +5,13 @@
 //! A future Fedora/ARM64 adapter reuses `posix`/`paths`/`probe` and differs only
 //! in identity/packaging metadata.
 
+mod fs_guard;
 mod machine;
 mod paths;
 mod posix;
 mod probe;
 
+pub use fs_guard::is_host_metadata_name;
 pub use machine::{parse_cpu, plan_machine_profile};
 
 use or_platform::{
@@ -214,6 +216,10 @@ impl PlatformAdapter for DebX86Adapter {
 
     fn system_font_directories(&self) -> Vec<PathBuf> {
         probe::system_font_directories(self.paths().home.as_deref())
+    }
+
+    fn is_host_metadata_name(&self, name: &str) -> bool {
+        fs_guard::is_host_metadata_name(name)
     }
 
     fn vpn_ipv4_addresses(&self) -> Vec<std::net::IpAddr> {

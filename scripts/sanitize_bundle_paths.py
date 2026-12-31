@@ -188,6 +188,43 @@ def replacement_for(home: bytes) -> bytes:
     )
 
 
+# Arbitrary builder **tree** prefixes (not just a user home): a CI or lane
+# scratch checkout such as `C:\orb\rel-build\ffmpeg-8.1.3` or
+# `/c/orb/rel-build/...`, written by FFmpeg's `__FILE__` macros, MSVC PDB
+# paths or cargo manifest dirs. `discover_windows_builder_homes` only knows the
+# `<drive>:\Users\<name>` shape, so a build root outside a home survived.
+# The caller names these explicitly (`--tree <path>`); each is rewritten to a
+# same-length `C:\build\xxxx...` / `/build/xxx...` marker so PE/ELF string
+# offsets stay valid and no runtime constant is ever touched.
+def tree_prefix_variants(prefix: str) -> list[bytes]:
+    """Byte forms of one builder tree prefix: Windows, forward-slash, MSYS."""
+    prefix = prefix.rstrip("\\/")
+    if not prefix:
+        return []
+    variants: list[bytes] = []
+    text = prefix.replace("/", "\\")
+    variants.append(text.encode())
+    variants.append(prefix.replace("\\", "/").encode())
+    drive_msys = None
+    if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
+        drive_msys = "/" + text[0].lower() + text[2:].replace("\\", "/")
+        variants.append(drive_msys.encode())
+    # UTF-16LE form of the Windows spelling (PDB/wide string tables).
+    if text:
+        variants.append(text.encode("utf-16le"))
+    return [variant for variant in variants if variant]
+
+
+def tree_replacements(prefixes: list[str]) -> list[tuple[bytes, bytes]]:
+    pairs: list[tuple[bytes, bytes]] = []
+    for prefix in prefixes:
+        for variant in tree_prefix_variants(prefix):
+            marker = replacement_for(variant)
+            if (variant, marker) not in pairs:
+                pairs.append((variant, marker))
+    return pairs
+
+
 # Mach-O magic numbers (thin 32/64 big/little endian, fat).
 MACHO_MAGICS = (
     b"\xcf\xfa\xed\xfe",
@@ -253,9 +290,13 @@ def macho_payload_start(data: bytes) -> int:
 
 
 def sanitize_text_prefixes(
-    root: Path, homes: list[bytes], windows_homes: list[bytes] | None = None
+    root: Path,
+    homes: list[bytes],
+    windows_homes: list[bytes] | None = None,
+    tree_pairs: list[tuple[bytes, bytes]] | None = None,
 ) -> int:
     windows_homes = windows_homes or []
+    tree_pairs = tree_pairs or []
     changed = 0
     for path in root.rglob("*"):
         if path.is_symlink() or not path.is_file():
@@ -282,6 +323,9 @@ def sanitize_text_prefixes(
             for home in windows_homes:
                 if home in data:
                     data = data.replace(home, replacement_for(home))
+            for needle, marker in tree_pairs:
+                if needle in data:
+                    data = data.replace(needle, marker)
         if data != original:
             path.write_bytes(data)
             changed += 1
@@ -334,13 +378,26 @@ def main() -> int:
         )
         return 2
     root = Path(sys.argv[1])
-    explicit = [value for value in sys.argv[2:] if value]
+    raw = sys.argv[2:]
+    trees: list[str] = []
+    explicit: list[str] = []
+    index = 0
+    while index < len(raw):
+        value = raw[index]
+        if value == "--tree":
+            index += 1
+            if index < len(raw) and raw[index]:
+                trees.append(raw[index])
+        elif value:
+            explicit.append(value)
+        index += 1
     if not root.is_dir():
         print(f"sanitize_bundle_paths: not a directory: {root}", file=sys.stderr)
         return 1
     homes = discover_builder_homes(root, explicit)
     windows_homes = discover_windows_builder_homes(root, explicit)
-    changed = sanitize_text_prefixes(root, homes, windows_homes)
+    tree_pairs = tree_replacements(trees)
+    changed = sanitize_text_prefixes(root, homes, windows_homes, tree_pairs)
     runpaths = normalize_runpaths(root)
     print(
         f"sanitized builder path in {changed} file(s) under {root}"

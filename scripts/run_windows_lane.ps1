@@ -116,6 +116,35 @@ if ($Steps -contains 'stage') {
   Invoke-Step 'build the packaged CLI and provider' {
     cargo build --locked --release -p or_cli -p or_whisper_provider
   }
+  # The windows bundle serves the same Flutter web editor as the window: Web
+  # Remote reads `data/web` beside the executable (the same placement the Linux
+  # and macOS packages stage), and `check_app_bundle.py --platform windows`
+  # requires `data/web/index.html` and `data/web/main.dart.js`. Without this
+  # step a Windows package had no browser editor at all. `flutter build windows`
+  # rewrites the bundle, so the web build is staged after it and before the
+  # installer.
+  Invoke-Step 'build and stage the web editor beside the Windows app' {
+    Push-Location (Join-Path $RepoRoot 'apps/or_app')
+    try {
+      & flutter --no-version-check build web --release --no-pub --no-web-resources-cdn
+      if ($LASTEXITCODE -ne 0) { throw 'flutter build web failed' }
+    }
+    finally {
+      Pop-Location
+    }
+    $webSource = Join-Path $RepoRoot 'apps/or_app/build/web'
+    foreach ($required in @((Join-Path $webSource 'index.html'), (Join-Path $webSource 'main.dart.js'))) {
+      if (-not (Test-Path $required -PathType Leaf)) { throw "the web build is missing $required" }
+    }
+    $webDestination = Join-Path $bundle 'data/web'
+    if (Test-Path $webDestination) { Remove-Item -Recurse -Force $webDestination }
+    New-Item -ItemType Directory -Force -Path $webDestination | Out-Null
+    Copy-Item -Path (Join-Path $webSource '*') -Destination $webDestination -Recurse -Force
+    if (-not (Test-Path (Join-Path $webDestination 'main.dart.js') -PathType Leaf)) {
+      throw 'main.dart.js did not arrive in data/web'
+    }
+    Write-Output "WINDOWS_WEB_EDITOR=$webDestination"
+  }
   Invoke-Step 'stage packaged runtime' {
     & (Join-Path $PSScriptRoot 'stage_windows_bundle.ps1') -Bundle $bundle -Mode $Mode -RepoRoot $RepoRoot
   }

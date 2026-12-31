@@ -289,6 +289,18 @@ void main() {
     expect(wrapper, startsWith('@echo off'));
     expect(wrapper, contains(r'C:\Tools\or.exe'));
     expect(wrapper, contains(r'%*'));
+
+    // Same launcher contract as or_os_adapter_winx86::workspace_cli_launcher:
+    // BOM-less, first two lines ASCII, `chcp 65001` before any Unicode path,
+    // and the path quoted in the `if not exist` test and the error line so a
+    // folder with `&` or `)` does not end the block.
+    final bytes = File('${root.path}/tools/or.cmd').readAsBytesSync();
+    expect(bytes.sublist(0, 3), isNot([0xEF, 0xBB, 0xBF]));
+    expect(wrapper, startsWith('@echo off\r\nchcp 65001>nul\r\n'));
+    await workspace.writeOrCli(r'C:\Nguyễn Văn A & (test)\or.exe', platform: windows);
+    final hostile = File('${root.path}/tools/or.cmd').readAsStringSync();
+    expect(hostile, contains('echo tools/or: the or CLI is missing at "'));
+    expect(hostile, contains(r'C:\Nguyễn Văn A & (test)\or.exe" 1>&2'));
   });
 
   test('the bundled asset carries the index, guides and skills', () async {

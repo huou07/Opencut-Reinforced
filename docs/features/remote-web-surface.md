@@ -35,13 +35,17 @@ and says so in the row, and a project still opens when the port is taken.
 
 1. Open a project in OR on the host, or create or open one from the page's Home
    screen (the server may already be running with no project open).
-2. Settings → General → Remote (web) → **Serve to the network**.
-3. Open the address the row shows (`http://<host-ip>:8737/` by default) in a browser
-   on another machine, on the same LAN or VPN.
+2. Settings → General → Remote (web) → **Serve to this machine and VPN**.
+3. Open the address the row shows (`http://127.0.0.1:8737/` on this machine, plus
+   any named VPN interface address the host advertises) in a browser.
 
-The address is the host's own outbound-facing address, chosen by asking the kernel
-for the route it would take to the internet, so a wildcard bind never prints
-`0.0.0.0` as something to type. **Copy address** puts it on the clipboard.
+The server binds only loopback (`127.0.0.1`, `::1`) and addresses of **named
+VPN interfaces on this host** (`wg*`, `tun*`, `tailscale*`, `zt*`, `ipsec*` on
+Linux; explicitly named VLAN/VPN adapters on Windows; never macOS's system
+`utun*` tunnels). Wildcards (`0.0.0.0`, `::`) and LAN addresses are refused,
+including one typed into `OR_WEB_BIND` (`OR_WEB_BIND=auto` or an unset variable
+means loopback plus named VPN interfaces). The Settings row names only those
+addresses; **Copy address** puts one on the clipboard.
 
 The server stays up while the active project changes or closes; it stops with the
 host window or the switch. Turning the switch off releases the port immediately.

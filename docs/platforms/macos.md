@@ -1,6 +1,6 @@
 # macOS — platform notes
 
-Last reviewed: 2026-12-02
+Last reviewed: 2027-01-01
 
 Scope: what is specific to running and shipping Opencut Reinforced on macOS —
 toolchain, bundle and DMG packaging, the Metal/VideoToolbox backend, the
@@ -12,6 +12,14 @@ published image is arm64 only. Layering and the adapter contract are in
 [architecture/os-adapter-layering.md](../architecture/os-adapter-layering.md);
 the adapter crate is `crates/or_os_adapter_mac_arm` (`adapter_id = mac-arm`).
 
+- **Host metadata + case guard.** `or_os_adapter_mac_arm` skips the shared host
+  metadata set and reports APFS letter-case collision pairs through
+  `find_case_collisions()`; the desktop folder picker and the web
+  `POST /api/media/folder` listing refuse a folder whose names differ only by
+  case instead of silently overwriting one file.
+- **ONNX execution provider.** `onnx_execution_provider()` answers `Cpu` (the
+  default); `or_media::matting` and `or_audio::beats` register the CPU
+  provider only.
 - **Legacy data migration.** `~/Library/Application Support/Opencut Reinforced`
   is copied once into the bundle-id root by the app startup (`main.dart` →
   `runStartupMigration`), never by `or version`/`or health`/`or --help`. An

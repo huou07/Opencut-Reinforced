@@ -147,6 +147,31 @@ class SanitizeBundlePathsTest(unittest.TestCase):
         self.assertIn(r"C:\Program Files\Opencut Reinforced\or.exe".encode("utf-16le"), data)
         self.assertIn(r"C:\Windows\System32".encode("utf-16le"), data)
 
+    def test_an_explicit_builder_tree_is_stripped_in_windows_and_msys_spellings(self) -> None:
+        # An FFmpeg/MSVC build tree outside a user home (`C:\\orb\\rel-build`)
+        # is not a `<drive>:\\Users\\<name>` home, so the home pass never
+        # matched it; the caller names the root with `--tree`. All three
+        # spellings an FFmpeg/cargo build embeds are rewritten same-length:
+        # Windows `C:\\...`, forward-slash `C:/...` and MSYS `/c/...`.
+        text = (
+            rb"C:\orb\rel-build\ffmpeg-8.1.3\libavcodec\put_bits.h; "
+            rb"C:/orb/rel-build/ffmpeg-8.1.3/libavcodec/ac3dec.c; "
+            rb"--prefix=/c/orb/rel-build/ffmpeg-codecs-install; "
+            rb"runtime C:\Program Files\FFmpeg\bin"
+        )
+        binary = self.bundle / "avcodec-62.dll"
+        header = b"MZ" + b"\0" * 58 + b"\x80\0\0\0" + b"\0" * 64 + b"PE\0\0"
+        binary.write_bytes(header + text + b"\0\0")
+        original_len = len(binary.read_bytes())
+        result = run(str(self.bundle), "--tree", r"C:\orb\rel-build")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = binary.read_bytes()
+        self.assertEqual(len(data), original_len, "same byte length keeps PE offsets valid")
+        self.assertNotIn(b"C:\\orb\\rel-build", data)
+        self.assertNotIn(b"C:/orb/rel-build", data)
+        self.assertNotIn(b"/c/orb/rel-build", data)
+        self.assertIn(b"C:\\Program Files\\FFmpeg\\bin", data)
+
     def test_a_pe_file_is_recognised_by_its_mz_and_pe_headers(self) -> None:
         script = importlib.util.spec_from_file_location("sanitize_bundle_paths", SCRIPT)
         module = importlib.util.module_from_spec(script)

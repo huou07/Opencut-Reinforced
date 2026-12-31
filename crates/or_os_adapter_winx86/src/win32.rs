@@ -110,6 +110,13 @@ pub(crate) fn os_version() -> (String, u32) {
     imp::os_version()
 }
 
+/// Both DirectML prerequisites for this process: the system `DirectML.dll`
+/// loads and DXGI reports a non-software hardware adapter. The shared `ort`
+/// builder still guards session creation and inference with a CPU fallback.
+pub(crate) fn directml_ready() -> bool {
+    imp::directml_ready()
+}
+
 /// `\\?\` extended-length form for paths that would exceed `MAX_PATH` (260)
 /// and are absolute (`C:\…` or `\\server\share\…`), as Windows itself expects
 /// after the manifest's `longPathAware` flag is ignored on a machine whose

@@ -135,13 +135,17 @@ class HostPlatform {
   /// folder the editing core reads without either side guessing.
   String get appDataDirectory {
     final home = homeDirectory;
+    // `OR_DATA_ROOT` names the folder itself on every host (the same rule the
+    // Rust `app_data_root()` applies through `or_platform::host()`), so an
+    // isolated run on Linux no longer writes into the real data root.
+    if (!isWeb) {
+      final override = environment['OR_DATA_ROOT'];
+      if (override != null && override.isNotEmpty) return override;
+    }
     if (isWindows) {
       // One Windows data root, the same folder the Rust `or_os_adapter_winx86`
       // resolves: `%LOCALAPPDATA%\io.github.huou07.orApp` (never `%APPDATA%`
-      // Roaming, where a 574 MB model would sync with OneDrive). `OR_DATA_ROOT`
-      // names the folder itself for an isolated run.
-      final override = environment['OR_DATA_ROOT'];
-      if (override != null && override.isNotEmpty) return override;
+      // Roaming, where a 574 MB model would sync with OneDrive).
       final local = environment['LOCALAPPDATA'];
       final root = local != null && local.isNotEmpty
           ? local
@@ -152,9 +156,6 @@ class HostPlatform {
       // One macOS data root for every surface: the bundle-id folder that
       // `getApplicationSupportDirectory()` answers to and the Rust
       // `or_os_adapter_mac_arm` adapter resolves (`io.github.huou07.orApp`).
-      // `OR_DATA_ROOT` names the folder itself for an isolated test run.
-      final override = environment['OR_DATA_ROOT'];
-      if (override != null && override.isNotEmpty) return override;
       if (home.isEmpty) return '';
       return join(
         home,
@@ -207,15 +208,17 @@ class HostPlatform {
   /// folder itself); Linux keeps `$XDG_CACHE_HOME/opencut-reinforced`.
   String get appCacheDirectory {
     final home = homeDirectory;
-    if (isMacOS) {
+    // `OR_CACHE_ROOT` names the folder itself on every host (same rule as the
+    // Rust `app_cache_root()` contract).
+    if (!isWeb) {
       final override = environment['OR_CACHE_ROOT'];
       if (override != null && override.isNotEmpty) return override;
+    }
+    if (isMacOS) {
       if (home.isEmpty) return '';
       return join(home, 'Library', 'Caches', 'Opencut-Reinforced');
     }
     if (isWindows) {
-      final override = environment['OR_CACHE_ROOT'];
-      if (override != null && override.isNotEmpty) return override;
       final local = environment['LOCALAPPDATA'];
       final root = local != null && local.isNotEmpty
           ? local
@@ -443,6 +446,41 @@ class HostPlatform {
     final name = slash == -1 ? path : path.substring(slash + 1);
     final dot = name.lastIndexOf('.');
     return dot > 0;
+  }
+
+  /// Whether [name] is a user-chosen VPN/tunnel interface name on this host.
+  ///
+  /// Mirrors the Rust adapters' classification (`or_os_adapter_*::probe`):
+  /// Linux/macOS name their tunnels `wg*`/`tun*`/`tailscale*`/`zt*`/`ipsec*`
+  /// (macOS never counts a system `utun*`); Windows publishes friendly adapter
+  /// names such as "WireGuard Tunnel", "Tailscale" or "ZeroTier One". Only
+  /// these names may offer an alternate address in the Remote (web) panel —
+  /// never a LAN card (`en*`, `wl*`, `eth*`, "Ethernet", "Wi-Fi").
+  static bool isNamedVpnInterfaceName(String name) {
+    final lower = name.toLowerCase();
+    if (lower.startsWith('wg') ||
+        lower.startsWith('tun') ||
+        lower.startsWith('tailscale') ||
+        lower.startsWith('zt') ||
+        lower.startsWith('ipsec')) {
+      return true;
+    }
+    for (final needle in const [
+      'wireguard',
+      'wintun',
+      'tailscale',
+      'zerotier',
+      'openvpn',
+      'ipsec',
+      'mullvad',
+      'proton',
+      'nebula',
+      'tunnel',
+      'vpn',
+    ]) {
+      if (lower.contains(needle)) return true;
+    }
+    return false;
   }
 }
 

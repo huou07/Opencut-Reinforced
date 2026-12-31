@@ -692,3 +692,209 @@ const _: (u32, u32, u32) = (
     OPEN_EXISTING,
     READ_CONTROL | FILE_READ_ATTRIBUTES,
 );
+
+// ── DirectML readiness probe ───────────────────────────────────────────────
+//
+// The Windows prebuilt of `ort` links `DirectML.dll` statically into the
+// onnxruntime archive, so importing the DLL is link-time only — calling
+// `OrtSessionOptionsAppendExecutionProvider_DML` is what actually opens a
+// Direct3D 12 device. A machine without a D3D12-capable display adapter, or
+// with a driver that predates Windows 10 22H2's DirectML, must not crash the
+// app: the probe below answers "no" before a session is ever created, and the
+// shared builder still guards session creation and inference with a CPU
+// fallback. The probe never creates a DML device itself — it checks the two
+// facts that must both hold: the system `DirectML.dll` loads, and DXGI reports
+// at least one hardware adapter that is not software nor the WARP renderer.
+
+/// `HRESULT CreateDXGIFactory1(REFIID riid, void **ppFactory)` (dxgi.dll).
+type DxgiCreateFactory1 =
+    unsafe extern "system" fn(*const windows_sys::core::GUID, *mut *mut c_void) -> i32;
+
+/// `IDXGIFactory1` IID (dxgi.h). Vtable order: IUnknown { QI, AddRef, Release }
+/// then IDXGIObject { SetPrivateData, SetPrivateDataInterface, GetPrivateData,
+/// GetParent } then IDXGIFactory { EnumAdapters, MakeWindowAssociation,
+/// GetWindowAssociation, CreateSwapChain, CreateSoftwareAdapter } then
+/// IDXGIFactory1 { EnumAdapters1 at slot 12, IsCurrent at 13 }.
+const IID_IDXGIFACTORY1: windows_sys::core::GUID = windows_sys::core::GUID {
+    data1: 0x770a_ae78,
+    data2: 0xf26f,
+    data3: 0x4dba,
+    data4: [0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87],
+};
+/// `IDXGIAdapter1` IID. Vtable slot 10 on IDXGIAdapter1 is GetDesc1
+/// (IUnknown 0-2, IDXGIObject 3-6, IDXGIAdapter 7 EnumOutputs / 8 GetDesc /
+/// 9 CheckInterfaceSupport, IDXGIAdapter1 10 GetDesc1).
+const IID_IDXGIADAPTER1: windows_sys::core::GUID = windows_sys::core::GUID {
+    data1: 0x2903_8f61,
+    data2: 0x3839,
+    data3: 0x4626,
+    data4: [0x91, 0xfd, 0x08, 0x68, 0x79, 0x01, 0x1a, 0x05],
+};
+const DXGI_ERROR_NOT_FOUND: i32 = 0x887A_0002u32 as i32;
+const DXGI_ADAPTER_FLAG_SOFTWARE: u32 = 1;
+
+#[repr(C)]
+struct DxgiAdapterDesc1 {
+    description: [u16; 128],
+    vendor_id: u32,
+    device_id: u32,
+    sub_sys_id: u32,
+    revision: u32,
+    dedicated_video_memory: usize,
+    dedicated_system_memory: usize,
+    shared_system_memory: usize,
+    adapter_luid: [u32; 2],
+    flags: u32,
+}
+
+/// The system `DirectML.dll` in `%SystemRoot%\System32` loads in this process.
+///
+/// The path is derived from `GetSystemDirectoryW`, never hardcoded to a drive
+/// letter: a machine whose Windows is installed elsewhere still finds its own
+/// system DLL. `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32` keeps the
+/// lookup inside System32 when a stray DLL sits beside the app.
+pub(super) fn directml_system_dll_present() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buffer = [0u16; 512];
+    // SAFETY: buffer is a local UTF-16 array; GetSystemDirectoryW writes at
+    // most its length and returns the required character count.
+    let len = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    if len == 0 || len as usize >= buffer.len() {
+        return false;
+    }
+    let mut path: Vec<u16> = buffer[..len as usize].to_vec();
+    for unit in "\\DirectML.dll".encode_utf16() {
+        path.push(unit);
+    }
+    path.push(0);
+    // SAFETY: path is NUL-terminated UTF-16; the module handle is released
+    // immediately, the probe is only a loadability check.
+    let handle = unsafe { LoadLibraryExW(path.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    if handle.is_null() {
+        return false;
+    }
+    // SAFETY: handle came from LoadLibraryExW and is not null.
+    unsafe { windows_sys::Win32::Foundation::FreeLibrary(handle) };
+    true
+}
+
+/// Reads a vtable slot as a function pointer.
+///
+/// # Safety
+/// `this` must be a live COM interface pointer and the slot must hold the
+/// documented function for that interface and slot index.
+unsafe fn vtable_slot<F: Copy>(this: *mut c_void, slot: usize) -> F {
+    // SAFETY: a COM interface pointer points at a vtable pointer; the slot is
+    // an in-bounds function pointer of the documented interface layout.
+    let vtable = unsafe { *(this as *const *const *const c_void) };
+    let entry: *const F = unsafe { vtable.add(slot) as *const F };
+    unsafe { *entry }
+}
+
+/// Calls `Release` (IUnknown slot 2) on a COM pointer.
+///
+/// # Safety
+/// `this` must be null or a live COM interface pointer.
+unsafe fn release(this: *mut c_void) {
+    if this.is_null() {
+        return;
+    }
+    // SAFETY: slot 2 is IUnknown::Release on every COM interface.
+    let release: unsafe extern "system" fn(*mut c_void) -> u32 = unsafe { vtable_slot(this, 2) };
+    unsafe { release(this) };
+}
+
+/// Whether DXGI (`CreateDXGIFactory1`) reports at least one non-software,
+/// D3D12-capable hardware adapter.
+///
+/// The factory and adapter COM pointers are walked through their own vtables
+/// so only `dxgi.dll` and the standard COM ABI are needed. A software adapter
+/// (the Basic Render Driver / WARP) is not a D3D12 compute target worth
+/// DirectML and is excluded.
+pub(super) fn dxgi_has_hardware_adapter() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::core::HRESULT;
+
+    let dxgi = wide(Path::new("dxgi.dll"));
+    // SAFETY: dxgi is NUL-terminated UTF-16.
+    let module = unsafe { LoadLibraryW(dxgi.as_ptr()) };
+    if module.is_null() {
+        return false;
+    }
+    struct ModuleGuard(*mut c_void);
+    impl Drop for ModuleGuard {
+        fn drop(&mut self) {
+            // SAFETY: the handle came from LoadLibraryW and is not null.
+            unsafe { windows_sys::Win32::Foundation::FreeLibrary(self.0) };
+        }
+    }
+    let _guard = ModuleGuard(module);
+    // SAFETY: symbol name is NUL-terminated; the module handle is valid.
+    let Some(create) = (unsafe { GetProcAddress(module, c"CreateDXGIFactory1".as_ptr().cast()) })
+    else {
+        return false;
+    };
+    let create: *const c_void = create as *const c_void;
+    // SAFETY: the address came from GetProcAddress for CreateDXGIFactory1; the
+    // signature and IID are DXGI 1.1's own.
+    let create: DxgiCreateFactory1 = unsafe { std::mem::transmute(create) };
+    let mut factory: *mut c_void = null_mut();
+    // SAFETY: factory points at a local out-parameter filled by DXGI.
+    let hr = unsafe { create(&IID_IDXGIFACTORY1, &mut factory) };
+    if hr < 0 || factory.is_null() {
+        return false;
+    }
+    let mut found = false;
+    let mut index: u32 = 0;
+    while index <= 64 {
+        let mut adapter: *mut c_void = null_mut();
+        // SAFETY: factory is a live IDXGIFactory1 pointer; slot 12 is
+        // EnumAdapters1.
+        let enum_adapters: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32 =
+            unsafe { vtable_slot(factory, 12) };
+        // SAFETY: EnumAdapters1 takes a u32 index and an out adapter pointer.
+        let hr = unsafe { enum_adapters(factory, index, &mut adapter) };
+        if hr == DXGI_ERROR_NOT_FOUND || hr < 0 || adapter.is_null() {
+            break;
+        }
+        let mut adapter1: *mut c_void = null_mut();
+        // SAFETY: adapter is a live COM pointer; slot 0 is QueryInterface.
+        let query: unsafe extern "system" fn(
+            *mut c_void,
+            *const windows_sys::core::GUID,
+            *mut *mut c_void,
+        ) -> HRESULT = unsafe { vtable_slot(adapter, 0) };
+        let hr_qi = unsafe { query(adapter, &IID_IDXGIADAPTER1, &mut adapter1) };
+        if hr_qi >= 0 && !adapter1.is_null() {
+            let mut desc: DxgiAdapterDesc1 = unsafe { std::mem::zeroed() };
+            // SAFETY: adapter1 is a live IDXGIAdapter1 pointer; slot 10 is
+            // GetDesc1 and desc is a local struct of the documented layout.
+            let get_desc: unsafe extern "system" fn(*mut c_void, *mut DxgiAdapterDesc1) -> i32 =
+                unsafe { vtable_slot(adapter1, 10) };
+            let hr_desc = unsafe { get_desc(adapter1, &mut desc) };
+            if hr_desc >= 0 && (desc.flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 {
+                found = true;
+            }
+            // SAFETY: adapter1 is a live COM pointer.
+            unsafe { release(adapter1) };
+        }
+        // SAFETY: adapter is a live COM pointer.
+        unsafe { release(adapter) };
+        if found {
+            break;
+        }
+        index = index.saturating_add(1);
+    }
+    // SAFETY: factory is a live COM pointer.
+    unsafe { release(factory) };
+    found
+}
+
+/// Both DirectML prerequisites for this process: the system DLL loads and a
+/// D3D12 hardware adapter is enumerated. Called once by the adapter's
+/// `onnx_execution_provider()`; every inference still falls back to CPU if
+/// this is somehow wrong on a machine's state.
+pub(crate) fn directml_ready() -> bool {
+    directml_system_dll_present() && dxgi_has_hardware_adapter()
+}

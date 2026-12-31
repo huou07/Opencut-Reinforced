@@ -18,7 +18,13 @@ or_platform = { path = "../or_platform" }
 # `or_render` uses for MotionScene stills, pinned to the same version so the
 # tree carries one PNG implementation.
 png = "=0.17.16"
-ort = "=2.0.0-rc.13"
+# `ort`'s Windows x64 prebuilt is the `directml` build (links the system
+# `DirectML.dll`); every other target resolves its own prebuilt. The feature
+# is enabled everywhere and `lax-feature-matching` lets `ort-sys` pick the
+# exact prebuilt on each target; the DirectML EP itself is only *chosen* when
+# the host adapter's probe says the machine has a D3D12 device (see
+# `or_platform::OnnxExecutionProvider`), and every session falls back to CPU.
+ort = { version = "=2.0.0-rc.13", features = ["directml", "lax-feature-matching"] }
 or_runtime = { path = "../or_runtime" }
 serde_json = "1.0.151"
 # SVG stays in-process: an imported vector file is rasterised by the app itself

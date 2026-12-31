@@ -58,6 +58,7 @@ impl Drop for EnvRestore {
 /// `session/prompt` over line-delimited JSON-RPC on stdio. `mode` selects a
 /// behaviour: `ok` answers every request; `fail` exits immediately with a
 /// stderr message (the spawn-failure case the panel must report).
+#[cfg(unix)]
 fn fake_harness(home: &Path, name: &str, mode: &str) -> PathBuf {
     let dir = home.join(".local").join("bin");
     fs::create_dir_all(&dir).expect("harness dir");
@@ -87,6 +88,7 @@ done
     path
 }
 
+#[cfg(unix)]
 fn minimal_env(home: &Path, data: &Path) {
     // SAFETY: the caller holds `ENV_LOCK`; values are restored on drop.
     unsafe {
@@ -99,6 +101,7 @@ fn minimal_env(home: &Path, data: &Path) {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_fake_acp_harness_is_found_spawned_and_answers_a_prompt_under_finders_path() {
     let _lock = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -159,6 +162,7 @@ fn a_fake_acp_harness_is_found_spawned_and_answers_a_prompt_under_finders_path()
     let _ = fs::remove_dir_all(&root);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_harness_that_exits_at_start_reports_its_own_stderr_not_a_generic_failure() {
     let _lock = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());

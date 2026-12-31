@@ -169,10 +169,65 @@ void main() {
       ).appSupportDirectory,
       '/tmp/isolated-root',
     );
+    // `OR_DATA_ROOT` / `OR_CACHE_ROOT` override every host's data and cache
+    // root, not only the macOS/Windows branches: Linux's `appDataDirectory`
+    // and `appCacheDirectory` must name the folder itself too (the Rust
+    // `app_data_root()` / `app_cache_root()` contract).
+    const linuxOverridden = HostPlatform(
+      isWindows: false,
+      isMacOS: false,
+      isLinux: true,
+      environment: {
+        'HOME': '/home/ana',
+        'XDG_DATA_HOME': '/home/ana/.data',
+        'XDG_CACHE_HOME': '/home/ana/.cache',
+        'OR_DATA_ROOT': '/tmp/isolated-data',
+        'OR_CACHE_ROOT': '/tmp/isolated-cache',
+      },
+      executablePath: '/usr/bin/or_app',
+    );
+    expect(linuxOverridden.appDataDirectory, '/tmp/isolated-data');
+    expect(linuxOverridden.appCacheDirectory, '/tmp/isolated-cache');
+    expect(linuxOverridden.appSupportDirectory, '/tmp/isolated-data');
     expect(
       linux.speechRuntimeDirectory,
       '/home/ana/.data/opencut-reinforced/speech-runtime',
     );
+  });
+
+  test('VPN interface names are recognised across all three hosts', () {
+    for (final name in const [
+      'wg0',
+      'tun0',
+      'tailscale0',
+      'zt7elve6x2',
+      'ipsec0',
+      'WireGuard Tunnel',
+      'Tailscale',
+      'ZeroTier One',
+      'OpenVPN TAP-Windows6',
+    ]) {
+      expect(
+        HostPlatform.isNamedVpnInterfaceName(name),
+        isTrue,
+        reason: '$name is a named VPN interface',
+      );
+    }
+    for (final name in const [
+      'en0',
+      'eth0',
+      'wlan0',
+      'Ethernet',
+      'Wi-Fi',
+      'utun4',
+      'vEthernet (Default Switch)',
+    ]) {
+      expect(
+        HostPlatform.isNamedVpnInterfaceName(name),
+        isFalse,
+        reason: '$name is not a user-chosen VPN interface',
+      );
+    }
   });
 
   test('a bare name resolves through the host PATH', () async {

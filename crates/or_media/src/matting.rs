@@ -39,17 +39,76 @@ impl std::fmt::Display for MatteError {
 
 impl std::error::Error for MatteError {}
 
-fn sessions() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<Session>>>> {
-    static SESSIONS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<Session>>>>> = OnceLock::new();
+/// A loaded model session plus whether it runs on the accelerator.
+///
+/// Cached per model path. `accelerated` is true only when the host adapter
+/// asked for DirectML and its session could be created; a run that fails on
+/// the accelerator rebuilds the session on CPU and retries once, so the
+/// user's frame still gets matted instead of an error.
+struct LoadedSession {
+    session: Arc<Mutex<Session>>,
+    accelerated: bool,
+}
+
+fn sessions() -> &'static Mutex<HashMap<PathBuf, LoadedSession>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<PathBuf, LoadedSession>>> = OnceLock::new();
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn load_session(path: &Path) -> Result<Arc<Mutex<Session>>, MatteError> {
-    if let Some(existing) = sessions()
-        .lock()
-        .ok()
-        .and_then(|map| map.get(path).cloned())
-    {
+/// The execution providers for one session, in registration order.
+///
+/// The installed host adapter names the preference
+/// (`or_platform::host().onnx_execution_provider()`): Windows answers DirectML
+/// only when the system `DirectML.dll` loads and DXGI reports a non-software
+/// hardware adapter; every other host (and a Windows machine without a D3D12
+/// device) answers CPU. The CPU provider is always appended so a session can
+/// still be created when the accelerator cannot register.
+fn providers_for(
+    preference: or_platform::OnnxExecutionProvider,
+) -> Vec<ort::ep::ExecutionProviderDispatch> {
+    match preference {
+        or_platform::OnnxExecutionProvider::Cpu => cpu_providers(),
+        or_platform::OnnxExecutionProvider::DirectMl => vec![
+            ort::ep::DirectML::default().build(),
+            ort::ep::CPU::default().build(),
+        ],
+    }
+}
+
+fn cpu_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
+    vec![ort::ep::CPU::default().build()]
+}
+
+fn build_session(
+    path: &Path,
+    intra_threads: usize,
+    providers: &[ort::ep::ExecutionProviderDispatch],
+) -> Result<Session, MatteError> {
+    Session::builder()
+        .map_err(|error| MatteError::Inference(error.to_string()))?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .unwrap_or_else(|error| error.recover())
+        .with_intra_threads(intra_threads)
+        .map_err(|error| MatteError::Inference(error.to_string()))?
+        .with_execution_providers(providers)
+        .map_err(|error| MatteError::Inference(error.to_string()))?
+        .commit_from_file(path)
+        .map_err(|error| MatteError::Inference(error.to_string()))
+}
+
+fn intra_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|count| count.get().clamp(2, 8))
+        .unwrap_or(2)
+}
+
+fn load_session(path: &Path) -> Result<LoadedSession, MatteError> {
+    if let Some(existing) = sessions().lock().ok().and_then(|map| {
+        map.get(path).map(|loaded| LoadedSession {
+            session: Arc::clone(&loaded.session),
+            accelerated: loaded.accelerated,
+        })
+    }) {
         return Ok(existing);
     }
     if !path.is_file() {
@@ -58,22 +117,57 @@ fn load_session(path: &Path) -> Result<Arc<Mutex<Session>>, MatteError> {
             path.display()
         )));
     }
-    let intra_threads = std::thread::available_parallelism()
-        .map(|count| count.get().clamp(2, 8))
-        .unwrap_or(2);
-    let session = Session::builder()
-        .map_err(|error| MatteError::Inference(error.to_string()))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .unwrap_or_else(|error| error.recover())
-        .with_intra_threads(intra_threads)
-        .map_err(|error| MatteError::Inference(error.to_string()))?
-        .commit_from_file(path)
-        .map_err(|error| MatteError::Inference(error.to_string()))?;
-    let session = Arc::new(Mutex::new(session));
+    let threads = intra_threads();
+    let preference = or_platform::host().onnx_execution_provider();
+    let (session, accelerated) = match build_session(path, threads, &providers_for(preference)) {
+        Ok(session) => (
+            session,
+            preference == or_platform::OnnxExecutionProvider::DirectMl,
+        ),
+        Err(error) => {
+            // An accelerator session that cannot open falls back to CPU in the
+            // same call: the user's frame still gets matted, just on the CPU.
+            if preference == or_platform::OnnxExecutionProvider::Cpu {
+                return Err(error);
+            }
+            (build_session(path, threads, &cpu_providers())?, false)
+        }
+    };
+    let loaded = LoadedSession {
+        session: Arc::new(Mutex::new(session)),
+        accelerated,
+    };
+    let mut map = sessions()
+        .lock()
+        .map_err(|_| MatteError::Inference("matting session cache lock failed".to_owned()))?;
+    map.insert(
+        path.to_path_buf(),
+        LoadedSession {
+            session: Arc::clone(&loaded.session),
+            accelerated,
+        },
+    );
+    Ok(loaded)
+}
+
+/// Drops a cached session so the next run rebuilds it on the CPU provider.
+fn demote_to_cpu(path: &Path) -> Result<LoadedSession, MatteError> {
+    let threads = intra_threads();
+    let session = build_session(path, threads, &cpu_providers())?;
+    let loaded = LoadedSession {
+        session: Arc::new(Mutex::new(session)),
+        accelerated: false,
+    };
     if let Ok(mut map) = sessions().lock() {
-        map.insert(path.to_path_buf(), Arc::clone(&session));
+        map.insert(
+            path.to_path_buf(),
+            LoadedSession {
+                session: Arc::clone(&loaded.session),
+                accelerated: false,
+            },
+        );
     }
-    Ok(session)
+    Ok(loaded)
 }
 
 fn model_input_edge(model_id: &str) -> usize {
@@ -152,7 +246,6 @@ fn run_saliency(
     width: usize,
     height: usize,
 ) -> Result<Vec<f32>, MatteError> {
-    let session = load_session(model_path)?;
     let edge = model_input_edge(model_id);
     let resized = bilinear_rgba_to_rgb(rgba, width, height, edge, edge);
     let (mean, std) = if model_id.to_ascii_lowercase().contains("isnet") {
@@ -166,7 +259,30 @@ fn run_saliency(
             chw[channel * edge * edge + index] = (rgb[channel] - mean[channel]) / std[channel];
         }
     }
-    let mut session = session
+    let loaded = load_session(model_path)?;
+    match infer_saliency(&loaded, &chw, edge) {
+        Ok(saliency) => Ok(resize_scalar(&saliency, edge, edge, width, height)),
+        Err(error) if loaded.accelerated => {
+            // The accelerator failed mid-inference (a driver reset, a device
+            // lost, a shape DirectML rejects): rebuild the session on the CPU
+            // provider and retry once instead of failing the user's frame.
+            let cpu = demote_to_cpu(model_path)?;
+            let saliency = infer_saliency(&cpu, &chw, edge).map_err(|_| error)?;
+            Ok(resize_scalar(&saliency, edge, edge, width, height))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// One inference pass with the session's own input/output names and a
+/// normalised `edge × edge` saliency map.
+fn infer_saliency(
+    loaded: &LoadedSession,
+    chw: &[f32],
+    edge: usize,
+) -> Result<Vec<f32>, MatteError> {
+    let mut session = loaded
+        .session
         .lock()
         .map_err(|_| MatteError::Inference("matting session lock failed".to_owned()))?;
     let input_name = session
@@ -180,7 +296,7 @@ fn run_saliency(
         .iter()
         .find(|output| output.name() == "output_image" || output.name() == "output")
         .map(|output| output.name().to_owned());
-    let input = TensorRef::from_array_view((vec![1usize, 3, edge, edge], chw.as_slice()))
+    let input = TensorRef::from_array_view((vec![1usize, 3, edge, edge], chw))
         .map_err(|error| MatteError::Inference(error.to_string()))?;
     let outputs = session
         .run(ort::inputs![input_name.as_str() => input])
@@ -221,7 +337,11 @@ fn run_saliency(
         .unwrap_or(out_edge);
     let out_h = out_edge;
     let _ = wait_for_output_dims(shape);
-    Ok(resize_scalar(&normalized, out_w, out_h, width, height))
+    if out_w == edge && out_h == edge {
+        Ok(normalized)
+    } else {
+        Ok(resize_scalar(&normalized, out_w, out_h, edge, edge))
+    }
 }
 
 fn wait_for_output_dims(shape: &[i64]) -> Option<(usize, usize)> {
@@ -1125,5 +1245,75 @@ mod tests {
             ),
             Err(MatteError::InvalidInput)
         ));
+    }
+
+    #[test]
+    fn the_cpu_preference_registers_only_the_cpu_provider() {
+        let providers = providers_for(or_platform::OnnxExecutionProvider::Cpu);
+        assert_eq!(providers.len(), 1);
+        assert_eq!(providers[0].downcast_ref::<ort::ep::CPU>().is_some(), true);
+    }
+
+    #[test]
+    fn the_directml_preference_lists_directml_then_cpu_so_cpu_can_still_register() {
+        // The CPU provider is always appended: a machine without a D3D12
+        // device (or a DirectML build that cannot register) must still create
+        // a session, never fail.
+        let providers = providers_for(or_platform::OnnxExecutionProvider::DirectMl);
+        assert_eq!(providers.len(), 2);
+        assert_eq!(
+            providers[0].downcast_ref::<ort::ep::DirectML>().is_some(),
+            true
+        );
+        assert_eq!(providers[1].downcast_ref::<ort::ep::CPU>().is_some(), true);
+    }
+
+    #[test]
+    fn the_directml_ep_registers_on_a_host_whose_probe_asks_for_it() {
+        use ort::ep::directml::DMLSessionBuilderExt;
+        if or_platform::host().onnx_execution_provider()
+            != or_platform::OnnxExecutionProvider::DirectMl
+        {
+            return;
+        }
+        let builder = Session::builder()
+            .expect("session builder")
+            .with_optimization_level(GraphOptimizationLevel::Level3)
+            .unwrap_or_else(|error| error.recover())
+            .with_execution_providers(&providers_for(or_platform::OnnxExecutionProvider::DirectMl))
+            .expect("the DirectML provider chain registers");
+        match builder.dml_device() {
+            Some(Ok(device)) => assert!(!device.is_null(), "the DML device pointer is live"),
+            Some(Err(error)) => panic!("DirectML registered but reported no device: {error}"),
+            None => panic!("DirectML did not register although the probe asked for it"),
+        }
+    }
+
+    #[test]
+    fn a_directml_session_falls_back_to_cpu_when_the_provider_cannot_register() {
+        // On a host whose `ort` build has no DirectML API (Linux/macOS, or a
+        // Windows machine without the DLL), `with_execution_providers([DirectML,
+        // CPU])` skips DirectML with a log line and registers CPU; the session
+        // is created and runs. This is the CPU fallback path the user's frame
+        // depends on, exercised on the real prebuilt when a model is present.
+        let model = std::env::var_os("OR_MATTING_MODEL_FOR_TESTS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                crate::install_test_host();
+                or_platform::host()
+                    .app_data_root()
+                    .map(|root| root.join("Models").join("6-u2netp-3-1.0.model"))
+                    .unwrap_or_default()
+            });
+        if !model.is_file() {
+            return;
+        }
+        let providers = providers_for(or_platform::OnnxExecutionProvider::DirectMl);
+        let session = build_session(&model, 2, &providers)
+            .expect("a session with DirectML first and CPU appended must still open");
+        assert!(
+            !session.inputs().is_empty(),
+            "the CPU fallback session must expose the model's inputs"
+        );
     }
 }

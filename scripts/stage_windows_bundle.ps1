@@ -383,6 +383,58 @@ foreach ($required in @('licenses/FFmpeg/COPYING.LGPLv2.1', 'licenses/FFmpeg/FFm
   if (-not (Test-Path (Join-Path $Bundle $required) -PathType Leaf)) { throw "packaged licence tree is incomplete: $required" }
 }
 
+# Strip builder paths from every staged PE/string (the same contract the Linux
+# and macOS packagers run through the same script): the builder HOME
+# (`C:\Users\<name>`) plus the explicit builder trees this lane built in
+# (`--tree`), which FFmpeg's `__FILE__` assertions and MSVC PDB paths record
+# (`C:\orb\rel-build\ffmpeg-8.1.3\...`, `/c/orb/rel-build/...`). Runtime
+# constants (`C:\Program Files`, `%LOCALAPPDATA%`, `C:\Windows`) never match.
+$builderTrees = @()
+$candidateTrees = @($FfmpegPrefix, $RepoRoot, $env:CARGO_TARGET_DIR, $env:OR_BUILD_ROOT, $env:RUNNER_TEMP)
+# The FFmpeg install prefix sits beside its source tree (`<root>\ffmpeg-8.1.3-install`
+# next to `<root>\ffmpeg-8.1.3`); FFmpeg's `__FILE__` assertions record the
+# source path, so the whole build root has to be stripped, not only the prefix.
+if (-not [string]::IsNullOrWhiteSpace($FfmpegPrefix)) {
+  $parent = Split-Path -Parent ([System.IO.Path]::GetFullPath($FfmpegPrefix))
+  if ($parent -and (Test-Path $parent)) { $candidateTrees += $parent }
+}
+foreach ($candidateTree in $candidateTrees) {
+  if (-not [string]::IsNullOrWhiteSpace($candidateTree) -and (Test-Path $candidateTree)) {
+    $builderTrees += [System.IO.Path]::GetFullPath($candidateTree).TrimEnd('\')
+  }
+}
+$sanitizeArgs = @((Join-Path $RepoRoot 'scripts/sanitize_bundle_paths.py'), $Bundle)
+if ($env:USERPROFILE) { $sanitizeArgs += [System.IO.Path]::GetFullPath($env:USERPROFILE) }
+foreach ($tree in ($builderTrees | Select-Object -Unique)) {
+  $sanitizeArgs += '--tree'
+  $sanitizeArgs += $tree
+}
+& $python.Source @pythonArgs @sanitizeArgs
+if ($LASTEXITCODE -ne 0) { throw 'the bundle path sanitiser failed' }
+$verify = @'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+needles = [sys.argv[2].encode(), sys.argv[2].encode("utf-16le")]
+hits = []
+for path in root.rglob("*"):
+    if not path.is_file() or path.is_symlink():
+        continue
+    try:
+        data = path.read_bytes()
+    except OSError:
+        continue
+    if any(needle in data for needle in needles):
+        hits.append(str(path))
+print("builder-home files:", len(hits))
+if hits:
+    print("\n".join(hits[:10]))
+    raise SystemExit(1)
+'@
+$verifyPath = Join-Path $env:TEMP 'or-verify-builder-home.py'
+Set-Content -Path $verifyPath -Value $verify -Encoding utf8
+& $python.Source @pythonArgs $verifyPath $Bundle $env:USERPROFILE
+if ($LASTEXITCODE -ne 0) { throw 'builder home path still present after sanitising' }
+
 # The probe exists to prove the staged runtime links and runs; it is a build
 # diagnostic, not part of the shipped application. The Linux packager removes
 # its copy for the same reason.

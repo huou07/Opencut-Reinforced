@@ -9,6 +9,7 @@ import '../design/or_colors.dart';
 import '../design/or_typography.dart';
 import '../design/or_spacing.dart';
 import '../project/project_error_message.dart';
+import '../support/host_platform.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_widgets.dart';
 
@@ -211,16 +212,11 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
       // Only named VPN interfaces are offered as alternate addresses: the
       // server binds loopback plus those names (never `en*`/`wl*`/`eth*` LAN and
       // never macOS's system `utun*` tunnels, which are not a user-chosen VPN).
-      int priority(String name) {
-        if (name.startsWith('wg') ||
-            name.startsWith('tun') ||
-            name.startsWith('tailscale') ||
-            name.startsWith('zt') ||
-            name.startsWith('ipsec')) {
-          return 0;
-        }
-        return 9;
-      }
+      // `HostPlatform.isNamedVpnInterfaceName` mirrors the Rust adapters'
+      // classification, so Windows' friendly adapter names ("WireGuard Tunnel",
+      // "Tailscale", "ZeroTier One") are offered too.
+      int priority(String name) =>
+          HostPlatform.isNamedVpnInterfaceName(name) ? 0 : 9;
 
       final rows = <({String label, String address})>[];
       for (final interface in interfaces) {

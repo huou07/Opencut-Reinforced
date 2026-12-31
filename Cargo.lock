@@ -2225,6 +2225,7 @@ version = "0.1.33"
 dependencies = [
  "cpal",
  "or_core",
+ "or_platform",
  "or_runtime",
  "ort",
  "realfft",

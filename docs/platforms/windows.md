@@ -28,20 +28,33 @@ traps. Commands are in [operations/local-lab.md](../operations/local-lab.md).
   every Visual C++ runtime DLL actually imported (`vcruntime140*.dll`,
   `msvcp140*.dll`) from the VS redistributable folder — a clean machine needs no
   VC++ Redistributable. `sanitize_bundle_paths.py` rewrites a builder home
-  (`C:\Users\<name>`, UTF-8/UTF-16LE) in PE strings without touching runtime
-  constants; `check_app_bundle.py --platform windows` verifies the AOT
-  `data/app.so`, helpers, DLLs and the absence of builder paths / debug
-  `kernel_blob.bin` / `libjvm` / `libx264` / `libopenh264`. `runner.exe.manifest`
-  sets `longPathAware` (the `\\?\` helper covers `LongPathsEnabled=0`).
+  (`C:\Users\<name>`, UTF-8/UTF-16LE) and — via `--tree` — an explicit build root
+  (`C:\orb\rel-build`, `/c/orb/rel-build`, the FFmpeg `__FILE__` source tree)
+  in PE strings without touching runtime constants; `stage_windows_bundle.ps1`
+  runs it over the staged bundle and asserts no builder home remains.
+  `check_app_bundle.py --platform windows` verifies the AOT `data/app.so`,
+  helpers, DLLs, `data/web/{index.html,main.dart.js}` (the Flutter web editor,
+  staged by `run_windows_lane.ps1` like the Linux/macOS packages) and the
+  absence of builder paths / debug `kernel_blob.bin` / `libjvm` / `libx264` /
+  `libopenh264`. `runner.exe.manifest` sets `longPathAware` (the `\\?\` helper
+  covers `LongPathsEnabled=0`).
 - **Installer stop scope.** `StopRunningApp` in `windows_installer.iss` stops
   only processes whose executable is inside `{app}\` (WMI `Win32_Process`
   `ExecutablePath`), never every `ffmpeg.exe`/`or.exe` on the machine.
-- **DirectML.** `ort` 2.0.0-rc.13's only Windows x64 prebuilt distribution
-  already links `DirectML.dll` (system DLL on Windows 10 1903+; Windows 10 22H2+
-  is the minimum). Measured `u2netp` 320×320: CPU 190.5 ms vs DirectML 89.6 ms
-  warm average; `DirectML.dll` 17.7 MB. The default execution provider remains
-  CPU in this release; enabling DirectML EP (guarded, CPU fallback) is a
-  Step 3 decision.
+- **DirectML EP (Step 3, guarded).** `ort` 2.0.0-rc.13's Windows x64 prebuilt
+  is the `directml` build (links the system `DirectML.dll`; Windows 10 1903+,
+  minimum OS 22H2). `or_os_adapter_winx86::onnx_execution_provider()` answers
+  `DirectMl` only when its probe finds the system `DirectML.dll` (loaded via
+  `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32` from
+  `GetSystemDirectoryW`) and DXGI `CreateDXGIFactory1` enumerates a non-software
+  hardware adapter; otherwise it answers `Cpu`. `or_media::matting` and
+  `or_audio::beats` build the session with `[DirectML, CPU]` (CPU always
+  appended, so a session opens even when the EP cannot register) and fall back
+  to CPU when a run fails, rebuilding the session once on CPU. Measured
+  `u2netp` 320×320: CPU 190.5 ms vs DirectML 89.6 ms warm average;
+  `DirectML.dll` 17.7 MB (system, not bundled) and the installer does not
+  grow abnormally. The CPU-fallback test passes on a host with no D3D12 device
+  and on Linux/macOS.
 - **Packaging.** Inno Setup 6 installs per user into
   `{localappdata}\Programs\Opencut Reinforced` with no admin prompt and closes a
   running copy before an in-place update. A portable zip carries the same FFmpeg,

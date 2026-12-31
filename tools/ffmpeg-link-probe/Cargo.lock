@@ -1009,7 +1009,6 @@ dependencies = [
  "subtitler",
  "url",
  "uuid",
- "windows-sys",
 ]
 
 [[package]]
@@ -1017,6 +1016,7 @@ name = "or_media"
 version = "0.1.0"
 dependencies = [
  "ffmpeg-the-third",
+ "libc",
  "or_core",
  "or_platform",
  "or_runtime",

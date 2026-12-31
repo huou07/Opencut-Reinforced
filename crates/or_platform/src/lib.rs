@@ -464,6 +464,22 @@ pub struct AppPaths {
     pub runtime_temp_dir: Option<PathBuf>,
 }
 
+/// Which ONNX Runtime execution provider a host adapter can offer.
+///
+/// This is a *preference*, not a capability verdict: enabling the provider is
+/// a guarded attempt at session creation, and a host that cannot create the
+/// session through it falls back to the CPU provider. The shared `ort`
+/// session builder asks the installed adapter once and never guesses OS
+/// facts itself (`or_media::matting`, `or_audio::beats`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum OnnxExecutionProvider {
+    /// The CPU provider only (the default on every host).
+    #[default]
+    Cpu,
+    /// Windows DirectML over Direct3D 12 hardware (guarded, CPU fallback).
+    DirectMl,
+}
+
 /// Filesystem hints for hardware probes (never a capability verdict).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HardwareHints {
@@ -521,6 +537,16 @@ pub trait PlatformAdapter: Send + Sync + 'static {
 
     fn hardware_hints(&self) -> HardwareHints;
     fn system_font_directories(&self) -> Vec<PathBuf>;
+
+    /// The ONNX Runtime execution provider this host prefers for model
+    /// inference (matting, beat detection). The default is CPU everywhere;
+    /// the Windows adapter names DirectML only when the machine actually has
+    /// a Direct3D 12 hardware adapter and the system `DirectML.dll`. Every
+    /// session creation is guarded: an EP that cannot be created or fails a
+    /// run falls back to CPU and the session is rebuilt on the CPU provider.
+    fn onnx_execution_provider(&self) -> OnnxExecutionProvider {
+        OnnxExecutionProvider::Cpu
+    }
 
     /// Asks the platform allocator to hand freed heap pages back to the OS.
     ///
@@ -727,6 +753,18 @@ pub trait PlatformAdapter: Send + Sync + 'static {
     /// because the OS writes it as metadata (`.DS_Store`, AppleDouble `._*`).
     fn is_host_metadata_name(&self, _name: &str) -> bool {
         false
+    }
+
+    /// Pairs of file names in one folder that collide on this host's
+    /// filesystem because it folds letter case (APFS, NTFS).
+    ///
+    /// A folder import refuses the ambiguous pair instead of silently
+    /// overwriting one file with the other. The default answers empty for a
+    /// case-sensitive filesystem (`deb-x86`); the macOS and Windows adapters
+    /// reuse their `find_case_collisions` guard. The pair order is
+    /// deterministic (`first < second`, then sorted).
+    fn find_case_collisions(&self, _names: &[String]) -> Vec<(String, String)> {
+        Vec::new()
     }
 }
 

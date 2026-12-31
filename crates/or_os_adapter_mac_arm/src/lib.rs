@@ -273,6 +273,13 @@ impl PlatformAdapter for MacArmAdapter {
     fn is_host_metadata_name(&self, name: &str) -> bool {
         fs_guard::is_host_metadata_name(name)
     }
+
+    fn find_case_collisions(&self, names: &[String]) -> Vec<(String, String)> {
+        fs_guard::find_case_collisions(names.iter().map(String::as_str))
+            .into_iter()
+            .map(|collision| (collision.first, collision.second))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -507,6 +514,34 @@ mod tests {
         assert!(adapter.is_host_metadata_name(".DS_Store"));
         assert!(adapter.is_host_metadata_name("._clip.mp4"));
         assert!(!adapter.is_host_metadata_name("clip.mp4"));
+    }
+
+    #[test]
+    fn the_adapter_seam_refuses_an_apfs_case_collision_pair() {
+        // APFS folds letter case by default: `Clip.mp4` and `clip.mp4` are one
+        // file. The adapter seam used by the web folder import reports the
+        // pair, and an exact duplicate or a metadata-only pair is not a
+        // collision.
+        let adapter = MacArmAdapter::new();
+        let collision = adapter.find_case_collisions(&[
+            "Clip.mp4".to_owned(),
+            "clip.mp4".to_owned(),
+            "other.mov".to_owned(),
+        ]);
+        assert_eq!(
+            collision,
+            vec![("Clip.mp4".to_owned(), "clip.mp4".to_owned())]
+        );
+        assert!(
+            adapter
+                .find_case_collisions(&["Clip.mp4".to_owned(), "Clip.mp4".to_owned()])
+                .is_empty()
+        );
+        assert!(
+            adapter
+                .find_case_collisions(&[".DS_Store".to_owned(), ".ds_store".to_owned()])
+                .is_empty()
+        );
     }
 
     #[test]

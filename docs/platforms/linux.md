@@ -1,6 +1,6 @@
 # Linux — platform notes
 
-Last reviewed: 2026-12-30
+Last reviewed: 2027-01-01
 
 Scope: what is specific to running and shipping Opencut Reinforced on Linux
 (Debian/Ubuntu amd64 as the release target) — toolchain, `.deb` and Flatpak
@@ -25,6 +25,15 @@ Layering and the adapter contract are in
   overrides the cache root; Dart stores default through
   `defaultSupportDirectory()` (no direct `getApplicationSupportDirectory()`
   call sites).
+- **Host metadata + case guard.** `or_os_adapter_deb_x86` skips the shared host
+  metadata set (`.DS_Store`, AppleDouble `._*`, `Thumbs.db`, `desktop.ini`,
+  `$RECYCLE.BIN`, `System Volume Information`, …) through
+  `is_host_metadata_name()` in the desktop folder picker, the web
+  `POST /api/media/folder` listing and migrations. Linux is case-sensitive,
+  so the APFS/NTFS case-collision seam returns no pairs.
+- **ONNX execution provider.** `onnx_execution_provider()` answers `Cpu` (the
+  default); `or_media::matting` and `or_audio::beats` register the CPU
+  provider only.
 - **Web surface bind policy (shared).** `or_web::resolve_web_bind_addresses`
   accepts only loopback or an address of a **named VPN interface on this host**
   (the Linux relay `wg*`/`tun*`); wildcards, LAN and public addresses are

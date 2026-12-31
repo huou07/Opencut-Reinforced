@@ -76,3 +76,7 @@ pub(super) fn spawn_child_in_job(command: &mut Command) -> io::Result<Child> {
 pub(super) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
     command.spawn()
 }
+
+pub(crate) fn directml_ready() -> bool {
+    false
+}
