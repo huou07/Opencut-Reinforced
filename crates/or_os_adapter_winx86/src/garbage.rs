@@ -624,7 +624,7 @@ mod tests {
         let handle = unsafe {
             windows_sys::Win32::Storage::FileSystem::CreateFileW(
                 wide.as_ptr(),
-                windows_sys::Win32::Storage::FileSystem::GENERIC_READ,
+                windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ,
                 0,
                 std::ptr::null(),
                 windows_sys::Win32::Storage::FileSystem::OPEN_EXISTING,
