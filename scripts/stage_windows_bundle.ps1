@@ -161,6 +161,16 @@ $stagedWhisper = Join-Path $runtimeDir 'whisper-cli.exe'
 if (Test-Path $stagedWhisper -PathType Leaf) {
   & $stagedWhisper --help | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "the staged speech engine failed to start (exit $LASTEXITCODE)" }
+  # A release package must not ship a CPU-only whisper: the Windows profile
+  # names the Vulkan backend (GGML_VULKAN + GGML_BACKEND_DL), which loads
+  # ggml-vulkan.dll at run time. Refuse the CPU archive before packaging (the
+  # macOS DMG script asserts the Metal equivalent).
+  if ($env:OR_REQUIRE_RUNTIME -eq '1') {
+    $vulkan = Join-Path $runtimeDir 'ggml-vulkan.dll'
+    if (-not (Test-Path $vulkan -PathType Leaf)) {
+      throw "the staged whisper-cli.exe has no Vulkan backend (ggml-vulkan.dll missing); build it with scripts/build_windows_whisper_cli.sh (GGML_VULKAN=ON, GGML_BACKEND_DL=ON, GGML_CPU_ALL_VARIANTS=ON, GGML_NATIVE=OFF)"
+    }
+  }
 }
 
 # The packaged CLI carries a version the user can read: a stale

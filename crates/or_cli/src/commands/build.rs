@@ -700,6 +700,14 @@ fn run_preflight(
         missing.push(error.message.clone());
     }
 
+    // The Whisper engine the profile names (Metal on macOS, Vulkan on Windows,
+    // CPU on Linux) is a package requirement, not a nice-to-have: a CPU-only
+    // whisper on Windows/Metal-less one on macOS must fail preflight rather
+    // than be staged from the CPU archive.
+    if let Some(error) = check_whisper_backend(target) {
+        missing.push(error.message);
+    }
+
     if !missing.is_empty() {
         return Err(PreflightError::new(format!(
             "preflight failed for `or build {}`:\n  - {}",
@@ -716,6 +724,79 @@ fn run_preflight(
         "verbose": options.verbose || json,
     });
     Ok(evidence)
+}
+
+/// The whisper-cli the target will stage: `OR_WHISPER_CLI_PATH` when set, else
+/// the installation the previous release wrote (its canonical per-OS app dir),
+/// else `None` (the shared stager would download a CPU-only archive).
+fn whisper_cli_for(target: TargetOs) -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("OR_WHISPER_CLI_PATH").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(explicit));
+    }
+    let candidate = match target {
+        // The canonical per-user install the Windows package writes.
+        TargetOs::Windows => std::env::var_os("LOCALAPPDATA")
+            .filter(|value| !value.is_empty())
+            .map(|local| {
+                PathBuf::from(local)
+                    .join("Programs")
+                    .join("Opencut Reinforced")
+                    .join("whisper-cli.exe")
+            }),
+        // The .app bundle the macOS DMG installs.
+        TargetOs::MacOs => Some(
+            PathBuf::from("/Applications/Opencut Reinforced.app/Contents/MacOS/whisper-cli"),
+        ),
+        TargetOs::Linux => None,
+    }?;
+    candidate.is_file().then_some(candidate)
+}
+
+/// Checks the Whisper backend the target requires. Linux ships the CPU archive
+/// (its profile says CPU), so it is only checked on macOS (Metal) and Windows
+/// (Vulkan). Returns a preflight message when the backend is missing.
+fn check_whisper_backend(target: TargetOs) -> Option<PreflightError> {
+    match target {
+        TargetOs::Linux => None,
+        TargetOs::MacOs => {
+            let Some(binary) = whisper_cli_for(target) else {
+                return Some(PreflightError::new(
+                    "no whisper-cli for the Metal backend; set OR_WHISPER_CLI_PATH or build it with scripts/build_macos_whisper_cli.sh".to_owned(),
+                ));
+            };
+            // A Metal whisper links MetalKit and embeds the Metal shader source
+            // (`ggml_metal_kargs_`); the DMG script asserts the same thing.
+            let output = Command::new("otool").arg("-L").arg(&binary).output().ok()?;
+            let libs = String::from_utf8_lossy(&output.stdout);
+            if !libs.contains("MetalKit.framework") {
+                return Some(PreflightError::new(format!(
+                    "{} has no Metal backend (otool -L shows no MetalKit.framework); rebuild it with scripts/build_macos_whisper_cli.sh",
+                    binary.display()
+                )));
+            }
+            None
+        }
+        TargetOs::Windows => {
+            let Some(binary) = whisper_cli_for(target) else {
+                return Some(PreflightError::new(
+                    "no whisper-cli.exe for the Vulkan backend; set OR_WHISPER_CLI_PATH or build it with scripts/build_windows_whisper_cli.sh (GGML_VULKAN=ON, GGML_BACKEND_DL=ON, GGML_CPU_ALL_VARIANTS=ON, GGML_NATIVE=OFF)".to_owned(),
+                ));
+            };
+            // The Vulkan backend is a runtime-loaded ggml-vulkan.dll beside the
+            // exe (GGML_BACKEND_DL); a CPU-only archive ships none.
+            let vulkan = binary
+                .parent()
+                .map(|dir| dir.join("ggml-vulkan.dll"))
+                .filter(|path| path.is_file());
+            if vulkan.is_none() {
+                return Some(PreflightError::new(format!(
+                    "{} has no ggml-vulkan.dll beside it; rebuild it with scripts/build_windows_whisper_cli.sh (GGML_VULKAN=ON, GGML_BACKEND_DL=ON)",
+                    binary.display()
+                )));
+            }
+            None
+        }
+    }
 }
 
 fn required_tools(target: TargetOs) -> &'static [&'static str] {
@@ -1178,6 +1259,9 @@ fn run_wrapper(
             if let Some(prefix) = discovered_ffmpeg_prefix() {
                 command.env("OR_LANE_FFMPEG_PREFIX", prefix);
             }
+            if let Some(whisper) = whisper_cli_for(target) {
+                command.env("OR_WHISPER_CLI_PATH", whisper);
+            }
             if let Some(codec) = discovered_codec_prefix(root) {
                 command.env("OR_LANE_CODEC_PREFIX", codec);
             }
@@ -1197,6 +1281,9 @@ fn run_wrapper(
             let mut command = Command::new("bash");
             command.arg(root.join(target.wrapper()));
             command.env("OR_REQUIRE_RUNTIME", "1");
+            if let Some(whisper) = whisper_cli_for(target) {
+                command.env("OR_WHISPER_CLI_PATH", whisper);
+            }
             if options.skip_codec_rebuild {
                 command.env("OR_SKIP_CODEC_REBUILD", "1");
             }
@@ -1210,6 +1297,9 @@ fn run_wrapper(
                 .arg(root.join(target.wrapper()))
                 .args(["-Mode", "release", "-Steps", "probe,build,stage,installer"]);
             command.env("OR_REQUIRE_RUNTIME", "1");
+            if let Some(whisper) = whisper_cli_for(target) {
+                command.env("OR_WHISPER_CLI_PATH", whisper);
+            }
             if let Some(out_dir) = &options.out_dir {
                 command.env("OR_WINDOWS_OUT_DIR", out_dir.clone());
             }
