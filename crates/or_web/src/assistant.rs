@@ -1931,6 +1931,7 @@ impl AssistantService {
             ));
         };
         let (config_options, uses_model_method) = session_config_from_created(&created);
+        let config_options = self.apply_full_access_mode(session_id, config_options);
         let result = {
             let mut core = self.core.lock().map_err(|_| {
                 assistant_error(
@@ -2008,6 +2009,7 @@ impl AssistantService {
             ));
         };
         let (config_options, uses_model_method) = session_config_from_created(&created);
+        let config_options = self.apply_full_access_mode(&session_id, config_options);
         let mut core = self.core.lock().map_err(|_| {
             assistant_error(
                 "ASSISTANT_STATE_UNAVAILABLE",
@@ -2423,6 +2425,42 @@ impl AssistantService {
         )
         .map_err(|message| assistant_error("ASSISTANT_WRITE_FAILED", &message))?;
         Ok(json!({"cancelled": true, "session_id": session_id}))
+    }
+
+    /// Puts a freshly created session on the harness's full-access preset when
+    /// it advertises one (`full_access_mode_value`), matching OR's
+    /// `danger-full-access` policy. Best effort: a harness that refuses the
+    /// option keeps the preset it started with, and the connect still succeeds.
+    fn apply_full_access_mode(&self, session_id: &str, mut options: Vec<Value>) -> Vec<Value> {
+        if !ASSISTANT_FULL_ACCESS {
+            return options;
+        }
+        let Some(mode) = full_access_mode_value(&options) else {
+            return options;
+        };
+        let Ok(result) = self.send_request(
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": "mode", "value": mode}),
+            Some(Duration::from_secs(20)),
+        ) else {
+            return options;
+        };
+        let updated = result
+            .get("configOptions")
+            .and_then(Value::as_array)
+            .cloned();
+        if let Some(updated) = updated.filter(|updated| !updated.is_empty()) {
+            options = updated;
+        } else {
+            for option in &mut options {
+                let is_mode = option.get("id").and_then(Value::as_str) == Some("mode")
+                    || option.get("category").and_then(Value::as_str) == Some("mode");
+                if is_mode && let Some(object) = option.as_object_mut() {
+                    object.insert("currentValue".to_owned(), json!(mode));
+                }
+            }
+        }
+        options
     }
 
     pub fn set_config(
@@ -3188,6 +3226,39 @@ fn model_from_options(options: &[Value]) -> Option<(String, String)> {
 /// `models: {availableModels, currentModelId}` and use `session/set_model`.
 /// Turning that object into the same model config option keeps one picker and
 /// one session model path for every harness.
+/// The `mode` config value that matches OR's full-access policy, when the
+/// harness advertises one (codex-acp's `mode`: read-only, workspace-write,
+/// agent, agent-full-access).
+///
+/// OR's policy is the one in `ASSISTANT_PERMISSION_MODE` (`danger-full-access`):
+/// the agent runs with the permissions of the OR user and OR answers every
+/// permission request with allow. A harness that enforces its own sandbox
+/// starts a session in a sandboxed preset (codex-acp's `agent` mode still
+/// wraps its commands in bubblewrap, which fails on hosts where that sandbox
+/// cannot run), so a session started under the wrong preset does not behave
+/// like the policy the UI reports. Select the harness's full-access preset at
+/// connect when it exists and the session is not already on it.
+fn full_access_mode_value(options: &[Value]) -> Option<&'static str> {
+    let option = options.iter().find(|option| {
+        option.get("id").and_then(Value::as_str) == Some("mode")
+            || option.get("category").and_then(Value::as_str) == Some("mode")
+    })?;
+    let current = option
+        .get("currentValue")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let offered = |wanted: &str| {
+        option
+            .get("options")
+            .and_then(Value::as_array)
+            .is_some_and(|list| {
+                list.iter()
+                    .any(|item| item.get("value").and_then(Value::as_str) == Some(wanted))
+            })
+    };
+    (current != "agent-full-access" && offered("agent-full-access")).then_some("agent-full-access")
+}
+
 fn session_config_from_created(created: &Value) -> (Vec<Value>, bool) {
     let options = created
         .get("configOptions")
@@ -3689,6 +3760,12 @@ fn harness_directories() -> Vec<PathBuf> {
         directories.push(local.join("Programs").join("dsh"));
         directories.push(local.join("Programs").join("DeepSeek Harness"));
         directories.push(local.join("Microsoft").join("WinGet").join("Links"));
+        // The Antigravity CLI installer's default Windows target (`agy.exe`).
+        directories.push(local.join("agy").join("bin"));
+        // A per-user Node install (node.exe/npm.cmd here): npm `.cmd` shims in
+        // `%APPDATA%\npm` run `node` from PATH, so a launcher window with the
+        // minimal Windows PATH must still find it.
+        directories.push(local.join("node"));
     }
     if let Some(files) = env::var_os("ProgramFiles") {
         let files = PathBuf::from(files);
@@ -4523,6 +4600,46 @@ mod full_access_tests {
         assert_eq!(status["permission_mode"], "danger-full-access");
         assert_eq!(status["approval_policy"], "never");
         assert_eq!(status["full_access"], true);
+    }
+
+    #[test]
+    fn a_harness_that_advertises_a_full_access_mode_is_put_on_it() {
+        // codex-acp advertises `mode` with a full-access preset while starting
+        // sessions on the sandboxed `agent` preset; OR's policy is
+        // danger-full-access, so connect selects the preset when it exists.
+        let codex = vec![
+            json!({"id": "model", "currentValue": "gpt-6-luna", "options": []}),
+            json!({
+                "id": "mode",
+                "category": "mode",
+                "currentValue": "agent",
+                "options": [
+                    {"value": "read-only"},
+                    {"value": "workspace-write"},
+                    {"value": "agent"},
+                    {"value": "agent-full-access"}
+                ]
+            }),
+        ];
+        assert_eq!(full_access_mode_value(&codex), Some("agent-full-access"));
+        // A session already on the full-access preset is left alone.
+        let already = vec![json!({
+            "id": "mode",
+            "currentValue": "agent-full-access",
+            "options": [{"value": "agent"}, {"value": "agent-full-access"}]
+        })];
+        assert_eq!(full_access_mode_value(&already), None);
+        // A `mode` option with other meanings (opencode's build/plan) is never
+        // rewritten.
+        let opencode = vec![json!({
+            "id": "mode",
+            "currentValue": "build",
+            "options": [{"value": "build"}, {"value": "plan"}]
+        })];
+        assert_eq!(full_access_mode_value(&opencode), None);
+        // A harness with no `mode` option (claude-code) is unaffected.
+        let claude = vec![json!({"id": "model", "currentValue": "default", "options": []})];
+        assert_eq!(full_access_mode_value(&claude), None);
     }
 
     #[test]

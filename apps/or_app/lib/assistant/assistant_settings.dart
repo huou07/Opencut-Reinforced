@@ -566,6 +566,12 @@ List<String> _harnessDirectories(HostPlatform host) {
       host.join(localAppData, 'Programs', 'dsh'),
     if (host.isWindows && localAppData.isNotEmpty)
       host.join(localAppData, 'pnpm'),
+    // Antigravity CLI's default Windows installer target (`agy.exe`).
+    if (host.isWindows && localAppData.isNotEmpty)
+      host.join(localAppData, 'agy', 'bin'),
+    // A per-user Node install; npm `.cmd` shims call `node` through PATH.
+    if (host.isWindows && localAppData.isNotEmpty)
+      host.join(localAppData, 'node'),
     if (host.isWindows && appData.isNotEmpty) host.join(appData, 'dsh', 'bin'),
     if (host.isWindows && programFiles.isNotEmpty)
       host.join(programFiles, 'nodejs'),

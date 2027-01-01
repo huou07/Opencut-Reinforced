@@ -819,17 +819,45 @@ pub trait PlatformAdapter: Send + Sync + 'static {
 
 /// Executable suffixes a bare program name may carry on this host.
 ///
-/// ASCII only, in the order `PATHEXT` lists them by default (case-insensitive
-/// on NTFS). An empty suffix comes first so a POSIX-style file name still
-/// resolves on Unix.
-const WINDOWS_EXECUTABLE_SUFFIXES: &[&str] = &["", ".exe", ".cmd", ".bat", ".com"];
+/// ASCII only, in the order CreateProcess can run them: `.exe`, `.cmd`, `.bat`,
+/// `.com`, then the bare POSIX-style name. `PATHEXT` lists them by default
+/// (case-insensitive on NTFS). The **bare name comes last**: an npm global
+/// folder on Windows holds both `npm` (a POSIX shell script) and `npm.cmd`, and
+/// `CreateProcess` cannot run the extensionless script (`%1 is not a valid
+/// Win32 application`, os error 193) — the runnable `.cmd`/`.exe` shim must win.
+const WINDOWS_EXECUTABLE_SUFFIXES: &[&str] = &[".exe", ".cmd", ".bat", ".com", ""];
+
+/// The candidate file names for `name` on Windows, in resolution order:
+/// `.exe`/`.cmd`/`.bat`/`.com` first (then the rest of `PATHEXT`), and the bare
+/// name last. Pure so the order is testable on every host.
+fn windows_executable_candidates(name: &str, pathext: &[String]) -> Vec<String> {
+    let mut candidates: Vec<String> = WINDOWS_EXECUTABLE_SUFFIXES
+        .iter()
+        .map(|suffix| format!("{name}{suffix}"))
+        .collect();
+    for suffix in pathext {
+        let candidate = format!("{name}{suffix}");
+        if !candidates.contains(&candidate) {
+            // A PATHEXT suffix that is not in the default list runs before the
+            // bare name: the bare name is the last resort.
+            let bare = name.to_string();
+            let insert_at = candidates
+                .iter()
+                .position(|existing| existing == &bare)
+                .unwrap_or(candidates.len());
+            candidates.insert(insert_at, candidate);
+        }
+    }
+    candidates
+}
 
 /// Finds `name` in `directories`, trying the host's executable suffixes.
 ///
-/// Unix: the bare name. Windows: every suffix in [`WINDOWS_EXECUTABLE_SUFFIXES`]
+/// Unix: the bare name. Windows: the suffixes in [`WINDOWS_EXECUTABLE_SUFFIXES`]
 /// (plus the `PATHEXT` entries when the variable is set), so `uv`, `uv.exe` and
-/// an npm `.cmd` shim all resolve. Never consulted for a runtime link
-/// dependency — only for optional tools and harnesses.
+/// an npm `.cmd` shim all resolve, with the runnable `.exe`/`.cmd` winning over
+/// an extensionless POSIX script of the same name. Never consulted for a runtime
+/// link dependency — only for optional tools and harnesses.
 pub fn find_in_directories(directories: &[PathBuf], name: &str) -> Option<PathBuf> {
     if cfg!(windows) {
         let from_pathext: Vec<String> = std::env::var_os("PATHEXT")
@@ -857,17 +885,7 @@ pub fn find_in_directories(directories: &[PathBuf], name: &str) -> Option<PathBu
                 }
                 continue;
             }
-            let mut candidates: Vec<String> = WINDOWS_EXECUTABLE_SUFFIXES
-                .iter()
-                .map(|suffix| format!("{name}{suffix}"))
-                .collect();
-            for suffix in &from_pathext {
-                let candidate = format!("{name}{suffix}");
-                if !candidates.contains(&candidate) {
-                    candidates.push(candidate);
-                }
-            }
-            for candidate in candidates {
+            for candidate in windows_executable_candidates(name, &from_pathext) {
                 let path = directory.join(candidate);
                 if path.is_file() {
                     return Some(path);
@@ -1484,5 +1502,32 @@ mod tests {
             format!("ffmpeg{}", std::env::consts::EXE_SUFFIX)
         );
         assert_eq!(adapter.encoder_candidates(EncoderFamily::H264), &["mock"]);
+    }
+
+    #[test]
+    fn windows_executable_candidates_prefer_the_runnable_shims_over_the_bare_script() {
+        // An npm global folder on Windows holds both `npm` (a POSIX shell
+        // script CreateProcess cannot launch: os error 193) and `npm.cmd`; the
+        // runnable shim must be tried before the bare name.
+        let candidates = windows_executable_candidates("npm", &[]);
+        assert_eq!(
+            candidates,
+            vec!["npm.exe", "npm.cmd", "npm.bat", "npm.com", "npm"]
+        );
+        // PATHEXT entries the default list does not name still come before the
+        // bare names.
+        let with_pathext =
+            windows_executable_candidates("codex", &[".ps1".to_owned(), ".exe".to_owned()]);
+        assert_eq!(
+            with_pathext,
+            vec![
+                "codex.exe",
+                "codex.cmd",
+                "codex.bat",
+                "codex.com",
+                "codex.ps1",
+                "codex"
+            ]
+        );
     }
 }

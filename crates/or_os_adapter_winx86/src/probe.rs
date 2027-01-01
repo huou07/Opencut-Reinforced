@@ -145,6 +145,11 @@ pub(crate) fn program_search_directories(
         directories.push(local.join("pnpm"));
         directories.push(local.join("Microsoft").join("WindowsApps"));
         directories.push(local.join("Microsoft").join("WinGet").join("Links"));
+        // The Antigravity CLI installer's default Windows target (`agy.exe`).
+        directories.push(local.join("agy").join("bin"));
+        // A per-user Node install (`node.exe`, `npm.cmd`); npm `.cmd` shims in
+        // `%APPDATA%\npm` call `node` through PATH.
+        directories.push(local.join("node"));
     }
     if let Some(roaming) = &roaming {
         directories.push(roaming.join("npm"));
@@ -352,6 +357,8 @@ mod tests {
             r"C:\Program Files\nodejs",
             r"C:\Users\Nguyễn Văn A & (test)\AppData\Local\Programs",
             r"C:\Users\Nguyễn Văn A & (test)\AppData\Local\pnpm",
+            r"C:\Users\Nguyễn Văn A & (test)\AppData\Local\agy\bin",
+            r"C:\Users\Nguyễn Văn A & (test)\AppData\Local\node",
             r"C:\Users\Nguyễn Văn A & (test)\AppData\Roaming\npm",
             r"C:\Users\Nguyễn Văn A & (test)\AppData\Roaming\Volta\bin",
             r"C:\Users\Nguyễn Văn A & (test)\AppData\Roaming\dsh\bin",

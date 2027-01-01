@@ -158,6 +158,30 @@ chmod +x "$prefix/node_modules/.bin/pi-acp"
 exit 0
 "#;
 
+/// A launcher-window PATH (Finder: `/usr/bin:/bin`) has `node` in the same
+/// folder as `npm` (Homebrew), not on PATH. The npm script's `#!/usr/bin/env
+/// node` must still resolve: the installer puts the node/npm folders first on
+/// the child's PATH.
+const NPM_NEEDS_NODE_ON_PATH: &str = r#"
+prefix=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--prefix" ]; then prefix="$arg"; fi
+  prev="$arg"
+done
+here="$(cd "$(dirname "$0")" && pwd)"
+found="$(command -v node 2>/dev/null || true)"
+found_dir="$(cd "$(dirname "$found")" 2>/dev/null && pwd || true)"
+if [ "$found_dir" != "$here" ]; then
+  echo "env: node: No such file or directory (node dir=$found_dir, want=$here, PATH=$PATH)" >&2
+  exit 127
+fi
+mkdir -p "$prefix/node_modules/.bin"
+printf '#!/bin/sh\nexit 0\n' > "$prefix/node_modules/.bin/codex-acp"
+chmod +x "$prefix/node_modules/.bin/codex-acp"
+exit 0
+"#;
+
 const NPM_FAIL: &str = r#"
 echo "npm ERR! network request to https://registry.npmjs.org/@zed-industries%2fcodex-acp failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org" >&2
 exit 1
@@ -227,6 +251,29 @@ fn installs_the_adapter_into_app_data_root_and_is_idempotent() {
         fixture.npm_log(),
         log_before,
         "an already-installed adapter must not run npm a second time"
+    );
+}
+
+#[test]
+fn npm_runs_with_the_node_folder_on_path_under_a_minimal_launcher_path() {
+    let _lock = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _restore = EnvRestore::new(ENV_KEYS);
+    let fixture = HostFixture::new("node-on-path", NPM_NEEDS_NODE_ON_PATH);
+    // A Finder-style PATH does not include the fixture bin (or Homebrew):
+    // `node` is only found through the harness/tool search directories and must
+    // be on the npm child's PATH for its `#!/usr/bin/env node` shebang.
+    // SAFETY: held under ENV_LOCK.
+    unsafe {
+        std::env::set_var("PATH", "/usr/bin:/bin");
+    }
+    let installed =
+        install_acp_adapter_locked("codex").expect("npm resolves node via the augmented PATH");
+    assert_eq!(installed["installed"], true, "{installed}");
+    assert!(
+        fixture
+            .adapters_root()
+            .join("codex/node_modules/.bin/codex-acp")
+            .is_file()
     );
 }
 

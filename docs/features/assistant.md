@@ -67,8 +67,12 @@ connection. Architecture rationale is
   install folders, in `~/.local/bin` and in the package-manager roots a GUI
   launch does not inherit (`~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin`,
   `~/.local/bin`, `~/.pi/agent/bin`, `~/Library/pnpm`, `%APPDATA%\npm`, and
-  the DeepSeek Harness program folders on Windows). Antigravity launches
-  `agy acp`; Pi launches the ACP adapter `pi-acp` (which starts `pi --mode rpc`).
+  the DeepSeek Harness program folders on Windows, the Antigravity CLI's default
+  `%LOCALAPPDATA%\agy\bin` and a per-user Node install `%LOCALAPPDATA%\node`).
+  Antigravity launches `agy acp`; Pi launches the ACP adapter `pi-acp` (which starts
+  `pi --mode rpc`). On Windows a bare name resolves its runnable `.exe`/`.cmd`/`.bat`
+  shim before an extensionless POSIX script of the same name (npm global folders
+  hold both `npm` and `npm.cmd`; CreateProcess cannot run the bare script).
   Auto-detect tries DSH, Command Code, Claude Code, Codex, OpenCode, Antigravity
   and Pi, and adopts the kind it finds.
 - A stored path is honoured only when it plausibly belongs to the selected
@@ -79,6 +83,15 @@ connection. Architecture rationale is
   `~/.dsh/profiles` or `%APPDATA%\dsh\profiles`, whichever exists.
 - Detection reports what it found, or that the selected harness is missing with
   its install hint; the panel wait state names the harness that is starting.
+  A CLI without its ACP adapter (`missing_adapter`) is reported with the adapter
+  package and OR installs it in place into `<app_data_root>/assistant/adapters/`
+  ("Install ACP & Connect", `POST /api/assistant/install-adapter`,
+  `or assistant install-adapter`); the npm child runs with the node/npm folders
+  on `PATH` so a launcher-window `PATH` still resolves `env node`.
+- OR's permission policy is `danger-full-access` for every harness: when a
+  session advertises a `mode` option with a full-access preset (codex-acp's
+  `agent-full-access`), connect selects it so the harness's own sandbox does not
+  start the session under a different preset than the UI states.
 - If the harness or the `or` CLI cannot be found, the panel shows a setup error
   with the concrete fix; it never sends a prompt into a session without tools.
   A saved CLI path is probed with `or version --json`: a binary that cannot

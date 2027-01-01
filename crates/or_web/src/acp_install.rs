@@ -370,9 +370,28 @@ pub fn install_acp_adapter(kind: &str) -> Result<Value, AdapterInstallError> {
         direct.args(&args);
         direct
     };
+    // A launcher-window PATH is not the shell's: on a Finder-launched macOS app
+    // `npm` is found in Homebrew's bin, but the `npm` script's `#!/usr/bin/env
+    // node` resolves `node` through PATH, and `node` sits in that same folder
+    // (not on Finder's `/usr/bin:/bin`). Put the folders node and npm were
+    // found in first, then the inherited PATH, so the npm script's `env node`
+    // and any node shebang it spawns resolve.
+    let mut path_dirs: Vec<PathBuf> = Vec::new();
+    for directory in [npm.parent(), node.parent()].into_iter().flatten() {
+        let directory = directory.to_path_buf();
+        if !path_dirs.iter().any(|existing| existing == &directory) {
+            path_dirs.push(directory);
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        path_dirs.extend(std::env::split_paths(&path));
+    }
+    let path = std::env::join_paths(path_dirs)
+        .map_err(|error| AdapterInstallError::Io(format!("PATH could not be built: {error}")))?;
     child_command
         .current_dir(&staging)
         .env_remove("NODE_OPTIONS")
+        .env("PATH", path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
