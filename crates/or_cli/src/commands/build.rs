@@ -396,6 +396,14 @@ fn parse_options(args: &[OsString], json: bool) -> Result<BuildOptions, CliError
 }
 
 pub(super) fn run_build(args: &[OsString], json: bool) -> Result<String, CliError> {
+    // On Windows a running executable cannot be overwritten. Every target
+    // wrapper rebuilds `target\release\or.exe`; a user invoking `or build` from
+    // that very file would make the wrapper's cargo fail with "failed to remove
+    // file ... Access is denied". Re-exec a temp copy of ourselves so the
+    // workspace binary is free to be replaced. A packaged install lives outside
+    // target/, so the guard only fires when the exe is inside the checkout.
+    reexec_from_workspace_copy(args, json);
+
     let options = parse_options(args, json)?;
     let Some(target) = options.target else {
         return Err(CliError::usage(
@@ -524,6 +532,38 @@ pub(super) fn run_build(args: &[OsString], json: bool) -> Result<String, CliErro
     } else {
         Ok(render_build_text(target, &artifacts, started))
     }
+}
+
+/// Re-executes this binary from a temporary copy when it is running out of the
+/// checkout's `target/` directory, so a wrapper can rebuild `target/release/or`
+/// without the running image locking the file (Windows). Returns `Some(exit
+/// code)` when the copy ran (the process must exit with that code); `None` when
+/// the guard does not apply (already outside target/, or a non-Windows host).
+fn reexec_from_workspace_copy(args: &[OsString], json: bool) -> Option<()> {
+    if !cfg_windows_exe() {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let exe_text = exe.to_string_lossy().to_lowercase();
+    let target_marker = format!("{}target{}", std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR);
+    if !exe_text.contains(&target_marker.to_lowercase()) {
+        return None;
+    }
+    let copy_dir = std::env::temp_dir().join(format!("or-build-launcher-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&copy_dir);
+    let copy = copy_dir.join(exe.file_name().unwrap_or_default());
+    std::fs::copy(&exe, &copy).ok()?;
+    let mut command = Command::new(&copy);
+    command.arg("build");
+    command.args(args);
+    if json {
+        command.arg("--json");
+    }
+    // Stream the copy's stdout/stderr straight through and exit with its code:
+    // the parent prints nothing of its own (the child owns the one JSON doc).
+    let status = command.status().ok()?;
+    let _ = std::fs::remove_dir_all(&copy_dir);
+    std::process::exit(status.code().unwrap_or(1));
 }
 
 fn finish_failure(

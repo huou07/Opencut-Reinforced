@@ -363,10 +363,21 @@ def main(argv: list[str] | None = None) -> int:
         "error": None,
     }
     staging_dir: Path | None = None
+    launcher_dir: Path | None = None
     try:
         _discover_ffmpeg_prefix()
         root = repository_root()
         or_path = or_binary(root)
+        # On Windows a running executable cannot be overwritten: `or build`
+        # rebuilds `target\release\or.exe`, so running it from there would make
+        # the build fail with "failed to remove file ... Access is denied". Copy
+        # it into a disposable dir and run the copy (the same rule the staged
+        # app dir follows), so the build can replace the workspace binary.
+        if os.name == "nt" or sys.platform == "win32":
+            launcher_dir = Path(tempfile.mkdtemp(prefix="or-launcher-"))
+            launcher = launcher_dir / or_path.name
+            shutil.copy2(or_path, launcher)
+            or_path = launcher
 
         # 1. Build. `--plan` stops here: nothing is built, staged or tested.
         build = run_build(or_path, root, args.target, args)
@@ -431,6 +442,8 @@ def main(argv: list[str] | None = None) -> int:
         # installed app and ~/OR Projects / ~/backups are never touched by it.
         if staging_dir is not None and staging_dir.exists():
             shutil.rmtree(staging_dir, ignore_errors=True)
+        if launcher_dir is not None and launcher_dir.exists():
+            shutil.rmtree(launcher_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
