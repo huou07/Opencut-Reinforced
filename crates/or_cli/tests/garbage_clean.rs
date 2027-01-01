@@ -70,7 +70,11 @@ fn run_in(home: &Home, args: &[&str]) -> Output {
         .env("XDG_DOWNLOAD_DIR", home.downloads())
         .env("OR_CACHE_ROOT", home.cache_root())
         .env("OR_DATA_ROOT", home.data_root())
-        .env("TMPDIR", home.temp_root());
+        // The adapter's temp env name differs per host: TMPDIR on macOS,
+        // TEMP/TMP on Windows (and the Linux baseline runtime temp is /tmp).
+        .env("TMPDIR", home.temp_root())
+        .env("TEMP", home.temp_root())
+        .env("TMP", home.temp_root());
     command.output().expect("run the or binary")
 }
 
