@@ -1208,7 +1208,7 @@ fn run_wrapper(
                 .arg("-NoProfile")
                 .arg("-File")
                 .arg(root.join(target.wrapper()))
-                .args(["-Mode", "release", "-Steps", "build,stage,installer"]);
+                .args(["-Mode", "release", "-Steps", "probe,build,stage,installer"]);
             command.env("OR_REQUIRE_RUNTIME", "1");
             if let Some(out_dir) = &options.out_dir {
                 command.env("OR_WINDOWS_OUT_DIR", out_dir.clone());
