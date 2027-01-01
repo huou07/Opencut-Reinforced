@@ -249,26 +249,66 @@ def stage_macos(package: Path, staging: Path) -> Path:
         run(["hdiutil", "detach", str(mount), "-force"])
 
 
+# The per-user Inno Setup install writes an Uninstall registry entry keyed by
+# the installer's AppId; a staged test install (/DIR=<temp>) would otherwise
+# re-point that entry at the disposable folder and orphan the user's real
+# install. Export the key before a staged run and restore it afterwards.
+WINDOWS_UNINSTALL_KEY = (
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+    r"\{6E2B7C0C-2F6B-4E2E-9A2D-2F1E7B7C1234}_is1"
+)
+
+
+def _reg_export(key: str, path: Path) -> bool:
+    result = run(["reg", "export", key, str(path), "/y"])
+    return result.returncode == 0 and path.is_file()
+
+
+def _reg_delete(key: str) -> None:
+    run(["reg", "delete", key, "/f"])
+
+
+def _reg_import(path: Path) -> None:
+    run(["reg", "import", str(path)])
+
+
 def stage_windows(package: Path, staging: Path) -> Path:
-    """Run the per-user setup.exe silently into a temp folder; return its dir."""
+    """Stage the setup.exe payload into a temp folder without touching the
+    user's real install or its uninstall registry entry.
+
+    Runs the per-user setup.exe silently into `staging/app`, surrounding the run
+    with a save/restore of the installer's Uninstall key: the staged copy is
+    what `or test` measures, and the canonical `%LOCALAPPDATA%` Programs folder
+    install (and its registry link) is left exactly as it was.
+    """
     app = staging / "app"
     app.mkdir(parents=True, exist_ok=True)
-    iscc = "iscc"
-    _ = iscc  # only the built setup.exe is needed
-    result = run(
-        [
-            str(package),
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/NORESTART",
-            "/CURRENTUSER",
-            f"/DIR={app}",
-        ]
-    )
-    if result.returncode != 0:
-        raise ScriptError("STAGE_FAILED", f"setup.exe staged install failed (exit {result.returncode}): {result.stderr.strip()}")
-    if not (app / "or_app.exe").is_file():
-        raise ScriptError("STAGE_FAILED", f"setup.exe did not stage or_app.exe into {app}")
+    saved = staging / "uninstall-key.reg"
+    had_previous = _reg_export(WINDOWS_UNINSTALL_KEY, saved)
+    try:
+        result = run(
+            [
+                str(package),
+                "/VERYSILENT",
+                "/SUPPRESSMSGBOXES",
+                "/NORESTART",
+                "/CURRENTUSER",
+                f"/DIR={app}",
+            ]
+        )
+        if result.returncode != 0:
+            raise ScriptError(
+                "STAGE_FAILED",
+                f"setup.exe staged install failed (exit {result.returncode}): {result.stderr.strip()}",
+            )
+        if not (app / "or_app.exe").is_file():
+            raise ScriptError("STAGE_FAILED", f"setup.exe did not stage or_app.exe into {app}")
+    finally:
+        # Put the user's own uninstall entry back (or remove the staged one).
+        if had_previous:
+            _reg_import(saved)
+        else:
+            _reg_delete(WINDOWS_UNINSTALL_KEY)
     return app
 
 
