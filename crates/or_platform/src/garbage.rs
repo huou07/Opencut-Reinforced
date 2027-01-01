@@ -186,6 +186,46 @@ pub fn is_project_file(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("orproj"))
 }
 
+/// Whether `path` is, or contains anywhere, a user project (`.orproj` file).
+///
+/// A staging/temp directory holding a project is not garbage: the `.orproj`
+/// inside is never ours to remove, and deleting the rest around it would
+/// leave a broken project behind. The target is left alone entirely.
+pub fn contains_project_file(path: &Path) -> bool {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if metadata.file_type().is_symlink() {
+        return false;
+    }
+    if metadata.is_file() {
+        return is_project_file(path);
+    }
+    if !metadata.is_dir() {
+        return false;
+    }
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if file_type.is_file() && is_project_file(&entry.path()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Why a path refused the walk: it is a symlink.
 fn is_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path)
@@ -297,7 +337,7 @@ fn remove_target(
         ));
         return (0, 0, skipped, errors);
     }
-    if is_symlink(&target.path) {
+    if is_symlink(&target.path) || contains_project_file(&target.path) {
         return (0, 0, skipped, errors);
     }
 
@@ -426,7 +466,7 @@ pub fn plan(policy: &GarbagePolicy) -> GarbageReport {
             ));
             continue;
         }
-        if is_symlink(&target.path) {
+        if is_symlink(&target.path) || contains_project_file(&target.path) {
             continue;
         }
         let (bytes, files) = match target.rule {
@@ -534,6 +574,35 @@ mod tests {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn a_directory_holding_a_project_file_is_not_garbage_at_all() {
+        let root = scratch("project");
+        let dir = root.join("staging");
+        fs::create_dir_all(dir.join("nested")).unwrap();
+        fs::write(dir.join("nested").join("clip.bin"), b"clip").unwrap();
+        fs::write(dir.join("my project (đặc biệt).orproj"), b"{}").unwrap();
+        assert!(contains_project_file(&dir));
+        assert!(contains_project_file(
+            &dir.join("my project (đặc biệt).orproj")
+        ));
+        let policy = GarbagePolicy {
+            targets: vec![GarbageTarget {
+                category: "temp",
+                path: dir.clone(),
+                rule: GarbageRule::Tree,
+            }],
+            protected: Vec::new(),
+            temp_root: None,
+        };
+        let planned = plan(&policy);
+        assert!(planned.categories.is_empty(), "{:?}", planned.categories);
+        let report = execute(&policy, &|_: &io::Error| false);
+        assert!(report.errors.is_empty());
+        assert!(dir.join("nested").join("clip.bin").is_file());
+        assert!(dir.join("my project (đặc biệt).orproj").is_file());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
