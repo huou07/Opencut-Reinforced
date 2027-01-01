@@ -389,7 +389,7 @@ fn after_install_the_status_row_is_available_from_the_managed_folder() {
     );
     assert_eq!(codex_before["acp_installable"], true, "{codex_before}");
     assert_eq!(
-        codex_before["acp_install"]["package"], "@zed-industries/codex-acp",
+        codex_before["acp_install"]["package"], "@agentclientprotocol/codex-acp",
         "{codex_before}"
     );
 

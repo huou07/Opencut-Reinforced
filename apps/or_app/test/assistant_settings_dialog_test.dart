@@ -160,7 +160,7 @@ void main() {
             'base_command': 'codex',
             'acp_installable': true,
             'acp_install': {
-              'package': '@zed-industries/codex-acp',
+              'package': '@agentclientprotocol/codex-acp',
               'command': 'codex-acp',
               'installed': false,
             },

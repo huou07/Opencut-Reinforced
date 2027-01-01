@@ -288,7 +288,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
 
   String _installHint(AssistantHarnessKind kind) => switch (kind) {
     AssistantHarnessKind.codex =>
-      '; install the adapter with npm i -g @zed-industries/codex-acp',
+      '; install the adapter with npm i -g @agentclientprotocol/codex-acp',
     AssistantHarnessKind.claudeCode =>
       '; install the adapter with npm i -g @zed-industries/claude-code-acp',
     AssistantHarnessKind.opencode => '; install it from opencode.ai',

@@ -1,7 +1,8 @@
 //! In-place installer for the ACP adapters OR launches itself.
 //!
 //! Several harness kinds are distributed as a plain CLI plus a separate ACP
-//! adapter package (`codex` -> `@zed-industries/codex-acp`, `claude` ->
+//! adapter package (`codex` -> `@agentclientprotocol/codex-acp` (the live
+//! package; `@zed-industries/codex-acp` is deprecated), `claude` ->
 //! `@zed-industries/claude-code-acp`, `pi` -> `pi-acp`). OR only drives the
 //! adapter, so a machine that installed the CLI (or has no harness at all) sees
 //! the gap as `missing_adapter` in `/api/assistant/status`.
@@ -61,7 +62,7 @@ pub struct AcpAdapterPackage {
 pub(crate) const ACP_ADAPTER_PACKAGES: &[AcpAdapterPackage] = &[
     AcpAdapterPackage {
         kind: "codex",
-        package: "@zed-industries/codex-acp",
+        package: "@agentclientprotocol/codex-acp",
         command: "codex-acp",
         cli: "codex",
     },
