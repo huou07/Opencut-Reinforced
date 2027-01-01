@@ -467,6 +467,11 @@ packaged_build_deb() {
     patchelf --set-rpath '$ORIGIN/lib' "$bundle/or" || exit 1
   fi
 
+  # The bundle verifier the `or build deb` profile declares: refuses a bundle
+  # built from a test entrypoint, a leftover Android JNI asset or a host-JDK
+  # dependency before the .deb is sealed.
+  python3 "$root/scripts/check_app_bundle.py" --platform linux "$bundle" || exit 1
+
   mkdir -p "$(dirname "$deb")"
   bash scripts/package_linux_deb.sh "$bundle" "$deb" "$OR_LANE_HEAD" || exit 1
   echo "packaged: $deb"
