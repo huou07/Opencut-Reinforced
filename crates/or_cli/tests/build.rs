@@ -264,6 +264,12 @@ fn dry_run_names_the_encoders_a_thin_ffmpeg_prefix_lacks() {
         );
     }
     assert_eq!(document["status"], "fail");
+    // A failed preflight must not exit 0: a consumer that only reads the exit
+    // code must not mistake the failure for a pass.
+    assert!(
+        !output.status.success(),
+        "a failed --dry-run preflight must exit non-zero, got success with: {document}"
+    );
     let stages = document["stages"].as_array().unwrap();
     assert_eq!(stages[0]["status"], "fail");
     // The verb reported failure in its own document; that is the refusal a

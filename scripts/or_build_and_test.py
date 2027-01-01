@@ -130,14 +130,14 @@ def run(command: list[str], *, capture: bool = True, env: dict | None = None) ->
         raise ScriptError("EXEC_FAILED", f"{' '.join(command)}: {error}") from error
 
 
-# The `or` binary links the pinned FFmpeg shared libraries at load time, so a
-# host that has a prefix on disk but has not exported its loader path needs that
-# path from its own shell (the same variable `or build` reads when its preflight
-# checks the prefix). The script only DISCOVERS the prefix directory and hands it
-# to `or build` as FFMPEG_INSTALL_PREFIX; it does not compose a loader path of
-# its own, because a path string here would be a second, drifting copy of the
-# adapter's loader rule (the OS boundary gate refuses it in a shared script).
-def _ensure_ffmpeg_prefix() -> None:
+# The `or` binary links the pinned FFmpeg shared libraries at load time, and the
+# developer's shell points the loader at the prefix (the documented local-lab
+# recipe) — a packaged install carries its own `$ORIGIN/lib`. What this script
+# DOES discover is the prefix DIRECTORY, handed to `or build` as
+# FFMPEG_INSTALL_PREFIX so its preflight can check the codec matrix. Composing a
+# loader path here would be a second, drifting copy of the adapter's loader rule
+# (the OS boundary gate refuses that in a shared script).
+def _discover_ffmpeg_prefix() -> None:
     if os.environ.get("FFMPEG_INSTALL_PREFIX") or os.environ.get("OR_FFMPEG_PREFIX"):
         return
     candidates: list[Path] = []
@@ -364,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     staging_dir: Path | None = None
     try:
-        _ensure_ffmpeg_prefix()
+        _discover_ffmpeg_prefix()
         root = repository_root()
         or_path = or_binary(root)
 

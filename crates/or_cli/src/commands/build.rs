@@ -534,8 +534,8 @@ fn finish_failure(
     json: bool,
 ) -> Result<String, CliError> {
     if json {
-        // `--json` must print ONE JSON document, never a second error envelope:
-        // the failure is inside the document above.
+        // `--json` prints ONE JSON document (status fail + the stage that failed),
+        // and the process exits non-zero: a consumer must not read exit 0 as pass.
         let document = json!({
             "schema_version": BUILD_SCHEMA_VERSION,
             "target": target.name(),
@@ -546,7 +546,14 @@ fn finish_failure(
             "artifacts": [],
             "error": message,
         });
-        Ok(super::json_string(document))
+        Err(CliError::new(
+            2,
+            true,
+            "build",
+            "PREFLIGHT_FAILED",
+            message.to_owned(),
+        )
+        .with_report(document))
     } else {
         Err(CliError::new(
             5,
@@ -726,6 +733,40 @@ fn cfg_windows_exe() -> bool {
         or_platform::host().identity().os,
         or_platform::OsFamily::Windows
     )
+}
+
+/// The FFmpeg prefix this host would build against: the same discovery rule the
+/// preflight uses (`FFMPEG_INSTALL_PREFIX`, then `OR_FFMPEG_PREFIX`).
+fn discovered_ffmpeg_prefix() -> Option<PathBuf> {
+    if let Some(value) = std::env::var_os("FFMPEG_INSTALL_PREFIX").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(value));
+    }
+    std::env::var_os("OR_FFMPEG_PREFIX")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The pinned codec prefix the Linux lane links (x264/x265/SVT-AV1/vpx/opus):
+/// `OR_LANE_CODEC_PREFIX`, else the conventional sibling of the FFmpeg prefix.
+fn discovered_codec_prefix(root: &Path) -> Option<PathBuf> {
+    if let Some(value) = std::env::var_os("OR_LANE_CODEC_PREFIX").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(value));
+    }
+    let ffmpeg_dir = discovered_ffmpeg_prefix()?
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    for name in ["ffmpeg-codecs-install-gpl", "ffmpeg-codecs-install"] {
+        let candidate = ffmpeg_dir.join(name);
+        if candidate.join("lib").is_dir() {
+            return Some(candidate);
+        }
+    }
+    let local = root.join("apps/or_app/build/local-deb/codecs-install");
+    if local.join("lib").is_dir() {
+        return Some(local);
+    }
+    None
 }
 
 fn ffmpeg_prefix_for(_target: TargetOs, _root: &Path) -> PathBuf {
@@ -1040,8 +1081,14 @@ fn run_wrapper(
                 "--steps",
                 "deb",
             ]);
-            if let Some(out_dir) = &options.out_dir {
-                command.env("OR_LANE_DEB_DIR", out_dir.clone());
+            // The lane reads its own OR_LANE_FFMPEG_PREFIX / OR_LANE_CODEC_PREFIX
+            // (a host without either is BLOCKED, never a featureless package), so
+            // the prefixes `or build`'s preflight just checked are handed over.
+            if let Some(prefix) = discovered_ffmpeg_prefix() {
+                command.env("OR_LANE_FFMPEG_PREFIX", prefix);
+            }
+            if let Some(codec) = discovered_codec_prefix(root) {
+                command.env("OR_LANE_CODEC_PREFIX", codec);
             }
             command.env("OR_LANE_BUILD_MODE", "release");
             command.env("OR_REQUIRE_RELEASE_PAYLOAD", "1");
