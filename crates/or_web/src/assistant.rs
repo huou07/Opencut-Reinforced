@@ -2689,6 +2689,10 @@ impl AssistantService {
         }
         drop(stdin);
         if let Some(mut child) = child {
+            // The child was spawned in its own process group (POSIX) / Job
+            // Object (Windows): end the whole tree so a harness wrapper and the
+            // node/worker process it started cannot outlive the connection.
+            let _ = or_platform::host().kill_process_tree(child.id());
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -2719,6 +2723,7 @@ impl AssistantService {
             core.state.child.take()
         };
         if let Some(mut child) = child {
+            let _ = or_platform::host().kill_process_tree(child.id());
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -3496,24 +3501,35 @@ fn find_or_cli() -> Option<PathBuf> {
             return Some(path);
         }
     }
+    // The CLI travels beside the application binary, named by the host adapter:
+    // `or` on POSIX, `or.exe` on Windows. The bare `or` name never matched the
+    // Windows package, so `ASSISTANT_OR_CLI_MISSING` refused every connect on an
+    // installed Windows build.
+    let cli_name = or_platform::host().helper_binary_name("or");
     let executable = env::current_exe().ok()?;
-    if let Some(directory) = executable.parent() {
-        let candidate = directory.join("or");
+    for candidate in or_cli_candidates_for(&executable, &cli_name) {
         if candidate.is_file() {
             return Some(candidate);
         }
     }
-    for ancestor in executable.ancestors().skip(1).take(10) {
-        for candidate in [
-            ancestor.join("target/release/or"),
-            ancestor.join("target/debug/or"),
-        ] {
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
     find_executable("or")
+}
+
+/// Where the `or` CLI sits relative to the running application binary, in
+/// search order: beside it (the packaged bundle layout) then the cargo target
+/// directories of an ancestor (a development checkout). [cli_name] is the
+/// host's executable name: `or` on POSIX, `or.exe` on Windows
+/// (`or_platform::host().helper_binary_name("or")`).
+fn or_cli_candidates_for(executable: &std::path::Path, cli_name: &str) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(directory) = executable.parent() {
+        candidates.push(directory.join(cli_name));
+    }
+    for ancestor in executable.ancestors().skip(1).take(10) {
+        candidates.push(ancestor.join("target/release").join(cli_name));
+        candidates.push(ancestor.join("target/debug").join(cli_name));
+    }
+    candidates
 }
 
 /// The install roots an ACP harness is commonly found in.
@@ -4625,9 +4641,29 @@ static SHARED_ASSISTANT: OnceLock<Arc<AssistantService>> = OnceLock::new();
 /// The one assistant service for this process, shared by the desktop window
 /// and the embedded Web Remote server.
 pub fn shared_assistant_service() -> Arc<AssistantService> {
-    SHARED_ASSISTANT
+    let service = SHARED_ASSISTANT
         .get_or_init(|| Arc::new(AssistantService::new()))
-        .clone()
+        .clone();
+    install_terminate_teardown(Arc::clone(&service));
+    service
+}
+
+/// Installs the one-time SIGTERM teardown for the shared assistant service.
+///
+/// When the app is terminated by a signal (the headless web host under a
+/// service manager, or a plain `kill`), the process exits without running any
+/// `Drop` impl, so an ACP harness spawned for the assistant would survive as an
+/// orphan. The host adapter's terminate hook runs this callback on a watcher
+/// thread before the process exits: it disconnects the assistant, which ends
+/// the harness process group. Installed once per process.
+fn install_terminate_teardown(service: Arc<AssistantService>) {
+    static INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if INSTALLED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    or_platform::host().install_terminate_hook(Box::new(move || {
+        let _ = service.disconnect();
+    }));
 }
 
 #[cfg(test)]
@@ -5154,5 +5190,44 @@ mod session_usage_tests {
         }
         // The branch itself is pure over the identity; a Windows identity skips.
         assert_eq!(harness_skipped_on_host("codex"), false);
+    }
+}
+
+#[cfg(test)]
+mod or_cli_candidates_tests {
+    use super::or_cli_candidates_for;
+    use std::path::Path;
+
+    #[test]
+    fn the_cli_candidates_name_the_host_binary_beside_the_application() {
+        // The packaged Windows bundle ships `or.exe` beside `or_app.exe`, the
+        // POSIX bundles ship `or`; the candidate list must carry the adapter's
+        // name, not a bare `or` that never matches on Windows.
+        let candidates = or_cli_candidates_for(Path::new("/opt/opencut-reinforced/or_app"), "or");
+        assert_eq!(candidates[0], Path::new("/opt/opencut-reinforced/or"));
+        // A host whose CLI is named `or.exe` (Windows) must find the suffixed
+        // sibling, never the bare `or` name.
+        let exe_dir = std::env::temp_dir().join("or-cli-candidate-test");
+        let windows = or_cli_candidates_for(&exe_dir.join("or_app.exe"), "or.exe");
+        assert_eq!(
+            windows[0].file_name().and_then(|name| name.to_str()),
+            Some("or.exe"),
+            "{windows:?}"
+        );
+        assert_eq!(windows[0].parent(), Some(exe_dir.as_path()));
+    }
+
+    #[test]
+    fn the_candidate_list_falls_back_to_the_cargo_target_directories() {
+        let candidates =
+            or_cli_candidates_for(Path::new("/repo/apps/or_app/build/x64/or_app"), "or");
+        assert!(
+            candidates.iter().any(|c| c.ends_with("target/release/or")),
+            "{candidates:?}"
+        );
+        assert!(
+            candidates.iter().any(|c| c.ends_with("target/debug/or")),
+            "{candidates:?}"
+        );
     }
 }

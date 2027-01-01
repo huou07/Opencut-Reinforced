@@ -616,6 +616,17 @@ pub trait PlatformAdapter: Send + Sync + 'static {
         command.spawn()
     }
 
+    /// Installs a run-once callback for a graceful process termination request
+    /// (`SIGTERM` on POSIX). The hook runs on a background thread before the
+    /// process exits so the app can release its children — the ACP harness
+    /// process group — instead of leaving them orphaned when the parent is
+    /// signalled. The default does nothing (Windows has no SIGTERM: its
+    /// process-creation rules already put a child in a Job Object with
+    /// `KILL_ON_JOB_CLOSE`). Returns true when the hook was installed.
+    fn install_terminate_hook(&self, _hook: Box<dyn Fn() + Send + 'static>) -> bool {
+        false
+    }
+
     /// The invocation that runs a generated script file (the companion tool
     /// runner): POSIX `/bin/sh <script>`; Windows `cmd.exe /d /s /c call
     /// "<script>"` under the UTF-8 code page.

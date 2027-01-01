@@ -43,7 +43,10 @@ Layering and the adapter contract are in
 ## What is Linux-specific
 
 - **Backends.** Vulkan through `wgpu` on the Intel UHD 770 (Mesa). H.264 encoding
-  prefers VAAPI, then NVENC, then `libx264`.
+  prefers VAAPI, then NVENC, then `libx264`. AV1 export is `libsvtav1` (static,
+  BSD-3-Clause, built by `scripts/build_desktop_export_codecs.sh linux`) plus the
+  runtime-probed `av1_vaapi`/`av1_nvenc` lanes; a host whose GPU lacks AV1 still
+  exports AV1 on the software lane, like the Windows package.
 - **Packaging.** The `.deb` installs to `/opt/opencut-reinforced` and links
   `libva` against the system library rather than a bundled driver generation. The
   Linux build links x264 (GPL-2.0-or-later), which is why GPL text ships only with

@@ -11,12 +11,30 @@ use std::collections::BTreeMap;
 
 /// Whether `name` is a Finder/AppleDouble metadata file that a scan should
 /// ignore: `.DS_Store`, `._*`, `.Spotlight-V100`, `.Trashes`, `.fseventsd`.
+/// Whether `name` is a Finder/AppleDouble metadata file that a scan should
+/// ignore: `.DS_Store`, `._*`, `.Spotlight-V100`, `.Trashes`, `.fseventsd`.
+///
+/// The Windows Explorer / Recycle Bin names (`Thumbs.db`, `desktop.ini`,
+/// `$RECYCLE.BIN`, `System Volume Information`) are skipped too: a folder
+/// copied from a Windows machine onto a Mac (or a shared network volume) still
+/// carries them, and every desktop host skips the same union so an import
+/// never offers system files from the other OS.
 pub fn is_host_metadata_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
     matches!(
         name,
         ".DS_Store" | ".Spotlight-V100" | ".Trashes" | ".fseventsd" | ".TemporaryItems"
+    ) || matches!(
+        lower.as_str(),
+        "thumbs.db"
+            | "desktop.ini"
+            | "ehthumbs.db"
+            | "$recycle.bin"
+            | "system volume information"
+            | ".ds_store"
     ) || name.starts_with("._")
         || name.starts_with(".~")
+        || lower.starts_with("thumbs.db:")
 }
 
 /// One pair of names that differ only by letter case.
@@ -141,5 +159,16 @@ mod tests {
         assert!(is_host_metadata_name(".~lock"));
         assert!(!is_host_metadata_name("clip.mp4"));
         assert!(!is_host_metadata_name("project.orproj"));
+        // The Windows Explorer / Recycle Bin names a cross-OS folder carries.
+        for name in [
+            "Thumbs.db",
+            "thumbs.db",
+            "desktop.ini",
+            "ehthumbs.db",
+            "$RECYCLE.BIN",
+            "System Volume Information",
+        ] {
+            assert!(is_host_metadata_name(name), "{name} must be skipped");
+        }
     }
 }

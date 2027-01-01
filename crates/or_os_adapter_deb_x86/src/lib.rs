@@ -149,6 +149,14 @@ impl PlatformAdapter for DebX86Adapter {
         posix::kill_process_tree(pid)
     }
 
+    fn configure_child_process(&self, command: &mut std::process::Command) {
+        posix::configure_child_process(command);
+    }
+
+    fn install_terminate_hook(&self, hook: Box<dyn Fn() + Send + 'static>) -> bool {
+        posix::install_terminate_hook(hook)
+    }
+
     fn encoder_candidates(&self, family: EncoderFamily) -> &'static [&'static str] {
         match family {
             EncoderFamily::H264 => probe::H264_ENCODER_CANDIDATES,
@@ -468,5 +476,62 @@ mod tests {
         );
         adapter.terminate_process(pid);
         assert!(adapter.kill_process_tree(pid).is_ok());
+    }
+
+    #[test]
+    fn a_child_spawned_for_a_harness_is_in_its_own_process_group_and_killed_as_a_tree() {
+        use or_platform::PlatformAdapter;
+        let adapter = DebX86Adapter::new();
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "sleep 300 & echo $!; wait"]);
+        let mut child = adapter.spawn_child(&mut command).expect("spawn wrapper");
+        let pid = child.id();
+        // The child leads its own process group (pgid == pid) so its grandchild
+        // (the background sleep) can be signalled with the group.
+        let pgid = std::process::Command::new("ps")
+            .args(["-o", "pgid=", "-p", &pid.to_string()])
+            .output()
+            .ok()
+            .and_then(|out| {
+                String::from_utf8_lossy(&out.stdout)
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+            });
+        assert_eq!(pgid, Some(pid), "the harness child is its own group leader");
+        // Give the shell a moment to start the background sleep.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(adapter.kill_process_tree(pid).is_ok());
+        // Reap the direct child first: a zombie still belongs to the group.
+        let _ = child.wait();
+        // SIGTERM is delivered asynchronously; let the group finish exiting.
+        for _ in 0..40 {
+            let empty = std::process::Command::new("pgrep")
+                .args(["-g", &pid.to_string()])
+                .output()
+                .ok()
+                .map(|out| out.stdout.trim_ascii().is_empty())
+                .unwrap_or(true);
+            if empty {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        // The group is gone: no process remains in it.
+        let survivors = std::process::Command::new("pgrep")
+            .args(["-g", &pid.to_string()])
+            .output()
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .unwrap_or_default();
+        if !survivors.is_empty() {
+            let ps = std::process::Command::new("ps")
+                .args(["-o", "pid,pgid,ppid,stat,cmd", "-p", survivors.trim()])
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .unwrap_or_default();
+            panic!("no process may survive in the harness group: {survivors:?}\n{ps}");
+        }
+        let _ = child.wait();
     }
 }

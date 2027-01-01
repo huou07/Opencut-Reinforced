@@ -85,10 +85,15 @@ export_configure_args+=(--enable-ffnvcodec --enable-nvenc --enable-encoder=h264_
 # run time by an open probe; the native lossless/PCM audio encoders and 10-bit
 # pixel formats are part of the extended export surface.
 export_configure_args+=("--enable-encoder=hevc_vaapi,hevc_nvenc,av1_vaapi,av1_nvenc,flac,alac,pcm_s24le,pcm_s32le,pcm_f32le")
+# SVT-AV1: the licence-clean software AV1 encoder (BSD-3-Clause, static from
+# scripts/build_desktop_export_codecs.sh linux). AV1 hardware lanes (VAAPI/NVENC)
+# only open on recent GPUs; without this a host that lacks them had no AV1
+# export at all, while the Windows build carried libsvtav1.
+export_configure_args+=("--enable-libsvtav1" "--enable-encoder=libsvtav1")
 configure_args=("--prefix=$prefix" "${common_configure_args[@]}" "${helper_configure_args[@]}" "${export_configure_args[@]}")
 codec_prefix="$(cd "$FFMPEG_CODEC_PREFIX" && pwd)"
 export PKG_CONFIG_PATH="$codec_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-for package in vpx opus x264 ffnvcodec; do
+for package in vpx opus x264 ffnvcodec SvtAv1Enc; do
   if ! pkg-config --exists "$package"; then
     echo "the codec prefix is missing $package.pc: $codec_prefix/lib/pkgconfig" >&2
     exit 2
@@ -104,7 +109,7 @@ done
 # ship on a build whose `--disable-everything` allowlist omitted it: the writer
 # answers "linked FFmpeg has no ProRes encoder" and the dialog would hide the
 # format on every host.
-for component in CONFIG_LIBX264_ENCODER CONFIG_H264_VAAPI_ENCODER CONFIG_H264_NVENC_ENCODER CONFIG_HEVC_VAAPI_ENCODER CONFIG_HEVC_NVENC_ENCODER CONFIG_LIBVPX_VP9_ENCODER CONFIG_LIBOPUS_ENCODER CONFIG_PRORES_ENCODER CONFIG_FLAC_ENCODER CONFIG_PCM_S24LE_ENCODER CONFIG_PCM_F32LE_ENCODER; do
+for component in CONFIG_LIBX264_ENCODER CONFIG_H264_VAAPI_ENCODER CONFIG_H264_NVENC_ENCODER CONFIG_HEVC_VAAPI_ENCODER CONFIG_HEVC_NVENC_ENCODER CONFIG_LIBVPX_VP9_ENCODER CONFIG_LIBOPUS_ENCODER CONFIG_PRORES_ENCODER CONFIG_FLAC_ENCODER CONFIG_PCM_S24LE_ENCODER CONFIG_PCM_F32LE_ENCODER CONFIG_LIBSVTAV1_ENCODER; do
   if ! grep -Eq "^#define $component 1$" config_components.h; then
     echo "FFmpeg did not configure $component; the delivery encoders are incomplete."
     exit 1
