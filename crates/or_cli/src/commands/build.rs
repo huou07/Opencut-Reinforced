@@ -1318,6 +1318,25 @@ fn write_artifacts(
             }));
         }
     }
+    // Write SHA256SUMS.txt for the package artifacts BEFORE hashing it, so the
+    // receipt can list itself (a packager that hashed SHA256SUMS.txt before it
+    // existed failed with `No such file or directory`).
+    let mut lines = String::new();
+    for artifact in &artifacts {
+        let path = artifact["path"].as_str().unwrap_or("");
+        let name = Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        lines.push_str(&format!(
+            "{}  {}\n",
+            artifact["sha256"].as_str().unwrap_or(""),
+            name
+        ));
+    }
+    std::fs::write(&sums_path, lines)
+        .map_err(|error| format!("{}: {error}", sums_path.display()))?;
+
     // COMMIT.txt and SHA256SUMS.txt are artifacts too, named so a caller can
     // verify the receipt of the build.
     for extra in [commit_path.clone(), sums_path.clone()] {
@@ -1331,25 +1350,6 @@ fn write_artifacts(
             "sha256": sha,
         }));
     }
-    // Write SHA256SUMS.txt for the package artifacts.
-    let mut lines = String::new();
-    for artifact in &artifacts {
-        let path = artifact["path"].as_str().unwrap_or("");
-        let name = Path::new(path)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("");
-        if name == "SHA256SUMS.txt" || name == "COMMIT.txt" {
-            continue;
-        }
-        lines.push_str(&format!(
-            "{}  {}\n",
-            artifact["sha256"].as_str().unwrap_or(""),
-            name
-        ));
-    }
-    std::fs::write(&sums_path, lines)
-        .map_err(|error| format!("{}: {error}", sums_path.display()))?;
     // Refresh the checksum entry for SHA256SUMS.txt now that it is written.
     for artifact in artifacts.iter_mut() {
         if artifact["path"]
@@ -1608,6 +1608,42 @@ mod tests {
         );
         assert_eq!(linux["shared_core"], mac["shared_core"]);
         assert_eq!(mac["shared_core"], windows["shared_core"]);
+    }
+
+    #[test]
+    fn write_artifacts_writes_commit_and_sha256sums_and_lists_them() {
+        // A package that exists in out_dir must get COMMIT.txt + SHA256SUMS.txt;
+        // SHA256SUMS.txt is hashed only after it is written.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = root.canonicalize().unwrap_or(root);
+        let version = app_version(&root);
+        let out = std::env::temp_dir().join(format!("or-artifacts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).unwrap();
+        let package = out.join(TargetOs::Linux.package_name(&version));
+        std::fs::write(&package, b"deb-bytes").unwrap();
+        let artifacts = write_artifacts(&out, &root, TargetOs::Linux, true).unwrap();
+        assert!(out.join("COMMIT.txt").is_file());
+        assert!(out.join("SHA256SUMS.txt").is_file());
+        let names: Vec<String> = artifacts
+            .iter()
+            .map(|artifact| {
+                Path::new(artifact["path"].as_str().unwrap())
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert!(names.contains(&"COMMIT.txt".to_owned()), "{names:?}");
+        assert!(names.contains(&"SHA256SUMS.txt".to_owned()), "{names:?}");
+        let package_row = artifacts
+            .iter()
+            .find(|artifact| artifact["path"].as_str().unwrap().ends_with(".deb"))
+            .expect("the .deb is listed");
+        assert_eq!(package_row["size_bytes"], 9);
+        assert_eq!(package_row["sha256"], sha256_hex(b"deb-bytes"));
+        let _ = std::fs::remove_dir_all(&out);
     }
 
     #[test]
