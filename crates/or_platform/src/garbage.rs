@@ -444,8 +444,23 @@ pub fn plan(policy: &GarbagePolicy) -> GarbageReport {
                 (bytes, files)
             }
         };
-        if files == 0 && bytes == 0 {
+        if !target.path.exists() {
             continue;
+        }
+        if files == 0 && bytes == 0 {
+            // An empty directory (or a directory of empty directories) is
+            // still garbage worth removing and reporting: it exists, so it
+            // stays in the plan with zero bytes. A `Contents` target with no
+            // children has nothing to remove and is left out.
+            let has_entry = match target.rule {
+                GarbageRule::Contents => fs::read_dir(&target.path)
+                    .map(|mut entries| entries.next().is_some())
+                    .unwrap_or(false),
+                GarbageRule::Tree | GarbageRule::File => true,
+            };
+            if !has_entry {
+                continue;
+            }
         }
         add_category(&mut report, target.category, &target.path, files, bytes);
     }
