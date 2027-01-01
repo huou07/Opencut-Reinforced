@@ -15,6 +15,7 @@
 //! only, from the same `FFMPEG_DIR` the build already uses, and the packaging scripts
 //! relocate it with `install_name_tool` exactly as they do for the app.
 fn main() {
+    emit_build_commit();
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
     let Ok(prefix) = std::env::var("FFMPEG_DIR") else {
         // No FFmpeg configured: nothing to point at. The build still works, and a
@@ -35,4 +36,30 @@ fn main() {
         // the packager rewrites it.
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib.display());
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        // The installed bundle keeps its FFmpeg shared libraries in `lib/`
+        // beside the binary (`/opt/opencut-reinforced/lib`), so `$ORIGIN/lib`
+        // lets a freshly built binary run from an app directory as well as
+        // from a cargo target folder (where no `lib/` exists and the rpath is
+        // simply unused).
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/lib");
+    }
+}
+
+/// Records the git commit this binary was built from, for `or test`'s report.
+/// A packaged build has no `.git`; the value comes from the checkout that
+/// compiled it. A tree without git reports `unknown` rather than failing.
+fn emit_build_commit() {
+    println!("cargo:rerun-if-changed=.git/HEAD");
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
+    let output = std::process::Command::new("git")
+        .args(["-C", &manifest, "rev-parse", "--short=8", "HEAD"])
+        .output();
+    let commit = output
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .filter(|commit| !commit.is_empty())
+        .unwrap_or_else(|| "unknown".to_owned());
+    println!("cargo:rustc-env=OR_BUILD_COMMIT={commit}");
 }

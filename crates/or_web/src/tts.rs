@@ -965,6 +965,114 @@ fn parse_say_voices(output: &str) -> Vec<(String, String)> {
     voices
 }
 
+/// Rewrites an espeak-ng WAV (16-bit PCM, typically 22050 Hz mono) at 48 kHz,
+/// linear-interpolating the samples. A WAV that is already 48 kHz is left
+/// untouched; a non-PCM or unreadable file is returned as an error rather than
+/// silently kept at the wrong rate.
+fn normalize_espeak_wav_to_48k(path: &Path) -> Result<(), String> {
+    const TARGET_RATE: u32 = 48_000;
+    let bytes =
+        fs::read(path).map_err(|error| format!("the espeak WAV could not be read: {error}"))?;
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("espeak did not write a RIFF/WAVE file".to_owned());
+    }
+    let mut offset = 12usize;
+    let mut channels = 0u16;
+    let mut rate = 0u32;
+    let mut data: &[u8] = &[];
+    while offset + 8 <= bytes.len() {
+        let id = &bytes[offset..offset + 4];
+        let size = u32::from_le_bytes(
+            bytes[offset + 4..offset + 8]
+                .try_into()
+                .map_err(|_| "the WAV header is truncated".to_owned())?,
+        ) as usize;
+        let body = offset + 8;
+        if id == b"fmt " && size >= 16 && body + 16 <= bytes.len() {
+            let format = u16::from_le_bytes([bytes[body], bytes[body + 1]]);
+            channels = u16::from_le_bytes([bytes[body + 2], bytes[body + 3]]);
+            rate = u32::from_le_bytes(
+                bytes[body + 4..body + 8]
+                    .try_into()
+                    .map_err(|_| "the WAV format is truncated".to_owned())?,
+            );
+            let bits = u16::from_le_bytes([bytes[body + 14], bytes[body + 15]]);
+            if format != 1 || bits != 16 || channels == 0 {
+                return Err("espeak wrote a WAV that is not 16-bit PCM".to_owned());
+            }
+        } else if id == b"data" {
+            let end = (body + size).min(bytes.len());
+            data = &bytes[body..end];
+        }
+        offset = body.saturating_add(size).saturating_add(size & 1);
+        if size == 0 && id != b"data" {
+            break;
+        }
+    }
+    if rate == 0 || data.is_empty() {
+        return Err("the espeak WAV has no PCM audio data".to_owned());
+    }
+    if rate == TARGET_RATE {
+        return Ok(());
+    }
+    let frames = data.len() / (2 * channels as usize);
+    let target_frames = (frames as u64 * TARGET_RATE as u64 / rate as u64).max(1) as usize;
+    let mut resampled: Vec<i16> = Vec::with_capacity(target_frames * channels as usize);
+    if frames == 1 {
+        // A single frame: repeat it.
+        for _ in 0..target_frames {
+            for channel in 0..channels as usize {
+                let sample = data
+                    .get(channel * 2..channel * 2 + 2)
+                    .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+                    .unwrap_or(0);
+                resampled.push(sample);
+            }
+        }
+    } else {
+        for frame in 0..target_frames {
+            let position = frame as f64 * (frames - 1) as f64 / (target_frames - 1) as f64;
+            let lower = position.floor() as usize;
+            let upper = (lower + 1).min(frames - 1);
+            let fraction = position - position.floor();
+            for channel in 0..channels as usize {
+                let at = |frame: usize| -> f32 {
+                    let base = frame * channels as usize * 2 + channel * 2;
+                    data.get(base..base + 2)
+                        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32)
+                        .unwrap_or(0.0)
+                };
+                let value = at(lower) + (at(upper) - at(lower)) * fraction as f32;
+                resampled.push(value.round().clamp(-32768.0, 32767.0) as i16);
+            }
+        }
+    }
+    let data_bytes = resampled.len() * 2;
+    let byte_rate = TARGET_RATE * channels as u32 * 2;
+    let mut out = Vec::with_capacity(44 + data_bytes);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&((36 + data_bytes) as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&TARGET_RATE.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&(channels * 2).to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data_bytes as u32).to_le_bytes());
+    for sample in resampled {
+        out.extend_from_slice(&sample.to_le_bytes());
+    }
+    let temporary = path.with_extension("wav.tmp");
+    fs::write(&temporary, &out)
+        .map_err(|error| format!("the 48 kHz espeak WAV could not be written: {error}"))?;
+    fs::rename(&temporary, path)
+        .map_err(|error| format!("the 48 kHz espeak WAV could not be saved: {error}"))
+}
+
 fn speak(
     program: &SystemVoice,
     voice: &str,
@@ -1046,6 +1154,15 @@ fn speak(
                     let _ = handle.read_to_string(&mut stderr);
                 }
                 if status.success() {
+                    // espeak-ng writes its voice at the engine's own 22050 Hz.
+                    // Every other system voice (macOS `say` via
+                    // `--data-format=LEI16@48000`, Windows SAPI at 48000) and the
+                    // local speech engines deliver 48 kHz, and the narration
+                    // timeline is 48 kHz: normalise the espeak output so one
+                    // pack of line WAVs is not a mix of sample rates.
+                    if matches!(program, SystemVoice::Espeak(_)) {
+                        normalize_espeak_wav_to_48k(output)?;
+                    }
                     return Ok(());
                 }
                 let detail = stderr.trim();
