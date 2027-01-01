@@ -207,7 +207,11 @@ pub fn adapter_installed_in_place(kind: &str) -> bool {
 /// (POSIX symlink or Windows `.cmd`/`.exe`/`.ps1` shim).
 fn launcher_in_prefix(prefix: &Path, command: &str) -> Option<PathBuf> {
     let bin = prefix.join("node_modules").join(".bin");
-    for suffix in ["", ".cmd", ".exe", ".bat", ".com"] {
+    // The runnable Windows shims first: npm on Windows writes BOTH a bare
+    // POSIX shell script `codex-acp` and `codex-acp.cmd`, and picking the bare
+    // script (first in the old order) made CreateProcess fail with os error 193
+    // when OR launched it. On POSIX only the bare name exists.
+    for suffix in [".exe", ".cmd", ".bat", ".com", ""] {
         let candidate = bin.join(format!("{command}{suffix}"));
         if candidate.is_file() {
             return Some(candidate);
@@ -527,15 +531,31 @@ fn link_launcher(launcher: &Path, bin: &Path, command: &str) -> Result<(), Adapt
         .extension()
         .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    if extension == "cmd" || extension == "bat" {
+    let windows = or_platform::host().identity().os == or_platform::OsFamily::Windows;
+    if windows || extension == "cmd" || extension == "bat" {
+        // Windows: a tiny `.cmd` wrapper that calls the package launcher (npm
+        // `.cmd` shims, or the `.exe` launcher of claude-code/opencode). The
+        // wrapper is what `harness_directories()` finds and what the `.cmd`
+        // launch path handles; a POSIX shell script would be CreateProcess
+        // error 193 here.
         let link = bin.join(format!("{command}.cmd"));
         let _ = fs::remove_file(&link);
-        let body = format!(
-            "@echo off\r\nchcp 65001>nul\r\nerrorlevel 0\r\ncall \"{}\" %*\r\n",
-            launcher.to_string_lossy().replace('%', "%%")
-        );
+        // A stale bare POSIX wrapper of an earlier (buggy) install must not
+        // shadow the `.cmd` on a host that tries the bare name.
+        let _ = fs::remove_file(bin.join(command));
+        let launcher_path = launcher.to_string_lossy().replace('%', "%%");
+        let call = if extension == "exe" {
+            format!("\"{launcher_path}\" %*")
+        } else {
+            format!("call \"{launcher_path}\" %*")
+        };
+        let body = format!("@echo off\r\nchcp 65001>nul\r\n{call}\r\n");
         fs::write(&link, body).map_err(|error| AdapterInstallError::Io(error.to_string()))?;
         return Ok(());
+    }
+    if extension == "exe" {
+        // A POSIX-side `.exe` launcher (not expected) falls through to the
+        // symlink path below.
     }
     let link = bin.join(command);
     if link.exists() {
@@ -545,9 +565,8 @@ fn link_launcher(launcher: &Path, bin: &Path, command: &str) -> Result<(), Adapt
         Ok(()) => Ok(()),
         Err(_) => {
             // A host without symlink support (or a filesystem that refuses
-            // them): copy the launcher beside the package is not possible
-            // because the launcher resolves `../..` relative to its own path,
-            // so write a tiny POSIX wrapper that execs the real launcher.
+            // them): the launcher resolves `../..` relative to its own path, so
+            // write a tiny POSIX wrapper that execs the real launcher.
             let body = format!(
                 "#!/bin/sh\nexec \"{}\" \"$@\"\n",
                 launcher.to_string_lossy().replace('"', "\\\"")
@@ -594,4 +613,39 @@ pub(crate) fn adapter_install_info(kind: &str) -> Option<Value> {
         "directory": directory.map(|path| path.to_string_lossy().into_owned()),
         "bin": bin.map(|path| path.to_string_lossy().into_owned()),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_launcher_prefers_the_runnable_windows_shim_over_the_bare_script() {
+        // npm on Windows writes BOTH `codex-acp` (a POSIX shell script) and
+        // `codex-acp.cmd` into node_modules/.bin; picking the bare script made
+        // CreateProcess answer os error 193 when OR launched the adapter.
+        let prefix =
+            std::env::temp_dir().join(format!("or-acp-launcher-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&prefix);
+        let bin = prefix.join("node_modules").join(".bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("codex-acp"), "#!/bin/sh\n").unwrap();
+        assert_eq!(
+            launcher_in_prefix(&prefix, "codex-acp"),
+            Some(bin.join("codex-acp"))
+        );
+        fs::write(bin.join("codex-acp.cmd"), "@echo off\r\n").unwrap();
+        assert_eq!(
+            launcher_in_prefix(&prefix, "codex-acp"),
+            Some(bin.join("codex-acp.cmd")),
+            "the .cmd shim wins once it exists"
+        );
+        // An .exe launcher (claude-code/opencode style) wins over both.
+        fs::write(bin.join("codex-acp.exe"), b"MZ").unwrap();
+        assert_eq!(
+            launcher_in_prefix(&prefix, "codex-acp"),
+            Some(bin.join("codex-acp.exe"))
+        );
+        let _ = fs::remove_dir_all(&prefix);
+    }
 }
