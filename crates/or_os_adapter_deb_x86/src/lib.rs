@@ -6,6 +6,7 @@
 //! in identity/packaging metadata.
 
 mod fs_guard;
+mod garbage;
 mod machine;
 mod paths;
 mod posix;
@@ -236,6 +237,46 @@ impl PlatformAdapter for DebX86Adapter {
 
     fn program_search_directories(&self) -> Vec<PathBuf> {
         probe::program_search_directories(self.paths().home.as_deref())
+    }
+
+    fn garbage_policy(&self) -> or_platform::garbage::GarbagePolicy {
+        let env = |key: &str| std::env::var_os(key);
+        let paths = paths::resolve(env);
+        let custom_cache_root = env("OR_CACHE_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        let custom_data_root = env("OR_DATA_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        let mut temp_roots: Vec<PathBuf> = Vec::new();
+        if let Some(runtime) = &paths.runtime_temp_dir {
+            temp_roots.push(runtime.clone());
+        }
+        let env_temp = std::env::temp_dir();
+        if !temp_roots.iter().any(|root| root == &env_temp) {
+            temp_roots.push(env_temp);
+        }
+        let downloads = garbage::downloads_directory(paths.home.as_deref());
+        garbage::collect(
+            paths.home.as_deref(),
+            paths.cache_home.as_deref(),
+            paths.data_home.as_deref(),
+            custom_cache_root.as_deref(),
+            custom_data_root.as_deref(),
+            &temp_roots,
+            downloads.as_deref(),
+        )
+    }
+
+    fn removal_failure_is_in_use(&self, error: &std::io::Error) -> bool {
+        // EBUSY (16) and ETXTBSY (26): another process holds the file open.
+        matches!(error.raw_os_error(), Some(16) | Some(26))
+    }
+
+    fn disk_usage(&self, path: &Path) -> Option<(u64, u64)> {
+        garbage::disk_usage(path)
     }
 
     fn release_freed_heap(&self) {

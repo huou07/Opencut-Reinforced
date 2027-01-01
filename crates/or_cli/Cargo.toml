@@ -16,6 +16,7 @@ or_tools = { path = "../or_tools" }
 or_motion = { path = "../or_motion" }
 or_render = { path = "../or_render" }
 or_ipc = { path = "../or_ipc" }
+or_platform = { path = "../or_platform" }
 # The headless verbs (`or session serve`, `or motion materialize`) need the SAME
 # handler the app attaches, so an agent over IPC can export and materialise. The
 # alternative was a second copy of the export pipeline in the CLI, which is the

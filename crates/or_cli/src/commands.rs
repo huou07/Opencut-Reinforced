@@ -34,6 +34,7 @@ use std::{
 };
 
 pub(super) mod beats;
+pub(super) mod garbage;
 pub(super) mod matte;
 pub(super) mod motion;
 pub(super) mod portable;
@@ -512,6 +513,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
         "workspace" => run_workspace(&args[1..], json)?,
         "assets" => run_assets(&args[1..], json)?,
         "composition" => run_composition(&args[1..], json)?,
+        "garbage" => garbage::run_garbage(&args[1..], json)?,
         "session" => return run_session(&args[1..], json),
         _ => return Err(CliError::usage(json, "unknown command")),
     };

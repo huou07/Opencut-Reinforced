@@ -11,6 +11,7 @@
 //! and static-capability questions, and one dyld call for loaded-library lookup.
 
 mod fs_guard;
+mod garbage;
 mod machine;
 mod migrate;
 mod paths;
@@ -287,6 +288,49 @@ impl PlatformAdapter for MacArmAdapter {
             .into_iter()
             .map(|collision| (collision.first, collision.second))
             .collect()
+    }
+
+    fn garbage_policy(&self) -> or_platform::garbage::GarbagePolicy {
+        let env = |key: &str| std::env::var_os(key);
+        let paths = paths::resolve(env);
+        let custom_cache_root = env("OR_CACHE_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        let custom_data_root = env("OR_DATA_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        let mut temp_roots: Vec<PathBuf> = Vec::new();
+        if let Some(runtime) = &paths.runtime_temp_dir {
+            temp_roots.push(runtime.clone());
+        }
+        // The socket runtime directory can also land in `/tmp` (the historical
+        // baseline), so look there too unless TMPDIR already is /tmp.
+        let tmp = PathBuf::from("/tmp");
+        if !temp_roots.iter().any(|root| root == &tmp) {
+            temp_roots.push(tmp);
+        }
+        let downloads = garbage::downloads_directory(paths.home.as_deref());
+        garbage::collect(
+            paths.home.as_deref(),
+            paths.cache_home.as_deref(),
+            paths.data_home.as_deref(),
+            custom_cache_root.as_deref(),
+            custom_data_root.as_deref(),
+            &temp_roots,
+            downloads.as_deref(),
+        )
+    }
+
+    fn removal_failure_is_in_use(&self, error: &std::io::Error) -> bool {
+        // EBUSY (16), ETXTBSY (26) and EACCES (13): another process holds the
+        // file open (or the directory refuses its removal while in use).
+        matches!(error.raw_os_error(), Some(13) | Some(16) | Some(26))
+    }
+
+    fn disk_usage(&self, path: &Path) -> Option<(u64, u64)> {
+        garbage::disk_usage(path)
     }
 }
 

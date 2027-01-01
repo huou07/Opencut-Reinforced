@@ -18,6 +18,7 @@
 //! there.
 
 mod fs_guard;
+mod garbage;
 mod machine;
 mod migrate;
 mod paths;
@@ -287,6 +288,49 @@ impl PlatformAdapter for WinX86Adapter {
 
     fn replace_failure_is_destination_busy(&self, error: &std::io::Error) -> bool {
         matches!(error.raw_os_error(), Some(5) | Some(32))
+    }
+
+    fn garbage_policy(&self) -> or_platform::garbage::GarbagePolicy {
+        let env = |key: &str| std::env::var_os(key);
+        let paths = paths::resolve(env);
+        let custom_cache_root = env("OR_CACHE_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        let custom_data_root = env("OR_DATA_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        let home = paths.home.clone();
+        let local_app_data = env("LOCALAPPDATA")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join("AppData").join("Local")));
+        let roaming_app_data = env("APPDATA")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let downloads = garbage::downloads_directory(home.as_deref());
+        let crash_dumps = garbage::crash_dump_directory(local_app_data.as_deref());
+        garbage::collect(
+            home.as_deref(),
+            local_app_data.as_deref(),
+            roaming_app_data.as_deref(),
+            custom_cache_root.as_deref(),
+            custom_data_root.as_deref(),
+            paths.runtime_temp_dir.as_deref(),
+            downloads.as_deref(),
+            crash_dumps.as_deref(),
+        )
+    }
+
+    fn removal_failure_is_in_use(&self, error: &std::io::Error) -> bool {
+        // 5 ERROR_ACCESS_DENIED, 32 ERROR_SHARING_VIOLATION, 33
+        // ERROR_LOCK_VIOLATION: another process holds the file open.
+        matches!(error.raw_os_error(), Some(5) | Some(32) | Some(33))
+    }
+
+    fn disk_usage(&self, path: &Path) -> Option<(u64, u64)> {
+        win32::disk_usage(path)
     }
 
     fn run_script_command(&self, script: &Path) -> (PathBuf, Vec<String>) {

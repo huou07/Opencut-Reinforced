@@ -51,6 +51,10 @@ pub(super) fn available_space(_path: &Path) -> Option<u64> {
     None
 }
 
+pub(super) fn disk_usage(_path: &Path) -> Option<(u64, u64)> {
+    None
+}
+
 pub(super) fn vpn_addresses() -> Vec<Ipv4Addr> {
     Vec::new()
 }

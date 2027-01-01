@@ -94,6 +94,11 @@ pub(crate) fn available_space(path: &Path) -> Option<u64> {
     imp::available_space(&extended(path))
 }
 
+/// Total and free bytes of the volume holding `path`.
+pub(crate) fn disk_usage(path: &Path) -> Option<(u64, u64)> {
+    imp::disk_usage(&extended(path))
+}
+
 pub(crate) fn vpn_addresses() -> Vec<std::net::Ipv4Addr> {
     imp::vpn_addresses()
 }

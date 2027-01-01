@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::OnceLock;
 
+pub mod garbage;
 #[cfg(windows)]
 pub mod windows_acl;
 
@@ -786,6 +787,33 @@ pub trait PlatformAdapter: Send + Sync + 'static {
     /// deterministic (`first < second`, then sorted).
     fn find_case_collisions(&self, _names: &[String]) -> Vec<(String, String)> {
         Vec::new()
+    }
+
+    /// The OS-specific garbage-clean policy for `or garbage clean`.
+    ///
+    /// The adapter owns the allowlist (which app cache, temp, log, partial
+    /// download and old-installer locations OR writes on this host) and the
+    /// protected roots (canonical app data, user projects and backups). The
+    /// shared engine in [`garbage`] measures and removes only what the adapter
+    /// names. The default answers an empty policy, so a host without an
+    /// adapter cleans nothing instead of guessing.
+    fn garbage_policy(&self) -> garbage::GarbagePolicy {
+        garbage::GarbagePolicy::default()
+    }
+
+    /// Whether a removal failure reports that another process holds the file
+    /// open (Windows sharing violation / access denied, POSIX `EBUSY`). A
+    /// `true` answer records the file as `skipped_in_use` and lets the rest of
+    /// the target continue; a `false` answer is a real error.
+    fn removal_failure_is_in_use(&self, _error: &io::Error) -> bool {
+        false
+    }
+
+    /// Total and free bytes of the filesystem holding `path`, when the host
+    /// can measure it. Used by `or garbage clean` for its `df before/after`
+    /// lines; `None` leaves them out instead of guessing.
+    fn disk_usage(&self, _path: &Path) -> Option<(u64, u64)> {
+        None
     }
 }
 

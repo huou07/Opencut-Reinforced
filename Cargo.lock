@@ -2243,6 +2243,7 @@ dependencies = [
  "or_ipc",
  "or_media",
  "or_motion",
+ "or_platform",
  "or_render",
  "or_scratch",
  "or_tools",
@@ -2319,6 +2320,7 @@ dependencies = [
 name = "or_os_adapter_deb_x86"
 version = "0.1.33"
 dependencies = [
+ "libc",
  "or_platform",
  "or_scratch",
 ]
@@ -2327,6 +2329,7 @@ dependencies = [
 name = "or_os_adapter_mac_arm"
 version = "0.1.33"
 dependencies = [
+ "libc",
  "or_platform",
  "or_scratch",
 ]

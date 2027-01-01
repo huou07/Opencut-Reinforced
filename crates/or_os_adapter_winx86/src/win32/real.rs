@@ -423,6 +423,11 @@ pub(super) fn loaded_library_path(needle: &str) -> Option<String> {
 }
 
 pub(super) fn available_space(path: &Path) -> Option<u64> {
+    disk_usage(path).map(|(_total, free)| free)
+}
+
+/// Total and free bytes of the volume holding `path` (`GetDiskFreeSpaceExW`).
+pub(super) fn disk_usage(path: &Path) -> Option<(u64, u64)> {
     let path_wide = wide(path);
     let mut free_available: u64 = 0;
     let mut total: u64 = 0;
@@ -436,7 +441,11 @@ pub(super) fn available_space(path: &Path) -> Option<u64> {
             &mut free_total,
         )
     };
-    if ok == 0 { None } else { Some(free_available) }
+    if ok == 0 {
+        None
+    } else {
+        Some((total, free_available))
+    }
 }
 
 /// The IPv4 addresses of named VPN adapters (`vpn_ipv4_addresses_in` over the
