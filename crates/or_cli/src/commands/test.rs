@@ -4157,7 +4157,17 @@ fn suite_assistant(context: &mut RunContext) -> Vec<Check> {
             if !exited {
                 let _ = web.child.kill();
                 let _ = web.child.wait();
+                if let Some(mut xvfb) = web.xvfb.take() {
+                    let _ = xvfb.kill();
+                    let _ = xvfb.wait();
+                }
                 return Err("headless-web ignored SIGTERM for 15 s".to_owned());
+            }
+            // The private Xvfb (when this run started one) goes with the app;
+            // dropping the Child would leave it running.
+            if let Some(mut xvfb) = web.xvfb.take() {
+                let _ = xvfb.kill();
+                let _ = xvfb.wait();
             }
             // The port must be free again.
             let still_bound = TcpStream::connect_timeout(
