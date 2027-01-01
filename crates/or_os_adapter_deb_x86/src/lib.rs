@@ -182,6 +182,17 @@ impl PlatformAdapter for DebX86Adapter {
         probe::loaded_library_path(needle)
     }
 
+    fn loader_environment(&self, library_dir: &Path) -> Vec<(String, std::ffi::OsString)> {
+        // glibc reads LD_LIBRARY_PATH; prepend the requested directory to the
+        // current list so a prefix helper resolves its own FFmpeg libraries.
+        let mut paths = vec![library_dir.to_path_buf()];
+        paths.extend(self.dynamic_library_search_paths());
+        match std::env::join_paths(paths) {
+            Ok(joined) => vec![("LD_LIBRARY_PATH".to_owned(), joined)],
+            Err(_) => Vec::new(),
+        }
+    }
+
     fn hardware_hints(&self) -> HardwareHints {
         probe::hardware_hints()
     }
@@ -468,6 +479,18 @@ mod tests {
         assert_eq!(
             adapter.packaged_library_dir(Path::new("/opt/or/or_app")),
             Some(PathBuf::from("/opt/or/lib"))
+        );
+        // The loader seam names LD_LIBRARY_PATH for a child, prepending the
+        // requested library directory (a prefix ffmpeg resolves its own libs).
+        let overrides = adapter.loader_environment(Path::new("/opt/ffmpeg-prefix/lib"));
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(overrides[0].0, "LD_LIBRARY_PATH");
+        assert!(
+            overrides[0]
+                .1
+                .to_string_lossy()
+                .starts_with("/opt/ffmpeg-prefix/lib"),
+            "{overrides:?}"
         );
         // `/proc/self/maps` exists on Linux only; the crate is compiled by other
         // targets' test bins as a dev-dependency, where this read has no source.

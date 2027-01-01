@@ -859,16 +859,24 @@ fn check_ffmpeg_prefix(
         )));
     }
     // Read the encoders the prefix actually carries. This is the check that stops
-    // a minimal prefix (the 2026-12 Windows FFmpeg incident) from shipping.
-    let output = Command::new(&ffmpeg)
-        .args(["-hide_banner", "-encoders"])
-        .output()
-        .map_err(|error| {
-            PreflightError::new(format!(
-                "the FFmpeg prefix {} could not run: {error}",
-                prefix.display()
-            ))
-        })?;
+    // a minimal prefix (the 2026-12 Windows FFmpeg incident) from shipping. The
+    // prefix `ffmpeg` usually resolves its libs from `<prefix>/lib` only through
+    // the loader path, so the host adapter names the loader variables for this
+    // child (the loader variable of this host) — no OS rule is spelled here.
+    let mut command = Command::new(&ffmpeg);
+    command.args(["-hide_banner", "-encoders"]);
+    let library_dir = prefix.join("lib");
+    if library_dir.is_dir() {
+        for (key, value) in or_platform::host().loader_environment(&library_dir) {
+            command.env(key, value);
+        }
+    }
+    let output = command.output().map_err(|error| {
+        PreflightError::new(format!(
+            "the FFmpeg prefix {} could not run: {error}",
+            prefix.display()
+        ))
+    })?;
     if !output.status.success() {
         return Err(PreflightError::new(format!(
             "the FFmpeg prefix {} answered {}: {}",

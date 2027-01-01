@@ -188,6 +188,18 @@ impl PlatformAdapter for WinX86Adapter {
         win32::loaded_library_path(needle)
     }
 
+    fn loader_environment(&self, library_dir: &Path) -> Vec<(String, std::ffi::OsString)> {
+        // Windows resolves DLLs through PATH (prepended directory wins).
+        let mut paths = vec![library_dir.to_path_buf()];
+        if let Some(existing) = std::env::var_os("PATH") {
+            paths.extend(std::env::split_paths(&existing));
+        }
+        match std::env::join_paths(paths) {
+            Ok(joined) => vec![("PATH".to_owned(), joined)],
+            Err(_) => Vec::new(),
+        }
+    }
+
     fn hardware_hints(&self) -> HardwareHints {
         // No DRM/VAAPI on Windows; the DX12/Vulkan wgpu adapter snapshot and the
         // FFmpeg encoder probe are the hardware facts.

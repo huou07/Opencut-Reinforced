@@ -181,6 +181,22 @@ impl PlatformAdapter for MacArmAdapter {
         probe::loaded_library_path(needle)
     }
 
+    fn loader_environment(&self, library_dir: &Path) -> Vec<(String, std::ffi::OsString)> {
+        // dyld honours both DYLD_LIBRARY_PATH (a direct run) and
+        // DYLD_FALLBACK_LIBRARY_PATH (what the developer recipe exports);
+        // prepend the directory to both lists so a prefix helper resolves its
+        // own dylibs without a global export.
+        let mut paths = vec![library_dir.to_path_buf()];
+        paths.extend(self.dynamic_library_search_paths());
+        let Ok(joined) = std::env::join_paths(paths) else {
+            return Vec::new();
+        };
+        vec![
+            ("DYLD_LIBRARY_PATH".to_owned(), joined.clone()),
+            ("DYLD_FALLBACK_LIBRARY_PATH".to_owned(), joined),
+        ]
+    }
+
     fn hardware_hints(&self) -> HardwareHints {
         // No DRM/VAAPI on macOS; the Metal/VideoToolbox probe is the runtime
         // encoder table and the wgpu adapter snapshot.
@@ -602,6 +618,13 @@ mod tests {
                 "/Applications/Opencut Reinforced.app/Contents/Frameworks"
             ))
         );
+        // The loader seam names both dyld variables, prepending the library dir.
+        let overrides = adapter.loader_environment(Path::new("/opt/ffmpeg-prefix/lib"));
+        let names: Vec<&str> = overrides.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, vec!["DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"]);
+        assert!(overrides.iter().all(|(_, value)| value
+            .to_string_lossy()
+            .starts_with("/opt/ffmpeg-prefix/lib")));
         #[cfg(target_os = "macos")]
         assert!(adapter.loaded_library_path("libSystem").is_some());
         assert!(

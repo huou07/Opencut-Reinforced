@@ -5,6 +5,7 @@
 //! (`or_os_adapter_deb_x86` first) implements [`PlatformAdapter`] and is chosen
 //! statically at the composition root.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -527,6 +528,15 @@ pub trait PlatformAdapter: Send + Sync + 'static {
     fn dynamic_library_search_paths(&self) -> Vec<PathBuf>;
     fn packaged_library_dir(&self, executable: &Path) -> Option<PathBuf>;
     fn loaded_library_path(&self, needle: &str) -> Option<String>;
+
+    /// Environment overrides that put `library_dir` on THIS host's dynamic
+    /// loader search path, for a child process a verb spawns (a prefix
+    /// `ffmpeg`/`ffprobe`, a helper). The adapter owns the variable name for
+    /// its OS, so no shared crate spells a loader rule. The default is empty
+    /// (no override).
+    fn loader_environment(&self, _library_dir: &Path) -> Vec<(String, OsString)> {
+        Vec::new()
+    }
 
     fn loader_hints(&self, library_needle: Option<&str>) -> LoaderHints {
         LoaderHints {
