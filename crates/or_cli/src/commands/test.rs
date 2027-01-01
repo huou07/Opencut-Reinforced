@@ -2198,6 +2198,8 @@ fn export_with_session(
     extra: &[&str],
 ) -> Result<Value, String> {
     let destination_text = destination.to_string_lossy().into_owned();
+    // `--json` must be the final option (the CLI's global flag rule), so any
+    // extra flags (--encoder …) come before it.
     let mut args: Vec<&str> = vec![
         "export",
         "start",
@@ -2207,9 +2209,9 @@ fn export_with_session(
         &destination_text,
         "--profile",
         profile,
-        "--json",
     ];
     args.extend_from_slice(extra);
+    args.push("--json");
     let (value, _) = sandbox.run_or(&args, EXPORT_TIMEOUT)?;
     // `export start` waits for completion unless `--no-wait`; the job state is
     // nested under `job.state`.
