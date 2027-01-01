@@ -3650,7 +3650,7 @@ while ($true) {
             fs::write(&script, body).map_err(|error| error.to_string())?;
             let wrapper = directory.join(format!("{name}.cmd"));
             let wrapper_body = format!(
-                "@echo off\r\nchcp 65001>nul\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%~dp0{name}.ps1\"\r\n"
+                "@echo off\r\nchcp 65001>nul\r\n\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -ExecutionPolicy Bypass -File \"%~dp0{name}.ps1\"\r\n"
             );
             fs::write(&wrapper, wrapper_body).map_err(|error| error.to_string())?;
             Ok(wrapper)
