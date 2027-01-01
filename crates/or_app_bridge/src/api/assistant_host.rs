@@ -130,6 +130,32 @@ pub fn assistant_host_post(path: String, body: String) -> Result<String, String>
         .filter(|value| !value.is_empty());
     let result = match path.as_str() {
         "/api/assistant/connect" => service.connect(target(), harness_kind, harness_path),
+        "/api/assistant/install-adapter" => {
+            let Some(kind) = harness_kind.or_else(|| body.get("kind").and_then(Value::as_str))
+            else {
+                return Err(
+                    "ASSISTANT_ADAPTER_KIND_MISSING\u{1f}the harness kind to install is missing"
+                        .to_owned(),
+                );
+            };
+            let connect = body
+                .get("connect")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let answer = service.install_adapter(target(), kind, connect);
+            if answer.get("ok").and_then(Value::as_bool) == Some(true) {
+                return Ok(answer.to_string());
+            }
+            let code = answer
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("ASSISTANT_ADAPTER_INSTALL_FAILED");
+            let message = answer
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("the ACP adapter could not be installed");
+            return Err(format!("{code}\u{1f}{message}"));
+        }
         "/api/assistant/workspace" => {
             let mode = body.get("mode").and_then(Value::as_str).unwrap_or("agent");
             let workspace_path = body.get("path").and_then(Value::as_str).unwrap_or("");

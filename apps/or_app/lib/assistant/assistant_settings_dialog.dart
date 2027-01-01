@@ -73,6 +73,14 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   bool _detecting = false;
   String? _saveError;
 
+  /// The harness kind whose ACP adapter can be installed in place right now
+  /// (reported by the host status: a CLI without its adapter, or a harness
+  /// whose adapter OR installs into its own folder). Empty when none.
+  String _installableAdapterKind = '';
+  String _installableAdapterLabel = '';
+  bool _installingAdapter = false;
+  String _installMessage = '';
+
   @override
   void initState() {
     super.initState();
@@ -103,6 +111,45 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
     }
   }
 
+  /// One-step action: install the missing ACP adapter into OR's own folder on
+  /// the host and connect the Assistant with it. The host runs npm itself into
+  /// `<app_data_root>/assistant/adapters/<kind>` (no sudo/Admin); afterwards the
+  /// status is refreshed and the Assistant connects, or the real stderr tail is
+  /// shown.
+  Future<void> _installAdapterAndConnect() async {
+    if (_installingAdapter) return;
+    final kind = _installableAdapterKind;
+    if (kind.isEmpty) return;
+    setState(() {
+      _installingAdapter = true;
+      _installMessage = 'Installing the $kind ACP adapter into OR\'s folder…';
+    });
+    final answer = await widget.controller.installAcpAdapterAndConnect(kind);
+    if (!mounted) return;
+    final ok = answer['ok'] == true;
+    final message = ok
+        ? answer['connected'] == true
+              ? 'Installed the ACP adapter and connected the Assistant.'
+              : answer['connect_error'] is Map
+              ? 'Installed the ACP adapter, but connecting failed: '
+                    '${(answer['connect_error'] as Map)['message'] ?? ''}'
+              : 'Installed the ACP adapter. Connect the Assistant to use it.'
+        : '${answer['message'] ?? 'The ACP adapter could not be installed.'}';
+    setState(() {
+      _installingAdapter = false;
+      _installMessage = message;
+      if (ok) {
+        // The host now has the adapter: refresh the status so the row shows
+        // the harness as available and the action goes away.
+        _installableAdapterKind = '';
+        _installableAdapterLabel = '';
+      }
+    });
+    if (ok) {
+      await _detect();
+    }
+  }
+
   Future<void> _detect() async {
     if (_detecting) return;
     if (widget.controller.hostBacked) {
@@ -112,11 +159,19 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
         final raw = status['harnesses'];
         final found = <String>[];
         final missingAdapters = <String>[];
+        // The first harness whose ACP adapter OR can install in place:
+        // a separate-adapter kind (`missing_adapter == true`) or a harness the
+        // host reports as `acp_installable` that is not available yet.
+        String installableKind = '';
+        String installableLabel = '';
         if (raw is List) {
           for (final item in raw) {
             if (item is! Map) continue;
             final label = item['label'] ?? item['kind'] ?? 'harness';
-            if (item['available'] == true) {
+            final kind = item['kind'] is String ? item['kind'] as String : '';
+            final installable = item['acp_installable'] == true;
+            final available = item['available'] == true;
+            if (available) {
               final path = item['path'];
               found.add(
                 path is String && path.isNotEmpty
@@ -127,9 +182,24 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
               final adapter = item['adapter_command'];
               final cli = item['base_command'];
               missingAdapters.add(
-                '$cli is installed but the ACP adapter `$adapter` is missing '
-                '(for example: npm install -g $adapter)',
+                installable
+                    ? '$cli is installed but the ACP adapter `$adapter` is '
+                          'missing — OR can install it for you'
+                    : '$cli is installed but the ACP adapter `$adapter` is '
+                          'missing (for example: npm install -g $adapter)',
               );
+              if (installable && installableKind.isEmpty) {
+                installableKind = kind;
+                installableLabel = '$label';
+              }
+            } else if (!available &&
+                installable &&
+                kind.isNotEmpty &&
+                installableKind.isEmpty) {
+              // No CLI and no adapter yet, but OR can install the whole package
+              // into its own folder: offer the same one-step action.
+              installableKind = kind;
+              installableLabel = '$label';
             }
           }
         }
@@ -137,6 +207,8 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
         final sandboxed = status['sandboxed'] == true;
         setState(() {
           _detecting = false;
+          _installableAdapterKind = sandboxed ? '' : installableKind;
+          _installableAdapterLabel = sandboxed ? '' : installableLabel;
           _detection = sandboxed
               ? 'The Assistant cannot start an ACP harness inside the Flatpak '
                     'sandbox. Use the .deb build for the Assistant.'
@@ -388,6 +460,47 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 Text(
                   _detection,
                   key: const ValueKey('assistant-settings-detection'),
+                  style: const TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+              ],
+              if (widget.controller.hostBacked &&
+                  _installableAdapterKind.isNotEmpty) ...[
+                const SizedBox(height: OrSpacing.x2),
+                Row(
+                  children: [
+                    FilledButton(
+                      key: const ValueKey('assistant-settings-install-acp'),
+                      onPressed: _installingAdapter
+                          ? null
+                          : _installAdapterAndConnect,
+                      child: Text(
+                        _installingAdapter
+                            ? 'Installing ACP adapter…'
+                            : 'Install ACP & Connect',
+                      ),
+                    ),
+                    const SizedBox(width: OrSpacing.x2),
+                    Expanded(
+                      child: Text(
+                        'Installs $_installableAdapterLabel and its ACP adapter '
+                        'into OR\'s own folder, then connects the Assistant.',
+                        style: const TextStyle(
+                          color: OrColors.textMuted,
+                          fontSize: OrType.tinySize,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (_installMessage.isNotEmpty) ...[
+                const SizedBox(height: OrSpacing.x1),
+                Text(
+                  _installMessage,
+                  key: const ValueKey('assistant-settings-install-message'),
                   style: const TextStyle(
                     color: OrColors.textMuted,
                     fontSize: OrType.tinySize,

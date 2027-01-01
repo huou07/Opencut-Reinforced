@@ -105,6 +105,26 @@ class RemoteAssistantClient implements AssistantClient, AssistantRunStopper {
     }
   }
 
+  /// Installs the ACP adapter for [kind] into OR's managed folder on the host
+  /// (`<app_data_root>/assistant/adapters/<kind>`) and connects in one step
+  /// when [connect] is true. The host runs npm itself, so the page needs no
+  /// local Node runtime and no admin rights; a failed install answers the
+  /// host's real stderr tail as the exception message.
+  @override
+  Future<Map<String, Object?>> installAcpAdapter({
+    required String kind,
+    bool connect = true,
+  }) async {
+    try {
+      return await transport.post('/api/assistant/install-adapter', {
+        'harness_kind': kind,
+        'connect': connect,
+      });
+    } on ProjectGatewayException catch (error) {
+      throw AcpException(projectErrorMessage(error), error.code);
+    }
+  }
+
   @override
   Future<void> start({
     required String executable,

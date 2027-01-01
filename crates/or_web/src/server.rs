@@ -2843,6 +2843,9 @@ fn route(request: &Request, context: &Context) -> Route {
     if request.method == "POST" {
         return match path {
             "/api/assistant/connect" => Route::Respond(assistant_connect(request, context)),
+            "/api/assistant/install-adapter" => {
+                Route::Respond(assistant_install_adapter(request, context))
+            }
             "/api/assistant/workspace" => Route::Respond(assistant_workspace(request, context)),
             "/api/assistant/prompt" => Route::Respond(assistant_prompt(request, context)),
             "/api/assistant/new-session" => Route::Respond(assistant_new_session(context)),
@@ -4978,6 +4981,49 @@ fn assistant_connect(request: &Request, context: &Context) -> Response {
     let harness_path = body.get("harness_path").and_then(serde_json::Value::as_str);
     let target = context.projects.assistant_target();
     assistant_result(context.assistant.connect(target, wanted, harness_path))
+}
+
+/// Installs the ACP adapter of one harness into OR's managed folder
+/// (`<app_data_root>/assistant/adapters/<kind>`), and connects in one step
+/// when the body carries `connect: true`.
+///
+/// The answer names the harness kind, whether this call installed it or found
+/// an existing install, and — with `connect: true` — the same session payload
+/// `POST /api/assistant/connect` answers. A failure carries the real npm stderr
+/// tail so the UI can show why.
+fn assistant_install_adapter(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    let Some(kind) = assistant_harness_field(&body) else {
+        return Response::error(
+            400,
+            "ASSISTANT_ADAPTER_KIND_MISSING",
+            "the harness kind to install is missing",
+        );
+    };
+    let connect = body
+        .get("connect")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let target = context.projects.assistant_target();
+    let answer = context.assistant.install_adapter(target, kind, connect);
+    if answer.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+        return json_response(answer);
+    }
+    let code = answer
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("ASSISTANT_ADAPTER_INSTALL_FAILED");
+    let message = answer
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("the ACP adapter could not be installed");
+    let status = match code {
+        "ASSISTANT_ADAPTER_NODE_MISSING" | "ASSISTANT_ADAPTER_NPM_MISSING" => 503,
+        "ASSISTANT_ADAPTER_UNKNOWN" => 400,
+        "ASSISTANT_ADAPTER_LAUNCHER_MISSING" => 502,
+        _ => 500,
+    };
+    Response::error(status, code, message)
 }
 
 fn assistant_workspace(request: &Request, context: &Context) -> Response {

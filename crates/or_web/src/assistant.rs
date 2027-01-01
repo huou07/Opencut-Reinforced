@@ -1494,6 +1494,61 @@ impl AssistantService {
         })
     }
 
+    /// Installs the allowlisted ACP adapter package for `kind` into OR's
+    /// managed folder (`<app_data_root>/assistant/adapters/<kind>`) and, when
+    /// `connect` is true, connects the Assistant with that harness in the same
+    /// step. A failure carries the installer's code and the real npm stderr
+    /// tail so the caller can show it.
+    pub fn install_adapter(
+        &self,
+        target: Option<AssistantTarget>,
+        kind: &str,
+        connect: bool,
+    ) -> Value {
+        let installed = match crate::acp_install::install_acp_adapter_locked(kind) {
+            Ok(value) => value,
+            Err(error) => {
+                return json!({
+                    "ok": false,
+                    "code": error.code(),
+                    "message": error.message(),
+                });
+            }
+        };
+        let canonical = installed
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or(kind)
+            .to_owned();
+        let mut answer = json!({
+            "ok": true,
+            "kind": canonical,
+            "installed": installed,
+        });
+        if !connect {
+            return answer;
+        }
+        match self.connect(target, Some(&canonical), None) {
+            Ok(session) => {
+                if let Some(object) = answer.as_object_mut() {
+                    object.insert("session".to_owned(), session);
+                    object.insert("connected".to_owned(), json!(true));
+                }
+                answer
+            }
+            Err(error) => {
+                if let Some(object) = answer.as_object_mut() {
+                    object.insert("connected".to_owned(), json!(false));
+                    object.insert(
+                        "connect_error".to_owned(),
+                        json!({"code": error.code, "message": error.message}),
+                    );
+                }
+                answer
+            }
+        }
+    }
+
     pub fn sessions(&self) -> Value {
         let core = self.core.lock().map_err(|_| {
             assistant_error(
@@ -3339,11 +3394,21 @@ fn harnesses() -> Vec<Value> {
             } else {
                 None
             };
+            // An adapter that OR installs in place is reported even when the
+            // plain CLI is absent: OR can download the whole package, so the
+            // UI offers "Install ACP & Connect" for a clean machine too.
+            let install = crate::acp_install::adapter_install_info(harness.kind);
+            let installable = install.is_some();
             let missing_adapter = cli_path.is_some();
             let note = if missing_adapter {
                 Some(format!(
                     "The {base} CLI is installed but the ACP adapter `{}` is missing; install it (for example `npm install -g {}`) to use {} in the Assistant.",
                     harness.command, harness.command, harness.label
+                ))
+            } else if installable && !available {
+                Some(format!(
+                    "{} is not installed on this host; install its ACP adapter `{}` in OR's own folder and connect.",
+                    harness.label, harness.command
                 ))
             } else {
                 None
@@ -3357,6 +3422,8 @@ fn harnesses() -> Vec<Value> {
                 "base_command": base,
                 "cli_path": cli_path.map(|path| path.to_string_lossy().into_owned()),
                 "missing_adapter": missing_adapter,
+                "acp_installable": installable,
+                "acp_install": install,
                 "note": note,
             })
         })
@@ -3556,6 +3623,23 @@ fn or_cli_candidates_for(executable: &std::path::Path, cli_name: &str) -> Vec<Pa
 /// unless its directory is named here.
 fn harness_directories() -> Vec<PathBuf> {
     let mut directories: Vec<PathBuf> = Vec::new();
+    // An explicit search-root override (`OR_HARNESS_SEARCH_DIRS`, a PATH-like
+    // list): let an isolated run (`or test`) name a clean, configured set of
+    // directories the Assistant searches instead of the ambient host roots
+    // (Homebrew's `/opt/homebrew/bin`, `~/.local/bin`, PATH). Same idea as
+    // `PATH` for any tool, and never a test-mode flag: a production host that
+    // sets it gets exactly those folders searched, no ambient fallback.
+    if let Some(override_dirs) = env::var_os("OR_HARNESS_SEARCH_DIRS") {
+        return env::split_paths(&override_dirs)
+            .filter(|directory| !directory.as_os_str().is_empty())
+            .collect();
+    }
+    // OR-managed ACP adapters first: an adapter OR installed in place must win
+    // over a stale global copy so "Install ACP & Connect" is the harness the
+    // Assistant actually launches.
+    if let Some(bin) = crate::acp_install::adapters_bin_directory() {
+        directories.push(bin);
+    }
     // Windows publishes USERPROFILE, POSIX publishes HOME. A Windows launcher
     // sets neither `HOME` nor XDG; USERPROFILE is the home there.
     if let Some(home) = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")) {
@@ -3618,9 +3702,64 @@ fn harness_directories() -> Vec<PathBuf> {
     directories
 }
 
+/// The preferred optional-tool folders (before `PATH`): the adapter's own
+/// standard directories plus the per-user installer roots the adapter install
+/// needs (`node`/`npm` in `~/.local/bin`, `~/.volta/bin`, the Windows npm/node
+/// folders). Shared by the adapter installer and harness discovery.
+pub(crate) fn preferred_program_directories() -> Vec<PathBuf> {
+    let mut directories: Vec<PathBuf> = Vec::new();
+    // OR-managed ACP adapters first.
+    if let Some(bin) = crate::acp_install::adapters_bin_directory() {
+        directories.push(bin);
+    }
+    if let Some(home) = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")) {
+        let home = PathBuf::from(home);
+        for relative in [
+            ".local/bin",
+            ".volta/bin",
+            ".bun/bin",
+            ".npm-global/bin",
+            ".cargo/bin",
+            ".nvm/versions/node",
+        ] {
+            directories.push(home.join(relative));
+        }
+        // nvm keeps one bin per Node version; newest first.
+        let versions = home.join(".nvm/versions/node");
+        if let Ok(entries) = std::fs::read_dir(&versions) {
+            let mut bins: Vec<PathBuf> = entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path().join("bin"))
+                .filter(|path| path.is_dir())
+                .collect();
+            bins.sort();
+            bins.reverse();
+            directories.extend(bins);
+        }
+    }
+    if let Some(app_data) = env::var_os("APPDATA") {
+        let app_data = PathBuf::from(app_data);
+        directories.push(app_data.join("npm"));
+        directories.push(app_data.join("Volta").join("bin"));
+    }
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        directories.push(local.join("pnpm"));
+        directories.push(local.join("node"));
+        directories.push(local.join("Microsoft").join("WinGet").join("Links"));
+    }
+    if let Some(files) = env::var_os("ProgramFiles") {
+        directories.push(PathBuf::from(files).join("nodejs"));
+    }
+    directories.extend(or_platform::host().program_search_directories());
+    directories
+}
+
 fn find_executable(name: &str) -> Option<PathBuf> {
     let mut directories = harness_directories();
-    if let Some(path) = env::var_os("PATH") {
+    if env::var_os("OR_HARNESS_SEARCH_DIRS").is_none()
+        && let Some(path) = env::var_os("PATH")
+    {
         directories.extend(env::split_paths(&path));
     }
     // `or_platform::find_in_directories` tries the host's executable suffixes:
@@ -5245,5 +5384,42 @@ mod or_cli_candidates_tests {
             candidates.iter().any(|c| c.ends_with("target/debug/or")),
             "{candidates:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod harness_search_override_tests {
+    use super::*;
+
+    /// `OR_HARNESS_SEARCH_DIRS` replaces the ambient harness search roots with a
+    /// clean, explicit set — the mechanism `or test` uses so a host with every
+    /// adapter installed still reports a sandbox-built CLI shim as
+    /// `missing_adapter`, without hiding or renaming any host file.
+    #[test]
+    fn the_search_dir_override_replaces_ambient_roots() {
+        let saved = env::var_os("OR_HARNESS_SEARCH_DIRS");
+        // `env::join_paths` uses the host's separator (`:` POSIX, `;` Windows),
+        // the same rule the override reader applies.
+        let override_dirs = env::join_paths(["or-search-a", "or-search-b"])
+            .expect("the test folders are valid path entries");
+        // SAFETY: this test binary's other readers of the variable are in this
+        // module and run serialized by the test harness on this single-threaded
+        // case; the previous value is restored below.
+        unsafe {
+            env::set_var("OR_HARNESS_SEARCH_DIRS", &override_dirs);
+        }
+        let directories = harness_directories();
+        assert_eq!(
+            directories,
+            vec![PathBuf::from("or-search-a"), PathBuf::from("or-search-b")],
+            "the override must be the whole search set (no ambient Homebrew/home roots)"
+        );
+        // SAFETY: restored value held from the start of the test.
+        unsafe {
+            match saved {
+                Some(value) => env::set_var("OR_HARNESS_SEARCH_DIRS", value),
+                None => env::remove_var("OR_HARNESS_SEARCH_DIRS"),
+            }
+        }
     }
 }

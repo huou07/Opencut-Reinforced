@@ -74,6 +74,12 @@ class _WorkspaceProbeClient implements AssistantClient {
       const [];
   @override
   Future<Map<String, Object?>> remoteStatus() async => const {};
+
+  @override
+  Future<Map<String, Object?>> installAcpAdapter({
+    required String kind,
+    bool connect = true,
+  }) async => const {};
   @override
   void configureRemoteHarness({String? kind, String? path}) {}
   @override

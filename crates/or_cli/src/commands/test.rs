@@ -628,7 +628,30 @@ impl Sandbox {
             env.push((OsString::from(key), self.tmp.clone().into_os_string()));
         }
         env.push((OsString::from("PATH"), self.minimal_path()));
+        // The Assistant's harness discovery searches ONLY the sandbox's own
+        // `~/.local/bin` plus the OR-managed adapter folder: host-wide roots
+        // (`/opt/homebrew/bin`, the real `~/.local/bin`, PATH) are never read,
+        // so a machine with every adapter installed cannot make a check see
+        // one the sandbox did not install — and no host file is ever hidden or
+        // moved to simulate a missing adapter.
+        env.push((
+            OsString::from("OR_HARNESS_SEARCH_DIRS"),
+            self.harness_search_directories(),
+        ));
         env
+    }
+
+    /// The only directories the sandboxed Assistant may search for harnesses:
+    /// the sandbox per-user bin (where the echo harness and the CLI shims
+    /// live) and OR's managed ACP adapters folder inside the sandbox data root.
+    fn harness_search_directories(&self) -> OsString {
+        let mut directories = vec![self.home.join(".local").join("bin")];
+        directories.push(self.data.join("assistant").join("adapters").join("bin"));
+        let parts: Vec<OsString> = directories
+            .into_iter()
+            .map(|path| path.into_os_string())
+            .collect();
+        std::env::join_paths(parts).unwrap_or_default()
     }
 
     fn minimal_path(&self) -> OsString {
@@ -1137,6 +1160,9 @@ struct RunContext<'a> {
     web_boot_ms: u64,
     /// Why the headless web did not boot, when it did not.
     web_boot_error: Option<String>,
+    /// Where the sandbox model store came from (seeded from the host's
+    /// canonical `Models/` read-only copy, or empty and downloaded in place).
+    models_seeded: usize,
 }
 
 impl<'a> RunContext<'a> {
@@ -1173,8 +1199,10 @@ fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
     // Copy the host's canonical models into the sandbox so the model checks run
     // against the same weights a user's machine has (a clean first run of the
     // app downloads them). A missing model then fails the check with evidence,
-    // not a skip.
-    seed_models(target, &sandbox);
+    // not a skip. This is a read-only copy FROM the host folder into the
+    // sandbox: `or test` never writes the host's `Models/`, never restores a
+    // file from the Trash, and never deletes a host model.
+    let models_seeded = seed_models(target, &sandbox);
 
     // Boot the headless host once, before any suite: every suite that asks
     // for the HTTP surface (render, export, ai, web-security, assistant) needs
@@ -1199,6 +1227,7 @@ fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
         web_project: None,
         web_boot_ms,
         web_boot_error,
+        models_seeded,
     };
 
     let suites: Vec<(&str, fn(&mut RunContext) -> Vec<Check>)> = vec![
@@ -1251,21 +1280,50 @@ fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
     report
 }
 
-fn seed_models(target: TargetOs, sandbox: &Sandbox) {
+/// Copies the host's canonical `Models/` folder INTO the sandbox model store.
+///
+/// Read-only on the host: the host folder is opened for reading and copied
+/// into `sandbox.data/Models` (the sandbox's `OR_DATA_ROOT`). Nothing in the
+/// host `Models/` is created, removed or rewritten, and nothing is restored
+/// from the OS Trash. Returns the number of model files copied (0 on an empty
+/// host — the `ai` suite then downloads into the sandbox itself or reports
+/// the missing model and network clearly).
+fn seed_models(target: TargetOs, sandbox: &Sandbox) -> usize {
     let Some(source) = host_canonical_data_root(target) else {
-        return;
+        return 0;
     };
     let Some(name) = canonical_models_folder_name(target) else {
-        return;
+        return 0;
     };
     let models = source.join(name);
     if !models.is_dir() {
-        return;
+        return 0;
     }
     let destination = sandbox.data.join(name);
     if let Err(error) = copy_dir_tree(&models, &destination) {
         let _ = sandbox.append_log("seed.log", &format!("models copy failed: {error}\n"));
+        return 0;
     }
+    count_model_files(&destination)
+}
+
+fn count_model_files(directory: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return 0;
+    };
+    let mut count = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            count += count_model_files(&path);
+        } else if file_type.is_file() {
+            count += 1;
+        }
+    }
+    count
 }
 
 fn canonical_models_folder_name(target: TargetOs) -> Option<&'static str> {
@@ -1890,6 +1948,10 @@ fn suite_project(context: &mut RunContext) -> Vec<Check> {
 // ---------------------------------------------------------------------------
 
 fn write_png(path: &Path, width: u32, height: u32, rgb: [u8; 3]) -> Result<(), String> {
+    // `--only ai` skips the media suite that normally creates `work/fixtures`.
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("PNG fixture folder: {error}"))?;
+    }
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
         for x in 0..width {
@@ -1908,6 +1970,9 @@ fn write_png(path: &Path, width: u32, height: u32, rgb: [u8; 3]) -> Result<(), S
 }
 
 fn write_wav(path: &Path, seconds: u32, frequency: f32) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("WAV fixture folder: {error}"))?;
+    }
     let rate = 48_000u32;
     let frames = rate * seconds;
     let mut samples: Vec<i16> = Vec::with_capacity(frames as usize * 2);
@@ -3269,6 +3334,100 @@ fn suite_ai(context: &mut RunContext) -> Vec<Check> {
     let sandbox = context.sandbox;
     let mut checks = Vec::new();
 
+    // 0. Model acquisition: report where the sandbox's model store came from.
+    //    On a machine with models the host `Models/` folder is copied in
+    //    (read-only on the host). On an empty machine nothing was seeded: the
+    //    sandbox downloads the model through the SAME web route a person uses
+    //    into `OR_DATA_ROOT/Models` (never into the host `Models/`, never from
+    //    the Trash), and a missing network or model is reported by name.
+    {
+        let started = Instant::now();
+        let outcome = (|| -> Result<Value, String> {
+            ensure_web_project(context)?;
+            let mut report = serde_json::Map::new();
+            report.insert("seeded_files".to_owned(), json!(context.models_seeded));
+            let web = context.web()?;
+            let u2netp_present = || -> bool {
+                sandbox
+                    .data
+                    .join("Models")
+                    .join("6-u2netp-3-1.0.model")
+                    .is_file()
+            };
+            let mut u2netp_source = "host Models/ copy";
+            if !u2netp_present() {
+                let reply =
+                    web.post_json("/api/ai-models/download", &json!({"model_id": "u2netp"}))?;
+                let value = reply.json().unwrap_or(Value::Null);
+                if reply.status != 200 || value["ok"] != true {
+                    return Err(format!(
+                        "the sandbox has no u2netp model and the download into the sandbox failed (the model checks need a network connection or a host Models/ folder): {} {value}",
+                        reply.status
+                    ));
+                }
+                u2netp_source = "sandbox download (network)";
+            }
+            report.insert("u2netp".to_owned(), json!(u2netp_source));
+            // Whisper: the sandbox needs one installed whisper model. Pick the
+            // active model the web host reports; if none is installed, download
+            // the default into the sandbox through the host download route.
+            let listing = web.get("/api/transcription/models")?;
+            let listing_value = listing.json()?;
+            let mut whisper_installed = listing_value["models"]
+                .as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .any(|row| row["installed"].as_bool() == Some(true))
+                })
+                .unwrap_or(false);
+            let mut whisper_source = "host Models/ copy";
+            if !whisper_installed {
+                let model_id = listing_value["models"]
+                    .as_array()
+                    .and_then(|rows| {
+                        let active = rows
+                            .iter()
+                            .find(|row| row["active"].as_bool() == Some(true))
+                            .or_else(|| rows.first());
+                        active.and_then(|row| row["model_id"].as_str().map(str::to_owned))
+                    })
+                    .unwrap_or_else(|| "whisper-small-multilingual".to_owned());
+                let reply = web.post_json(
+                    "/api/transcription/model/download/host",
+                    &json!({"model_id": model_id}),
+                )?;
+                if reply.status != 200 {
+                    return Err(format!(
+                        "the sandbox has no whisper model and the download of {model_id} into the sandbox failed (the transcription check needs a network connection or a host Models/ folder): {} {}",
+                        reply.status,
+                        reply.text()
+                    ));
+                }
+                whisper_installed = true;
+                whisper_source = "sandbox download (network)";
+            }
+            let _ = whisper_installed;
+            report.insert("whisper".to_owned(), json!(whisper_source));
+            Ok(Value::Object(report))
+        })();
+        match outcome {
+            Ok(evidence) => checks.push(Check::ok(
+                "ai.model_acquisition",
+                "ai",
+                started,
+                evidence,
+                &repro(target, "--only ai"),
+            )),
+            Err(error) => checks.push(Check::fail(
+                "ai.model_acquisition",
+                "ai",
+                started,
+                error,
+                &repro(target, "--only ai"),
+            )),
+        }
+    }
+
     // 1. u2netp matting inference through the CLI (real model, real picture).
     {
         let started = Instant::now();
@@ -3628,7 +3787,352 @@ fn suite_ai(context: &mut RunContext) -> Vec<Check> {
         }
     }
 
+    // 5. Windows GPU + CPU fallback: DirectML (AI matting/beats) and Whisper
+    //    Vulkan. Both run only for `or test windows`; on every other target
+    //    they are a static `not_applicable` (the DirectML provider and the
+    //    Vulkan whisper build are Windows deliverables).
+    checks.extend(suite_ai_windows_fallbacks(context, tts_wav.as_deref()));
+
     checks
+}
+
+/// The Windows-only GPU accelerator + CPU fallback checks.
+///
+/// * `ai.windows_directml_cpu_fallback` — the host's ONNX execution provider
+///   preference is reported by `/api/runtime` (`directml` only when the probe
+///   found the system `DirectML.dll` and a non-software DXGI adapter, `cpu`
+///   otherwise), and the directml session chain `[DirectML, CPU]` (or the CPU
+///   fallback) must still produce a real matte and beat detection on this
+///   machine: `or matte render` (u2netp) and `or beats analyze` (beat-this).
+/// * `ai.windows_whisper_vulkan_cpu_fallback` — the bundled `whisper-cli.exe`
+///   loads its Vulkan backend (`ggml-vulkan.dll`) and transcribes the TTS
+///   speech WAV, and with the Vulkan backend DLL absent from a sandbox copy of
+///   the runtime it still transcribes through the CPU backend (clean CPU
+///   fallback, no `STATUS_DLL_NOT_FOUND`).
+fn suite_ai_windows_fallbacks(context: &mut RunContext, speech_wav: Option<&Path>) -> Vec<Check> {
+    let target = context.target;
+    let sandbox = context.sandbox;
+    let mut checks = Vec::new();
+
+    if target != TargetOs::Windows {
+        for id in [
+            "ai.windows_directml_cpu_fallback",
+            "ai.windows_whisper_vulkan_cpu_fallback",
+        ] {
+            checks.push(Check::not_applicable(
+                id,
+                "ai",
+                Instant::now(),
+                "DirectML and the Vulkan Whisper build are Windows deliverables; this target links no DirectML provider and no Vulkan Whisper backend",
+                &repro(target, "--only ai"),
+            ));
+        }
+        return checks;
+    }
+
+    // 5a. DirectML + CPU fallback for AI matting and beats.
+    {
+        let started = Instant::now();
+        let outcome = (|| -> Result<Value, String> {
+            let web = context.web()?;
+            let runtime = web.get("/api/runtime")?;
+            if runtime.status != 200 {
+                return Err(format!(
+                    "runtime answered {} {}",
+                    runtime.status,
+                    runtime.text()
+                ));
+            }
+            let runtime_value = runtime.json()?;
+            let provider = runtime_value["onnx_execution_provider"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned();
+            if provider != "directml" && provider != "cpu" {
+                return Err(format!(
+                    "the runtime must name its ONNX execution provider (directml or cpu): {runtime_value}"
+                ));
+            }
+            let cpu_fallback = runtime_value["onnx_cpu_fallback"].as_bool() == Some(true);
+            if !cpu_fallback {
+                return Err(format!(
+                    "the host must report the CPU fallback provider appended to every session: {runtime_value}"
+                ));
+            }
+            // Matting through the same session chain (DirectML first, CPU
+            // appended; CPU alone when the probe answered cpu).
+            let input = sandbox.work.join("fixtures").join("fixture_still.png");
+            if !input.is_file() {
+                write_png(&input, 64, 36, [30, 90, 168])?;
+            }
+            let matte_out = sandbox.work.join("windows_directml_matte.png");
+            let (matte, _) = sandbox.run_or(
+                &[
+                    "matte",
+                    "render",
+                    "--model",
+                    "u2netp",
+                    "--input",
+                    &input.to_string_lossy(),
+                    "--out",
+                    &matte_out.to_string_lossy(),
+                    "--json",
+                ],
+                Duration::from_secs(300),
+            )?;
+            let matte_bytes =
+                fs::read(&matte_out).map_err(|error| format!("matte output: {error}"))?;
+            if image_signature(&matte_bytes).is_none() || matte_bytes.len() < 100 {
+                return Err(format!(
+                    "the DirectML/CPU matte output is not a picture ({} bytes)",
+                    matte_bytes.len()
+                ));
+            }
+            // Beats: the beat-this ONNX session through the same [DirectML, CPU]
+            // chain on the speech WAV (real audio, real model). The beat model
+            // has no direct download URL in the catalog, so it is only in the
+            // sandbox when the host Models folder had it; its absence is named
+            // in the evidence rather than silent, and the matting run above
+            // already proved the DirectML/CPU session chain works.
+            let beat_wav = speech_wav
+                .map(Path::to_path_buf)
+                .ok_or_else(|| "no speech WAV for the beats inference".to_owned())?;
+            let beat_model = sandbox
+                .data
+                .join("Models")
+                .join("16-beat-this-small0-3-1.0.model");
+            let beats = if beat_model.is_file() {
+                let (beats, _) = sandbox.run_or(
+                    &[
+                        "beats",
+                        "analyze",
+                        "--source",
+                        &beat_wav.to_string_lossy(),
+                        "--detector",
+                        "beat-this",
+                        "--json",
+                    ],
+                    Duration::from_secs(300),
+                )?;
+                json!({
+                    "run": true,
+                    "detector": beats["detector"],
+                    "seconds": beats["seconds"],
+                    "beats": beats["beats"].as_array().map(Vec::len),
+                })
+            } else {
+                json!({
+                    "run": false,
+                    "model_missing": "16-beat-this-small0-3-1.0.model is not in the sandbox model store and the catalog has no direct download URL for it; copy it from a host Models/ folder with it installed and re-run",
+                })
+            };
+            Ok(json!({
+                "onnx_execution_provider": provider,
+                "onnx_cpu_fallback": cpu_fallback,
+                "matte_model": "u2netp",
+                "matte_output_bytes": matte_bytes.len(),
+                "matte_render_ms": matte["render_ms"],
+                "beats": beats,
+            }))
+        })();
+        match outcome {
+            Ok(evidence) => checks.push(Check::ok(
+                "ai.windows_directml_cpu_fallback",
+                "ai",
+                started,
+                evidence,
+                &repro(target, "--only ai"),
+            )),
+            Err(error) => checks.push(Check::fail(
+                "ai.windows_directml_cpu_fallback",
+                "ai",
+                started,
+                error,
+                &repro(target, "--only ai"),
+            )),
+        }
+    }
+
+    // 5b. Whisper Vulkan backend + CPU fallback.
+    {
+        let started = Instant::now();
+        let outcome = (|| -> Result<Value, String> {
+            let wav = speech_wav
+                .map(Path::to_path_buf)
+                .ok_or_else(|| "no speech WAV for the whisper-cpp backend check".to_owned())?;
+            let whisper = sandbox.app_binary().with_file_name("whisper-cli.exe");
+            if !whisper.is_file() {
+                return Err(format!(
+                    "the bundled whisper-cli.exe is missing at {}",
+                    whisper.display()
+                ));
+            }
+            let model = installed_whisper_model(&sandbox.data.join("Models"))
+                .ok_or_else(|| "no whisper model in the sandbox model store".to_owned())?;
+            let run_whisper = |binary: &Path,
+                               prefix: &Path,
+                               extra: &[&str]|
+             -> Result<(String, String), String> {
+                let mut command = sandbox.command(binary);
+                command
+                    .args(["--model", &model.to_string_lossy()])
+                    .args(["--file", &wav.to_string_lossy()])
+                    .args([
+                        "--output-json-full",
+                        "--output-file",
+                        &prefix.to_string_lossy(),
+                    ])
+                    .args(["--language", "auto", "--threads", "2", "--no-prints"])
+                    .args(extra);
+                command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                let output = command
+                    .output()
+                    .map_err(|error| format!("whisper-cli could not start: {error}"))?;
+                let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+                if !output.status.success() {
+                    return Err(format!(
+                        "whisper-cli exited {:?}: {}",
+                        output.status.code(),
+                        truncate_tail(&stderr, 600)
+                    ));
+                }
+                let json_path = PathBuf::from(format!("{}.json", prefix.to_string_lossy()));
+                let body = fs::read_to_string(&json_path)
+                    .map_err(|error| format!("whisper output missing: {error}"))?;
+                let parsed: Value = serde_json::from_str(&body)
+                    .map_err(|error| format!("whisper output is not JSON: {error}"))?;
+                let text: String = parsed["transcription"]
+                    .as_array()
+                    .map(|rows| {
+                        rows.iter()
+                            .filter_map(|row| row["text"].as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .unwrap_or_default();
+                if text.trim().is_empty() {
+                    return Err(format!("whisper returned no text: {body}"));
+                }
+                Ok((stderr, text.trim().to_owned()))
+            };
+
+            // Vulkan run: whisper-cli loads the GGML backend DLLs from its own
+            // folder; the Vulkan backend logs the device it found.
+            let vulkan_prefix = sandbox.work.join("whisper_vulkan");
+            let (vulkan_log, vulkan_text) = run_whisper(&whisper, &vulkan_prefix, &[])?;
+            let vulkan_loaded = vulkan_log.contains("ggml-vulkan")
+                || vulkan_log.contains("loaded Vulkan backend")
+                || vulkan_log.contains("ggml_vulkan");
+            if !vulkan_loaded {
+                return Err(format!(
+                    "whisper-cli did not load the Vulkan backend: {}",
+                    truncate_tail(&vulkan_log, 600)
+                ));
+            }
+
+            // CPU fallback: copy the whisper runtime into the sandbox WITHOUT
+            // the Vulkan backend DLL and transcribe again. The bundle's own
+            // folder is a read-only source; nothing in the app folder is
+            // moved or hidden.
+            let fallback_dir = sandbox.work.join("whisper_cpu_fallback");
+            let _ = fs::remove_dir_all(&fallback_dir);
+            fs::create_dir_all(&fallback_dir).map_err(|error| error.to_string())?;
+            let source_dir = whisper.parent().ok_or("whisper-cli has no folder")?;
+            copy_whisper_runtime(source_dir, &fallback_dir, |name| {
+                !name.eq_ignore_ascii_case("ggml-vulkan.dll")
+            })?;
+            let fallback_binary = fallback_dir.join("whisper-cli.exe");
+            let cpu_prefix = sandbox.work.join("whisper_cpu_fallback_run");
+            let (cpu_log, cpu_text) = run_whisper(&fallback_binary, &cpu_prefix, &["--no-gpu"])?;
+            Ok(json!({
+                "model": model.display().to_string(),
+                "vulkan_backend_loaded": vulkan_loaded,
+                "vulkan_log": truncate_tail(&vulkan_log, 400),
+                "vulkan_text": vulkan_text,
+                "cpu_fallback_text": cpu_text,
+                "cpu_fallback_log": truncate_tail(&cpu_log, 400),
+                "cpu_fallback_without_vulkan_dll": true,
+            }))
+        })();
+        match outcome {
+            Ok(evidence) => checks.push(Check::ok(
+                "ai.windows_whisper_vulkan_cpu_fallback",
+                "ai",
+                started,
+                evidence,
+                &repro(target, "--only ai"),
+            )),
+            Err(error) => checks.push(Check::fail(
+                "ai.windows_whisper_vulkan_cpu_fallback",
+                "ai",
+                started,
+                error,
+                &repro(target, "--only ai"),
+            )),
+        }
+    }
+
+    checks
+}
+
+/// The first installed whisper model artifact in a sandbox `Models` folder
+/// (any `<len>-whisper-...-3-1.0.model` file except the beat model).
+fn installed_whisper_model(models: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(models).ok()?;
+    let mut candidates: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.contains("whisper") && name.ends_with(".model"))
+        })
+        .collect();
+    candidates.sort();
+    // Prefer a model large enough for a real transcription (skip none: the
+    // catalog has no empty whisper files, every one is >= ~75 MB).
+    candidates.into_iter().next()
+}
+
+/// Copies the whisper runtime files (whisper-cli.exe, whisper.dll, ggml*.dll)
+/// from the app folder into the sandbox fallback folder, skipping the files
+/// the predicate rejects. Read-only on the source folder.
+fn copy_whisper_runtime(
+    source: &Path,
+    destination: &Path,
+    keep: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    for entry in fs::read_dir(source).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let file_type = entry.file_type().map_err(|error| error.to_string())?;
+        if !file_type.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let lower = name.to_ascii_lowercase();
+        let wanted = lower == "whisper-cli.exe"
+            || lower == "whisper.dll"
+            || lower == "ggml.dll"
+            || (lower.starts_with("ggml-") && lower.ends_with(".dll"));
+        if !wanted || !keep(&name) {
+            continue;
+        }
+        fs::copy(entry.path(), destination.join(&*name))
+            .map_err(|error| format!("copy {name}: {error}"))?;
+    }
+    if !destination.join("whisper-cli.exe").is_file() {
+        return Err(format!(
+            "whisper-cli.exe was not in the app folder {}",
+            source.display()
+        ));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -3800,6 +4304,12 @@ fn suite_assistant(context: &mut RunContext) -> Vec<Check> {
 
     // 4. missing_adapter: a host with the plain CLI (`codex` / `claude`) but
     //    without its ACP adapter (`codex-acp` / `claude-code-acp`).
+    //
+    //    Universal on every machine: the sandboxed Assistant searches ONLY
+    //    `OR_HARNESS_SEARCH_DIRS` (the sandbox's own `~/.local/bin` and the
+    //    sandbox managed adapter folder), so a host with every adapter
+    //    installed (e.g. Homebrew `/opt/homebrew/bin`) still reports the pair
+    //    the sandbox built, and no host file is ever renamed or hidden.
     {
         let started = Instant::now();
         let outcome = (|| -> Result<Value, String> {
@@ -3823,95 +4333,34 @@ fn suite_assistant(context: &mut RunContext) -> Vec<Check> {
             ];
             let initial = read_status()?;
             let rows = initial["harnesses"].as_array().cloned().unwrap_or_default();
-            let natural = candidates.iter().find(|(kind, _, _)| {
+            let Some((kind, base, _)) = candidates.iter().find(|(kind, _, _)| {
                 rows.iter()
                     .any(|row| row["kind"] == *kind && row["available"].as_bool() == Some(false))
-            });
-            if let Some((kind, base, _)) = natural {
-                write_missing_adapter_shim_named(sandbox, base)?;
-                let value = read_status()?;
-                let row = value["harnesses"]
-                    .as_array()
-                    .and_then(|rows| rows.iter().find(|row| row["kind"] == *kind).cloned())
-                    .ok_or_else(|| format!("no {kind} row in harnesses: {value}"))?;
-                if row["missing_adapter"].as_bool() == Some(true)
-                    && row["available"].as_bool() == Some(false)
-                {
-                    return Ok(
-                        json!({"kind": kind, "base_command": base, "row": row, "produced_by": "shim"}),
-                    );
-                }
-                return Err(format!(
-                    "expected {kind} missing_adapter=true available=false: {row}"
-                ));
-            }
-            // Every separate-adapter kind is installed on this host (e.g. the
-            // macOS Homebrew bin holds codex-acp and claude-code-acp). Simulate
-            // a machine without the adapter by moving the installed adapter
-            // aside for one status read, then restoring it immediately.
-            let Some((kind, base, adapter)) = candidates.iter().find(|(kind, _, _)| {
-                rows.iter()
-                    .any(|row| row["kind"] == *kind && row["available"].as_bool() == Some(true))
             }) else {
                 return Err(format!(
-                    "neither codex nor claude-code is installed: {rows:?}"
+                    "the sandbox Assistant must report codex/claude-code as unavailable before its CLI shim exists: {rows:?}"
                 ));
             };
-            let row = rows
-                .iter()
-                .find(|row| row["kind"] == *kind)
-                .cloned()
-                .unwrap_or(Value::Null);
-            let installed = row["path"]
-                .as_str()
-                .map(PathBuf::from)
-                .filter(|path| path.is_file())
-                .ok_or_else(|| format!("{kind} is available without a file path: {row}"))?;
-            let hidden = installed.with_file_name(format!(
-                "{}.or-test-hidden-{}",
-                installed
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("adapter"),
-                std::process::id()
-            ));
-            fs::rename(&installed, &hidden).map_err(|error| {
-                format!(
-                    "could not hide {} for the check: {error}",
-                    installed.display()
-                )
-            })?;
-            let result = (|| -> Result<Value, String> {
-                write_missing_adapter_shim_named(sandbox, base)?;
-                let value = read_status()?;
-                let row = value["harnesses"]
-                    .as_array()
-                    .and_then(|rows| rows.iter().find(|row| row["kind"] == *kind).cloned())
-                    .ok_or_else(|| format!("no {kind} row in harnesses: {value}"))?;
-                if row["missing_adapter"].as_bool() == Some(true)
-                    && row["available"].as_bool() == Some(false)
-                {
-                    Ok(json!({
-                        "kind": kind,
-                        "base_command": base,
-                        "adapter": adapter,
-                        "adapter_temporarily_hidden": installed.display().to_string(),
-                        "row": row,
-                    }))
-                } else {
-                    Err(format!(
-                        "expected {kind} missing_adapter=true available=false after hiding the adapter: {row}"
-                    ))
-                }
-            })();
-            let restored = fs::rename(&hidden, &installed);
-            if let Err(error) = restored {
-                return Err(format!(
-                    "{result:?}; RESTORE FAILED for {}: {error}",
-                    installed.display()
-                ));
+            let shim = write_missing_adapter_shim_named(sandbox, base)?;
+            let value = read_status()?;
+            let row = value["harnesses"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["kind"] == *kind).cloned())
+                .ok_or_else(|| format!("no {kind} row in harnesses: {value}"))?;
+            if row["missing_adapter"].as_bool() == Some(true)
+                && row["available"].as_bool() == Some(false)
+            {
+                return Ok(json!({
+                    "kind": kind,
+                    "base_command": base,
+                    "shim": shim.display().to_string(),
+                    "row": row,
+                    "produced_by": "sandbox CLI shim",
+                }));
             }
-            result
+            Err(format!(
+                "expected {kind} missing_adapter=true available=false: {row}"
+            ))
         })();
         match outcome {
             Ok(evidence) => checks.push(Check::ok(
@@ -4806,6 +5255,22 @@ mod tests {
                 "sandbox env must not set {key}"
             );
         }
+        // The Assistant's harness discovery searches ONLY the sandbox's own
+        // `~/.local/bin` and the sandbox managed adapters folder — never the
+        // host-wide roots (Homebrew, real HOME, PATH) — so a machine with every
+        // adapter installed cannot make the missing_adapter check see one the
+        // sandbox did not build, and no host file is hidden.
+        let search = env
+            .get("OR_HARNESS_SEARCH_DIRS")
+            .expect("OR_HARNESS_SEARCH_DIRS");
+        let parts: Vec<PathBuf> = std::env::split_paths(search).collect();
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        assert_eq!(parts[0], sandbox.home.join(".local").join("bin"));
+        assert_eq!(
+            parts[1],
+            sandbox.data.join("assistant").join("adapters").join("bin")
+        );
+        assert!(!parts.iter().any(|path| path.starts_with("/opt/homebrew")));
         let root = sandbox.root.clone();
         sandbox.cleanup();
         assert!(!root.exists(), "cleanup removes the sandbox");

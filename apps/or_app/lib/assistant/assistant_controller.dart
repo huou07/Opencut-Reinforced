@@ -1568,6 +1568,59 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
+  /// Installs the ACP adapter of one harness into OR's managed folder on the
+  /// host and connects the Assistant with it in one step.
+  ///
+  /// The host runs `npm install` itself into `<app_data_root>/assistant/adapters/<kind>`
+  /// (no sudo/Admin) and then connects; this returns the host's answer so the
+  /// settings dialog can show the result or the real stderr tail. The selected
+  /// harness is remembered so a later reconnect uses it.
+  Future<Map<String, Object?>> installAcpAdapterAndConnect(String kind) async {
+    if (!_hostBacked) {
+      return const {
+        'ok': false,
+        'code': 'ASSISTANT_HOST_UNAVAILABLE',
+        'message':
+            'Installing an ACP adapter in place is a host action; this build '
+            'has no host Assistant service.',
+      };
+    }
+    final probe = _clientFactory(
+      onUpdate: (_, _) {},
+      onPermissionRequest: (_, _) async => null,
+      onExit: (_, _) {},
+    );
+    Map<String, Object?> answer = const {};
+    try {
+      answer = await probe.installAcpAdapter(kind: kind, connect: true);
+    } on Object catch (error) {
+      answer = {
+        'ok': false,
+        'code': 'ASSISTANT_ADAPTER_INSTALL_FAILED',
+        'message': error is AcpException ? error.message : '$error',
+      };
+    } finally {
+      await probe.dispose();
+    }
+    if (answer['ok'] == true) {
+      // Remember the harness so the next connect (and the status read the
+      // dialog does after this) uses the adapter that was just installed.
+      await _rememberHarnessKind(kind);
+      if (answer['connected'] == true) {
+        // The host already opened the session; adopt it rather than starting a
+        // second one.
+        await _connectRemote();
+      }
+    }
+    return answer;
+  }
+
+  Future<void> _rememberHarnessKind(String kind) async {
+    final parsed = assistantHarnessKindFromPreference(kind);
+    if (parsed == AssistantHarnessKind.auto) return;
+    await updateSettings((current) => current.copyWith(harnessKind: parsed));
+  }
+
   /// Asks the host which ACP harnesses it can actually start.
   ///
   /// A browser cannot look in `~/.local/bin`; the host already publishes the

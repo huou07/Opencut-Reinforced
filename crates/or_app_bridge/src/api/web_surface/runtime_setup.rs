@@ -104,6 +104,17 @@ pub fn runtime_snapshot() -> Result<serde_json::Value, FrameError> {
         "whisper_provider": whisper_provider,
         "speech_runtime_directory": speech_runtime_directory_path,
         "removable": removable,
+        // The ONNX Runtime execution provider this host prefers for model
+        // inference (matting, beats). Windows answers `directml` only when its
+        // probe finds the system `DirectML.dll` and a non-software DXGI
+        // adapter; every other host (and a machine without a D3D12 device)
+        // answers `cpu`. Every session still appends the CPU provider and
+        // falls back to it when the accelerator cannot register or a run fails.
+        "onnx_execution_provider": match or_platform::host().onnx_execution_provider() {
+            or_platform::OnnxExecutionProvider::DirectMl => "directml",
+            or_platform::OnnxExecutionProvider::Cpu => "cpu",
+        },
+        "onnx_cpu_fallback": true,
     }))
 }
 

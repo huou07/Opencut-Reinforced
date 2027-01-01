@@ -2247,6 +2247,7 @@ dependencies = [
  "or_render",
  "or_scratch",
  "or_tools",
+ "or_web",
  "serde_json",
 ]
 

@@ -53,6 +53,12 @@ class _FakeAssistantClient implements AssistantClient {
   Future<Map<String, Object?>> remoteStatus() async => const {};
 
   @override
+  Future<Map<String, Object?>> installAcpAdapter({
+    required String kind,
+    bool connect = true,
+  }) async => const {};
+
+  @override
   String get remoteHarnessPath => '';
 
   @override

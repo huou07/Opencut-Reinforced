@@ -33,6 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) mod assistant;
 pub(super) mod beats;
 pub(super) mod garbage;
 pub(super) mod matte;
@@ -515,6 +516,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
         "assets" => run_assets(&args[1..], json)?,
         "composition" => run_composition(&args[1..], json)?,
         "garbage" => garbage::run_garbage(&args[1..], json)?,
+        "assistant" => assistant::run_assistant(&args[1..], json)?,
         "test" => test::run_test(&args[1..], json)?,
         "session" => return run_session(&args[1..], json),
         _ => return Err(CliError::usage(json, "unknown command")),

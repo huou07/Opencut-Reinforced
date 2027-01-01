@@ -8,12 +8,17 @@
 //! responder over the project's own media URIs and a frame relay in front of the
 //! application's preview runtime.
 
+mod acp_install;
 mod assistant;
 mod http;
 mod server;
 mod support_cache;
 mod tts;
 
+pub use acp_install::{
+    AcpAdapterPackage, AdapterInstallError, acp_adapter_package, acp_adapter_packages,
+    adapter_installed_in_place, adapters_root_for_cli, install_acp_adapter_locked,
+};
 pub use assistant::{
     AssistantService, app_support_root, host_preferences, set_host_harness_preferences,
     shared_assistant_service,
