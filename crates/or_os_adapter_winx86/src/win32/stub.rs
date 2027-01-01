@@ -80,3 +80,10 @@ pub(super) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
 pub(crate) fn directml_ready() -> bool {
     false
 }
+
+pub(crate) fn append_raw_shell_command_line(
+    command: &mut std::process::Command,
+    command_line: &str,
+) {
+    command.arg(command_line);
+}

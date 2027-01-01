@@ -359,6 +359,12 @@ impl PlatformAdapter for WinX86Adapter {
         win32::apply_child_creation_flags(command);
     }
 
+    fn append_shell_command_line(&self, command: &mut std::process::Command, command_line: &str) {
+        // cmd.exe /c needs its command line verbatim; std's argument quoting
+        // would escape the embedded quotes as `\"`.
+        win32::append_raw_shell_command_line(command, command_line);
+    }
+
     fn spawn_child(
         &self,
         command: &mut std::process::Command,

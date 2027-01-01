@@ -658,6 +658,16 @@ pub trait PlatformAdapter: Send + Sync + 'static {
         )
     }
 
+    /// Appends one *shell command line* argument to a `Command` without
+    /// re-quoting it. Windows `cmd.exe /c` needs its command line verbatim:
+    /// std's normal argument quoting escapes embedded `"` as `\"`, which cmd
+    /// does not understand (`'\"C:\path\x.cmd\"' is not recognized`). The
+    /// default is a plain `arg`; the Windows adapter overrides it with
+    /// `CommandExt::raw_arg`.
+    fn append_shell_command_line(&self, command: &mut Command, command_line: &str) {
+        command.arg(command_line);
+    }
+
     /// The native system speech synthesizer on this host, when the OS ships one
     /// the adapter knows how to drive without a `#[cfg]` in `or_web`.
     fn system_voice_program(&self) -> Option<SystemVoiceProgram> {

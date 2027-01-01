@@ -138,6 +138,12 @@ pub fn apply_child_creation_flags(command: &mut Command) {
     imp::apply_creation_flags(command);
 }
 
+/// Appends a shell command line verbatim on Windows (`cmd.exe /c` needs its
+/// quotes unescaped); on the non-Windows stub this is a plain `arg`.
+pub fn append_raw_shell_command_line(command: &mut Command, command_line: &str) {
+    imp::append_raw_shell_command_line(command, command_line);
+}
+
 /// Spawn a helper/harness child under `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`
 /// and place it in a per-child Job Object with
 /// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; the job handle is retained until the

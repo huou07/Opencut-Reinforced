@@ -1764,8 +1764,24 @@ impl AssistantService {
 
         let (program, mut arguments) = harness_launch_command(&harness.path, &launch_arguments);
         let mut command = Command::new(&program);
+        // A non-node `.cmd`/`.bat` harness runs through `cmd.exe /d /s /c
+        // "<command line>"`; the command line must reach cmd.exe verbatim (the
+        // host adapter appends it raw on Windows), because std's argument
+        // quoting turns its quotes into `\"`, which cmd.exe rejects.
+        let is_cmd = program
+            .file_name()
+            .map(|name| name.to_string_lossy().eq_ignore_ascii_case("cmd.exe"))
+            .unwrap_or(false);
+        if is_cmd && !arguments.is_empty() {
+            let command_line = arguments.pop().unwrap_or_default();
+            for argument in &arguments {
+                command.arg(argument);
+            }
+            or_platform::host().append_shell_command_line(&mut command, &command_line);
+        } else {
+            command.args(&arguments);
+        }
         command
-            .args(&arguments)
             .current_dir(&workspace)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

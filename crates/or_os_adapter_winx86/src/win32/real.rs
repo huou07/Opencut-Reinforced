@@ -898,3 +898,13 @@ pub(super) fn dxgi_has_hardware_adapter() -> bool {
 pub(crate) fn directml_ready() -> bool {
     directml_system_dll_present() && dxgi_has_hardware_adapter()
 }
+
+/// Appends a shell command line to a `Command` verbatim (Windows `cmd.exe /c`
+/// needs the quotes unescaped; std's argument quoting turns `"` into `\"`).
+pub(crate) fn append_raw_shell_command_line(
+    command: &mut std::process::Command,
+    command_line: &str,
+) {
+    use std::os::windows::process::CommandExt;
+    command.raw_arg(command_line);
+}
