@@ -1058,10 +1058,13 @@ fn terminate_process_tree(pid: u32) -> std::io::Result<()> {
 
 #[cfg(windows)]
 fn terminate_process_tree(pid: u32) -> std::io::Result<()> {
-    // `taskkill /PID <pid>` asks for a graceful termination; the app's WM_CLOSE
-    // path closes its listeners.
+    // Windows has no SIGTERM for a console process without a window; `taskkill
+    // /PID` only posts WM_CLOSE, which a `--headless-web` host ignores. `/F`
+    // terminates the process, and its children (the ACP harness, helper
+    // providers) sit in a Job Object with KILL_ON_JOB_CLOSE, so the whole tree
+    // ends with it — the same guarantee POSIX SIGTERM + process groups give.
     Command::new("taskkill")
-        .args(["/PID", &pid.to_string()])
+        .args(["/F", "/PID", &pid.to_string()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -3271,11 +3274,20 @@ fn suite_ai(context: &mut RunContext) -> Vec<Check> {
         let outcome = (|| -> Result<Value, String> {
             let web = context.web()?;
             let sentence = "Xin chào, đây là bài kiểm tra giọng nói của Opencut Reinforced";
+            // espeak-ng and macOS `say` take a language id (`vi`) or a voice
+            // name; Windows SAPI selects by installed voice name and its
+            // default voice reads Vietnamese diacritics, so `default` asks for
+            // that voice instead of a SAPI name that does not exist.
+            let voice = if target == TargetOs::Windows {
+                "default"
+            } else {
+                "vi"
+            };
             let reply = web.post_json(
                 "/api/tts/synthesize",
                 &json!({
                     "lines": [sentence],
-                    "voice": "vi",
+                    "voice": voice,
                     "rate": 180,
                     "gap_ms": 100
                 }),
@@ -4296,10 +4308,21 @@ fn suite_web_security(context: &mut RunContext) -> Vec<Check> {
             "web-security.refuse_bind_{}",
             label.replace('.', "_").replace(':', "_")
         );
+        // `::` is not a legal file-name character on Windows.
+        let safe_label: String = label
+            .chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect();
         let outcome = (|| -> Result<Value, String> {
             let port = free_port().map_err(|error| error.to_string())?;
             let stderr_log = sandbox
-                .log_file(&format!("bind-refused-{label}.log"))
+                .log_file(&format!("bind-refused-{safe_label}.log"))
                 .map_err(|error| error.to_string())?;
             let mut command = sandbox.command(&sandbox.app_binary());
             command
@@ -4314,8 +4337,9 @@ fn suite_web_security(context: &mut RunContext) -> Vec<Check> {
                 .map_err(|error| format!("could not start or_app: {error}"))?;
             let output = wait_with_timeout(child, Duration::from_secs(30))?;
             let exit_code = output.status.code();
-            let log = fs::read_to_string(sandbox.logs.join(format!("bind-refused-{label}.log")))
-                .unwrap_or_default();
+            let log =
+                fs::read_to_string(sandbox.logs.join(format!("bind-refused-{safe_label}.log")))
+                    .unwrap_or_default();
             if output.status.success() {
                 return Err(format!(
                     "or_app accepted OR_WEB_BIND={bind} (exit 0); every bind must be refused"

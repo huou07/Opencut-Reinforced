@@ -7,6 +7,26 @@ use std::ffi::{OsStr, OsString};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // A debug build on Windows gets a 1 MB main-thread stack, and the command
+    // path (a project document plus the timeline command enums) overflows it:
+    // `or timeline set-frame-rate --project …` answered STATUS_STACK_OVERFLOW
+    // (0xC00000FD) on a Windows debug build while the release binary and the
+    // Linux/macOS 8 MB stacks were fine. Run the whole CLI on a thread with a
+    // 32 MB stack so every build and host has the same headroom; the output and
+    // the exit code are the same because this is still the only main work.
+    let worker = std::thread::Builder::new()
+        .name("or-main".to_owned())
+        .stack_size(32 * 1024 * 1024)
+        .spawn(real_main);
+    match worker {
+        Ok(handle) => handle.join().unwrap_or_else(|_| ExitCode::from(1)),
+        // A thread cannot be spawned: fall through on this thread rather than
+        // refusing to work.
+        Err(_) => real_main(),
+    }
+}
+
+fn real_main() -> ExitCode {
     // Every verb that reads, draws or exports media uses the FFmpeg runtime
     // this binary links rather than an external `ffprobe`/`ffmpeg`. It runs
     // before the argument parse so no verb can reach a media read first.
