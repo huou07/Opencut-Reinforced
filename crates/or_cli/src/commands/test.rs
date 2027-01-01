@@ -1110,6 +1110,10 @@ struct RunContext<'a> {
     web: Option<RunningWeb>,
     /// The project the web host opened (for the web-side checks).
     web_project: Option<String>,
+    /// How long the headless web took to boot, when it did.
+    web_boot_ms: u64,
+    /// Why the headless web did not boot, when it did not.
+    web_boot_error: Option<String>,
 }
 
 impl<'a> RunContext<'a> {
@@ -1149,11 +1153,29 @@ fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
     // not a skip.
     seed_models(target, &sandbox);
 
+    // Boot the headless host once, before any suite: every suite that asks
+    // for the HTTP surface (render, export, ai, web-security, assistant) needs
+    // it, including when `--only <suite>` selects a single one of them.
+    let boot_started = Instant::now();
+    let boot = (|| -> Result<RunningWeb, String> {
+        let port = free_port().map_err(|error| format!("no free port: {error}"))?;
+        let web = start_web(&sandbox, port, "127.0.0.1")?;
+        wait_for_web(&sandbox, &web)?;
+        Ok(web)
+    })();
+    let web_boot_ms = boot_started.elapsed().as_millis() as u64;
+    let (booted_web, web_boot_error) = match boot {
+        Ok(web) => (Some(web), None),
+        Err(error) => (None, Some(error)),
+    };
+
     let mut context = RunContext {
         target,
         sandbox: &sandbox,
-        web: None,
+        web: booted_web,
         web_project: None,
+        web_boot_ms,
+        web_boot_error,
     };
 
     let suites: Vec<(&str, fn(&mut RunContext) -> Vec<Check>)> = vec![
@@ -1392,15 +1414,20 @@ fn suite_runtime(context: &mut RunContext) -> Vec<Check> {
         }
     }
 
-    // Start the headless web host against the sandbox data/cache roots.
-    let started = Instant::now();
-    let boot = (|| -> Result<RunningWeb, String> {
-        let port = free_port().map_err(|error| format!("no free port: {error}"))?;
-        let web = start_web(sandbox, port, "127.0.0.1")?;
-        wait_for_web(sandbox, &web)?;
-        Ok(web)
-    })();
-    match boot {
+    // The headless web host was booted before the suites ran (see run_suite);
+    // report that boot here.
+    let started = Instant::now() - Duration::from_millis(context.web_boot_ms);
+    if let Some(error) = context.web_boot_error.clone() {
+        checks.push(Check::fail(
+            "web.boot",
+            "runtime",
+            started,
+            error,
+            &repro(target, "--only runtime"),
+        ));
+        return checks;
+    }
+    match context.web() {
         Ok(web) => {
             let health = web.get("/api/health").ok();
             let evidence = json!({
@@ -1416,7 +1443,6 @@ fn suite_runtime(context: &mut RunContext) -> Vec<Check> {
                 evidence,
                 &repro(target, "--only runtime"),
             ));
-            context.web = Some(web);
         }
         Err(error) => {
             checks.push(Check::fail(
