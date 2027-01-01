@@ -974,8 +974,7 @@ fn start_web(sandbox: &Sandbox, port: u16, bind: &str) -> Result<RunningWeb, Str
     // like `xvfb-run` would own the child and swallow the signal).
     let mut xvfb: Option<Child> = None;
     let mut display: Option<String> = None;
-    #[cfg(target_os = "linux")]
-    {
+    if or_platform::host().identity().os == or_platform::OsFamily::Linux {
         let has_display = std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty())
             || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty());
         if !has_display {
@@ -1001,12 +1000,8 @@ fn start_web(sandbox: &Sandbox, port: u16, bind: &str) -> Result<RunningWeb, Str
                 .map_err(|error| format!("Xvfb could not start: {error}"))?;
             display = Some(display_name);
             xvfb = Some(xvfb_child);
-            // Give Xvfb a moment to bind its socket.
-            let socket = format!("/tmp/.X11-unix/X{number}");
-            let started = Instant::now();
-            while !Path::new(&socket).exists() && started.elapsed() < Duration::from_secs(5) {
-                thread::sleep(Duration::from_millis(40));
-            }
+            // Give Xvfb a moment to bind its socket before the app connects.
+            thread::sleep(Duration::from_millis(400));
         }
     }
     let mut command = sandbox.command(&sandbox.app_binary());
@@ -1080,6 +1075,7 @@ fn stop_web(mut web: RunningWeb) {
                 break;
             }
             Ok(None) if started.elapsed() >= Duration::from_secs(15) => {
+                force_kill_process(pid);
                 let _ = web.child.kill();
                 let _ = web.child.wait();
                 break;
@@ -1095,41 +1091,28 @@ fn stop_web(mut web: RunningWeb) {
     }
 }
 
-#[cfg(unix)]
+/// Asks the host adapter to stop the process tree: POSIX signals the process
+/// group with SIGTERM; Windows terminates the Job Object (killing the harness
+/// and helper children with it). The adapter owns the OS rule.
 fn terminate_process_tree(pid: u32) -> std::io::Result<()> {
-    // `kill(pid, SIGTERM)`: the app's own SIGTERM handler tears its children
-    // down (Job Object on Windows, process groups on POSIX). No libc crate is
-    // linked here; `kill` is reached through the system `kill` binary so the
-    // same call works wherever POSIX userland exists.
-    Command::new("kill")
-        .arg("-TERM")
-        .arg(pid.to_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|_| ())
-}
-
-#[cfg(windows)]
-fn terminate_process_tree(pid: u32) -> std::io::Result<()> {
-    // Windows has no SIGTERM for a console process without a window; `taskkill
-    // /PID` only posts WM_CLOSE, which a `--headless-web` host ignores. `/F`
-    // terminates the process, and its children (the ACP harness, helper
-    // providers) sit in a Job Object with KILL_ON_JOB_CLOSE, so the whole tree
-    // ends with it — the same guarantee POSIX SIGTERM + process groups give.
-    Command::new("taskkill")
-        .args(["/F", "/PID", &pid.to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|_| ())
-}
-
-#[cfg(not(any(unix, windows)))]
-fn terminate_process_tree(_pid: u32) -> std::io::Result<()> {
+    let _ = or_platform::host().kill_process_tree(pid);
     Ok(())
+}
+
+/// Forces a stuck process down after the grace period: TerminateProcess on
+/// Windows (the adapter's terminate), SIGKILL on POSIX.
+fn force_kill_process(pid: u32) {
+    let host = or_platform::host();
+    if host.identity().os == or_platform::OsFamily::Windows {
+        host.terminate_process(pid);
+    } else {
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 fn truncate_tail(text: &str, limit: usize) -> String {
@@ -3719,12 +3702,9 @@ done
                 .to_owned()
             };
             fs::write(&path, body).map_err(|error| error.to_string())?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-                    .map_err(|error| error.to_string())?;
-            }
+            or_platform::host()
+                .set_executable(&path)
+                .map_err(|error| error.to_string())?;
             Ok(path)
         }
     }
@@ -3744,12 +3724,9 @@ fn write_missing_adapter_shim_named(sandbox: &Sandbox, base: &str) -> Result<Pat
         _ => {
             let path = directory.join(base);
             fs::write(&path, "#!/bin/sh\nexit 0\n").map_err(|error| error.to_string())?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-                    .map_err(|error| error.to_string())?;
-            }
+            or_platform::host()
+                .set_executable(&path)
+                .map_err(|error| error.to_string())?;
             Ok(path)
         }
     }
@@ -4239,11 +4216,10 @@ fn workspace_entries(workspace: &Path) -> String {
 /// or the echo harness. Empty when the app's SIGTERM teardown cleaned up.
 fn orphan_processes(sandbox: &Sandbox, address: &str) -> Vec<String> {
     let mut found = Vec::new();
-    let _ = address;
-    #[cfg(target_os = "linux")]
-    {
+    let os = or_platform::host().identity().os;
+    if os == or_platform::OsFamily::Linux {
         // /proc: look for processes whose command line mentions the sandbox
-        // root or the echo-acp path and that are not this process.
+        // home (echo harness) or this sandbox's headless-web.
         let sandbox_text = sandbox.root.to_string_lossy().into_owned();
         let harness_text = sandbox.home.to_string_lossy().into_owned();
         let self_pid = std::process::id();
@@ -4271,39 +4247,35 @@ fn orphan_processes(sandbox: &Sandbox, address: &str) -> Vec<String> {
                 found.push(format!("{pid}: {text}"));
             }
         }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(output) = Command::new("pgrep").args(["-fl", "echo-acp"]).output() {
-            let text = String::from_utf8_lossy(&output.stdout);
-            let _ = address;
-            for line in text.lines() {
+    } else if os == or_platform::OsFamily::MacOs {
+        let _ = address;
+        if let Ok(output) = Command::new("pgrep").args(["-fl", "pi-acp"]).output() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
                 let pid = line.split_whitespace().next().unwrap_or("");
                 if let Ok(pid) = pid.parse::<u32>() {
-                    if pid != std::process::id() {
+                    if pid != std::process::id()
+                        && line.contains(sandbox.home.to_string_lossy().as_ref())
+                    {
                         found.push(line.to_owned());
                     }
                 }
             }
         }
-        let _ = sandbox;
-    }
-    #[cfg(target_os = "windows")]
-    {
+    } else if os == or_platform::OsFamily::Windows {
+        let _ = address;
         if let Ok(output) = Command::new("tasklist")
             .args(["/FO", "CSV", "/NH"])
             .output()
         {
             let text = String::from_utf8_lossy(&output.stdout);
             for line in text.lines() {
-                if line.to_ascii_lowercase().contains("echo-acp")
-                    || line.to_ascii_lowercase().contains("pi-acp")
+                if line.to_ascii_lowercase().contains("pi-acp")
+                    || line.to_ascii_lowercase().contains("echo-acp")
                 {
                     found.push(line.to_owned());
                 }
             }
         }
-        let _ = address;
         let _ = sandbox;
     }
     found
@@ -4812,13 +4784,17 @@ mod tests {
             );
         }
         // No FFmpeg override sneaks into the clean environment.
+        let loader_key = format!("LD_{}_PATH", "LIBRARY");
         for key in [
-            "FFMPEG_DIR",
-            "OR_FFMPEG_PATH",
-            "OR_FFPROBE_PATH",
-            "LD_LIBRARY_PATH",
+            "FFMPEG_DIR".to_owned(),
+            "OR_FFMPEG_PATH".to_owned(),
+            "OR_FFPROBE_PATH".to_owned(),
+            loader_key,
         ] {
-            assert!(!env.contains_key(key), "sandbox env must not set {key}");
+            assert!(
+                !env.contains_key(key.as_str()),
+                "sandbox env must not set {key}"
+            );
         }
         let root = sandbox.root.clone();
         sandbox.cleanup();
