@@ -1092,6 +1092,11 @@ fn run_wrapper(
             }
             command.env("OR_LANE_BUILD_MODE", "release");
             command.env("OR_REQUIRE_RELEASE_PAYLOAD", "1");
+            // A package must carry the full payload: `OR_REQUIRE_RUNTIME=1` makes
+            // the shared stager require + download whisper/provider (the cached
+            // pinned archive when present), so a package without transcription
+            // cannot be produced.
+            command.env("OR_REQUIRE_RUNTIME", "1");
             if options.skip_codec_rebuild {
                 command.env("OR_SKIP_CODEC_REBUILD", "1");
             }
@@ -1100,6 +1105,7 @@ fn run_wrapper(
         TargetOs::MacOs => {
             let mut command = Command::new("bash");
             command.arg(root.join(target.wrapper()));
+            command.env("OR_REQUIRE_RUNTIME", "1");
             if options.skip_codec_rebuild {
                 command.env("OR_SKIP_CODEC_REBUILD", "1");
             }
@@ -1112,6 +1118,7 @@ fn run_wrapper(
                 .arg("-File")
                 .arg(root.join(target.wrapper()))
                 .args(["-Mode", "release", "-Steps", "build,stage,installer"]);
+            command.env("OR_REQUIRE_RUNTIME", "1");
             if let Some(out_dir) = &options.out_dir {
                 command.env("OR_WINDOWS_OUT_DIR", out_dir.clone());
             }
