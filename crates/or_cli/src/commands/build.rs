@@ -741,9 +741,13 @@ fn discovered_ffmpeg_prefix() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os("FFMPEG_INSTALL_PREFIX").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(value));
     }
-    std::env::var_os("OR_FFMPEG_PREFIX")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
+    if let Some(value) = std::env::var_os("OR_FFMPEG_PREFIX").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(value));
+    }
+    if let Some(value) = std::env::var_os("FFMPEG_DIR").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(value));
+    }
+    cargo_config_ffmpeg_dir()
 }
 
 /// The pinned codec prefix the Linux lane links (x264/x265/SVT-AV1/vpx/opus):
@@ -772,7 +776,10 @@ fn discovered_codec_prefix(root: &Path) -> Option<PathBuf> {
 fn ffmpeg_prefix_for(_target: TargetOs, _root: &Path) -> PathBuf {
     // `FFMPEG_INSTALL_PREFIX` is the variable every OS already uses for its pinned
     // prefix (`docs/operations/local-lab.md`); `OR_FFMPEG_PREFIX` is the documented
-    // override of the macOS DMG script. No literal is spelled per OS here.
+    // override of the macOS DMG script. A developer's own cargo config also names
+    // it as `FFMPEG_DIR` (the ffmpeg-sys link seam `scripts/check-crate.sh` reads),
+    // so the same discovery works without exporting anything by hand. No machine
+    // or OS path is spelled here.
     if let Some(value) = std::env::var_os("FFMPEG_INSTALL_PREFIX").filter(|value| !value.is_empty())
     {
         return PathBuf::from(value);
@@ -780,8 +787,44 @@ fn ffmpeg_prefix_for(_target: TargetOs, _root: &Path) -> PathBuf {
     if let Some(value) = std::env::var_os("OR_FFMPEG_PREFIX").filter(|value| !value.is_empty()) {
         return PathBuf::from(value);
     }
-    // No prefix named: the workflow's own install location under the checkout.
+    if let Some(value) = std::env::var_os("FFMPEG_DIR").filter(|value| !value.is_empty()) {
+        return PathBuf::from(value);
+    }
+    if let Some(from_cargo) = cargo_config_ffmpeg_dir() {
+        return from_cargo;
+    }
     _root.join("ffmpeg-prefix-not-set")
+}
+
+/// `FFMPEG_DIR = { value = "…", force = true }` from the user's cargo config —
+/// the same seam the ffmpeg-sys crate links against. Read only to find the
+/// inferred prefix when no environment variable named it.
+fn cargo_config_ffmpeg_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("CARGO_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))?;
+    let config = home.join("config.toml");
+    let text = std::fs::read_to_string(&config).ok()?;
+    ffmpeg_dir_from_cargo_config(&text)
+}
+
+/// The `FFMPEG_DIR` value out of a cargo `config.toml` body, when it carries the
+/// `{ value = "…" }` form.
+fn ffmpeg_dir_from_cargo_config(text: &str) -> Option<PathBuf> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("FFMPEG_DIR") {
+            continue;
+        }
+        let value = trimmed.split("value").nth(1)?.trim();
+        let value = value.trim_start_matches(|c| c == '=' || c == ' ' || c == '"');
+        let value = value.split('"').next()?.trim();
+        if !value.is_empty() {
+            return Some(PathBuf::from(value));
+        }
+    }
+    None
 }
 
 fn check_ffmpeg_prefix(
@@ -1608,6 +1651,18 @@ mod tests {
         );
         assert_eq!(linux["shared_core"], mac["shared_core"]);
         assert_eq!(mac["shared_core"], windows["shared_core"]);
+    }
+
+    #[test]
+    fn cargo_config_ffmpeg_dir_reads_the_value_form_ffmpeg_sys_uses() {
+        // `FFMPEG_DIR = { value = "…", force = true }` is the seam cargo &
+        // ffmpeg-sys read; the parser takes only the quoted path.
+        let text = "[env]\nFFMPEG_DIR = { value = \"/opt/ffmpeg-prefix\", force = true }\n";
+        assert_eq!(
+            ffmpeg_dir_from_cargo_config(text),
+            Some(PathBuf::from("/opt/ffmpeg-prefix"))
+        );
+        assert_eq!(ffmpeg_dir_from_cargo_config("[build]\n"), None);
     }
 
     #[test]
