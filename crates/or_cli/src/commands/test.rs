@@ -808,16 +808,56 @@ fn http_request(
         .write_all(head.as_bytes())
         .and_then(|()| stream.write_all(body))
         .map_err(|error| format!("write {address}{path}: {error}"))?;
-    let mut raw = Vec::new();
-    stream
-        .read_to_end(&mut raw)
-        .map_err(|error| format!("read {address}{path}: {error}"))?;
+    let raw =
+        read_http_message(&mut stream).map_err(|error| format!("read {address}{path}: {error}"))?;
     parse_http(&raw).map_err(|error| {
         format!(
             "{address}{path} after {} ms: {error}",
             started.elapsed().as_millis()
         )
     })
+}
+
+/// Reads one HTTP response from `stream`, stopping as soon as the message is
+/// complete rather than waiting for EOF.
+///
+/// A Windows `or_app` spawns the ACP harness from inside the request handler;
+/// the child inherits the connection handle, so the socket outlives the
+/// response (`Connection: close` is sent but the FIN never arrives until the
+/// harness exits). Reading to `Content-Length` (or the chunked terminator)
+/// works on every host.
+fn read_http_message(stream: &mut TcpStream) -> Result<Vec<u8>, String> {
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        // Header complete? Work out how much body the response promises.
+        if let Some(header_end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buffer[..header_end]).to_ascii_lowercase();
+            let body_start = header_end + 4;
+            let chunked = head
+                .lines()
+                .any(|line| line.starts_with("transfer-encoding:") && line.contains("chunked"));
+            if chunked {
+                if decode_chunked(&buffer[body_start..]).is_ok() {
+                    return Ok(buffer);
+                }
+            } else if let Some(length) = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|value| value.trim().parse::<usize>().ok())
+            {
+                if buffer.len() >= body_start + length {
+                    return Ok(buffer);
+                }
+            }
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => return Ok(buffer),
+            Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
 }
 
 fn parse_http(raw: &[u8]) -> Result<HttpReply, String> {
@@ -3918,6 +3958,11 @@ fn suite_assistant(context: &mut RunContext) -> Vec<Check> {
     {
         let started = Instant::now();
         let outcome = (|| -> Result<Value, String> {
+            // A project must be open: connect writes the web pointer
+            // (`project.web.json`) for the live project, and the workspace
+            // check below expects it (the full run already opened one in the
+            // media suite; `--only assistant` has not).
+            ensure_web_project(context)?;
             let web = context.web()?;
             let connected =
                 web.post_json("/api/assistant/connect", &json!({"harness_kind": "pi"}))?;
