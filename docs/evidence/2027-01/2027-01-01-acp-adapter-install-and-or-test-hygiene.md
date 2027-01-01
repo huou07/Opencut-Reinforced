@@ -78,12 +78,75 @@ Tests:
 
 ## 3. Build + commit
 
-Release packages are built from the one commit named in
-`dist/release-0.1.33/COMMIT.txt`; sizes/SHA-256 in
-`dist/release-0.1.33/SHA256SUMS.txt` (table filled after the build).
+The release packages were built from one commit; `dist/release-0.1.33/COMMIT.txt`
+and `dist/release-0.1.33/SHA256SUMS.txt` name it
+(`1671c4accaec326cbbc87c02e2809663ff68b16e`, `0.1.33+1671c4accaec`). This
+receipt's numbers were recorded against that build:
 
-## 4. Linux `or-web-remote` restore
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| `Opencut-Reinforced-0.1.33+1671c4accaec-linux-x64.deb` | 64,323,536 | `831c46dfabe061608ed76921608ed36dc4cb2d28c6ae8ed94c310665b210dd0f` |
+| `Opencut-Reinforced-0.1.33+1671c4accaec-x86_64.flatpak` | 67,385,592 | `d9c095d24d26a5b06534ee996db96f309b628abbd0179a282ef6a6394add679e` |
+| `Opencut-Reinforced-0.1.33-arm64.dmg` | 89,156,596 | `5a672c908a8031615577ee63e8813b627a1ba78fdfdfbd9b1341a390606dbc63` |
+| `Opencut-Reinforced-0.1.33-windows-x64-setup.exe` | 53,131,353 | `210ca4a771b316d30ee42111da046daea313ba5d87381de100231b1bedea913c` |
 
-(stop the temporary xvfb PID, restart via `~/.local/bin/or-web-remote`,
-health 200 on `127.0.0.1:8737` and `10.8.0.1:8737`, recorded after the
-upgrade.)
+- **Linux**: built from the same staged bundle (`flutter build linux --release`,
+  `stage_web_bundle.sh`, pinned FFmpeg 8.1.3 `lib/` + `ffmpeg`/`ffprobe`
+  `$ORIGIN/lib`, `or` CLI, `stage_codec_licences.sh`, `stage_desktop_runtime.py
+  --require whisper,provider,or`), `OR_REQUIRE_RELEASE_PAYLOAD=1
+  package_linux_deb.sh` then `package_linux_flatpak.sh` (Flatpak OSTree ref
+  `app/io.github.huou07.or_app/x86_64/master`).
+- **macOS**: `build_macos_dmg.sh` (whisper-cli Metal + minos 13.0,
+  `package_local_macos_app.sh`, `check_app_bundle.py` "APP BUNDLE OK",
+  `hdiutil verify` VALID), copied from the built `dist/` to `~/Downloads` then
+  installed cleanly into `/Applications/Opencut Reinforced.app` with `ditto`
+  (no individual binary overwrite) and **`codesign --verify --deep --strict`
+  PASS**; canonical data root untouched.
+- **Windows**: `run_windows_lane.ps1 -Mode release` (`probe`, `build`, `stage`,
+  `installer` under PowerShell 7 — `stage_windows_bundle.ps1` needs
+  `System.Runtime.InteropServices.NativeLibrary`, absent from Windows
+  PowerShell 5.1), per-user silent install `/VERYSILENT /SUPPRESSMSGBOXES
+  /NORESTART /CURRENTUSER` into `%LOCALAPPDATA%\Programs\Opencut Reinforced`
+  exit 0; `or.exe assistant adapters` lists the allowlist from the new build;
+  `stage_windows_bundle.ps1`'s import gate passed and a standalone
+  `dumpbin /IMPORTS` sweep over all 33 installed PE files found only Windows
+  system DLLs or app-local DLLs (the ggml-* DLLs import the VC++ OpenMP
+  `vcomp140.dll`, present in System32 on this host; pre-existing whisper
+  build, not changed here).
+
+## 4. Linux `or-web-remote` restore and three-host gates
+
+- **Linux service**: the previous headless pair (`xvfb-run --auto-servernum
+  --server-num=97 … or_app --headless-web`, PID 869717) was stopped before the
+  `.deb` upgrade (backup `/home/huou07/backups/opencut-reinforced-20270101-213735`).
+  Upgraded with `dpkg -i` to `0.1.33+1671c4accaec` and started **one**
+  `or_app --headless-web` through `~/.local/bin/or-web-remote` (new PID
+  1096437 after the final upgrade); `/api/health` **200** on `127.0.0.1:8737`
+  (or_app) and `10.8.0.1:8737` (`ts-server` relay).
+- **`or test linux`** (installed `.deb`): **pass** 41/43 (2
+  `not_applicable` = the Windows-only checks); `assistant.missing_adapter`
+  produced by the sandbox CLI shim; `ai.model_acquisition` seeded 5 files from
+  the host `Models/`; an empty `HOME` run (`--only ai`) seeded 0 and downloaded
+  both models into the sandbox (`"u2netp": "sandbox download (network)"`,
+  `"whisper": "sandbox download (network)"`) — host `Models/` mtimes unchanged.
+- **`or test macos`** (installed DMG): **pass** 40/43 (3 `not_applicable`);
+  `assistant.missing_adapter` passed with no host file hidden while
+  `/opt/homebrew/bin/{codex-acp,claude-code-acp,pi-acp}` stayed intact.
+- **`or test windows`** (installed setup): 37/41; the new
+  `ai.windows_directml_cpu_fallback` (`onnx_execution_provider: directml`,
+  `onnx_cpu_fallback: true`, u2netp matte rendered) and
+  `ai.windows_whisper_vulkan_cpu_fallback` (Vulkan backend loaded, then the
+  sandbox copy without `ggml-vulkan.dll` transcribed on CPU) pass, as does
+  `assistant.missing_adapter`. The 4 failures (`media.fixtures` prores,
+  `export.mp4_h265`, `export.prores`, `export.mp4_av1`) are the host's FFmpeg
+  prefix lacking those encoders ("linked FFmpeg has no ProRes encoder") — host
+  build state, unchanged by this commit.
+- **Crate / Flutter gates**: `scripts/check-repo.sh` PASS (OS boundary 35
+  allowlist rows, unchanged); `cargo check --locked --offline --workspace
+  --all-targets` OK; `check-crate.sh or_web` (64 lib + 7 acp_adapter_install + 3
+  roundtrip + 79 server) and `or_cli` PASS; `flutter analyze` clean;
+  `flutter test` 1805 pass (Linux), 1810 pass / 1 pre-existing mac-only
+  `widget_test` failure (`the export dialog passes a resolution short side`,
+  identical file at `13a1d32b`), on `ssh win11`: `or_web` 63 + 79 + 1, `or_cli
+  --bin or` 25, `or_platform` 10, `or_os_adapter_winx86` 54 all pass, `or test
+  windows` `--only ai` 7/7.
