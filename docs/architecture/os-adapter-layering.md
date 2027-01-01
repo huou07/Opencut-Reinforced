@@ -1,12 +1,40 @@
 # OS adapter layering — shared core vs the platform adapters
 
-Last reviewed: 2027-01-01
+Last reviewed: 2027-01-04
 
 Scope: who owns which OS rule, the contract an adapter must satisfy so that
 plugging one in gives the full feature set on any machine, and the rules that
 stop a fix from being a patch for the developer's own machine. Normative
 decision: [ADR 0029](../adr/0029-static-os-adapter-seams.md); seam table and
 host evidence: [reference/platform-capabilities.md](../reference/platform-capabilities.md).
+
+## Deliberate stack differences between the three OSes (Do Not Harmonize)
+
+These differences are **correct and intentional**. They exist because each OS
+ships its own adapter, its own codec build and its own packager. A change that
+makes one target look like another is a regression: it breaks the target it
+touched. Read this table before \"fixing\" a difference.
+
+| Area | Linux (`deb`) | macOS (`mac`) | Windows (`windows`) |
+|---|---|---|---|
+| Adapter crate | `or_os_adapter_deb_x86` (`deb-x86`) | `or_os_adapter_mac_arm` (`mac-arm`) | `or_os_adapter_winx86` (`win-x86`) |
+| FFmpeg licence | **GPL-2.0-or-later** (links `libx264`/`libx265`) | **LGPL-2.1-or-later** (no `libx264`, no AV1 SW encoder) | **LGPL-2.1-or-later** (no `libx264`, no `libopenh264`) |
+| H.264 encode | `h264_vaapi` → `h264_nvenc` → `libx264` | `h264_videotoolbox` only (no SW H.264 fallback) | `h264_qsv` → `h264_nvenc` → `h264_amf` → `h264_mf` |
+| AV1 encode | `libsvtav1` + `av1_vaapi`/`av1_nvenc` | **none** by design (LGPL build; no AV1 encoder) | `libsvtav1` |
+| ProRes | SW `prores` | `prores_videotoolbox` (422 profiles) + SW `prores` (4444/4444xq, alpha) | SW `prores` |
+| Graphics backend | Vulkan + GLES (Mesa) | Metal (`wgpu`) | DX12 (`wgpu`), DirectML EP + CPU fallback |
+| Whisper backend | CPU (`whisper-cli`) | Metal (`GGML_METAL_EMBED_LIBRARY=ON`) | Vulkan (`GGML_BACKEND_DL` + `GGML_CPU_ALL_VARIANTS`, `GGML_NATIVE=OFF`) |
+| TTS | `espeak-ng` (bundled); VieNeu/`uv` on PATH | native `say` | Windows TTS / VieNeu |
+| IPC / process model | Unix domain socket (`sun_path` < 104 B), `kill -0`/`pgrep -P` | Unix domain socket (`TMPDIR`), `kill` | Named pipe with owner-only DACL, Job-Object child tree kill |
+| Build shell for the agent | bash (`command-code` POSIX-only) | zsh/bash (`command-code` POSIX-only) | `cmd.exe`/PowerShell 7 (`pwsh`); `command-code` harness is POSIX-only and has no Windows equivalent |
+| Package | `.deb` (+ `.flatpak` self-distributed) | `.dmg` (ad-hoc inside-out codesign, not notarised) | Inno Setup per-user `setup.exe` |
+| Verifier | `check_app_bundle.py --platform linux` | `check_app_bundle.py --platform macos` | `check_app_bundle.py --platform windows` |
+| CLI path in package | `or` with `$ORIGIN/lib` RUNPATH | `or` (`@loader_path` / system frameworks only) | `or.exe` beside `or_app.exe` |
+
+Rule: **do not harmonize these rows.** If a target's stack looks different from
+another's, it is because the OS, the licence or the runtime demands it. To judge
+a difference, ask which row above it belongs to, not whether the other two
+models do it that way.
 
 ## Three layers
 
@@ -115,7 +143,7 @@ core is not patched in an adapter (or vice versa):
 | Label | Meaning | Evidence to collect | Where the fix lands |
 |---|---|---|---|
 | `[SHARED]` | Shared-core rule (paths contract override, bind policy, agent workspace install, harness status, IPC socket rule, project format) | Repro with a fake HOME/PATH on the current binary; existing shared tests | Shared crate / Dart `HostPlatform`, with a test that passes under **both** adapters' rules (or on both hosts: Linux + `ssh mac`) |
-| `[ADAPTER:mac-arm]` / `[ADAPTER:deb-x86]` | Arch/OS bundle difference (VPN interface classification, encoder candidates, migration, TMPDIR socket base, `sysctl`/`/proc` planner) | `otool`/`lsof`/`ifconfig`/adapter unit test with synthetic snapshots | `crates/or_os_adapter_*` (+ its tests); never a `#[cfg]` in a shared crate |
+| `[ADAPTER:mac-arm]` / `[ADAPTER:deb-x86]` / `[ADAPTER:win-x86]` | Arch/OS bundle difference (VPN interface classification, encoder candidates, migration, TMPDIR socket base, `sysctl`/`/proc`/DXGI planner, WIN32 DACL/Job Object) | `otool`/`lsof`/`ifconfig`/`dumpbin`/adapter unit test with synthetic snapshots | `crates/or_os_adapter_*` (+ its tests); never a `#[cfg]` in a shared crate |
 | `[PACKAGING]` | Bundle layout, rpath, ad-hoc signing, sanitiser, whisper/FFmpeg staging, manifest | Mounted `.app`/`.deb`: `codesign`, `otool -L/-l`, `check_app_bundle.py`, `strings` of code constants | `scripts/build_*`, `package_*`, `sanitize_bundle_paths.py`, `stage_*`; add an assert to the package verifier so a rewrite cannot recur |
 | `[USER-ENV]` | End-user machine state: missing tool, missing adapter, corrupt third-party state, provider account, network | Reproduce the tool standalone outside OR (`pi-acp`, `opencode acp`, `dsh`), read the harness stderr the API carries | Report in UI/API with the real reason; add discovery only through documented OS/user conventions, never a hack for one machine |
 
@@ -135,6 +163,52 @@ Rules:
   allowlist may not grow), `cargo check --locked --workspace --all-targets`,
   `scripts/check-crate.sh` for the touched crates, `flutter analyze` /
   `flutter test`, and on a Mac `ssh mac` with the isolated recipe above.
+- **No workaround in `[SHARED]` for a one-OS failure.** A fix for a
+  `[ADAPTER:*]`, `[PACKAGING]` or `[USER-ENV]` incident must not add a branch,
+  literal or default to a shared crate that changes another OS's behaviour. If a
+  shared change is genuinely needed, it is labelled `[SHARED]` and proven on a
+  second host (`or test <other-os>`, `ssh mac` / `ssh win11`) before it lands.
+
+## One build command per target (and `or test` stays in step)
+
+Packaging is **not** a hand-assembled sequence of `cargo`/`flutter`/`ffmpeg`/
+packager commands. Each target has one profile in `or build` (`crates/or_cli/src/
+commands/build.rs`), and the profile is the single source of truth for the
+adapter, the codec matrix, the verifier and the packager:
+
+```
+or build deb      # Linux x86_64  → .deb (+ .flatpak)
+or build mac      # macOS arm64   → .dmg
+or build windows  # Windows x64   → setup.exe
+```
+
+- `--plan` / `--plan --json` prints the profile and stages without building.
+- `--dry-run` runs the fail-fast preflight (mandatory tools + the encoders and
+decoders the profile names). A thin FFmpeg prefix (the 2026-12 minimal Windows
+build) or a missing tool stops with a clear error rather than writing a
+featureless package.
+- `--json` prints exactly one JSON document on stdout with `target`,
+`adapter_id`, `commit`, `status`, `duration_ms`, `stages[]`,
+`artifacts[{path, size_bytes, sha256}]` and `error`.
+- `--ssh <host>` runs the same verb on the target machine (no hardcoded machine
+name; the checkout is discovered from the host's own layout or `OR_REMOTE_ROOT`).
+- `scripts/or_build_and_test.py <deb|mac|windows>` chains `or build` → stage the
+fresh package → `or test <linux|macos|windows>` in one cross-OS Python 3 script
+(the same file on bash, zsh and cmd.exe). `--install` installs the package over
+the real machine only after the test passed; the user's canonical data is never
+touched by the staging step.
+
+**Rule: never hand-glue FFmpeg/Flutter/packager steps when packaging.** Run
+`or build <target>` or `scripts/or_build_and_test.py <target>`. If a packaging
+step is wrong, fix the profile or the per-OS script it drives — not the agent's
+shell history.
+
+**Rule: every feature or fixed defect updates `or test`.** A new capability or a
+fixed bug adds or extends the matching check in `crates/or_cli/src/commands/
+test.rs` in the same change, with real evidence (no `if test_mode` branch, no
+skipped check; a host limitation is a labelled `not_applicable` with its reason).
+`or test` is the truth of what the shipped app can do; keeping it 100 % in step
+with the product is part of every change, not a later task.
 
 ## Gotchas
 

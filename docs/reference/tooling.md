@@ -47,6 +47,8 @@ Host commands: [operations/local-macos.md](../operations/local-macos.md),
 | `scripts/build_desktop_export_codecs.sh`, `build_android_case_apks.sh` | desktop codec set; Android case APKs |
 | `scripts/run_local_lane.sh`, `run_android_lane.sh`, `run_linux_ui_preflight.py`, `run_browser_lanes.sh`, `run_browser_boot.sh` | platform/preview lanes; readiness uses condition waits, not fixed sleeps |
 | `scripts/record-hosted-evidence.sh` | record hosted run for current commit |
+| `or build <deb|mac|windows>` (`crates/or_cli/src/commands/build.rs`) | one-command package per target: owns the adapter/codec/verifier/packager profile, fail-fast preflight, `--plan`/`--dry-run`/`--json`/`--ssh`; drives the per-OS scripts above |
+| `scripts/or_build_and_test.py <deb|mac|windows>` | `or build` → stage a fresh app dir from the package → `or test`; `--install` after a passing test; one Python 3 file on all three hosts |
 
 ## Acceptance builders
 

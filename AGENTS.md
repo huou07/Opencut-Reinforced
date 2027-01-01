@@ -38,7 +38,19 @@ something you have already decided.
 | Platform work | platforms index → one OS page | platform page commands |
 | Cross-platform / OS adapter | `docs/architecture/os-adapter-layering.md` → `docs/reference/platform-capabilities.md` + ADR 0029 | `scripts/check-crate.sh or_platform` / `or_os_adapter_deb_x86` / `or_os_adapter_mac_arm`, `python3 scripts/check_os_boundary.py` |
 | Release/package | reference release + platform page | acceptance gate |
+| Cross-OS rules (stack differences, `[SHARED]`/`[ADAPTER:*]`/`[PACKAGING]`/`[USER-ENV]` labels, one build command, `or test` in step) | `docs/architecture/os-adapter-layering.md` | `or build <deb\|mac\|windows> --plan`, `scripts/or_build_and_test.py <target>` |
 
 One rule: when you add, move or rename documentation, follow
 `docs/operations/docs-maintenance.md`; working conventions live in
 `docs/operations/workflow.md`. Do not add a second rule here.
+
+Cross-OS rules, in one breath (detail in `docs/architecture/os-adapter-layering.md`):
+the three targets keep deliberate stack differences that you do **not**
+harmonize (GPL Linux vs LGPL macOS/Windows, x264/AV1, native TTS, Whisper
+CPU/Metal/Vulkan, DirectML, named-pipe/Job Object IPC, `command-code` POSIX-only,
+`.deb`/`.dmg`/`setup.exe` packaging); label every bug `[SHARED]`, `[ADAPTER:*]`,
+`[PACKAGING]` or `[USER-ENV]` before any edit and never put one OS's workaround
+into shared code; packaging is always `or build <deb|mac|windows>` or
+`scripts/or_build_and_test.py <target>`, never hand-glued FFmpeg/Flutter/packager
+commands; and every new feature or fixed defect adds its check to `or test` in
+the same change (real evidence, no fake green).

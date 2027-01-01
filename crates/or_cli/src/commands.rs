@@ -35,6 +35,7 @@ use std::{
 
 pub(super) mod assistant;
 pub(super) mod beats;
+pub(super) mod build;
 pub(super) mod garbage;
 pub(super) mod matte;
 pub(super) mod motion;
@@ -79,8 +80,23 @@ impl CliError {
             );
             error.insert("code".to_owned(), Value::String(self.code.clone()));
             error.insert("message".to_owned(), Value::String(self.message.clone()));
+            let mut report: Option<Value> = None;
             if let Some(details) = &self.details {
                 error.insert("details".to_owned(), details.clone());
+                // A verb that owns a structured report (e.g. `or build` when
+                // preflight fails) hands it over so the CLI prints ONE document
+                // carrying both `status`/`stages` and `error`, not a second
+                // envelope.
+                if let Some(inner) = details.get("report") {
+                    report = Some(inner.clone());
+                }
+            }
+            if let Some(mut report) = report {
+                if let Some(object) = report.as_object_mut() {
+                    object.insert("error".to_owned(), Value::String(self.message.clone()));
+                }
+                return serde_json::to_string_pretty(&report)
+                    .expect("JSON report values are serializable");
             }
             serde_json::to_string_pretty(&json!({"error": error}))
                 .expect("JSON error values are serializable")
@@ -436,6 +452,14 @@ impl CliError {
             details: None,
         }
     }
+
+    /// Carries a verb's own report inside the JSON envelope, so `or build` can
+    /// report `status: "fail"` and the stage that failed in the same document a
+    /// `--json` caller reads rather than a second envelope.
+    fn with_report(mut self, report: Value) -> Self {
+        self.details = Some(json!({"report": report}));
+        self
+    }
 }
 
 pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
@@ -517,6 +541,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
         "composition" => run_composition(&args[1..], json)?,
         "garbage" => garbage::run_garbage(&args[1..], json)?,
         "assistant" => assistant::run_assistant(&args[1..], json)?,
+        "build" => build::run_build(&args[1..], json)?,
         "test" => test::run_test(&args[1..], json)?,
         "session" => return run_session(&args[1..], json),
         _ => return Err(CliError::usage(json, "unknown command")),

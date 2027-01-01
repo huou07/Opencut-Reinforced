@@ -1,6 +1,6 @@
 # macOS — platform notes
 
-Last reviewed: 2027-01-01
+Last reviewed: 2027-01-04
 
 Scope: what is specific to running and shipping Opencut Reinforced on macOS —
 toolchain, bundle and DMG packaging, the Metal/VideoToolbox backend, the
@@ -52,6 +52,16 @@ the adapter crate is `crates/or_os_adapter_mac_arm` (`adapter_id = mac-arm`).
 
 ## What is macOS-specific
 
+- **One build command: `or build mac`.** The macOS target's build profile
+  (`crates/or_cli/src/commands/build.rs`) owns the adapter (`or_os_adapter_mac_arm`),
+  the LGPL codec matrix (VideoToolbox H.264/HEVC 10-bit/ProRes HQ +
+  software ProRes 4444/VP9/FFV1, `tiff`/`exr`, no `libx264`/AV1), the Metal
+  Whisper backend, the `@loader_path` + Mach-O sanitiser + ad-hoc inside-out
+  codesign rule, `check_app_bundle.py --platform macos` and the `.dmg` packaging.
+  `or build mac --plan` prints that profile; `--dry-run` fails fast when a tool
+  or the FFmpeg prefix is incomplete. `scripts/or_build_and_test.py mac` builds
+  then runs `or test macos` on a fresh staged install. Do not glue
+  FFmpeg/Flutter/DMG commands by hand — run the verb.
 - **Backends.** Metal through `wgpu` for compositing; VideoToolbox for H.264,
   HEVC (8-bit NV12, 10-bit P010LE) and ProRes encoding (`h264_videotoolbox`,
   `hevc_videotoolbox`, `prores_videotoolbox`). ProRes 422 profiles (proxy, lt,

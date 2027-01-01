@@ -1,6 +1,6 @@
 # Windows — platform notes
 
-Last reviewed: 2026-12-31
+Last reviewed: 2027-01-04
 
 Scope: what is specific to running and shipping Opencut Reinforced on Windows
 (x64, Windows 10 or newer) — toolchain order, installer and portable packaging, the
@@ -9,6 +9,17 @@ traps. Commands are in [operations/local-lab.md](../operations/local-lab.md).
 
 ## What is Windows-specific
 
+- **One build command: `or build windows`.** The Windows target's build profile
+  (`crates/or_cli/src/commands/build.rs`) owns the adapter (`or_os_adapter_winx86`),
+  the LGPL codec matrix (oneVPL static QSV, NVENC, AMF, Media Foundation,
+  D3D11VA, `libsvtav1`, VP9, ProRes, FFV1, `tiff`/`exr`, no `libx264`/`libopenh264`),
+  the Vulkan Whisper backend (`GGML_BACKEND_DL` + `GGML_CPU_ALL_VARIANTS`),
+  `dumpbin /IMPORTS` (VC++ runtime collection, no hard-linked vendor DLLs), the
+  PE sanitiser (0 builder paths), `check_app_bundle.py --platform windows` and
+  the Inno Setup per-user `setup.exe`. `or build windows --plan` prints that
+  profile; `--dry-run` fails fast: a "minimal" FFmpeg prefix must never ship. Run
+  `scripts/or_build_and_test.py windows` to build then test. Do not glue
+  FFmpeg/Flutter/Inno commands by hand — run the verb.
 - **Backends.** DX12 through `wgpu`; H.264 encoding order is QSV → NVENC →
   AMF → Media Foundation → the LGPL software formats (VP9/AV1/ProRes/FFV1).
   One LGPL FFmpeg 8.1.3 build carries Intel QSV (static oneVPL `vpl.lib`,

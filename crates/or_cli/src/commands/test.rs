@@ -149,6 +149,15 @@ impl TargetOs {
         }
     }
 
+    /// The adapter crate that owns this OS's build profile (`or build`).
+    fn adapter_crate(self) -> &'static str {
+        match self {
+            Self::Linux => "or_os_adapter_deb_x86",
+            Self::MacOs => "or_os_adapter_mac_arm",
+            Self::Windows => "or_os_adapter_winx86",
+        }
+    }
+
     fn host_matches(self) -> bool {
         let family = or_platform::host().identity().os;
         matches!(
@@ -1462,6 +1471,55 @@ fn suite_runtime(context: &mut RunContext) -> Vec<Check> {
             )),
         }
     }
+    // The installed CLI must carry the one-command build verb (`or build
+    // <deb|mac|windows>`) and its stack profile, because packaging is meant to
+    // go through it rather than a hand-glued sequence. `--plan --json` needs no
+    // tools and builds nothing, so it is safe on any machine and proves the
+    // installed binary's profile matches the OS it is installed on.
+    {
+        let started = Instant::now();
+        match sandbox.run_or(
+            &["build", target.name(), "--plan", "--json"],
+            Duration::from_secs(60),
+        ) {
+            Ok((value, _)) => {
+                let adapter = value["profile"]["adapter"].as_str().unwrap_or("");
+                let expected = target.adapter_crate();
+                if adapter == expected && value["profile"]["verifier"].as_str().is_some() {
+                    checks.push(Check::ok(
+                        "runtime.build_profile",
+                        "runtime",
+                        started,
+                        json!({
+                            "target": value["target"],
+                            "adapter": adapter,
+                            "verifier": value["profile"]["verifier"],
+                        }),
+                        &repro(target, "build <target> --plan --json"),
+                    ));
+                } else {
+                    checks.push(Check::fail(
+                        "runtime.build_profile",
+                        "runtime",
+                        started,
+                        format!(
+                            "`or build {} --plan --json` answered adapter {adapter:?}, expected {expected:?}: {value}",
+                            target.name()
+                        ),
+                        &repro(target, "build <target> --plan --json"),
+                    ));
+                }
+            }
+            Err(error) => checks.push(Check::fail(
+                "runtime.build_profile",
+                "runtime",
+                started,
+                error,
+                &repro(target, "build <target> --plan --json"),
+            )),
+        }
+    }
+
     {
         let started = Instant::now();
         match sandbox.run_or(&["health", "--json"], Duration::from_secs(60)) {

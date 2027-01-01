@@ -38,7 +38,7 @@ fn real_main() -> ExitCode {
     // `or timeline insert-clip …` ran, so an identifier the program published was
     // refused one command later — the same defect the help half had, on the half
     // that actually edits a project. Measured 2026-12-08 by running every id.
-    let args = dispatch_catalog_id(std::env::args_os().skip(1).collect());
+    let args = hoist_json_flag(dispatch_catalog_id(std::env::args_os().skip(1).collect()));
     // A bare `--help` is the whole CLI's help and is handled by `run_bootstrap`.
     // This block is only for a verb path, so the empty path must fall through
     // rather than answer "no help for `or `".
@@ -875,7 +875,7 @@ fn usage() -> &'static str {
   or composition watch --project PATH --id LINK_ID (--on | --off) [--json]
   or composition refresh --project PATH --attach DESCRIPTOR (--id LINK_ID | --all | --auto) [--json]\n  or composition serve --project PATH --attach DESCRIPTOR [--interval SECONDS] [--once] [--json]\n  or composition render --attach DESCRIPTOR --id LINK_ID [--json]\n  or composition render-status --attach DESCRIPTOR --job JOB_ID [--json]\n  or composition cancel-render --attach DESCRIPTOR --job JOB_ID [--json]
   or composition remove --project PATH --id LINK_ID [--json]
-  or lut list --project PATH|--attach DESCRIPTOR [--json]\n  or lut import --project PATH|--attach DESCRIPTOR --file PATH.cube [--name NAME] [--json]\n  or lut remove --project PATH|--attach DESCRIPTOR --name NAME [--json]\n  or session serve --file PATH [--descriptor PATH] [--json]\n  or session describe --attach DESCRIPTOR [--json]\n  or session checkpoint --attach DESCRIPTOR [--json]\n  or session salvage --attach DESCRIPTOR --destination PATH [--json]\n  or session shutdown --attach DESCRIPTOR [--discard-unsaved] [--json]\n  or garbage clean [--dry-run] [--verbose] [--quiet] [--json]\n  or assistant adapters [--json]\n  or assistant install-adapter --kind codex|claude-code|pi [--connect] [--json]\n  or test <linux|macos|windows> [--app-dir DIR] [--only SUITE] [--fail-fast] [--keep-sandbox-on-fail] [--ssh HOST] [--verbose] [--json]\n  or --help\n\nA DESCRIPTOR may be the endpoint descriptor itself or a session pointer the\napp keeps current, such as the workspace project.json; a pointer is followed\nthrough its descriptor_path so one command line survives a project switch.\nKIND is cross_dissolve, fade_through_black, fade_through_white, wipe,\nwipe_diagonal, iris_circle, barn_door, wipe_radial, push_left, glitch,\nwhip_pan, light_leak, film_burn or morph; pass\nnone to clear a transition. Export derives its container from the destination extension;\n--profile, when passed, must agree with it. Times and deltas are exact NUM/DEN rationals in seconds; N\nsuffixes in the visual, audio and playback verbs are the model's own units\n(milli-canvas, milli-degrees, basis points, millidecibels). A reversed clip\nplays SILENT: the mixer walks a decoded window FORWARD, so a reversed clip's\nsoundtrack would run forwards under a backwards picture. Reversing is a\npicture-only operation and the clip plays silent. The clip keeps its audio, and setting\nreversed back to false restores it. --adjustment true makes a clip grade the
+  or lut list --project PATH|--attach DESCRIPTOR [--json]\n  or lut import --project PATH|--attach DESCRIPTOR --file PATH.cube [--name NAME] [--json]\n  or lut remove --project PATH|--attach DESCRIPTOR --name NAME [--json]\n  or session serve --file PATH [--descriptor PATH] [--json]\n  or session describe --attach DESCRIPTOR [--json]\n  or session checkpoint --attach DESCRIPTOR [--json]\n  or session salvage --attach DESCRIPTOR --destination PATH [--json]\n  or session shutdown --attach DESCRIPTOR [--discard-unsaved] [--json]\n  or garbage clean [--dry-run] [--verbose] [--quiet] [--json]\n  or assistant adapters [--json]\n  or assistant install-adapter --kind codex|claude-code|pi [--connect] [--json]\n  or build <deb|mac|windows> [--out-dir DIR] [--plan|--dry-run] [--skip-codec-rebuild] [--ssh HOST] [--verbose] [--json]\n  or test <linux|macos|windows> [--app-dir DIR] [--only SUITE] [--fail-fast] [--keep-sandbox-on-fail] [--ssh HOST] [--verbose] [--json]\n  or --help\n\nA DESCRIPTOR may be the endpoint descriptor itself or a session pointer the\napp keeps current, such as the workspace project.json; a pointer is followed\nthrough its descriptor_path so one command line survives a project switch.\nKIND is cross_dissolve, fade_through_black, fade_through_white, wipe,\nwipe_diagonal, iris_circle, barn_door, wipe_radial, push_left, glitch,\nwhip_pan, light_leak, film_burn or morph; pass\nnone to clear a transition. Export derives its container from the destination extension;\n--profile, when passed, must agree with it. Times and deltas are exact NUM/DEN rationals in seconds; N\nsuffixes in the visual, audio and playback verbs are the model's own units\n(milli-canvas, milli-degrees, basis points, millidecibels). A reversed clip\nplays SILENT: the mixer walks a decoded window FORWARD, so a reversed clip's\nsoundtrack would run forwards under a backwards picture. Reversing is a\npicture-only operation and the clip plays silent. The clip keeps its audio, and setting\nreversed back to false restores it. --adjustment true makes a clip grade the
 picture beneath it instead of drawing one: everything below it composites, that
 picture takes the clip's effects, curves, wheels and lookup table, and the graded
 picture becomes the backdrop for everything above; --adjustment false turns it
@@ -1037,6 +1037,37 @@ fn dispatch_catalog_id(args: Vec<OsString>) -> Vec<OsString> {
     rewritten
 }
 
+/// `--json` is a flag for `or`: the dispatcher requires it to be the FINAL
+/// argument, which is natural for `or test linux --json` but awkward for a verb
+/// with flags after it (`or build deb --dry-run --json`, `or test macos
+/// --only ai --json`). hoisting it to the end makes the documented position
+/// optional while keeping `without_json_flag`'s ordering rule intact.
+///
+/// Only tokens BEFORE the `--` separator are hoisted: after `--` everything
+/// belongs to the child a verb (`or tools run node -- …`) starts, so a child's
+/// own `--json` must be left exactly where it was typed.
+fn hoist_json_flag(args: Vec<OsString>) -> Vec<OsString> {
+    let separator = args.iter().position(|argument| is(argument, "--"));
+    let (own, passed) = match separator {
+        Some(at) => (args[..at].to_vec(), args[at..].to_vec()),
+        None => (args.clone(), Vec::new()),
+    };
+    let mut hoisted: Vec<OsString> = Vec::with_capacity(own.len());
+    let mut seen = false;
+    for argument in own {
+        if is(&argument, "--json") {
+            seen = true;
+            continue;
+        }
+        hoisted.push(argument);
+    }
+    if seen {
+        hoisted.push(OsString::from("--json"));
+    }
+    hoisted.extend(passed);
+    hoisted
+}
+
 fn is_semantic_command(value: &OsStr) -> bool {
     [
         "commands",
@@ -1060,6 +1091,7 @@ fn is_semantic_command(value: &OsStr) -> bool {
         "composition",
         "garbage",
         "assistant",
+        "build",
         "test",
     ]
     .iter()

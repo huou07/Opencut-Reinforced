@@ -1,6 +1,6 @@
 # Linux — platform notes
 
-Last reviewed: 2027-01-01
+Last reviewed: 2027-01-04
 
 Scope: what is specific to running and shipping Opencut Reinforced on Linux
 (Debian/Ubuntu amd64 as the release target) — toolchain, `.deb` and Flatpak
@@ -42,6 +42,16 @@ Layering and the adapter contract are in
 
 ## What is Linux-specific
 
+- **One build command: `or build deb`.** The Linux target's build profile
+  (`crates/or_cli/src/commands/build.rs`) owns the adapter (`or_os_adapter_deb_x86`),
+  the codec matrix (VAAPI, NVENC, GPL `libx264`/`libx265`, `libsvtav1`, VP9,
+  ProRes, FFV1, `tiff`/`exr`), the `$ORIGIN`/`$ORIGIN/lib` RUNPATH rule,
+  `check_app_bundle.py --platform linux` and the `.deb` (+ `.flatpak`) packaging.
+  `or build deb --plan` prints that profile; `--dry-run` fails fast when a
+  mandatory tool is missing or the FFmpeg prefix (the GPL build) lacks a codec.
+  `scripts/or_build_and_test.py deb` builds then runs `or test linux` on a fresh
+  staged install without touching `~/OR Projects` / `~/backups`. Do not glue
+  FFmpeg/Flutter/deb commands by hand — run the verb.
 - **Backends.** Vulkan through `wgpu` on the Intel UHD 770 (Mesa). H.264 encoding
   prefers VAAPI, then NVENC, then `libx264`. AV1 export is `libsvtav1` (static,
   BSD-3-Clause, built by `scripts/build_desktop_export_codecs.sh linux`) plus the

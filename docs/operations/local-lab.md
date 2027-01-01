@@ -1,6 +1,6 @@
 # Local Lab Runbook
 
-Last reviewed: 2026-11-25
+Last reviewed: 2027-01-04
 
 Scope: the three machines this project is developed and measured on — how to
 reach each one, start a real GPU GUI session, drive the app, benchmark, build,
@@ -14,6 +14,21 @@ No credentials, keys or tokens belong in this file. Access is by host alias in
 `~/.ssh/config` and existing keys; nothing here provisions access.
 
 ## Hosts
+
+The per-OS build recipe is now one verb (`crates/or_cli/src/commands/build.rs`):
+
+```sh
+or build deb --plan --json        # Linux x86_64: adapter, codec matrix, verifier, .deb(+.flatpak)
+or build mac --plan --json        # macOS arm64:  Metal/VideoToolbox LGPL, Metal whisper, .dmg
+or build windows --plan --json    # Windows x64:  DX12 LGL, Vulkan whisper, setup.exe
+or build <target> --dry-run       # fail-fast preflight, writes no package
+scripts/or_build_and_test.py <deb|mac|windows>   # build -> stage fresh -> or test
+```
+
+The hand-run commands below remain for a targeted rerun of one stage, but do not
+glue FFmpeg/Flutter/packager steps by hand when producing a package: run the
+verb (detailed in
+[architecture/os-adapter-layering.md](../architecture/os-adapter-layering.md#one-build-command-per-target-and-or-test-stays-in-step)).
 
 | Alias | Machine | Repo | Media path |
 |---|---|---|---|
