@@ -547,14 +547,24 @@ struct Sandbox {
 
 impl Sandbox {
     fn create(target: TargetOs, app_dir: PathBuf) -> std::io::Result<Self> {
-        let root = std::env::temp_dir().join(format!(
+        // macOS's per-user TMPDIR is already ~49 bytes; a sandbox folder under
+        // it pushes the Unix-socket path (`<tmp>/or-ipc-.../s`) past Darwin's
+        // 104-byte `sun_path` limit. `/tmp` is short (`/private/tmp`) and is a
+        // real directory on every Mac, so the macOS sandbox lives there.
+        let base = if or_platform::host().identity().os == or_platform::OsFamily::MacOs {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        };
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0);
+        let root = base.join(format!(
             "or-test-{}-{}-{}",
             target.name(),
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|value| value.as_nanos())
-                .unwrap_or(0)
+            stamp / 1_000_000
         ));
         let sandbox = Self {
             home: root.join("home"),
@@ -3623,18 +3633,18 @@ done
 }
 
 /// A shim that has only a plain CLI (for the `missing_adapter` state): the
-/// `codex` CLI exists, the `codex-acp` adapter does not.
-fn write_missing_adapter_shim(sandbox: &Sandbox) -> Result<PathBuf, String> {
+/// named base CLI exists (`codex` / `claude`), its ACP adapter does not.
+fn write_missing_adapter_shim_named(sandbox: &Sandbox, base: &str) -> Result<PathBuf, String> {
     let directory = sandbox.home.join(".local").join("bin");
     fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     match sandbox.target {
         TargetOs::Windows => {
-            let path = directory.join("codex.cmd");
+            let path = directory.join(format!("{base}.cmd"));
             fs::write(&path, "@echo off\r\nexit 0\r\n").map_err(|error| error.to_string())?;
             Ok(path)
         }
         _ => {
-            let path = directory.join("codex");
+            let path = directory.join(base);
             fs::write(&path, "#!/bin/sh\nexit 0\n").map_err(|error| error.to_string())?;
             #[cfg(unix)]
             {
@@ -3713,27 +3723,120 @@ fn suite_assistant(context: &mut RunContext) -> Vec<Check> {
         }
     }
 
-    // 4. missing_adapter: a plain `codex` CLI without the `codex-acp` adapter.
+    // 4. missing_adapter: a host with the plain CLI (`codex` / `claude`) but
+    //    without its ACP adapter (`codex-acp` / `claude-code-acp`).
     {
         let started = Instant::now();
         let outcome = (|| -> Result<Value, String> {
-            write_missing_adapter_shim(sandbox)?;
             let web = context.web()?;
-            let reply = web.get("/api/assistant/status")?;
-            let value = reply.json()?;
-            let codex = value["harnesses"]
-                .as_array()
-                .and_then(|rows| rows.iter().find(|row| row["kind"] == "codex").cloned())
-                .ok_or_else(|| format!("no codex row in harnesses: {value}"))?;
-            if codex["missing_adapter"].as_bool() == Some(true)
-                && codex["available"].as_bool() == Some(false)
-            {
-                Ok(json!({"codex": codex}))
-            } else {
-                Err(format!(
-                    "expected codex missing_adapter=true available=false: {codex}"
-                ))
+            let read_status = || -> Result<Value, String> {
+                let reply = web.get("/api/assistant/status")?;
+                if reply.status != 200 {
+                    return Err(format!(
+                        "assistant/status answered {} {}",
+                        reply.status,
+                        reply.text()
+                    ));
+                }
+                reply.json()
+            };
+            // The two kinds whose adapter is a separate package from the CLI
+            // they wrap (mirrors `harness_base_command` in or_web).
+            let candidates = [
+                ("codex", "codex", "codex-acp"),
+                ("claude-code", "claude", "claude-code-acp"),
+            ];
+            let initial = read_status()?;
+            let rows = initial["harnesses"].as_array().cloned().unwrap_or_default();
+            let natural = candidates.iter().find(|(kind, _, _)| {
+                rows.iter()
+                    .any(|row| row["kind"] == *kind && row["available"].as_bool() == Some(false))
+            });
+            if let Some((kind, base, _)) = natural {
+                write_missing_adapter_shim_named(sandbox, base)?;
+                let value = read_status()?;
+                let row = value["harnesses"]
+                    .as_array()
+                    .and_then(|rows| rows.iter().find(|row| row["kind"] == *kind).cloned())
+                    .ok_or_else(|| format!("no {kind} row in harnesses: {value}"))?;
+                if row["missing_adapter"].as_bool() == Some(true)
+                    && row["available"].as_bool() == Some(false)
+                {
+                    return Ok(
+                        json!({"kind": kind, "base_command": base, "row": row, "produced_by": "shim"}),
+                    );
+                }
+                return Err(format!(
+                    "expected {kind} missing_adapter=true available=false: {row}"
+                ));
             }
+            // Every separate-adapter kind is installed on this host (e.g. the
+            // macOS Homebrew bin holds codex-acp and claude-code-acp). Simulate
+            // a machine without the adapter by moving the installed adapter
+            // aside for one status read, then restoring it immediately.
+            let Some((kind, base, adapter)) = candidates.iter().find(|(kind, _, _)| {
+                rows.iter()
+                    .any(|row| row["kind"] == *kind && row["available"].as_bool() == Some(true))
+            }) else {
+                return Err(format!(
+                    "neither codex nor claude-code is installed: {rows:?}"
+                ));
+            };
+            let row = rows
+                .iter()
+                .find(|row| row["kind"] == *kind)
+                .cloned()
+                .unwrap_or(Value::Null);
+            let installed = row["path"]
+                .as_str()
+                .map(PathBuf::from)
+                .filter(|path| path.is_file())
+                .ok_or_else(|| format!("{kind} is available without a file path: {row}"))?;
+            let hidden = installed.with_file_name(format!(
+                "{}.or-test-hidden-{}",
+                installed
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("adapter"),
+                std::process::id()
+            ));
+            fs::rename(&installed, &hidden).map_err(|error| {
+                format!(
+                    "could not hide {} for the check: {error}",
+                    installed.display()
+                )
+            })?;
+            let result = (|| -> Result<Value, String> {
+                write_missing_adapter_shim_named(sandbox, base)?;
+                let value = read_status()?;
+                let row = value["harnesses"]
+                    .as_array()
+                    .and_then(|rows| rows.iter().find(|row| row["kind"] == *kind).cloned())
+                    .ok_or_else(|| format!("no {kind} row in harnesses: {value}"))?;
+                if row["missing_adapter"].as_bool() == Some(true)
+                    && row["available"].as_bool() == Some(false)
+                {
+                    Ok(json!({
+                        "kind": kind,
+                        "base_command": base,
+                        "adapter": adapter,
+                        "adapter_temporarily_hidden": installed.display().to_string(),
+                        "row": row,
+                    }))
+                } else {
+                    Err(format!(
+                        "expected {kind} missing_adapter=true available=false after hiding the adapter: {row}"
+                    ))
+                }
+            })();
+            let restored = fs::rename(&hidden, &installed);
+            if let Err(error) = restored {
+                return Err(format!(
+                    "{result:?}; RESTORE FAILED for {}: {error}",
+                    installed.display()
+                ));
+            }
+            result
         })();
         match outcome {
             Ok(evidence) => checks.push(Check::ok(
