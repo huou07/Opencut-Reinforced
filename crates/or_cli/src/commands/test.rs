@@ -597,6 +597,21 @@ impl Sandbox {
             _ => "HOME",
         };
         env.push((OsString::from(home_key), self.home.clone().into_os_string()));
+        if self.target == TargetOs::Windows {
+            // The Git-Bash/msys shell exports HOME as well; or_web's harness
+            // search reads HOME before USERPROFILE, so both must name the
+            // sandbox or the host's own ~/.local/bin harnesses leak in.
+            env.push((OsString::from("HOME"), self.home.clone().into_os_string()));
+            // Roaming/Local app-data point inside the sandbox: the host's own
+            // npm/Volta/WinGet shims live under the real %APPDATA%, and a fresh
+            // user home must not see tools this sandbox did not install.
+            let roaming = self.home.join("AppData").join("Roaming");
+            let local = self.home.join("AppData").join("Local");
+            let _ = fs::create_dir_all(&roaming);
+            let _ = fs::create_dir_all(&local);
+            env.push((OsString::from("APPDATA"), roaming.into_os_string()));
+            env.push((OsString::from("LOCALAPPDATA"), local.into_os_string()));
+        }
         env.push((
             OsString::from("OR_DATA_ROOT"),
             self.data.clone().into_os_string(),
@@ -2807,7 +2822,8 @@ fn export_cases(target: TargetOs, machine_profile: Option<&Value>) -> Vec<Export
                 None,
                 true,
             );
-            case.extra.push(format!("--encoder={encoder}"));
+            case.extra.push("--encoder".to_owned());
+            case.extra.push(encoder.to_owned());
             cases.push(case);
         }
         let mut mf = ExportCase::new(
@@ -2820,7 +2836,8 @@ fn export_cases(target: TargetOs, machine_profile: Option<&Value>) -> Vec<Export
             None,
             true,
         );
-        mf.extra.push("--encoder=h264_mf".to_owned());
+        mf.extra.push("--encoder".to_owned());
+        mf.extra.push("h264_mf".to_owned());
         cases.push(mf);
     }
     cases
@@ -2902,8 +2919,9 @@ fn suite_export(context: &mut RunContext) -> Vec<Check> {
         let id = if case.id == "export.windows_h264_hardware" {
             let encoder = case
                 .extra
-                .iter()
-                .find_map(|flag| flag.strip_prefix("--encoder="))
+                .windows(2)
+                .find(|pair| pair[0] == "--encoder")
+                .map(|pair| pair[1].as_str())
                 .unwrap_or("hw");
             format!("export.windows_h264_hardware_{encoder}")
         } else {
@@ -4776,7 +4794,10 @@ mod tests {
             .filter(|case| case.id == "export.windows_h264_hardware")
             .collect();
         assert_eq!(hardware.len(), 1);
-        assert_eq!(hardware[0].extra, vec!["--encoder=h264_nvenc".to_owned()]);
+        assert_eq!(
+            hardware[0].extra,
+            vec!["--encoder".to_owned(), "h264_nvenc".to_owned()]
+        );
         // The Windows hardware case is only present on Windows.
         assert!(!linux.iter().any(|case| case.id == "export.windows_h264_mf"));
     }
