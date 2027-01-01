@@ -399,12 +399,19 @@ def main() -> int:
     tree_pairs = tree_replacements(trees)
     changed = sanitize_text_prefixes(root, homes, windows_homes, tree_pairs)
     runpaths = normalize_runpaths(root)
+    # Decode the Windows homes OUTSIDE the f-string: a backslash inside an
+    # f-string expression is a SyntaxError before Python 3.12, and the macOS
+    # build host's /usr/bin/python3 is 3.9.
+    windows_home_labels = [
+        h.decode("utf-16le", errors="replace") if b"\x00" in h else h.decode()
+        for h in windows_homes
+    ]
     print(
         f"sanitized builder path in {changed} file(s) under {root}"
         + (f" (homes: {', '.join(h.decode() for h in homes)})" if homes else "")
         + (
-            f" (windows homes: {', '.join(h.decode('utf-16le', errors='replace') if b'\x00' in h else h.decode() for h in windows_homes)})"
-            if windows_homes
+            f" (windows homes: {', '.join(windows_home_labels)})"
+            if windows_home_labels
             else ""
         )
     )
