@@ -1359,10 +1359,13 @@ fn collect_package(
     version: &str,
 ) -> Result<PathBuf, String> {
     let destination = out_dir.join(target.package_name(version));
-    if destination.is_file() {
-        return Ok(destination);
-    }
+    // Collect from EVERY folder the wrapper can write to, including out_dir
+    // itself, and pick the NEWEST: a previous dist/ file must not shadow the
+    // package the wrapper just built in apps/or_app/build/windows (or macos).
     let mut candidates: Vec<PathBuf> = Vec::new();
+    if destination.is_file() {
+        candidates.push(destination.clone());
+    }
     match target {
         TargetOs::Linux => {
             let bundle = root.join("apps/or_app/build/local-lanes");
@@ -1789,6 +1792,33 @@ mod tests {
         );
         assert_eq!(linux["shared_core"], mac["shared_core"]);
         assert_eq!(mac["shared_core"], windows["shared_core"]);
+    }
+
+    #[test]
+    fn collect_package_picks_the_newest_package_not_a_stale_destination() {
+        // A stale dist/<package> must not shadow the wrapper's freshly built
+        // package in another folder.
+        let root = std::env::temp_dir().join(format!("or-collect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let out_dir = root.join("dist");
+        let lane = root.join("apps/or_app/build/windows");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        std::fs::create_dir_all(&lane).unwrap();
+        let version = "0.1.33";
+        let stale = out_dir.join(TargetOs::Windows.package_name(version));
+        let fresh = lane.join(TargetOs::Windows.package_name(version));
+        std::fs::write(&stale, b"old").unwrap();
+        // Give the fresh file a newer mtime than the stale one.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&fresh, b"fresh-bytes").unwrap();
+        let collected = collect_package(TargetOs::Windows, &root, &out_dir, version).unwrap();
+        assert_eq!(collected, stale, "the collected package lands in out_dir");
+        assert_eq!(
+            std::fs::read(&collected).unwrap(),
+            b"fresh-bytes",
+            "the newest package wins over the stale destination"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
