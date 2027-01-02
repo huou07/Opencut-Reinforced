@@ -28,5 +28,17 @@ or_scratch = { path = "../or_scratch" }
 # live in the adapter, not in or_core), so the Windows test binary installs it.
 or_os_adapter_winx86 = { path = "../or_os_adapter_winx86" }
 
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dev-dependencies]
+# The file-stamp cache test (project_file_session) relies on the host adapter's
+# file_change_identity to see an atomic replace as a new inode; the portable
+# fallback returns (0, 0), so the test binary installs the Linux adapter like
+# the Windows one below.
+or_os_adapter_deb_x86 = { path = "../or_os_adapter_deb_x86" }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
+# Same reason as Linux: the macOS test binary installs its adapter so the file
+# change identity is real.
+or_os_adapter_mac_arm = { path = "../or_os_adapter_mac_arm" }
+
 [lints]
 workspace = true

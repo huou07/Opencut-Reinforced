@@ -1158,10 +1158,36 @@ mod tests {
 
     const PROJECT_ID: &str = "01234567-89ab-4def-8123-456789abcdef";
 
+    /// Install this host's adapter once per test binary so
+    /// `or_platform::host().file_change_identity` is the real one (the portable
+    /// fallback returns `(0, 0)`, which makes the file-stamp cache blind to an
+    /// atomic replace whose size and mtime tick happen to match — the
+    /// `the_cached_status_snapshot_is_invalidated_when_the_files_change` lane
+    /// failed on a runner whose two writes landed in the same timestamp tick).
+    fn use_host_adapter() {
+        use std::sync::Once;
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            {
+                let _ = or_os_adapter_deb_x86::install_host();
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            {
+                let _ = or_os_adapter_mac_arm::install_host();
+            }
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            {
+                let _ = or_os_adapter_winx86::install_host();
+            }
+        });
+    }
+
     struct TestDirectory(PathBuf);
 
     impl TestDirectory {
         fn new() -> Self {
+            use_host_adapter();
             let path = std::env::temp_dir().join(format!("or-core-session-{}", Uuid::new_v4()));
             fs::create_dir(&path).unwrap();
             Self(path)

@@ -2257,6 +2257,8 @@ version = "0.1.34"
 dependencies = [
  "base64",
  "flate2",
+ "or_os_adapter_deb_x86",
+ "or_os_adapter_mac_arm",
  "or_os_adapter_winx86",
  "or_platform",
  "or_scratch",
