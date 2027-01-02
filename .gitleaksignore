@@ -9,3 +9,11 @@ dc90b4a82c4b9521e2120ccba55ab715d5ea77ed:crates/or_core/src/scene3d.rs:generic-a
 # comment, so the scanner matched the comment itself. Keep that historical
 # fingerprint suppressed too; this revision no longer quotes the matched text.
 2cb965b9c2769b48f0fa961b699e224cb23d9a61:.gitleaksignore:generic-api-key:3
+# False positive, verified 2027-01-02 with gitleaks 8.30.1. The anti-leak gate's
+# own regression suite embeds a synthetic token shape in its fixtures to prove
+# the gate blocks a leak; the literal was later assembled at runtime, and the
+# first revision (564fc24f) still carries the literal in the scanned history.
+# No credential: the value is a fixed placeholder, not a PAT.
+564fc24f5244c4d2b39a77ea6a6770724fa7708b:scripts/test_check_release_hygiene.py:github-pat:72
+564fc24f5244c4d2b39a77ea6a6770724fa7708b:scripts/test_check_release_hygiene.py:github-pat:173
+564fc24f5244c4d2b39a77ea6a6770724fa7708b:scripts/test_or_release.py:github-pat:100
