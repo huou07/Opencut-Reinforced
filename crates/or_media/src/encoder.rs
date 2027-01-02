@@ -911,7 +911,7 @@ fn compute_export_capability() -> ExportCapability {
     });
     ExportCapability {
         h264_encoder: h264.map(str::to_owned),
-        h264_hardware: h264.as_deref().is_some_and(table_entry_is_hardware),
+        h264_hardware: h264.is_some_and(table_entry_is_hardware),
         mp4_available: h264.is_some() && aac && mp4_muxer,
         webm_available: vp9 && webm_muxer,
         lossless_available: lossless && matroska_muxer,

@@ -5461,7 +5461,7 @@ mod session_usage_tests {
             assert!(!harness_skipped_on_host("command-code"));
         }
         // The branch itself is pure over the identity; a Windows identity skips.
-        assert_eq!(harness_skipped_on_host("codex"), false);
+        assert!(!harness_skipped_on_host("codex"));
     }
 }
 

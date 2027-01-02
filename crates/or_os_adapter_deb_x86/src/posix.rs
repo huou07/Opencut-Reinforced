@@ -138,7 +138,8 @@ pub(crate) fn install_terminate_hook(hook: Box<dyn Fn() + Send + 'static>) -> bo
     use std::time::Duration;
 
     static REQUESTED: AtomicBool = AtomicBool::new(false);
-    static HOOK: OnceLock<Mutex<Option<Box<dyn Fn() + Send + 'static>>>> = OnceLock::new();
+    type Hook = Box<dyn Fn() + Send + 'static>;
+    static HOOK: OnceLock<Mutex<Option<Hook>>> = OnceLock::new();
     static INSTALLED: AtomicBool = AtomicBool::new(false);
 
     // SAFETY: `signal` installs a plain `extern "C"` function pointer for the

@@ -1251,7 +1251,7 @@ mod tests {
     fn the_cpu_preference_registers_only_the_cpu_provider() {
         let providers = providers_for(or_platform::OnnxExecutionProvider::Cpu);
         assert_eq!(providers.len(), 1);
-        assert_eq!(providers[0].downcast_ref::<ort::ep::CPU>().is_some(), true);
+        assert!(providers[0].downcast_ref::<ort::ep::CPU>().is_some());
     }
 
     #[test]
@@ -1261,11 +1261,8 @@ mod tests {
         // a session, never fail.
         let providers = providers_for(or_platform::OnnxExecutionProvider::DirectMl);
         assert_eq!(providers.len(), 2);
-        assert_eq!(
-            providers[0].downcast_ref::<ort::ep::DirectML>().is_some(),
-            true
-        );
-        assert_eq!(providers[1].downcast_ref::<ort::ep::CPU>().is_some(), true);
+        assert!(providers[0].downcast_ref::<ort::ep::DirectML>().is_some());
+        assert!(providers[1].downcast_ref::<ort::ep::CPU>().is_some());
     }
 
     #[test]
@@ -1280,7 +1277,7 @@ mod tests {
             .expect("session builder")
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .unwrap_or_else(|error| error.recover())
-            .with_execution_providers(&providers_for(or_platform::OnnxExecutionProvider::DirectMl))
+            .with_execution_providers(providers_for(or_platform::OnnxExecutionProvider::DirectMl))
             .expect("the DirectML provider chain registers");
         match builder.dml_device() {
             Some(Ok(device)) => assert!(!device.is_null(), "the DML device pointer is live"),

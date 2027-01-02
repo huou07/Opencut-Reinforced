@@ -511,7 +511,7 @@ fn create_runtime_directory() -> Result<PathBuf, IpcProtocolError> {
 fn socket_runtime_base() -> PathBuf {
     or_platform::host()
         .socket_runtime_base()
-        .unwrap_or_else(|| std::env::temp_dir())
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 /// A per-endpoint directory whose `s` socket stays below Darwin's 104-byte

@@ -364,13 +364,13 @@ fn parse_options(args: &[OsString], json: bool) -> Result<BuildOptions, CliError
     let mut target = None;
     let mut rest: Vec<OsString> = Vec::new();
     for (index, argument) in args.iter().enumerate() {
-        if target.is_none() && index == 0 {
-            if let Some(text) = argument.to_str() {
-                if let Some(parsed) = TargetOs::parse(text) {
-                    target = Some(parsed);
-                    continue;
-                }
-            }
+        if target.is_none()
+            && index == 0
+            && let Some(text) = argument.to_str()
+            && let Some(parsed) = TargetOs::parse(text)
+        {
+            target = Some(parsed);
+            continue;
         }
         rest.push(argument.clone());
     }
@@ -943,7 +943,7 @@ fn ffmpeg_dir_from_cargo_config(text: &str) -> Option<PathBuf> {
             continue;
         }
         let value = trimmed.split("value").nth(1)?.trim();
-        let value = value.trim_start_matches(|c| c == '=' || c == ' ' || c == '"');
+        let value = value.trim_start_matches(['=', ' ', '"']);
         let value = value.split('"').next()?.trim();
         if !value.is_empty() {
             return Some(PathBuf::from(value));
@@ -1131,7 +1131,7 @@ fn render_plan_text(document: &Value) -> String {
             })
             .unwrap_or_default(),
     );
-    text.push_str("\n");
+    text.push('\n');
     let profile = &document["profile"];
     text.push_str(&format!(
         "profile: {} | backend {} | ffmpeg {} | whisper {}\n",
@@ -1225,10 +1225,10 @@ fn repository_root() -> Result<PathBuf, String> {
         cursor = parent;
     }
     let compiled = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    if let Some(root) = compiled.parent().and_then(Path::parent) {
-        if root.join("apps/or_app/pubspec.yaml").is_file() {
-            return Ok(root.to_path_buf());
-        }
+    if let Some(root) = compiled.parent().and_then(Path::parent)
+        && root.join("apps/or_app/pubspec.yaml").is_file()
+    {
+        return Ok(root.to_path_buf());
     }
     Err(
         "cannot locate the OR repository root; run inside the checkout or set OR_REPO_ROOT"
@@ -1586,10 +1586,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
         message.push(0);
     }
     message.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in message.chunks_exact(64) {
+    for chunk in message.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (index, word) in chunk.chunks_exact(4).enumerate() {
-            w[index] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (index, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[index] = u32::from_be_bytes(*word);
         }
         for index in 16..64 {
             let s0 = w[index - 15].rotate_right(7)

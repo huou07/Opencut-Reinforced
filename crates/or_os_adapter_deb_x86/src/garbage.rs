@@ -77,24 +77,22 @@ pub(crate) fn collect(
         Some(root) => Some(root.to_path_buf()),
         None => cache_home.map(|home| home.join("opencut-reinforced")),
     };
-    if let Some(cache_root) = &cache_root {
-        if cache_root.is_dir() {
-            if let Ok(entries) = fs::read_dir(cache_root) {
-                let mut children: Vec<PathBuf> =
-                    entries.flatten().map(|entry| entry.path()).collect();
-                children.sort();
-                for child in children {
-                    let is_media = child
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| name == "media-artifacts");
-                    policy.targets.push(GarbageTarget {
-                        category: if is_media { "media-cache" } else { "app-cache" },
-                        path: child,
-                        rule: GarbageRule::Tree,
-                    });
-                }
-            }
+    if let Some(cache_root) = &cache_root
+        && cache_root.is_dir()
+        && let Ok(entries) = fs::read_dir(cache_root)
+    {
+        let mut children: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        children.sort();
+        for child in children {
+            let is_media = child
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name == "media-artifacts");
+            policy.targets.push(GarbageTarget {
+                category: if is_media { "media-cache" } else { "app-cache" },
+                path: child,
+                rule: GarbageRule::Tree,
+            });
         }
     }
 

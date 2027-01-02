@@ -104,10 +104,9 @@ fn item_rows(report: &GarbageReport, policy: &or_platform::garbage::GarbagePolic
             .categories
             .iter()
             .find(|entry| entry.category == row.category)
+            && category.paths.len() == 1
         {
-            if category.paths.len() == 1 {
-                row.bytes = category.bytes;
-            }
+            row.bytes = category.bytes;
         }
     }
     rows
@@ -357,7 +356,9 @@ fn df_line(policy: &or_platform::garbage::GarbagePolicy) -> String {
                 human(used),
                 human(total),
                 human(free),
-                if total > 0 { used * 100 / total } else { 0 }
+                used.checked_mul(100)
+                    .and_then(|percent| percent.checked_div(total))
+                    .unwrap_or(0)
             )
         }
         None => "unavailable".to_owned(),

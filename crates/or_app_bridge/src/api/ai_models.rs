@@ -330,7 +330,7 @@ pub fn download_ai_model(model_id: String) -> AiModelActionResult {
         return failure(
             &model_id,
             "MODEL_STORE_UNAVAILABLE",
-            &format!("the model folder could not be created: {error}"),
+            format!("the model folder could not be created: {error}"),
         );
     }
     let temporary = root.join(format!(

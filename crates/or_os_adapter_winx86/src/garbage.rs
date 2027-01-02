@@ -88,84 +88,81 @@ pub(crate) fn collect(
         Some(root) => Some(root.to_path_buf()),
         None => local_app_data.map(|local| local.join("Opencut-Reinforced")),
     };
-    if let Some(cache_root) = &cache_root {
-        if cache_root.is_dir() {
-            if let Ok(entries) = fs::read_dir(cache_root) {
-                let mut children: Vec<PathBuf> =
-                    entries.flatten().map(|entry| entry.path()).collect();
-                children.sort();
-                for child in children {
-                    let is_media = child
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| name.eq_ignore_ascii_case("media-artifacts"));
-                    policy.targets.push(GarbageTarget {
-                        category: if is_media { "media-cache" } else { "app-cache" },
-                        path: child,
-                        rule: GarbageRule::Tree,
-                    });
-                }
-            }
+    if let Some(cache_root) = &cache_root
+        && cache_root.is_dir()
+        && let Ok(entries) = fs::read_dir(cache_root)
+    {
+        let mut children: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        children.sort();
+        for child in children {
+            let is_media = child
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("media-artifacts"));
+            policy.targets.push(GarbageTarget {
+                category: if is_media { "media-cache" } else { "app-cache" },
+                path: child,
+                rule: GarbageRule::Tree,
+            });
         }
     }
 
     if let Some(temp_root) = temp_root {
         policy.temp_root = Some(temp_root.to_path_buf());
-        if temp_root.is_dir() {
-            if let Ok(entries) = fs::read_dir(temp_root) {
-                let mut entries: Vec<PathBuf> =
-                    entries.flatten().map(|entry| entry.path()).collect();
-                entries.sort();
-                for path in entries {
-                    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                        continue;
-                    };
-                    if !is_or_temp_name(name) || name.starts_with("or-bench") {
-                        continue;
-                    }
-                    let is_dir = fs::symlink_metadata(&path)
-                        .map(|metadata| metadata.is_dir())
-                        .unwrap_or(false);
-                    if name == "or-web-assistant" {
-                        if assistant_pointer_is_live(&path) {
-                            continue;
-                        }
-                        policy.targets.push(GarbageTarget {
-                            category: "temp",
-                            path,
-                            rule: GarbageRule::Tree,
-                        });
-                        continue;
-                    }
-                    if name.starts_with("or-ipc-") && is_dir {
-                        if !is_older_than(&path, IPC_GRACE) {
-                            continue;
-                        }
-                        policy.targets.push(GarbageTarget {
-                            category: "temp",
-                            path,
-                            rule: GarbageRule::Tree,
-                        });
-                        continue;
-                    }
-                    if !is_dir && is_or_partial_name(name) {
-                        policy.targets.push(GarbageTarget {
-                            category: "partial-downloads",
-                            path,
-                            rule: GarbageRule::File,
-                        });
+        if temp_root.is_dir()
+            && let Ok(entries) = fs::read_dir(temp_root)
+        {
+            let mut entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+            entries.sort();
+            for path in entries {
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                    continue;
+                };
+                if !is_or_temp_name(name) || name.starts_with("or-bench") {
+                    continue;
+                }
+                let is_dir = fs::symlink_metadata(&path)
+                    .map(|metadata| metadata.is_dir())
+                    .unwrap_or(false);
+                if name == "or-web-assistant" {
+                    if assistant_pointer_is_live(&path) {
                         continue;
                     }
                     policy.targets.push(GarbageTarget {
                         category: "temp",
                         path,
-                        rule: if is_dir {
-                            GarbageRule::Tree
-                        } else {
-                            GarbageRule::File
-                        },
+                        rule: GarbageRule::Tree,
                     });
+                    continue;
                 }
+                if name.starts_with("or-ipc-") && is_dir {
+                    if !is_older_than(&path, IPC_GRACE) {
+                        continue;
+                    }
+                    policy.targets.push(GarbageTarget {
+                        category: "temp",
+                        path,
+                        rule: GarbageRule::Tree,
+                    });
+                    continue;
+                }
+                if !is_dir && is_or_partial_name(name) {
+                    policy.targets.push(GarbageTarget {
+                        category: "partial-downloads",
+                        path,
+                        rule: GarbageRule::File,
+                    });
+                    continue;
+                }
+                policy.targets.push(GarbageTarget {
+                    category: "temp",
+                    path,
+                    rule: if is_dir {
+                        GarbageRule::Tree
+                    } else {
+                        GarbageRule::File
+                    },
+                });
             }
         }
         let error_log = temp_root.join("opencut-reinforced-errors.log");
@@ -178,30 +175,29 @@ pub(crate) fn collect(
         }
     }
 
-    if let Some(crash_dumps) = crash_dumps {
-        if crash_dumps.is_dir() {
-            if let Ok(entries) = fs::read_dir(crash_dumps) {
-                let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-                paths.sort();
-                for path in paths {
-                    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                        continue;
-                    };
-                    let lower = name.to_ascii_lowercase();
-                    let ours = lower.starts_with("or_")
-                        || lower.starts_with("or_app")
-                        || lower.starts_with("opencut");
-                    if !ours || !lower.ends_with(".dmp") {
-                        continue;
-                    }
-                    if is_older_than(&path, CRASH_RETENTION) {
-                        policy.targets.push(GarbageTarget {
-                            category: "logs",
-                            path,
-                            rule: GarbageRule::File,
-                        });
-                    }
-                }
+    if let Some(crash_dumps) = crash_dumps
+        && crash_dumps.is_dir()
+        && let Ok(entries) = fs::read_dir(crash_dumps)
+    {
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            let ours = lower.starts_with("or_")
+                || lower.starts_with("or_app")
+                || lower.starts_with("opencut");
+            if !ours || !lower.ends_with(".dmp") {
+                continue;
+            }
+            if is_older_than(&path, CRASH_RETENTION) {
+                policy.targets.push(GarbageTarget {
+                    category: "logs",
+                    path,
+                    rule: GarbageRule::File,
+                });
             }
         }
     }

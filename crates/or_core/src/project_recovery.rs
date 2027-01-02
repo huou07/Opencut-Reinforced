@@ -236,7 +236,7 @@ impl Error for ProjectRecoveryError {
 /// Version 1 stored the whole base document; version 2 stores only its identity
 /// and a digest of the user content it holds.
 enum CheckpointBase {
-    Document(ProjectDocument),
+    Document(Box<ProjectDocument>),
     Identity { user_content_digest: String },
 }
 
@@ -529,7 +529,7 @@ fn read_checkpoint(path: &Path) -> Result<Option<RecoveryCheckpoint>, ProjectRec
                 recovery_revision: recovery_project.revision(),
             };
             Ok(Some(RecoveryCheckpoint {
-                base: CheckpointBase::Document(base_project),
+                base: CheckpointBase::Document(Box::new(base_project)),
                 recovery_project,
                 metadata,
             }))

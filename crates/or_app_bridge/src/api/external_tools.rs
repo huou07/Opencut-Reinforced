@@ -283,11 +283,7 @@ pub fn run_external_tool_setup(id: String, remove: bool) -> Result<serde_json::V
         None
     };
     let command = if remove {
-        removal_command(
-            install.as_deref(),
-            descriptor.project_scoped,
-            directory.as_deref(),
-        )?
+        removal_command(install, descriptor.project_scoped, directory.as_deref())?
     } else {
         install
             .ok_or_else(|| format!("{id} has no setup command for this platform"))?
@@ -328,10 +324,12 @@ pub fn run_external_tool_setup(id: String, remove: bool) -> Result<serde_json::V
     text.push_str(&String::from_utf8_lossy(&output.stdout));
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     let succeeded = output.status.success();
-    if remove && succeeded && descriptor.project_scoped {
-        if let Some(directory) = directory.as_deref() {
-            let _ = std::fs::remove_dir_all(directory);
-        }
+    if remove
+        && succeeded
+        && descriptor.project_scoped
+        && let Some(directory) = directory.as_deref()
+    {
+        let _ = std::fs::remove_dir_all(directory);
     }
     let tail: Vec<&str> = text
         .lines()
@@ -357,13 +355,10 @@ pub fn run_external_tool_setup(id: String, remove: bool) -> Result<serde_json::V
 fn project_scoped_install(command: &str, directory: &std::path::Path) -> String {
     let trimmed = command.trim();
     let lower = trimmed.to_ascii_lowercase();
-    let rest = if let Some(rest) = lower.strip_prefix("npm install ") {
-        Some(trimmed[trimmed.len() - rest.len()..].to_owned())
-    } else if let Some(rest) = lower.strip_prefix("npm i ") {
-        Some(trimmed[trimmed.len() - rest.len()..].to_owned())
-    } else {
-        None
-    };
+    let rest = lower
+        .strip_prefix("npm install ")
+        .or_else(|| lower.strip_prefix("npm i "))
+        .map(|rest| trimmed[trimmed.len() - rest.len()..].to_owned());
     let Some(rest) = rest else {
         return trimmed.to_owned();
     };

@@ -1851,7 +1851,7 @@ mod tests {
         let base = document("A", 4);
         save_project_file_atomic(&path, &base).unwrap();
         let mut session = ProjectFileSession::open(&path).unwrap();
-        let mut summary = |session: &mut ProjectFileSession| {
+        let summary = |session: &mut ProjectFileSession| {
             let request = ApplicationRequest::Query(QueryEnvelope {
                 query_id: "project.summary".to_owned(),
                 schema_version: 1,
@@ -2247,8 +2247,7 @@ mod tests {
         let salvages = salvage_paths(&directory);
         assert_eq!(salvages.len(), MAX_SALVAGE_COPIES);
         // The newest live document is the one the last salvage holds.
-        let newest =
-            load_project_file(&session.last_salvage_copy().unwrap().to_path_buf()).unwrap();
+        let newest = load_project_file(session.last_salvage_copy().unwrap()).unwrap();
         assert_eq!(newest.name(), format!("Edit {}", MAX_SALVAGE_COPIES + 2));
         assert!(session.last_salvage_copy().unwrap().exists());
         assert!(

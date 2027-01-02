@@ -343,14 +343,20 @@ mod tests {
         // SAFETY: this test binary's only reader of the variable is this
         // function, and the two cases run back-to-back on one thread.
         let previous = std::env::var_os("OR_DISABLE_HW_DECODE");
+        // SAFETY: this test binary's only reader of the variable is this
+        // function, and the two cases run back-to-back on one thread.
         unsafe { std::env::remove_var("OR_DISABLE_HW_DECODE") };
         assert!(super::hardware_decode_enabled());
+        // SAFETY: same test-local variable, single thread.
         unsafe { std::env::set_var("OR_DISABLE_HW_DECODE", "1") };
         assert!(!super::hardware_decode_enabled());
+        // SAFETY: same test-local variable, single thread.
         unsafe { std::env::set_var("OR_DISABLE_HW_DECODE", "0") };
         assert!(super::hardware_decode_enabled());
         match previous {
+            // SAFETY: same test-local variable, single thread.
             Some(value) => unsafe { std::env::set_var("OR_DISABLE_HW_DECODE", value) },
+            // SAFETY: same test-local variable, single thread.
             None => unsafe { std::env::remove_var("OR_DISABLE_HW_DECODE") },
         }
     }

@@ -313,7 +313,7 @@ pub(crate) fn plan_encode_selection(
         if wanted.is_empty() {
             return true;
         }
-        let matches_vendor = match wanted {
+        match wanted {
             "nvidia" | "cuda" => entry.encoder.contains("nvenc"),
             "intel" | "qsv" => entry.encoder.contains("qsv"),
             "amd" | "amf" => entry.encoder.contains("amf"),
@@ -322,8 +322,7 @@ pub(crate) fn plan_encode_selection(
                 .device
                 .as_deref()
                 .is_some_and(|device| device.eq_ignore_ascii_case(wanted)),
-        };
-        matches_vendor
+        }
     };
 
     if !disable_hw_encode {
@@ -538,10 +537,8 @@ pub fn dxgi_adapter_luid_for_encoder(encoder: &str, adapters: &[DxgiAdapter]) ->
             adapter.vendor_id == 0x10de
         } else if encoder.contains("amf") {
             adapter.vendor_id == 0x1002
-        } else if encoder.contains("_mf") || encoder.contains("d3d11") {
-            true
         } else {
-            false
+            encoder.contains("_mf") || encoder.contains("d3d11")
         }
     };
     adapters

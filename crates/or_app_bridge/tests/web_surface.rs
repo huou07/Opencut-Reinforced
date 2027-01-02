@@ -766,6 +766,8 @@ fn closing_the_desktop_project_clears_the_borrowed_web_session() {
     );
 
     // Restore the environment and the default sync state.
+    // SAFETY: this test binary is single-threaded at this point and this
+    // function is the only reader/writer of OR_DATA_ROOT.
     unsafe {
         match previous_data_home {
             Some(value) => std::env::set_var("OR_DATA_ROOT", value),

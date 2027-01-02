@@ -285,13 +285,12 @@ fn parse_options(args: &[OsString], json: bool) -> Result<TestOptions, CliError>
     let mut target = None;
     let mut rest: Vec<OsString> = Vec::new();
     for argument in args {
-        if target.is_none() {
-            if let Some(text) = argument.to_str() {
-                if let Some(parsed) = TargetOs::parse(text) {
-                    target = Some(parsed);
-                    continue;
-                }
-            }
+        if target.is_none()
+            && let Some(text) = argument.to_str()
+            && let Some(parsed) = TargetOs::parse(text)
+        {
+            target = Some(parsed);
+            continue;
         }
         rest.push(argument.clone());
     }
@@ -310,7 +309,7 @@ fn parse_options(args: &[OsString], json: bool) -> Result<TestOptions, CliError>
     )?;
     let only = options
         .all("--only")
-        .into_iter()
+        .iter()
         .filter_map(|value| value.to_str().map(str::to_owned))
         .collect();
     Ok(TestOptions {
@@ -965,10 +964,9 @@ fn read_http_message(stream: &mut TcpStream) -> Result<Vec<u8>, String> {
                 .lines()
                 .find_map(|line| line.strip_prefix("content-length:"))
                 .and_then(|value| value.trim().parse::<usize>().ok())
+                && buffer.len() >= body_start + length
             {
-                if buffer.len() >= body_start + length {
-                    return Ok(buffer);
-                }
+                return Ok(buffer);
             }
         }
         match stream.read(&mut chunk) {
@@ -1178,10 +1176,10 @@ fn display_in_use(number: u32) -> bool {
 fn wait_for_web(sandbox: &Sandbox, web: &RunningWeb) -> Result<(), String> {
     let started = Instant::now();
     loop {
-        if let Ok(reply) = web.get("/api/health") {
-            if reply.status == 200 {
-                return Ok(());
-            }
+        if let Ok(reply) = web.get("/api/health")
+            && reply.status == 200
+        {
+            return Ok(());
         }
         if started.elapsed() >= WEB_BOOT_TIMEOUT {
             let stderr = fs::read_to_string(sandbox.logs.join("headless-web.stderr.log"))
@@ -1367,7 +1365,8 @@ fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
         ci_fresh: options.ci_fresh,
     };
 
-    let suites: Vec<(&str, fn(&mut RunContext) -> Vec<Check>)> = vec![
+    type Suite = (&'static str, fn(&mut RunContext) -> Vec<Check>);
+    let suites: Vec<Suite> = vec![
         ("runtime", suite_runtime),
         ("project", suite_project),
         ("media", suite_media),
@@ -2767,7 +2766,7 @@ fn suite_media(context: &mut RunContext) -> Vec<Check> {
     }
 
     // Keep the fixtures for the export suite.
-    let _ = context_fixtures_store(context, fixtures);
+    context_fixtures_store(context, fixtures);
 
     checks
 }
@@ -2994,6 +2993,7 @@ struct ExportCase {
 }
 
 impl ExportCase {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         id: &'static str,
         profile: &'static str,
@@ -3097,19 +3097,20 @@ fn export_cases(target: TargetOs, machine_profile: Option<&Value>) -> Vec<Export
         // Windows checks the machine's available H.264 hardware encoder(s) and
         // the Media Foundation software encoder (`h264_mf`).
         let mut hardware: Vec<&str> = Vec::new();
-        if let Some(profile) = machine_profile {
-            if let Some(rows) = profile["encoders"].as_array() {
-                for row in rows {
-                    let codec = row["codec"].as_str().unwrap_or("");
-                    let bit_depth = row["bit_depth"].as_u64().unwrap_or(0);
-                    let hardware_flag = row["hardware"].as_bool().unwrap_or(false);
-                    if codec == "h264" && bit_depth == 8 && hardware_flag {
-                        if let Some(encoder) = row["encoder"].as_str() {
-                            if !hardware.contains(&encoder) {
-                                hardware.push(encoder);
-                            }
-                        }
-                    }
+        if let Some(profile) = machine_profile
+            && let Some(rows) = profile["encoders"].as_array()
+        {
+            for row in rows {
+                let codec = row["codec"].as_str().unwrap_or("");
+                let bit_depth = row["bit_depth"].as_u64().unwrap_or(0);
+                let hardware_flag = row["hardware"].as_bool().unwrap_or(false);
+                if codec == "h264"
+                    && bit_depth == 8
+                    && hardware_flag
+                    && let Some(encoder) = row["encoder"].as_str()
+                    && !hardware.contains(&encoder)
+                {
+                    hardware.push(encoder);
                 }
             }
         }
@@ -3504,8 +3505,8 @@ fn wav_has_signal(bytes: &[u8]) -> bool {
         if id == b"data" {
             let data = &bytes[offset + 8..(offset + 8 + size).min(bytes.len())];
             let mut peak = 0i32;
-            for pair in data.chunks_exact(2) {
-                let sample = i16::from_le_bytes([pair[0], pair[1]]) as i32;
+            for pair in data.as_chunks::<2>().0 {
+                let sample = i16::from_le_bytes(*pair) as i32;
                 peak = peak.max(sample.abs());
             }
             return peak > 50;
@@ -4939,12 +4940,11 @@ fn orphan_processes(sandbox: &Sandbox, address: &str) -> Vec<String> {
                 continue;
             };
             let text = String::from_utf8_lossy(&cmdline).replace('\0', " ");
-            if (text.contains(&harness_text) || text.contains("echo-acp"))
+            if ((text.contains(&harness_text) || text.contains("echo-acp"))
                 && !text.contains("or-cli")
-                && !text.contains("test")
+                && !text.contains("test"))
+                || (text.contains("headless-web") && text.contains(&sandbox_text))
             {
-                found.push(format!("{pid}: {text}"));
-            } else if text.contains("headless-web") && text.contains(&sandbox_text) {
                 found.push(format!("{pid}: {text}"));
             }
         }
@@ -4953,12 +4953,11 @@ fn orphan_processes(sandbox: &Sandbox, address: &str) -> Vec<String> {
         if let Ok(output) = Command::new("pgrep").args(["-fl", "pi-acp"]).output() {
             for line in String::from_utf8_lossy(&output.stdout).lines() {
                 let pid = line.split_whitespace().next().unwrap_or("");
-                if let Ok(pid) = pid.parse::<u32>() {
-                    if pid != std::process::id()
-                        && line.contains(sandbox.home.to_string_lossy().as_ref())
-                    {
-                        found.push(line.to_owned());
-                    }
+                if let Ok(pid) = pid.parse::<u32>()
+                    && pid != std::process::id()
+                    && line.contains(sandbox.home.to_string_lossy().as_ref())
+                {
+                    found.push(line.to_owned());
                 }
             }
         }
@@ -5070,7 +5069,7 @@ fn suite_web_security(context: &mut RunContext) -> Vec<Check> {
         let started = Instant::now();
         let id = format!(
             "web-security.refuse_bind_{}",
-            label.replace('.', "_").replace(':', "_")
+            label.replace(['.', ':'], "_")
         );
         // `::` is not a legal file-name character on Windows.
         let safe_label: String = label
@@ -5559,7 +5558,7 @@ mod tests {
             "`or test macos` must run on a macos host; pass --ssh <host> to run it remotely",
         );
         assert_eq!(error.exit_code(), 2);
-        assert_eq!(error.json(), true);
+        assert!(error.json());
         let rendered = error.render();
         let value: Value = serde_json::from_str(&rendered).expect("a JSON refusal");
         assert_eq!(value["error"]["code"], "TARGET_OS_MISMATCH");
@@ -5616,11 +5615,7 @@ mod tests {
 
     #[test]
     fn the_sandbox_isolates_data_cache_temp_and_path() {
-        let target = if TargetOs::Linux.host_matches() {
-            TargetOs::Linux
-        } else {
-            TargetOs::Linux
-        };
+        let target = TargetOs::Linux;
         let sandbox = Sandbox::create(target, PathBuf::from("/app")).expect("sandbox");
         let env: std::collections::BTreeMap<String, OsString> = sandbox
             .env()
