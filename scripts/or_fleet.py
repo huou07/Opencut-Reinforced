@@ -104,13 +104,25 @@ def run_remote(target: str, host: str, args: argparse.Namespace) -> dict:
     script = f"{root}/scripts/or_build_and_test.py"
     fast_flag = " --fast" if args.fast else ""
     if target == "mac":
+        env_prefix = ""
+        if args.mac_env:
+            exports = " ".join(
+                f"export {pair}" for pair in args.mac_env.split(";") if pair.strip()
+            )
+            env_prefix = exports + " && "
         remote = (
             f"cd {root} && export PATH=\"$HOME/.cargo/bin:/opt/homebrew/bin:$PATH\" && "
-            f"python3 {script} mac{fast_flag} --json"
+            f"{env_prefix}python3 {script} mac{fast_flag} --json"
         )
     else:
+        env_prefix = ""
+        if args.win_env:
+            sets = " && ".join(
+                f'set "{pair}"' for pair in args.win_env.split(";") if pair.strip()
+            )
+            env_prefix = sets + " && "
         remote = (
-            f"cd /d {root} && python {script.replace('/', chr(92))} windows{fast_flag} --json"
+            f"cd /d {root} && {env_prefix}python {script.replace('/', chr(92))} windows{fast_flag} --json"
         )
     started = time.monotonic()
     try:
@@ -207,6 +219,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--remote-timeout", type=float, default=7200.0, help="remote run timeout")
     parser.add_argument("--mac-root", help="checkout path on the mac host")
     parser.add_argument("--win-root", help="checkout path on the windows host")
+    parser.add_argument(
+        "--mac-env",
+        help='extra `K=V;K=V` exported on the mac host before the run (e.g. OR_WHISPER_CLI_PATH=…)',
+    )
+    parser.add_argument(
+        "--win-env",
+        help='extra `K=V;K=V` set on the windows host (the ssh cmd shell has no toolchain PATH by default)',
+    )
     parser.add_argument("--json", action="store_true", help="print the merged JSON document")
     args = parser.parse_args(argv)
 
