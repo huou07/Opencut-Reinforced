@@ -297,7 +297,10 @@ void main() {
     final bytes = File('${root.path}/tools/or.cmd').readAsBytesSync();
     expect(bytes.sublist(0, 3), isNot([0xEF, 0xBB, 0xBF]));
     expect(wrapper, startsWith('@echo off\r\nchcp 65001>nul\r\n'));
-    await workspace.writeOrCli(r'C:\Nguyễn Văn A & (test)\or.exe', platform: windows);
+    await workspace.writeOrCli(
+      r'C:\Nguyễn Văn A & (test)\or.exe',
+      platform: windows,
+    );
     final hostile = File('${root.path}/tools/or.cmd').readAsStringSync();
     expect(hostile, contains('echo tools/or: the or CLI is missing at "'));
     expect(hostile, contains(r'C:\Nguyễn Văn A & (test)\or.exe" 1>&2'));

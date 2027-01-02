@@ -654,7 +654,7 @@ jobs:
           # package_linux_flatpak.sh verifies its licences/ tree before building;
           # a flatpak bundle is an OSTree archive that cannot be listed by the
           # `file`/`unzip` tools above, so the gate is in that script.
-          ls -l dist/Opencut-Reinforced-${version}-x86_64.flatpak
+          ls -l "dist/Opencut-Reinforced-${version}-x86_64.flatpak"
           echo "licence texts present in both archives"
 
       - name: Create or update the release

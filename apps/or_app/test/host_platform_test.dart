@@ -71,7 +71,8 @@ void main() {
         'OR_DATA_ROOT': r'C:\Temp\or-test-data',
         'OR_CACHE_ROOT': r'C:\Temp\or-test-cache',
       },
-      executablePath: '$user\\AppData\\Local\\Programs\\Opencut Reinforced\\or_app.exe',
+      executablePath:
+          '$user\\AppData\\Local\\Programs\\Opencut Reinforced\\or_app.exe',
     );
     expect(host.homeDirectory, user);
     expect(host.appDataDirectory, r'C:\Temp\or-test-data');
