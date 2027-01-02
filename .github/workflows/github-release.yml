@@ -1,0 +1,272 @@
+name: GitHub Release fresh-machine
+
+# Zero-build CI + fresh-machine `or test`.
+#
+# Nothing in this workflow compiles anything: no Rust, no Flutter, no MSVC, no
+# Xcode, no Vulkan SDK, no FFmpeg or Whisper build, no model download. The
+# packages are built at home (or build / or_fleet.py), verified there with the
+# full `or test`, and attached to a DRAFT GitHub Release. These jobs install the
+# finished package on a fresh runner and run the installed product's own
+# acceptance verb against it.
+#
+# Procedure and failure checklist: docs/operations/github-release.md.
+# Gate: python3 scripts/check_workflow_rules.py (part of scripts/check-repo.sh).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Draft release tag to verify (for example v0.1.33)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: github-release-fresh-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The draft whose assets these jobs install. The draft carries the finished
+  # packages, SHA256SUMS.txt and COMMIT.txt from the same commit.
+  OR_RELEASE_TAG: ${{ inputs.tag }}
+
+jobs:
+  fresh-linux:
+    name: Fresh Ubuntu install and or test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the fixture and the verification scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p download
+          gh release download "$OR_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.deb' --pattern 'SHA256SUMS.txt' --pattern 'COMMIT.txt' \
+            --dir download
+          ls -lh download
+
+      - name: Verify the SHA-256 and the commit before installing
+        run: |
+          set -euo pipefail
+          deb="$(find download -maxdepth 1 -name '*.deb' -print -quit)"
+          test -s "$deb"
+          expected="$(awk -v file="$(basename "$deb")" '$2 == file {print $1}' download/SHA256SUMS.txt)"
+          test -n "$expected"
+          actual="$(sha256sum "$deb" | cut -d' ' -f1)"
+          test "$actual" = "$expected"
+          test "$(tr -d '[:space:]' < download/COMMIT.txt)" = "$(git rev-parse HEAD)"
+          echo "SHA-256 and COMMIT.txt verified for $(basename "$deb")"
+
+      - name: Install the Debian package on the fresh machine
+        run: |
+          set -euo pipefail
+          deb="$(find download -maxdepth 1 -name '*.deb' -print -quit)"
+          # The package declares its own runtime dependencies; no build package
+          # is installed here.
+          sudo apt-get update
+          sudo apt-get install -y "$(realpath "$deb")"
+          /opt/opencut-reinforced/or version
+
+      - name: Run or test linux --ci-fresh against the installed app
+        run: |
+          set -euo pipefail
+          /opt/opencut-reinforced/or test linux --ci-fresh --json \
+            --app-dir /opt/opencut-reinforced > test-linux.json
+          python3 - <<'PY'
+          import json, sys
+          report = json.load(open("test-linux.json"))
+          print(json.dumps(report, indent=2)[:4000])
+          assert report["overall_status"] == "pass", report["overall_status"]
+          assert report["summary"]["failed"] == 0, report["summary"]
+          assert report["mode"] == "ci-fresh", report["mode"]
+          PY
+
+      - name: Keep the fresh-machine report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fresh-linux-test
+          path: test-linux.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  fresh-macos:
+    name: Fresh macOS install and or test
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out the fixture and the verification scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p download
+          gh release download "$OR_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.dmg' --pattern 'SHA256SUMS.txt' --pattern 'COMMIT.txt' \
+            --dir download
+          ls -lh download
+
+      - name: Verify the SHA-256 and the commit before installing
+        run: |
+          set -euo pipefail
+          dmg="$(find download -maxdepth 1 -name '*.dmg' -print -quit)"
+          test -s "$dmg"
+          expected="$(awk -v file="$(basename "$dmg")" '$2 == file {print $1}' download/SHA256SUMS.txt)"
+          test -n "$expected"
+          actual="$(shasum -a 256 "$dmg" | cut -d' ' -f1)"
+          test "$actual" = "$expected"
+          test "$(tr -d '[:space:]' < download/COMMIT.txt)" = "$(git rev-parse HEAD)"
+          echo "SHA-256 and COMMIT.txt verified for $(basename "$dmg")"
+
+      - name: Install the DMG on the fresh machine
+        run: |
+          set -euo pipefail
+          dmg="$(realpath download/*.dmg)"
+          mount="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          ditto "$mount/Opencut Reinforced.app" "/Applications/Opencut Reinforced.app"
+          hdiutil detach "$mount"
+          "/Applications/Opencut Reinforced.app/Contents/MacOS/or" version
+
+      - name: Run or test macos --ci-fresh against the installed app
+        run: |
+          set -euo pipefail
+          "/Applications/Opencut Reinforced.app/Contents/MacOS/or" test macos --ci-fresh --json \
+            --app-dir "/Applications/Opencut Reinforced.app" > test-macos.json
+          python3 - <<'PY'
+          import json
+          report = json.load(open("test-macos.json"))
+          print(json.dumps(report, indent=2)[:4000])
+          assert report["overall_status"] == "pass", report["overall_status"]
+          assert report["summary"]["failed"] == 0, report["summary"]
+          assert report["mode"] == "ci-fresh", report["mode"]
+          PY
+
+      - name: Keep the fresh-machine report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fresh-macos-test
+          path: test-macos.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  fresh-windows:
+    name: Fresh Windows install and or test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the fixture and the verification scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the draft assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path download | Out-Null
+          gh release download $env:OR_RELEASE_TAG --repo $env:GITHUB_REPOSITORY `
+            --pattern '*windows-x64-setup.exe' --pattern 'SHA256SUMS.txt' `
+            --pattern 'COMMIT.txt' --dir download
+          Get-ChildItem download | Format-Table Name, Length
+
+      - name: Verify the SHA-256 and the commit before installing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem download/*setup.exe | Select-Object -First 1
+          $actual = (Get-FileHash -Algorithm SHA256 $exe.FullName).Hash.ToLower()
+          $sums = Get-Content download/SHA256SUMS.txt -Raw
+          if ($sums -notmatch $actual) { throw 'the installer SHA-256 is not in SHA256SUMS.txt' }
+          $commit = (Get-Content download/COMMIT.txt -Raw).Trim()
+          $head = (git rev-parse HEAD).Trim()
+          if ($commit -ne $head) { throw "COMMIT.txt ($commit) does not match HEAD ($head)" }
+          'SHA-256 and COMMIT.txt verified'
+
+      - name: Install the Inno Setup package on the fresh machine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem download/*setup.exe | Select-Object -First 1
+          $process = Start-Process -FilePath $exe.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "installer exited $($process.ExitCode)" }
+          $or = Join-Path $env:LOCALAPPDATA 'Programs\Opencut Reinforced\or.exe'
+          & $or version
+
+      - name: Run or test windows --ci-fresh against the installed app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $or = Join-Path $env:LOCALAPPDATA 'Programs\Opencut Reinforced\or.exe'
+          $appDir = Join-Path $env:LOCALAPPDATA 'Programs\Opencut Reinforced'
+          & $or test windows --ci-fresh --json --app-dir $appDir > test-windows.json
+          python - <<'PY'
+          import json
+          report = json.load(open("test-windows.json"))
+          print(json.dumps(report, indent=2)[:4000])
+          assert report["overall_status"] == "pass", report["overall_status"]
+          assert report["summary"]["failed"] == 0, report["summary"]
+          assert report["mode"] == "ci-fresh", report["mode"]
+          PY
+
+      - name: Keep the fresh-machine report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fresh-windows-test
+          path: test-windows.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  publish:
+    name: Publish only when all three fresh machines passed
+    needs: [fresh-linux, fresh-macos, fresh-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download the three fresh-machine reports
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          path: reports
+          merge-multiple: false
+
+      - name: Require overall_status pass and failed 0 on every target
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, sys
+          from pathlib import Path
+          reports = sorted(Path("reports").glob("*/test-*.json"))
+          assert len(reports) == 3, f"expected 3 fresh-machine reports, got {reports}"
+          for path in reports:
+              report = json.loads(path.read_text())
+              print(path, report.get("target_os"), report.get("overall_status"),
+                    report.get("summary"))
+              assert report["overall_status"] == "pass", f"{path}: {report['overall_status']}"
+              assert report["summary"]["failed"] == 0, f"{path}: {report['summary']}"
+              assert report["mode"] == "ci-fresh", f"{path}: {report['mode']}"
+          PY
+
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "$OR_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          echo "published $OR_RELEASE_TAG after three fresh-machine passes"

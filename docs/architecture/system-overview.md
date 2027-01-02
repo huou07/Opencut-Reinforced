@@ -102,10 +102,22 @@ its feature document, and recheck source and runtime before relying on it.
 
 ## Architecture change rule
 
-Do not introduce a second orchestrator, service, database, editing engine, or
-project state. A significant or hard-to-reverse change (new subsystem, render or
-media engine replacement, new persistent format) requires an ADR in `docs/adr/`
-and measured evidence.
+Original rule 1 of this repository (in force since the first commit, restated
+once here so `AGENTS.md` stays a routing page):
+
+1. Human UI, CLI and agents operate on the same underlying command/state model —
+   one core, one project state. Do not build agent automation by clicking UI
+   controls, and do not introduce a second orchestrator, service, database,
+   editing engine or project state.
+2. Domain logic stays out of presentation code; a behaviour change lands in the
+   Rust command/query path first, and the Flutter UI consumes the bounded read
+   model the bridge exposes.
+3. A significant, hard-to-reverse change (new subsystem, render or media engine
+   replacement, new persistent format) requires an ADR in `docs/adr/` and
+   measured evidence before the code lands.
+
+The rule is checked by `python3 scripts/check_workflow_rules.py` (the page
+must keep the rule; a second copy in `AGENTS.md` fails the gate).
 
 ## Related
 

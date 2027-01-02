@@ -101,7 +101,22 @@ impl Check {
     /// (Whisper transcription, the GPU/CPU fallback runs). Its status is
     /// `skipped_fast`, never `pass`, so a fast dev run cannot be read as a
     /// release certificate.
-    fn skipped_fast(
+    fn skipped_fast(id: &str, category: &str, started: Instant, reason: &str, repro: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            category: category.to_owned(),
+            status: "skipped_fast",
+            duration_ms: started.elapsed().as_millis() as u64,
+            evidence: json!({"reason": reason, "skipped_fast": true}),
+            error: None,
+            repro_hint: repro.to_owned(),
+        }
+    }
+
+    /// A check skipped by `--ci-fresh` because a fresh GitHub runner has no
+    /// discrete GPU or must not download a model. Its status is
+    /// `skipped_ci_fresh`, never `pass`, and the reason is in the evidence.
+    fn skipped_ci_fresh(
         id: &str,
         category: &str,
         started: Instant,
@@ -111,9 +126,9 @@ impl Check {
         Self {
             id: id.to_owned(),
             category: category.to_owned(),
-            status: "skipped_fast",
+            status: "skipped_ci_fresh",
             duration_ms: started.elapsed().as_millis() as u64,
-            evidence: json!({"reason": reason, "skipped_fast": true}),
+            evidence: json!({"reason": reason, "skipped_ci_fresh": true}),
             error: None,
             repro_hint: repro.to_owned(),
         }
@@ -260,6 +275,10 @@ struct TestOptions {
     /// fixed-cost ones `skipped_fast` (never `pass`), so a fast run is never
     /// mistaken for a full release certificate.
     fast: bool,
+    /// Fresh GitHub runner mode: the heavy GPU/Whisper-download checks are
+    /// `skipped_ci_fresh` with their reason, never `pass`. Everything a fresh
+    /// machine can do still runs, and the report says `"mode": "ci-fresh"`.
+    ci_fresh: bool,
 }
 
 fn parse_options(args: &[OsString], json: bool) -> Result<TestOptions, CliError> {
@@ -280,7 +299,13 @@ fn parse_options(args: &[OsString], json: bool) -> Result<TestOptions, CliError>
         &rest,
         &["--app-dir", "--only", "--ssh"],
         &["--only"],
-        &["--fail-fast", "--keep-sandbox-on-fail", "--verbose", "--fast"],
+        &[
+            "--fail-fast",
+            "--keep-sandbox-on-fail",
+            "--verbose",
+            "--fast",
+            "--ci-fresh",
+        ],
         json,
     )?;
     let only = options
@@ -300,6 +325,7 @@ fn parse_options(args: &[OsString], json: bool) -> Result<TestOptions, CliError>
             .map(str::to_owned),
         verbose: options.flag("--verbose"),
         fast: options.flag("--fast"),
+        ci_fresh: options.flag("--ci-fresh"),
     })
 }
 
@@ -391,6 +417,9 @@ fn run_over_ssh(
     if options.fast {
         remote_command.push_str(" --fast");
     }
+    if options.ci_fresh {
+        remote_command.push_str(" --ci-fresh");
+    }
     if options.keep_sandbox_on_fail {
         remote_command.push_str(" --keep-sandbox-on-fail");
     }
@@ -466,6 +495,9 @@ struct Summary {
     /// Checks skipped by `--fast` (heavy fixed-cost steps). Separate from
     /// `passed` and `not_applicable` so a fast run is visibly partial.
     skipped_fast: usize,
+    /// Checks skipped by `--ci-fresh` (no GPU / no model download on a fresh
+    /// GitHub runner). Counted separately so the mode is visible in the JSON.
+    skipped_ci_fresh: usize,
     duration_ms: u64,
 }
 
@@ -478,7 +510,8 @@ struct TestReport {
     app_version: String,
     commit: String,
     target_install_path: String,
-    /// `"full"` (the release certificate) or `"fast"` (the daily-dev loop).
+    /// `"full"` (the release certificate), `"fast"` (the daily-dev loop) or
+    /// `"ci-fresh"` (the fresh GitHub runner).
     mode: String,
     overall_status: String,
     summary: Summary,
@@ -503,6 +536,7 @@ impl TestReport {
                 "failed": self.summary.failed,
                 "not_applicable": self.summary.not_applicable,
                 "skipped_fast": self.summary.skipped_fast,
+                "skipped_ci_fresh": self.summary.skipped_ci_fresh,
                 "duration_ms": self.summary.duration_ms,
             },
             "checks": self.checks.iter().map(Check::to_value).collect::<Vec<_>>(),
@@ -514,7 +548,7 @@ impl TestReport {
         app_dir: &Path,
         checks: Vec<Check>,
         started: Instant,
-        fast: bool,
+        mode: &str,
     ) -> Self {
         let host = or_platform::host().identity();
         let passed = checks.iter().filter(|c| c.status == "pass").count();
@@ -523,9 +557,10 @@ impl TestReport {
             .iter()
             .filter(|c| c.status == "not_applicable")
             .count();
-        let skipped_fast = checks
+        let skipped_fast = checks.iter().filter(|c| c.status == "skipped_fast").count();
+        let skipped_ci_fresh = checks
             .iter()
-            .filter(|c| c.status == "skipped_fast")
+            .filter(|c| c.status == "skipped_ci_fresh")
             .count();
         let info = or_core::app_info();
         Self {
@@ -538,7 +573,7 @@ impl TestReport {
                 .unwrap_or("unknown")
                 .to_owned(),
             target_install_path: app_dir.display().to_string(),
-            mode: if fast { "fast" } else { "full" }.to_owned(),
+            mode: mode.to_owned(),
             overall_status: if failed == 0 { "pass" } else { "fail" }.to_owned(),
             summary: Summary {
                 total: checks.len(),
@@ -546,6 +581,7 @@ impl TestReport {
                 failed,
                 not_applicable,
                 skipped_fast,
+                skipped_ci_fresh,
                 duration_ms: started.elapsed().as_millis() as u64,
             },
             checks,
@@ -562,12 +598,13 @@ fn render_text(report: &TestReport) -> String {
             report.overall_status.to_uppercase()
         ),
         format!(
-            "  {} total, {} passed, {} failed, {} not applicable, {} skipped_fast ({} ms)",
+            "  {} total, {} passed, {} failed, {} not applicable, {} skipped_fast, {} skipped_ci_fresh ({} ms)",
             report.summary.total,
             report.summary.passed,
             report.summary.failed,
             report.summary.not_applicable,
             report.summary.skipped_fast,
+            report.summary.skipped_ci_fresh,
             report.summary.duration_ms
         ),
     ];
@@ -1241,6 +1278,12 @@ struct RunContext<'a> {
     /// `--fast`: emit `skipped_fast` for the heavy fixed-cost checks instead of
     /// running them (never `pass`).
     fast: bool,
+    /// `--ci-fresh`: a fresh GitHub runner with no discrete GPU and no cheap
+    /// Whisper download. The two checks that need one are reported
+    /// `skipped_ci_fresh` with their reason, never `pass`; every core check
+    /// still runs (install, paths, CLI, project, media, preview, export, Web
+    /// Remote and its security boundary).
+    ci_fresh: bool,
 }
 
 impl<'a> RunContext<'a> {
@@ -1251,9 +1294,23 @@ impl<'a> RunContext<'a> {
     }
 }
 
+/// The report's `mode` string: `"fast"` (daily dev), `"ci-fresh"` (fresh GitHub
+/// runner) or `"full"` (the release certificate). `--ci-fresh` wins over
+/// `--fast` because it is the stricter statement about what was skipped.
+fn test_mode(options: &TestOptions) -> &'static str {
+    if options.ci_fresh {
+        "ci-fresh"
+    } else if options.fast {
+        "fast"
+    } else {
+        "full"
+    }
+}
+
 fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
     let started = Instant::now();
     let mut checks: Vec<Check> = Vec::new();
+    let mode = test_mode(options);
     let app_dir = options
         .app_dir
         .clone()
@@ -1270,7 +1327,7 @@ fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
                 format!("sandbox could not be created: {error}"),
                 "or test <os> --app-dir <path>",
             ));
-            return TestReport::build(target, &app_dir, checks, started, options.fast);
+            return TestReport::build(target, &app_dir, checks, started, mode);
         }
     };
 
@@ -1307,6 +1364,7 @@ fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
         web_boot_error,
         models_seeded,
         fast: options.fast,
+        ci_fresh: options.ci_fresh,
     };
 
     let suites: Vec<(&str, fn(&mut RunContext) -> Vec<Check>)> = vec![
@@ -1347,7 +1405,7 @@ fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
         stop_web(web);
     }
 
-    let report = TestReport::build(target, &app_dir, checks, started, options.fast);
+    let report = TestReport::build(target, &app_dir, checks, started, mode);
     let failed = report.overall_status != "pass";
     if failed && options.keep_sandbox_on_fail {
         eprintln!("or test: sandbox kept at {}", sandbox.root.display());
@@ -3763,7 +3821,17 @@ fn suite_ai(context: &mut RunContext) -> Vec<Check> {
     //    `--fast` skips it: a CPU Whisper transcription is ~26 s of fixed cost,
     //    far over the daily-dev loop. The check is reported `skipped_fast`, not
     //    `pass`, so a fast run is visibly partial.
-    if context.fast {
+    //    `--ci-fresh` skips it for a different reason: a fresh GitHub runner
+    //    must not download the Whisper model. `skipped_ci_fresh`, never `pass`.
+    if context.ci_fresh {
+        checks.push(Check::skipped_ci_fresh(
+            "whisper.transcribe",
+            "ai",
+            Instant::now(),
+            "Whisper transcription needs the Whisper model download, which is not a CI cost; run `or test` without --ci-fresh on a hardware host",
+            &repro(target, "--only ai"),
+        ));
+    } else if context.fast {
         checks.push(Check::skipped_fast(
             "whisper.transcribe",
             "ai",
@@ -3955,6 +4023,23 @@ fn suite_ai_windows_fallbacks(context: &mut RunContext, speech_wav: Option<&Path
 
     // The DirectML + Vulkan-whisper fallback runs transcribe/segment models and
     // are heavy fixed-cost steps; `--fast` reports them `skipped_fast`.
+    // `--ci-fresh` reports them `skipped_ci_fresh`: a GitHub runner has no
+    // discrete GPU, so the accelerator path cannot be exercised there.
+    if context.ci_fresh && target == TargetOs::Windows {
+        for id in [
+            "ai.windows_directml_cpu_fallback",
+            "ai.windows_whisper_vulkan_cpu_fallback",
+        ] {
+            checks.push(Check::skipped_ci_fresh(
+                id,
+                "ai",
+                Instant::now(),
+                "no discrete GPU on the GitHub runner; run `or test windows` on a hardware host",
+                &repro(target, "--only ai"),
+            ));
+        }
+        return checks;
+    }
     if context.fast && target == TargetOs::Windows {
         for id in [
             "ai.windows_directml_cpu_fallback",
@@ -5201,9 +5286,27 @@ mod tests {
     fn a_fast_report_names_its_mode_and_keeps_skipped_fast_apart() {
         let started = Instant::now();
         let checks = vec![
-            Check::ok("a.pass", "runtime", started, json!({}), "or test linux --fast"),
-            Check::fail("b.fail", "ai", started, "boom".to_owned(), "or test linux --fast"),
-            Check::not_applicable("c.na", "export", started, "OS limit", "or test linux --fast"),
+            Check::ok(
+                "a.pass",
+                "runtime",
+                started,
+                json!({}),
+                "or test linux --fast",
+            ),
+            Check::fail(
+                "b.fail",
+                "ai",
+                started,
+                "boom".to_owned(),
+                "or test linux --fast",
+            ),
+            Check::not_applicable(
+                "c.na",
+                "export",
+                started,
+                "OS limit",
+                "or test linux --fast",
+            ),
             Check::skipped_fast(
                 "whisper.transcribe",
                 "ai",
@@ -5212,7 +5315,7 @@ mod tests {
                 "or test linux",
             ),
         ];
-        let report = TestReport::build(TargetOs::Linux, Path::new("/app"), checks, started, true);
+        let report = TestReport::build(TargetOs::Linux, Path::new("/app"), checks, started, "fast");
         let value = report.to_value();
         assert_eq!(value["mode"], "fast");
         // `skipped_fast` is its own bucket: never counted as pass or
@@ -5233,6 +5336,79 @@ mod tests {
     }
 
     #[test]
+    fn ci_fresh_flag_is_parsed_and_names_its_mode() {
+        let options = match parse_options(
+            &[OsString::from("linux"), OsString::from("--ci-fresh")],
+            false,
+        ) {
+            Ok(options) => options,
+            Err(_) => panic!("--ci-fresh must parse"),
+        };
+        assert!(options.ci_fresh);
+        assert!(!options.fast);
+        assert_eq!(test_mode(&options), "ci-fresh");
+        // The mode string wins over `--fast` when both are passed: the report
+        // is the stricter statement about what was skipped.
+        let both = match parse_options(
+            &[
+                OsString::from("linux"),
+                OsString::from("--ci-fresh"),
+                OsString::from("--fast"),
+            ],
+            false,
+        ) {
+            Ok(options) => options,
+            Err(_) => panic!("--ci-fresh --fast must parse"),
+        };
+        assert_eq!(test_mode(&both), "ci-fresh");
+    }
+
+    #[test]
+    fn a_ci_fresh_report_keeps_skipped_ci_fresh_apart_from_pass() {
+        let started = Instant::now();
+        let checks = vec![
+            Check::ok(
+                "a.pass",
+                "runtime",
+                started,
+                json!({}),
+                "or test linux --ci-fresh",
+            ),
+            Check::skipped_ci_fresh(
+                "whisper.transcribe",
+                "ai",
+                started,
+                "Whisper transcription needs the model download",
+                "or test linux",
+            ),
+        ];
+        let report = TestReport::build(
+            TargetOs::Linux,
+            Path::new("/app"),
+            checks,
+            started,
+            "ci-fresh",
+        );
+        let value = report.to_value();
+        assert_eq!(value["mode"], "ci-fresh");
+        // A skipped ci-fresh check is never counted as pass: the fresh run
+        // says what it skipped and the reason, and a hardware host is still
+        // the release certificate.
+        assert_eq!(value["summary"]["skipped_ci_fresh"], 1);
+        assert_eq!(value["summary"]["passed"], 1);
+        assert_eq!(value["summary"]["failed"], 0);
+        assert_eq!(value["overall_status"], "pass");
+        let skipped = value["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["id"] == "whisper.transcribe")
+            .unwrap();
+        assert_eq!(skipped["status"], "skipped_ci_fresh");
+        assert_eq!(skipped["evidence"]["skipped_ci_fresh"], true);
+    }
+
+    #[test]
     fn a_full_report_uses_mode_full_and_skipped_fast_zero() {
         let started = Instant::now();
         let report = TestReport::build(
@@ -5240,7 +5416,7 @@ mod tests {
             Path::new("/app"),
             vec![Check::ok("a", "runtime", started, json!({}), "")],
             started,
-            false,
+            "full",
         );
         let value = report.to_value();
         assert_eq!(value["mode"], "full");
@@ -5284,6 +5460,7 @@ mod tests {
                 failed: 1,
                 not_applicable: 1,
                 skipped_fast: 0,
+                skipped_ci_fresh: 0,
                 duration_ms: 7,
             },
             checks,
@@ -5332,7 +5509,7 @@ mod tests {
     fn overall_status_is_pass_only_when_no_check_failed() {
         let started = Instant::now();
         let make = |checks: Vec<Check>| {
-            TestReport::build(TargetOs::Linux, Path::new("/app"), checks, started, false)
+            TestReport::build(TargetOs::Linux, Path::new("/app"), checks, started, "full")
         };
         let green = make(vec![Check::ok("a", "runtime", started, json!({}), "")]);
         assert_eq!(green.overall_status, "pass");

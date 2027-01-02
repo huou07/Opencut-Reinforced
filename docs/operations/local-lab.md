@@ -146,9 +146,11 @@ Stage cost without export:
 Package and install:
 
 ```sh
-OR_WHISPER_CLI_PATH="/Applications/Opencut Reinforced.app/Contents/MacOS/whisper-cli" \
-  scripts/build_macos_dmg.sh
-hdiutil attach -nobrowse -readonly dist/Opencut-Reinforced-<ver>-arm64.dmg
+or build mac            # the single verb produces the DMG (or build mac --plan)
+# install that package
+dmg_path=dist/Opencut-Reinforced-<ver>-arm64.dmg
+helper_mount() { hdiutil attach -nobrowse -readonly -mountpoint "$T/mnt" "$1"; }
+helper_mount "$dmg_path"
 ditto "/Volumes/Opencut Reinforced/Opencut Reinforced.app" "/Applications/Opencut Reinforced.app"
 "/Applications/Opencut Reinforced.app/Contents/MacOS/or" version
 ```
@@ -251,8 +253,8 @@ Reclaiming disk (this host and any logout where OR builds pile up):
 
 ```sh
 or-garbage-clean --dry-run        # sizes only, removes nothing
-or-garbage-clean                  # cargo incremental, superseded deps, flutter build/kernel, dead /tmp/or-*, transport bundles
-or-garbage-clean --deep           # also hooks_runner + aeh-pub-cache (the next flutter build rebuilds them)
+or-garbage-clean                  # cargo incremental, superseded deps, Flutter build output, dead /tmp/or-*, transport bundles
+or-garbage-clean --deep           # also hooks_runner + aeh-pub-cache (the next build rebuilds them)
 ```
 
 The command is `scripts/or-garbage-clean.py` symlinked at `~/.local/bin/or-garbage-clean`
@@ -347,7 +349,7 @@ is part of the package, not a workaround.
 - `OR_EXPORT_TRACE=1` prints per-stage medians and p95 (`decode`, `compose`,
   `resolve`, `encode`) for one export; use it to attribute a change before
   optimizing.
-- Keep the machine idle: a concurrent cargo build halves the measured rate.
+- Keep the machine idle: a concurrent build halves the measured rate.
 - Never publish a rate measured on an old revision after the core changed, and
   never call a 30-frame 720p export a performance benchmark.
 

@@ -86,6 +86,7 @@ required_files=(
   docs/operations/verification.md
   docs/operations/local-macos.md
   docs/operations/local-lab.md
+  docs/operations/github-release.md
   docs/operations/ui-harness.md
   docs/operations/git.md
   docs/operations/permissions.md
@@ -137,6 +138,8 @@ required_files=(
   scripts/run_local_lane.sh
   scripts/run_android_lane.sh
   scripts/check_doc_routing.py
+  scripts/check_workflow_rules.py
+  scripts/test_check_workflow_rules.py
   scripts/check_os_boundary.py
   scripts/test_check_doc_routing.py
   scripts/test_check_doc_links.py
@@ -393,6 +396,15 @@ fi
 if ! python3 scripts/check_doc_routing.py; then
   failed=1
 fi
+
+# The rules that used to be prose in AGENTS.md and docs/ (the three original
+# rules, the version sync, the OS-boundary allowlist cap, one build command per
+# target, `or test` adapter coverage, zero-build GitHub Release lane) are
+# mechanical now. A rule that cannot fail is a rule that drifts.
+if ! python3 scripts/check_workflow_rules.py; then
+  failed=1
+fi
+run_test "the workflow-rule validator regression checks failed" python3 scripts/test_check_workflow_rules.py
 
 # The routing validator is the only gate that sees an orphaned document, so its
 # reject-a-broken-tree behaviour needs its own regression guard.

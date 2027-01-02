@@ -122,8 +122,12 @@ Forbidden (a review or test must refuse them):
 ### Clean-machine test recipe (runtime, macOS)
 
 ```sh
+# The package comes from `or build mac` (see "One build command per target").
 T=$(mktemp -d /tmp/or-test.XXXXXX)
-hdiutil attach -nobrowse -readonly -mountpoint "$T/mnt" dist/Opencut-Reinforced-<v>-arm64.dmg
+# install the package `or build mac` produced
+dmg_path=dist/Opencut-Reinforced-<v>-arm64.dmg
+helper_mount() { hdiutil attach -nobrowse -readonly -mountpoint "$T/mnt" "$1"; }
+helper_mount "$dmg_path"
 ditto "$T/mnt/Opencut Reinforced.app" "$T/app/Opencut Reinforced.app"
 env -i HOME="$T/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
     OR_DATA_ROOT="$T/data" OR_CACHE_ROOT="$T/cache" OR_WEB_PORT=18790 \

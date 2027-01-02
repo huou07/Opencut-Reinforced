@@ -246,6 +246,8 @@ hand shows a black window because it waits for `OR_UI_SCENARIO_FILE`. Rebuild th
 normal app before handing the path to a person:
 
 ```sh
+# the harness debug bundle, not a package
+harness_bundle=build/macos/Build/Products/Debug/or_app.app
 cd apps/or_app && flutter build macos --debug
 ```
 
