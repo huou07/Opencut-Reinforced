@@ -37,11 +37,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Check out the fixture and the verification scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Download the draft assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,6 +47,21 @@ jobs:
             --pattern '*.deb' --pattern 'SHA256SUMS.txt' --pattern 'COMMIT.txt' \
             --dir download
           ls -lh download
+
+      - name: Resolve the release commit from COMMIT.txt
+        id: release_meta
+        run: |
+          set -euo pipefail
+          commit="$(grep -oE '[0-9a-f]{40}' download/COMMIT.txt | head -1)"
+          test -n "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "the draft was built from $commit"
+
+      - name: Check out the release commit (the fixture and verification scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release_meta.outputs.commit }}
+          persist-credentials: false
 
       - name: Verify the SHA-256 and the commit before installing
         run: |
@@ -107,11 +117,6 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - name: Check out the fixture and the verification scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Download the draft assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -122,6 +127,20 @@ jobs:
             --pattern '*.dmg' --pattern 'SHA256SUMS.txt' --pattern 'COMMIT.txt' \
             --dir download
           ls -lh download
+
+      - name: Resolve the release commit from COMMIT.txt
+        id: release_meta
+        run: |
+          set -euo pipefail
+          commit="$(grep -oE '[0-9a-f]{40}' download/COMMIT.txt | head -1)"
+          test -n "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the release commit (the fixture and verification scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release_meta.outputs.commit }}
+          persist-credentials: false
 
       - name: Verify the SHA-256 and the commit before installing
         run: |
@@ -177,11 +196,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - name: Check out the fixture and the verification scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Download the draft assets
         shell: pwsh
         env:
@@ -193,6 +207,22 @@ jobs:
             --pattern '*windows-x64-setup.exe' --pattern 'SHA256SUMS.txt' `
             --pattern 'COMMIT.txt' --dir download
           Get-ChildItem download | Format-Table Name, Length
+
+      - name: Resolve the release commit from COMMIT.txt
+        id: release_meta
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $raw = Get-Content download/COMMIT.txt -Raw
+          $m = [regex]::Match($raw, '[0-9a-f]{40}')
+          if (-not $m.Success) { throw 'COMMIT.txt carries no full commit sha' }
+          "commit=$($m.Value)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Check out the release commit (the fixture and verification scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release_meta.outputs.commit }}
+          persist-credentials: false
 
       - name: Verify the SHA-256 and the commit before installing
         shell: pwsh
