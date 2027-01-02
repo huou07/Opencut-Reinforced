@@ -29,6 +29,9 @@ USERS = ["huou07", "meomeo", "hp"]
 # source file never carries a literal that a secret scanner (gitleaks) reads as
 # a real PAT. The gate under test matches the assembled string.
 SYNTHETIC_GITHUB_TOKEN = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
+SYNTHETIC_JWT = (
+    "eyJhbGciOiJIUzI1NiJ9" + "." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0" + "." + "abcdefghijklmnopqrstuv"
+)
 
 
 def git(root: Path, *args: str) -> str:
@@ -85,7 +88,7 @@ class HygieneScanTests(unittest.TestCase):
         findings, _ = self.scan(
             {
                 "src/a.rs": 'let k = "sk-1234567890abcdefghijklmnopqrstuv";\n',
-                "src/b.rs": 'let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuv";\n',
+                "src/b.rs": f'let jwt = "{SYNTHETIC_JWT}";\n',
             }
         )
         codes = {f.code for f in findings}
