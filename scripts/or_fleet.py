@@ -504,16 +504,23 @@ def main(argv: list[str] | None = None) -> int:
                     "offline": 0,
                 },
                 "sync": sync_rows,
+                # Only the hosts whose sync failed are failure rows; the others
+                # are reported as they are (pass) and never turned into a fail
+                # by a sibling's problem.
                 "targets": [
                     {
                         "target": row["target"],
                         "host": row["host"],
-                        "status": "fail",
+                        "status": "fail" if row["status"] != "pass" else "pass",
                         "duration_ms": 0,
                         "commit": args.sync_sha,
                         "artifacts": [],
                         "test": {"overall_status": None, "mode": None, "summary": None},
-                        "error": {"code": row.get("code", "SYNC_FAILED"), "message": row.get("message", "")},
+                        "error": (
+                            {"code": row.get("code", "SYNC_FAILED"), "message": row.get("message", "")}
+                            if row["status"] != "pass"
+                            else None
+                        ),
                     }
                     for row in sync_rows
                 ],
