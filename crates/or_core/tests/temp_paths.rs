@@ -42,6 +42,12 @@ const REVIEWED: &[(&str, &str)] = &[
          removed after the model is copied into the scene and on copy failure",
     ),
     (
+        "crates/or_cli/src/commands/test.rs",
+        "the or test sandbox root and the X display probe (display_in_use) both live in \
+         the OS temp directory; the sandbox is removed at the end of the run (kept only \
+         with --keep-sandbox-on-fail) and the X socket probe only reads",
+    ),
+    (
         "crates/or_core/src/audio_cleanup.rs",
         "a decoded WAV beside ffmpeg's statistics pass, removed on every return including \
          the timeout and the spawn failure",
@@ -55,6 +61,11 @@ const REVIEWED: &[(&str, &str)] = &[
         "crates/or_media/src/encoder.rs",
         "the muxer probe: it opens a real output to learn whether this build can write the \
          container, and removes the file it wrote in the same function",
+    ),
+    (
+        "crates/or_os_adapter_deb_x86/src/lib.rs",
+        "the Linux garbage-clean plan lists the OS temp directory as a candidate root \
+         for the temp category; the collector reports an entry and never creates there",
     ),
     (
         "crates/or_platform/src/lib.rs",
