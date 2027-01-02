@@ -338,10 +338,18 @@ def apply_bump(version: str) -> None:
 
 
 def open_pr_and_merge(version: str, *, dry_run: bool) -> str:
-    """Commit the bump, open a PR into main, merge, return the merged sha."""
+    """Commit the bump, open a PR into main, merge, return the merged sha.
+
+    The release branch is created at the current HEAD before the bump commit:
+    pushing a branch that does not exist yet fails with
+    "src refspec release/<version> does not match any".
+    """
     branch = f"release/{version}"
     if dry_run:
         return "DRY_RUN_NO_MERGED_SHA"
+    create_branch = git("checkout", "-B", branch)
+    if create_branch.returncode != 0:
+        raise ReleaseError("BRANCH", f"could not create branch {branch}: {create_branch.stderr.strip()[:400]}")
     apply_bump(version)
     must_git("add", *BUMP_FILES)
     commit = git("commit", "-q", "-m", f"chore(release): {version}")
@@ -356,7 +364,10 @@ def open_pr_and_merge(version: str, *, dry_run: bool) -> str:
         "--body", f"Release {version} built by scripts/or_release.py.",
     ])
     if create.returncode != 0:
-        raise ReleaseError("PR_CREATE", f"gh pr create failed: {(create.stderr or create.stdout).strip()[:400]}")
+        # A PR may already exist for the branch (an earlier attempt); reuse it.
+        existing_pr = gh(["pr", "list", "--head", branch, "--json", "number,url", "--limit", "1"])
+        if existing_pr.returncode != 0 or '"number"' not in existing_pr.stdout:
+            raise ReleaseError("PR_CREATE", f"gh pr create failed: {(create.stderr or create.stdout).strip()[:400]}")
     merge = gh(["pr", "merge", branch, "--merge", "--delete-branch"])
     if merge.returncode != 0:
         raise ReleaseError("PR_MERGE", f"gh pr merge failed: {(merge.stderr or merge.stdout).strip()[:400]}")
