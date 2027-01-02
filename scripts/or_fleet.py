@@ -70,7 +70,9 @@ def host_config(target: str) -> dict:
     config = load_local_config()
     hosts = config.get("hosts") if isinstance(config.get("hosts"), dict) else {}
     row = hosts.get(target) if isinstance(hosts.get(target), dict) else {}
-    out = {k: v for k, v in row.items() if isinstance(v, str)}
+    out = {k: v for k, v in row.items() if k != "env" and isinstance(v, str)}
+    if isinstance(row.get("env"), dict):
+        out["env"] = {k: str(v) for k, v in row["env"].items() if isinstance(v, (str, int))}
     for key in ("root", "ssh", "env", "path"):
         env_key = f"OR_FLEET_{target.upper()}_{key.upper()}"
         if os.environ.get(env_key):
