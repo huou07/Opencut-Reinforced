@@ -106,8 +106,11 @@ def run_remote(target: str, host: str, args: argparse.Namespace) -> dict:
     if target == "mac":
         env_prefix = ""
         if args.mac_env:
+            # entries are NEWLINE separated so a value may contain ';' or spaces
             exports = " ".join(
-                f"export {pair}" for pair in args.mac_env.split(";") if pair.strip()
+                f"export {pair.split('=', 1)[0]}={shlex.quote(pair.split('=', 1)[1])}"
+                for pair in args.mac_env.splitlines()
+                if "=" in pair
             )
             env_prefix = exports + " && "
         remote = (
@@ -117,8 +120,9 @@ def run_remote(target: str, host: str, args: argparse.Namespace) -> dict:
     else:
         env_prefix = ""
         if args.win_env:
+            # entries are NEWLINE separated (a PATH value itself contains ';')
             sets = " && ".join(
-                f'set "{pair}"' for pair in args.win_env.split(";") if pair.strip()
+                f'set "{pair}"' for pair in args.win_env.splitlines() if pair.strip()
             )
             env_prefix = sets + " && "
         remote = (
@@ -221,11 +225,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--win-root", help="checkout path on the windows host")
     parser.add_argument(
         "--mac-env",
-        help='extra `K=V;K=V` exported on the mac host before the run (e.g. OR_WHISPER_CLI_PATH=…)',
+        help='extra K=V entries (newline separated) exported on the mac host before the run (e.g. OR_WHISPER_CLI_PATH=…)',
     )
     parser.add_argument(
         "--win-env",
-        help='extra `K=V;K=V` set on the windows host (the ssh cmd shell has no toolchain PATH by default)',
+        help='extra K=V entries (newline separated, values may contain ;) set on the windows host (its ssh cmd shell has no toolchain PATH by default)',
     )
     parser.add_argument("--json", action="store_true", help="print the merged JSON document")
     args = parser.parse_args(argv)
