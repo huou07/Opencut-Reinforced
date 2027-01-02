@@ -232,17 +232,22 @@ if ($Steps -contains 'installer') {
   # payload file + the installer script.
   $installerMarker = Join-Path $installerOut '.or_installer_inputs'
   $issPath = Join-Path $RepoRoot 'scripts/windows_installer.iss'
+  # `or.exe` is excluded from the byte hash: every cargo relink changes its PE
+  # TimeDateStamp and CodeView RSDS GUID, so its bytes never match (only it
+  # differed between two identical stage runs). Its identity is included by
+  # value instead (`or version --json`, which carries the build commit).
   $hashFiles = @($issPath)
-  $hashFiles += @(Get-ChildItem -Path $Bundle -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+  $hashFiles += @(Get-ChildItem -Path $Bundle -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -ne 'or.exe' } | ForEach-Object { $_.FullName })
   $insHasher = [System.Security.Cryptography.SHA256]::Create()
   $insStream = New-Object System.IO.MemoryStream
   $verBytes = [System.Text.Encoding]::UTF8.GetBytes($version)
   $insStream.Write($verBytes, 0, $verBytes.Length)
   foreach ($file in ($hashFiles | Sort-Object)) {
     $bytes = [System.IO.File]::ReadAllBytes($file)
-    # MSVC stamps a fresh TimeDateStamp into every PE link (bytes at
-    # e_lfanew+8), so an unchanged rebuild of or.exe would change the hash and
-    # defeat the cache; zero it for the hash input.
+    # MSVC also stamps a fresh TimeDateStamp into every PE link (bytes at
+    # e_lfanew+8); zero it for the hash input so an unchanged rebuild of a DLL
+    # does not change the hash.
     if ($bytes.Length -gt 0x40 -and ($bytes[0] -eq 0x4D) -and ($bytes[1] -eq 0x5A)) {
       $peOffset = [System.BitConverter]::ToInt32($bytes, 0x3C)
       if ($peOffset -gt 0 -and ($peOffset + 12) -lt $bytes.Length -and
@@ -251,6 +256,14 @@ if ($Steps -contains 'installer') {
       }
     }
     $insStream.Write($bytes, 0, $bytes.Length)
+  }
+  $bundleCli = Join-Path $Bundle 'or.exe'
+  if (Test-Path $bundleCli -PathType Leaf) {
+    $cliIdentity = (& $bundleCli version --json 2>$null | Out-String)
+    if ($LASTEXITCODE -eq 0 -and $cliIdentity.Trim().Length -gt 0) {
+      $identityBytes = [System.Text.Encoding]::UTF8.GetBytes($cliIdentity)
+      $insStream.Write($identityBytes, 0, $identityBytes.Length)
+    }
   }
   $installerHash = [System.BitConverter]::ToString($insHasher.ComputeHash($insStream.ToArray())).Replace('-', '').ToLowerInvariant()
   $insStream.Dispose()
