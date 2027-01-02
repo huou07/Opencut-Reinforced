@@ -281,7 +281,7 @@ jobs:
           $or = Join-Path $env:LOCALAPPDATA 'Programs\Opencut Reinforced\or.exe'
           $appDir = Join-Path $env:LOCALAPPDATA 'Programs\Opencut Reinforced'
           & $or test windows --ci-fresh --json --app-dir $appDir > test-windows.json
-          python - <<'PY'
+          @'
           import json
           report = json.load(open("test-windows.json"))
           print("mode", report["mode"], "overall", report["overall_status"], "summary", report["summary"])
@@ -291,7 +291,8 @@ jobs:
           assert report["overall_status"] == "pass", report["overall_status"]
           assert report["summary"]["failed"] == 0, report["summary"]
           assert report["mode"] == "ci-fresh", report["mode"]
-          PY
+          '@ | Out-File -FilePath check_report.py -Encoding utf8
+          python check_report.py
 
       - name: Keep the fresh-machine report
         if: always()

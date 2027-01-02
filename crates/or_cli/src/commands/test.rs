@@ -2829,6 +2829,15 @@ fn suite_render(context: &mut RunContext) -> Vec<Check> {
                     "render_software": software,
                     "encoders": value["encoders"],
                 }))
+            } else if context.ci_fresh && software {
+                // A fresh GitHub runner has no discrete GPU: the machine really
+                // renders through a software backend (llvmpipe/gles). The check
+                // is reported `skipped_ci_fresh` with the measured backend, not
+                // `pass`: the hardware backend is proved on real hardware, not
+                // here. Any other mismatch stays a failure.
+                Err(format!(
+                    "ci-fresh-skip:no discrete GPU on the GitHub runner; measured render_backend={backend:?} render_software=true"
+                ))
             } else {
                 Err(format!(
                     "expected backend {expected} with render_software=false, got backend {backend:?} software {software}"
@@ -2843,6 +2852,15 @@ fn suite_render(context: &mut RunContext) -> Vec<Check> {
                 evidence,
                 &repro(target, "--only render"),
             )),
+            Err(error) if error.starts_with("ci-fresh-skip:") => {
+                checks.push(Check::skipped_ci_fresh(
+                    "render.machine_profile",
+                    "render",
+                    started,
+                    &error["ci-fresh-skip:".len()..],
+                    &repro(target, "--only render"),
+                ))
+            }
             Err(error) => checks.push(Check::fail(
                 "render.machine_profile",
                 "render",
@@ -3215,8 +3233,33 @@ fn suite_export(context: &mut RunContext) -> Vec<Check> {
             &repro(target, "--only export"),
         ));
     }
+    // Whether the machine has a working encoder for a codec: a profile row
+    // with a non-null `encoder` (the probe only fills it when the encoder
+    // opened). On a fresh GitHub runner with no GPU, `hevc` rows have no
+    // encoder (the Linux build links no libx265), so the H.265 case is reported
+    // `skipped_ci_fresh` instead of failing: the export is proved on hardware.
+    let has_working_encoder = |codec: &str| -> bool {
+        machine_profile
+            .as_ref()
+            .and_then(|profile| profile["encoders"].as_array())
+            .map(|rows| {
+                rows.iter()
+                    .any(|row| row["codec"].as_str() == Some(codec) && row["encoder"].is_string())
+            })
+            .unwrap_or(false)
+    };
     let cases = export_cases(target, machine_profile.as_ref());
     for case in cases {
+        if context.ci_fresh && case.profile == "mp4_h265_aac" && !has_working_encoder("hevc") {
+            checks.push(Check::skipped_ci_fresh(
+                "export.mp4_h265",
+                "export",
+                Instant::now(),
+                "no HEVC encoder on this GPU-less runner (the Linux build links no libx265); run `or test` on hardware",
+                &repro(target, "--only export"),
+            ));
+            continue;
+        }
         // Two distinct Windows cases share an id (`export.windows_h264_hardware`
         // per encoder): suffix the encoder so the ids are unique.
         let id = if case.id == "export.windows_h264_hardware" {
