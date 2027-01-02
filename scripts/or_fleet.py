@@ -164,58 +164,80 @@ def git_sync_local(sha: str, root: Path | None = None) -> dict:
     return {"ok": True, "head": actual}
 
 
-def git_sync_remote(target: str, host: str, root: str, sha: str, timeout: float) -> dict:
-    """The same proof on a remote host over ssh.
+def _ssh(host: str, command: str, timeout: float) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            f"ConnectTimeout={max(1, int(timeout))}",
+            host,
+            command,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout + 60,
+    )
 
-    Runs in the host's own shell (bash on macOS, cmd.exe on Windows): requires a
-    clean worktree, fetches, checks out `sha` detached and reads HEAD back. The
-    command is POSIX or cmd depending on the target, never both.
+
+def git_sync_remote(target: str, host: str, root: str, sha: str, timeout: float) -> dict:
+    """The same proof on a remote host over ssh, one small step at a time.
+
+    `cmd.exe` over ssh from a POSIX `ssh` client splits a long `&&` chain at
+    parentheses and quotes (`for %A`, `set /p`), so each step is its own ssh
+    call: status clean, fetch, checkout detached, verify HEAD. Every failure
+    returns a structured dict with the step that failed.
     """
+    # The checkout's own `origin` may be a local bundle on one host and GitHub
+    # on another; the commit must come from somewhere that has it. Fetch the
+    # checkout's origin first and then the GitHub remote (when the tree has a
+    # `github`/`origin` URL), so a host whose origin is a stale bundle still
+    # lands the exact commit.
     if target == "mac":
-        script = (
-            f"cd {root} && "
-            "test -z \"$(git status --porcelain)\" && "
-            "git fetch --all --quiet && "
-            f"git checkout --detach {sha} && "
-            f"test \"$(git rev-parse HEAD)\" = {sha} && "
-            f"echo SYNCED-{target}-"
-        )
+        cd = f"cd {root} && "
     else:
-        script = (
-            f'cd /d {root} && '
-            'git status --porcelain > tmp_or_sync.txt && '
-            'for /f %i in (tmp_or_sync.txt) do (del tmp_or_sync.txt & echo DIRTY & exit /b 3) & '
-            'del tmp_or_sync.txt & '
-            'git fetch --all --quiet && '
-            f'git checkout --detach {sha} && '
-            f'git rev-parse HEAD > tmp_head.txt && '
-            f'set /p HEAD=<tmp_head.txt && del tmp_head.txt && '
-            f'if not "%HEAD%"=="{sha}" (echo MISMATCH & exit /b 4) && '
-            f'echo SYNCED-{target}-'
-        )
-    try:
-        result = subprocess.run(
-            [
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                f"ConnectTimeout={max(1, int(timeout))}",
-                host,
-                script,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=timeout + 60,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return {"ok": False, "code": "SYNC_SSH", "message": str(error)}
-    if result.returncode != 0 or f"SYNCED-{target}-" not in result.stdout:
-        message = (result.stdout + result.stderr).strip()[:400]
-        code = "SYNC_DIRTY" if "DIRTY" in message else (
-            "SYNC_MISMATCH" if "MISMATCH" in message else "SYNC_FAILED"
-        )
-        return {"ok": False, "code": code, "message": f"sync {sha} on {host} failed: {message}"}
+        cd = f"cd /d {root} && "
+    steps: list[tuple[str, str]] = [
+        ("status", cd + "git status --porcelain"),
+        ("fetch", cd + "git fetch --all --quiet"),
+        (
+            "fetch-github",
+            cd + "git fetch https://github.com/huou07/Opencut-Reinforced.git main --quiet",
+        ),
+        ("checkout", cd + f"git checkout --detach {sha}"),
+        ("verify", cd + "git rev-parse HEAD"),
+    ]
+    for name, command in steps:
+        try:
+            result = _ssh(host, command, timeout)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return {"ok": False, "code": "SYNC_SSH", "message": f"{name}: {error}"}
+        if result.returncode != 0:
+            if name == "fetch-github":
+                # Optional: a host without network access to GitHub still syncs
+                # from its own origin; the checkout below is the real gate.
+                continue
+            message = (result.stdout + result.stderr).strip()[:400]
+            return {
+                "ok": False,
+                "code": "SYNC_FAILED",
+                "message": f"{name} on {host} failed: {message}",
+            }
+        if name == "status" and result.stdout.strip():
+            return {
+                "ok": False,
+                "code": "SYNC_DIRTY",
+                "message": f"{host} worktree is dirty: {result.stdout.strip().splitlines()[:5]}",
+            }
+        if name == "verify":
+            head = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
+            if head != sha:
+                return {
+                    "ok": False,
+                    "code": "SYNC_MISMATCH",
+                    "message": f"{host} HEAD is {head}, wanted {sha}",
+                }
     return {"ok": True, "head": sha}
 
 
