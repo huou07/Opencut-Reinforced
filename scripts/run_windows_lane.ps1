@@ -240,6 +240,16 @@ if ($Steps -contains 'installer') {
   $insStream.Write($verBytes, 0, $verBytes.Length)
   foreach ($file in ($hashFiles | Sort-Object)) {
     $bytes = [System.IO.File]::ReadAllBytes($file)
+    # MSVC stamps a fresh TimeDateStamp into every PE link (bytes at
+    # e_lfanew+8), so an unchanged rebuild of or.exe would change the hash and
+    # defeat the cache; zero it for the hash input.
+    if ($bytes.Length -gt 0x40 -and ($bytes[0] -eq 0x4D) -and ($bytes[1] -eq 0x5A)) {
+      $peOffset = [System.BitConverter]::ToInt32($bytes, 0x3C)
+      if ($peOffset -gt 0 -and ($peOffset + 12) -lt $bytes.Length -and
+          ($bytes[$peOffset] -eq 0x50) -and ($bytes[$peOffset + 1] -eq 0x45)) {
+        for ($i = 0; $i -lt 4; $i++) { $bytes[$peOffset + 8 + $i] = 0 }
+      }
+    }
     $insStream.Write($bytes, 0, $bytes.Length)
   }
   $installerHash = [System.BitConverter]::ToString($insHasher.ComputeHash($insStream.ToArray())).Replace('-', '').ToLowerInvariant()
