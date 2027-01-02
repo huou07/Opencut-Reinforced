@@ -124,13 +124,44 @@ if ($Steps -contains 'stage') {
   # rewrites the bundle, so the web build is staged after it and before the
   # installer.
   Invoke-Step 'build and stage the web editor beside the Windows app' {
-    Push-Location (Join-Path $RepoRoot 'apps/or_app')
-    try {
-      & flutter --no-version-check build web --release --no-pub --no-web-resources-cdn
-      if ($LASTEXITCODE -ne 0) { throw 'flutter build web failed' }
+    # `flutter build web` is a ~95 s fixed cost on this host; reuse the last web
+    # build when the app's web inputs (lib/, web/, pubspec) are unchanged and
+    # its output is still on disk (a source-hash marker, the Linux lane's idea).
+    $appDir = Join-Path $RepoRoot 'apps/or_app'
+    $webOut = Join-Path $appDir 'build/web'
+    $webMarker = Join-Path $appDir '.dart_tool/or_web_inputs'
+    $inputFiles = @()
+    $inputFiles += (Join-Path $appDir 'pubspec.yaml')
+    foreach ($sub in @('lib', 'web')) {
+      $dir = Join-Path $appDir $sub
+      if (Test-Path $dir) {
+        $inputFiles += @(Get-ChildItem -Path $dir -Recurse -File -ErrorAction SilentlyContinue |
+          Where-Object { $_.Extension -in @('.dart', '.html', '.json', '.css', '.png', '.svg') } |
+          ForEach-Object { $_.FullName })
+      }
     }
-    finally {
-      Pop-Location
+    $hasher = [System.Security.Cryptography.SHA256]::Create()
+    $stream = New-Object System.IO.MemoryStream
+    foreach ($file in ($inputFiles | Sort-Object)) {
+      $bytes = [System.IO.File]::ReadAllBytes($file)
+      $stream.Write($bytes, 0, $bytes.Length)
+    }
+    $webHash = [System.BitConverter]::ToString($hasher.ComputeHash($stream.ToArray())).Replace('-', '').ToLowerInvariant()
+    $stream.Dispose()
+    $previous = if (Test-Path $webMarker) { (Get-Content $webMarker -Raw).Trim() } else { '' }
+    if ((Test-Path (Join-Path $webOut 'main.dart.js')) -and ($webHash -eq $previous)) {
+      Write-Output 'web editor inputs unchanged: reusing apps/or_app/build/web'
+    } else {
+      Push-Location $appDir
+      try {
+        & flutter --no-version-check build web --release --no-pub --no-web-resources-cdn
+        if ($LASTEXITCODE -ne 0) { throw 'flutter build web failed' }
+      }
+      finally {
+        Pop-Location
+      }
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $webMarker) | Out-Null
+      Set-Content -Path $webMarker -Value $webHash -NoNewline
     }
     $webSource = Join-Path $RepoRoot 'apps/or_app/build/web'
     foreach ($required in @((Join-Path $webSource 'index.html'), (Join-Path $webSource 'main.dart.js'))) {
@@ -195,8 +226,32 @@ if ($Steps -contains 'installer') {
   $installerOut = Join-Path $RepoRoot 'apps/or_app/build/windows'
   New-Item -ItemType Directory -Force -Path $installerOut | Out-Null
   $setup = Join-Path $installerOut "Opencut-Reinforced-$version-windows-x64-setup.exe"
-  & $iscc "/DAppVersion=$version" "/DSourceDir=$Bundle" "/DOutputDir=$installerOut" "/DOutputBaseFilename=$([System.IO.Path]::GetFileNameWithoutExtension($setup))" (Join-Path $RepoRoot 'scripts/windows_installer.iss')
-  if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+  # LZMA2 over the ~64 MB payload is a ~200 s fixed cost; skip ISCC when the
+  # staged bundle tree, the .iss and the version are unchanged since the last
+  # installer (the output bytes would be identical). The marker hashes every
+  # payload file + the installer script.
+  $installerMarker = Join-Path $installerOut '.or_installer_inputs'
+  $issPath = Join-Path $RepoRoot 'scripts/windows_installer.iss'
+  $hashFiles = @($issPath)
+  $hashFiles += @(Get-ChildItem -Path $Bundle -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+  $insHasher = [System.Security.Cryptography.SHA256]::Create()
+  $insStream = New-Object System.IO.MemoryStream
+  $verBytes = [System.Text.Encoding]::UTF8.GetBytes($version)
+  $insStream.Write($verBytes, 0, $verBytes.Length)
+  foreach ($file in ($hashFiles | Sort-Object)) {
+    $bytes = [System.IO.File]::ReadAllBytes($file)
+    $insStream.Write($bytes, 0, $bytes.Length)
+  }
+  $installerHash = [System.BitConverter]::ToString($insHasher.ComputeHash($insStream.ToArray())).Replace('-', '').ToLowerInvariant()
+  $insStream.Dispose()
+  $insPrevious = if (Test-Path $installerMarker) { (Get-Content $installerMarker -Raw).Trim() } else { '' }
+  if ((Test-Path $setup) -and ($installerHash -eq $insPrevious)) {
+    Write-Output 'installer inputs unchanged: reusing the built setup.exe'
+  } else {
+    & $iscc "/DAppVersion=$version" "/DSourceDir=$Bundle" "/DOutputDir=$installerOut" "/DOutputBaseFilename=$([System.IO.Path]::GetFileNameWithoutExtension($setup))" $issPath
+    if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+    Set-Content -Path $installerMarker -Value $installerHash -NoNewline
+  }
   if (-not (Test-Path $setup)) { throw "Inno Setup did not produce $setup" }
   Write-Output "WINDOWS_INSTALLER=$setup"
   Write-Output 'STEP_DONE=installer'

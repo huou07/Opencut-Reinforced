@@ -385,7 +385,24 @@ packaged_build_deb() {
   # `flutter build linux` rewrites the bundle and deletes data/web. Rebuild the
   # Flutter web editor and stage it again so the embedded surface serves the
   # same UI as the window instead of answering 404 at the root.
-  (cd apps/or_app && flutter --no-version-check build web --release --no-pub --no-web-resources-cdn) || exit 1
+  #
+  # `flutter build web` is a ~20 s fixed cost; skip it when the app's web inputs
+  # (lib/, web/, pubspec) are unchanged since the last web build and its output
+  # is still on disk (a source-hash marker, the same idea as the bridge cache).
+  local web_marker="$root/apps/or_app/.dart_tool/or_web_inputs"
+  local web_hash=""
+  web_hash="$( { grep -v '^#' "$root/apps/or_app/pubspec.yaml" 2>/dev/null || true; \
+    find "$root/apps/or_app/lib" "$root/apps/or_app/web" -type f \
+      \( -name '*.dart' -o -name '*.html' -o -name '*.json' -o -name '*.css' -o -name '*.png' -o -name '*.svg' \) \
+      -print0 2>/dev/null | sort -z | xargs -0 sha256sum 2>/dev/null; } | sha256sum | cut -d' ' -f1 )"
+  local web_previous=""
+  [[ -f "$web_marker" ]] && web_previous="$(cat "$web_marker")"
+  if [[ -f "$root/apps/or_app/build/web/main.dart.js" && "$web_hash" == "$web_previous" ]]; then
+    echo "web editor inputs unchanged: reusing apps/or_app/build/web"
+  else
+    (cd apps/or_app && flutter --no-version-check build web --release --no-pub --no-web-resources-cdn) || exit 1
+    printf '%s' "$web_hash" > "$web_marker"
+  fi
   bash "$root/scripts/stage_web_bundle.sh" "$bundle" "$root/apps/or_app/build/web" || exit 1
   [[ -f "$bundle/data/web/index.html" && -f "$bundle/data/web/main.dart.js" ]] || {
     echo "the Flutter web bundle was not staged into $bundle/data/web" >&2
