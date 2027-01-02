@@ -62,7 +62,11 @@ jobs:
           test -n "$expected"
           actual="$(sha256sum "$deb" | cut -d' ' -f1)"
           test "$actual" = "$expected"
-          test "$(tr -d '[:space:]' < download/COMMIT.txt)" = "$(git rev-parse HEAD)"
+          # COMMIT.txt is written by `or build` as `commit <sha>\nversion <v>\ntarget <t>`;
+          # accept that shape or a bare 40-char sha, and compare the sha with HEAD.
+          commit="$(grep -oE '[0-9a-f]{40}' download/COMMIT.txt | head -1)"
+          test -n "$commit"
+          test "$commit" = "$(git rev-parse HEAD)"
           echo "SHA-256 and COMMIT.txt verified for $(basename "$deb")"
 
       - name: Install the Debian package on the fresh machine
@@ -128,7 +132,11 @@ jobs:
           test -n "$expected"
           actual="$(shasum -a 256 "$dmg" | cut -d' ' -f1)"
           test "$actual" = "$expected"
-          test "$(tr -d '[:space:]' < download/COMMIT.txt)" = "$(git rev-parse HEAD)"
+          # COMMIT.txt is written by `or build` as `commit <sha>\nversion <v>\ntarget <t>`;
+          # accept that shape or a bare 40-char sha, and compare the sha with HEAD.
+          commit="$(grep -oE '[0-9a-f]{40}' download/COMMIT.txt | head -1)"
+          test -n "$commit"
+          test "$commit" = "$(git rev-parse HEAD)"
           echo "SHA-256 and COMMIT.txt verified for $(basename "$dmg")"
 
       - name: Install the DMG on the fresh machine
@@ -194,7 +202,12 @@ jobs:
           $actual = (Get-FileHash -Algorithm SHA256 $exe.FullName).Hash.ToLower()
           $sums = Get-Content download/SHA256SUMS.txt -Raw
           if ($sums -notmatch $actual) { throw 'the installer SHA-256 is not in SHA256SUMS.txt' }
-          $commit = (Get-Content download/COMMIT.txt -Raw).Trim()
+          # COMMIT.txt is written by `or build` as `commit <sha>\nversion <v>\ntarget <t>`;
+          # accept that shape or a bare 40-char sha, and compare the sha with HEAD.
+          $raw = Get-Content download/COMMIT.txt -Raw
+          $m = [regex]::Match($raw, '[0-9a-f]{40}')
+          if (-not $m.Success) { throw 'COMMIT.txt carries no full commit sha' }
+          $commit = $m.Value
           $head = (git rev-parse HEAD).Trim()
           if ($commit -ne $head) { throw "COMMIT.txt ($commit) does not match HEAD ($head)" }
           'SHA-256 and COMMIT.txt verified'
