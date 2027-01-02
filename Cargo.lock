@@ -2180,7 +2180,7 @@ dependencies = [
 
 [[package]]
 name = "or_ai"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "serde",
  "serde_json",
@@ -2190,7 +2190,7 @@ dependencies = [
 
 [[package]]
 name = "or_app_bridge"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "base64",
  "flutter_rust_bridge",
@@ -2221,7 +2221,7 @@ dependencies = [
 
 [[package]]
 name = "or_audio"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "cpal",
  "or_core",
@@ -2233,7 +2233,7 @@ dependencies = [
 
 [[package]]
 name = "or_cli"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "base64",
  "or_ai",
@@ -2253,7 +2253,7 @@ dependencies = [
 
 [[package]]
 name = "or_core"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "base64",
  "flate2",
@@ -2271,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "or_ipc"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "or_core",
  "or_os_adapter_deb_x86",
@@ -2305,7 +2305,7 @@ dependencies = [
 
 [[package]]
 name = "or_motion"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "flate2",
  "or_core",
@@ -2319,7 +2319,7 @@ dependencies = [
 
 [[package]]
 name = "or_os_adapter_deb_x86"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "libc",
  "or_platform",
@@ -2328,7 +2328,7 @@ dependencies = [
 
 [[package]]
 name = "or_os_adapter_mac_arm"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "libc",
  "or_platform",
@@ -2337,7 +2337,7 @@ dependencies = [
 
 [[package]]
 name = "or_os_adapter_winx86"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "or_platform",
  "or_scratch",
@@ -2346,14 +2346,14 @@ dependencies = [
 
 [[package]]
 name = "or_platform"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "or_scratch",
 ]
 
 [[package]]
 name = "or_render"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "cosmic-text",
  "image",
@@ -2369,18 +2369,18 @@ dependencies = [
 
 [[package]]
 name = "or_runtime"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "or_core",
 ]
 
 [[package]]
 name = "or_scratch"
-version = "0.1.33"
+version = "0.1.34"
 
 [[package]]
 name = "or_tools"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "or_core",
  "or_os_adapter_deb_x86",
@@ -2393,14 +2393,14 @@ dependencies = [
 
 [[package]]
 name = "or_track"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "or_core",
 ]
 
 [[package]]
 name = "or_web"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "brotli",
  "flate2",
@@ -2414,7 +2414,7 @@ dependencies = [
 
 [[package]]
 name = "or_whisper_provider"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "or_ai",
  "serde_json",
