@@ -19,6 +19,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# Built at runtime so no committed file carries a token-shaped literal (a real
+# secret scanner reads "ghp_..." as a PAT); the gate under test sees the string.
+SYNTHETIC_GITHUB_TOKEN = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
 SCRIPT = ROOT / "scripts" / "or_release.py"
 spec = importlib.util.spec_from_file_location("or_release", SCRIPT)
 or_release = importlib.util.module_from_spec(spec)
@@ -97,7 +101,7 @@ class ReleaseGateTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
             subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", "init"], check=True)
             (root / "token.rs").write_text(
-                'let t = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";\n', encoding="utf-8"
+                f'let t = "{SYNTHETIC_GITHUB_TOKEN}";\n', encoding="utf-8"
             )
             subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
             subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", "leak"], check=True)

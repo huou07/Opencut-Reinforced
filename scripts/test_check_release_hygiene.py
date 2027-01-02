@@ -25,6 +25,11 @@ spec.loader.exec_module(hygiene)
 
 USERS = ["huou07", "meomeo", "hp"]
 
+# A synthetic GitHub token shape for the fixtures: built at runtime so the
+# source file never carries a literal that a secret scanner (gitleaks) reads as
+# a real PAT. The gate under test matches the assembled string.
+SYNTHETIC_GITHUB_TOKEN = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
+
 
 def git(root: Path, *args: str) -> str:
     return subprocess.run(
@@ -69,7 +74,7 @@ class HygieneScanTests(unittest.TestCase):
     # -- secrets ---------------------------------------------------------
 
     def test_a_github_token_in_a_new_commit_fails(self) -> None:
-        findings, _ = self.scan({"src/main.rs": 'const TOKEN: &str = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";\n'})
+        findings, _ = self.scan({"src/main.rs": f'const TOKEN: &str = "{SYNTHETIC_GITHUB_TOKEN}";\n'})
         self.assertTrue(any(f.code == "github-token" for f in findings), findings)
 
     def test_a_private_key_in_a_new_commit_fails(self) -> None:
@@ -170,7 +175,7 @@ class HygieneScanTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             make_repo(root, {"README.md": "# Project\n"})
-            commit(root, {"src/token.rs": 'let t = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";\n'})
+            commit(root, {"src/token.rs": f'let t = "{SYNTHETIC_GITHUB_TOKEN}";\n'})
             env = dict(os.environ)
             env["OR_DEV_USERS"] = ",".join(USERS)
             result = subprocess.run(
