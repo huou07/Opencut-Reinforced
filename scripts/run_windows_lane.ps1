@@ -265,6 +265,32 @@ if ($Steps -contains 'installer') {
       $insStream.Write($identityBytes, 0, $identityBytes.Length)
     }
   }
+  # `or version --json` carries no build commit, so the identity above does not
+  # move when or_cli/shared code changes at the same version: a stale setup.exe
+  # would ship the previous or.exe. Include the checkout's commit (a release
+  # builds from a clean commit; a dirty tree falls back to the file hash) and a
+  # hash of or.exe with the PE timestamp zeroed so an identical rebuild still
+  # reuses the installer while any real code change rebuilds it.
+  $headCommit = ''
+  try { $headCommit = (& git -C $RepoRoot rev-parse HEAD 2>$null | Out-String).Trim() } catch { $headCommit = '' }
+  $dirty = ''
+  try { $dirty = (& git -C $RepoRoot status --porcelain 2>$null | Out-String).Trim() } catch { $dirty = '' }
+  $cliBytes = [System.Text.Encoding]::UTF8.GetBytes("commit=$headCommit;dirty=$dirty")
+  $insStream.Write($cliBytes, 0, $cliBytes.Length)
+  $orExePath = Join-Path $Bundle 'or.exe'
+  if (Test-Path $orExePath -PathType Leaf) {
+    $orBytes = [System.IO.File]::ReadAllBytes($orExePath)
+    if ($orBytes.Length -gt 0x40 -and ($orBytes[0] -eq 0x4D) -and ($orBytes[1] -eq 0x5A)) {
+      $peOff = [System.BitConverter]::ToInt32($orBytes, 0x3C)
+      if ($peOff -gt 0 -and ($peOff + 12) -lt $orBytes.Length -and $orBytes[$peOff] -eq 0x50 -and $orBytes[$peOff + 1] -eq 0x45) {
+        for ($i = 0; $i -lt 4; $i++) { $orBytes[$peOff + 8 + $i] = 0 }
+      }
+    }
+    $orHasher = [System.Security.Cryptography.SHA256]::Create()
+    $orDigest = [System.BitConverter]::ToString($orHasher.ComputeHash($orBytes)).Replace('-', '').ToLowerInvariant()
+    $orDigestBytes = [System.Text.Encoding]::UTF8.GetBytes("or.exe=$orDigest")
+    $insStream.Write($orDigestBytes, 0, $orDigestBytes.Length)
+  }
   $installerHash = [System.BitConverter]::ToString($insHasher.ComputeHash($insStream.ToArray())).Replace('-', '').ToLowerInvariant()
   $insStream.Dispose()
   $insPrevious = if (Test-Path $installerMarker) { (Get-Content $installerMarker -Raw).Trim() } else { '' }
